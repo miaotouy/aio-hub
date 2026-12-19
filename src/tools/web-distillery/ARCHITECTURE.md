@@ -554,7 +554,7 @@ InteractiveWorkbench
 | `fetchPage`    | 统一选择本地或云端引擎                       | `url`, `engine`, `format`, `cleanMode`, `waitFor`, `allowBrowserFallback`      |
 | `searchWeb`    | 搜索网页与带来源摘要                         | `query`, `count`, `needContent`, `originalQuestion`, `localization` |
 
-抓取方法将结果通过 `src/shared/web-distillery/formatters.ts` 的 `formatFetchResult()` 格式化为 Markdown 字符串返回给 Agent。
+[Agent 回执](../../shared/web-distillery/formatters.ts)按来源组织。`searchWeb` 默认每条取摘要、片段或正文开头，最长 600 字符，保留站名、日期及原文链接；`needContent=true` 时优先使用返回的正文。`fetchPage` 保留标题、作者、发布日期、链接、警告和正文，长文给出续读偏移。质量分、抓取耗时和接口明细留在工作台。
 
 Jina 引擎的请求通道：在 headers 中构建 Jina Reader 控制头（`X-Respond-With` / `X-Engine` / `X-Wait-For-Selector` 等，API Key 存在时附加 `Authorization: Bearer`），随后通过后台原生会话的原始 HTTP 叶子向 `https://r.jina.ai/{url}` 发起请求，避开前端 CORS 与 CSP 约束。未配置 Key 时走官方 20 RPM 免费限额。
 

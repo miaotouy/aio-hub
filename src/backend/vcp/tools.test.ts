@@ -17,8 +17,8 @@ import { until } from "../tools/__tests__/fixture";
 let root: string, services: BackendServices;
 const filename = () => path.join(root, "workspace", "note.txt");
 const command = (
-  method = "append_file",
-  args = { path: filename(), content: "once\n" }
+  method = "write",
+  args = { mode: "append", path: filename(), content: "once\n" }
 ): VcpToolCommand => ({
   toolId: "aio_file_operator",
   method,
@@ -131,6 +131,16 @@ it("enforces saved explicit exposure, disabled methods, stopped tools and privat
   await config({
     autoRegisterTools: false,
     exposedToolIds: ["aio-file-operator:append_file"],
+  });
+  await expect(accepted()).rejects.toMatchObject({
+    code: "VCP_METHOD_NOT_EXPOSED",
+  });
+  await config({
+    autoRegisterTools: false,
+    exposedToolIds: [
+      "aio-file-operator:append_file",
+      "aio-file-operator:write_file",
+    ],
   });
   expect(await client().execute(command())).toMatchObject({ success: true });
   await config({

@@ -158,7 +158,11 @@ it("does not publish a directory copy if permission to copy a nested file is den
   await fs.writeFile(nested, "keep source");
   const call = setup({ blackListRules: [{ path: nested, type: "approve" }] });
   const deny = vi.fn(async () => false);
-  const reply = await call("copy_file", { sourcePath, targetPath }, deny);
+  const reply = await call(
+    "transfer",
+    { mode: "copy", sourcePath, targetPath },
+    deny
+  );
   expect(deny).toHaveBeenCalledOnce();
   expect(deny).toHaveBeenCalledWith(
     expect.anything(),

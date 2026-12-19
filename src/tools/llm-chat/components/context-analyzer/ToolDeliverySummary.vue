@@ -54,6 +54,21 @@
         </li>
       </ul>
     </details>
+    <details v-if="presetToolWarnings?.length" class="preset-condition-skips">
+      <summary>
+        预设引用了 {{ presetToolWarnings.length }} 处本轮未投递的方法
+      </summary>
+      <ul>
+        <li
+          v-for="warning in presetToolWarnings"
+          :key="`${warning.id}:${warning.reference}`"
+        >
+          {{ warning.name || `消息 ${warning.index + 1}` }} ·
+          <code>{{ warning.reference }}</code>
+          <div>{{ presetToolWarningHelp[warning.reason] }}</div>
+        </li>
+      </ul>
+    </details>
   </div>
 </template>
 
@@ -63,13 +78,16 @@ import {
   chatToolDeliveryLabels,
   nativeToolProtocolLabels,
   presetToolConditions,
+  presetToolWarningHelp,
   type ChatToolDelivery,
   type PresetConditionSkip,
+  type PresetToolWarning,
 } from "../../../../shared/chat/tool-delivery";
 
 defineProps<{
   delivery?: ChatToolDelivery;
   presetConditionSkips?: PresetConditionSkip[];
+  presetToolWarnings?: PresetToolWarning[];
   hideNativeMethodCount?: boolean;
 }>();
 </script>

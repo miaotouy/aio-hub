@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { mergedFileMethods } from "../../shared/file-operator/migration";
 import { JsonDocumentFile } from "../storage/json-document";
 import { ToolRuntimeError } from "../tools/types";
 import { canonicalVcpBridgeId } from "../../shared/vcp/agent-contribution";
@@ -79,6 +80,24 @@ export function readVcpConfig<S extends VcpSettingsScope>(
       )
     )
       fail();
+  }
+  if (scope === "distributed") {
+    const exposed = new Set(value.exposedToolIds as string[]);
+    const disabled = new Set(value.disabledToolIds as string[]);
+    for (const [name, previous] of Object.entries(mergedFileMethods)) {
+      const current = `aio-file-operator:${name}`;
+      const old = previous.map((method) => `aio-file-operator:${method}`);
+      if (!exposed.has(current) && !disabled.has(current)) {
+        if (old.every((key) => exposed.has(key))) exposed.add(current);
+        if (old.some((key) => disabled.has(key))) disabled.add(current);
+      }
+      for (const key of old) {
+        exposed.delete(key);
+        disabled.delete(key);
+      }
+    }
+    value.exposedToolIds = [...exposed];
+    value.disabledToolIds = [...disabled];
   }
   return value as unknown as VcpSettingsConfig[S];
 }

@@ -2396,7 +2396,11 @@ it("counts native tool declarations in full and lightweight previews and preserv
           agentCallable: true,
           returnType: "string",
           description: "Original read instructions",
-          parameters: [{ name: "path", type: "string", required: true }],
+          parameters: [
+            { name: "path", type: "string", required: true },
+            { name: "tags", type: "string[]", required: false },
+            { name: "limit", type: "number", required: false, defaultValue: 0 },
+          ],
         },
         invoke: () => "fixture",
       },
@@ -2490,7 +2494,18 @@ it("counts native tool declarations in full and lightweight previews and preserv
     full.nativeToolDetails!.reduce((sum, item) => sum + item.charCount, 0)
   ).toBe(full.statistics.nativeToolCharCount);
   const description = full.nativeToolDeclarations![0].function.description!;
-  expect(description).toContain("Edited module instructions");
+  expect(
+    full.nativeToolDeclarations!.filter((item) =>
+      item.function.description?.includes("Edited module instructions")
+    )
+  ).toHaveLength(1);
+  expect(full.nativeToolDeclarations![0].function.parameters).toMatchObject({
+    properties: {
+      tags: { type: "array", items: { type: "string" } },
+      limit: { type: "number", default: 0 },
+    },
+    required: ["path"],
+  });
   expect(description).toContain("Edited read instructions");
   expect(description).toContain('read({"path":"example.txt"})');
   const nativeTokens = full.statistics.nativeToolTokenCount!;
@@ -2531,6 +2546,116 @@ it("counts native tool declarations in full and lightweight previews and preserv
   ).toBe(true);
   expect(text.statistics.totalTokenCount).toBeGreaterThan(
     empty.statistics.totalTokenCount!
+  );
+});
+
+it("reports unavailable tool references in active presets", async () => {
+  const { registry, agents } = runtime.backend!;
+  const method = (name: string, bridgeNative?: null) => ({
+    metadata: {
+      name,
+      parameters: [],
+      agentCallable: true,
+      returnType: "string",
+      ...(bridgeNative === null ? { bridgeNative } : {}),
+    },
+    invoke: () => "fixture",
+  });
+  await registry.register({
+    id: "vcp:DailyNote",
+    name: "DailyNote",
+    methods: [method("create"), method("update")],
+  });
+  await registry.register({
+    id: "vcp:LightMemo",
+    name: "LightMemo",
+    methods: [method("SearchRAG", null)],
+  });
+  const llm = runtime.configuration!;
+  const config = await llm.load();
+  await llm.save(
+    config.profiles.map((profile) => ({
+      ...profile,
+      models: profile.models.map((model) => ({
+        ...model,
+        capabilities: { toolUse: true },
+      })),
+    })),
+    config.revision
+  );
+  const agent = (await agents.get("agent"))!;
+  const [preset, history] = agent.presetMessages!;
+  const toolConfig = {
+    ...agent.toolCallConfig!,
+    enabled: true,
+    defaultToolEnabled: false,
+    toolToggles: { "vcp:DailyNote": true, "vcp:LightMemo": true },
+    methodToggles: { "vcp:DailyNote_update": false },
+  };
+  const presets = [
+    {
+      ...preset,
+      name: "日记预设",
+      content: textMessageParts(
+        "使用 vcp:DailyNote.create 或 vcp:DailyNote.update，并用 vcp:LightMemo.SearchRAG 查找。"
+      ),
+    },
+    {
+      ...preset,
+      id: "inactive-preset",
+      content: textMessageParts("使用 vcp:DailyNote.update。"),
+      isEnabled: false,
+    },
+    history,
+  ];
+  const save = async (
+    formatMode: "native" | "text",
+    autoInjectIfMacroMissing: boolean
+  ) => {
+    const saved = (await agents.get("agent"))!;
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: saved.repositoryRevision!,
+      agent: {
+        ...saved,
+        presetMessages: presets,
+        toolCallConfig: { ...toolConfig, formatMode, autoInjectIfMacroMissing },
+      },
+    });
+  };
+  await save("native", false);
+  const native = await preview();
+  expect(native.presetToolWarnings).toEqual([
+    expect.objectContaining({
+      id: preset.id,
+      reference: "vcp:DailyNote.update",
+      reason: "access",
+    }),
+    expect.objectContaining({
+      id: preset.id,
+      reference: "vcp:LightMemo.SearchRAG",
+      reason: "schema",
+    }),
+  ]);
+  expect((await preview({ purpose: "statistics" })).statistics).toEqual(
+    native.statistics
+  );
+
+  await save("text", true);
+  const text = await preview();
+  expect(text.presetToolWarnings?.map(({ reference }) => reference)).toEqual([
+    "vcp:DailyNote.update",
+  ]);
+
+  await save("text", false);
+  const withoutDefinitions = await preview();
+  expect(withoutDefinitions.presetToolWarnings).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        reference: "vcp:DailyNote.create",
+        reason: "prompt",
+      }),
+    ])
   );
 });
 

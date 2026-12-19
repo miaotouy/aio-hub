@@ -28,10 +28,17 @@ import {
 import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import {
+  applyToolMethodOverride,
   createNativeToolDeclaration,
+  isNativeToolMethod,
   nativeFunctionName,
   type NativeToolDeclaration,
 } from "@/shared/tool-calling/native-declarations";
+import {
+  projectSearch,
+  searchDeclaration,
+  searchSource,
+} from "@/shared/tool-calling/semantic-search";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
@@ -54,6 +61,7 @@ import { writeText, readText } from "@/platform/native/clipboard";
 
 const props = defineProps<{
   tool: any;
+  catalog?: ToolDefinitionInput[];
   deliveryMode: ChatToolFormatMode;
   expanded: boolean;
   advanced: boolean;
@@ -294,6 +302,10 @@ const previewDefinition = computed<ToolDefinitionInput>(() => {
   const toolDescription = toolOverride?.enabled
     ? toolOverride.description || props.tool.toolDescription
     : props.tool.toolDescription;
+  const descriptionOverride =
+    toolDescription !== props.tool.toolDescription
+      ? toolDescription
+      : undefined;
 
   const methodsWithOverrides = props.tool.methods
     .filter(
@@ -304,17 +316,11 @@ const previewDefinition = computed<ToolDefinitionInput>(() => {
     )
     .map((method: any) => {
       const methodKey = `${props.tool.toolId}:${method.name}`;
-      const methodOverride = getOverride(methodKey);
-
-      if (methodOverride?.enabled) {
-        return {
-          ...method,
-          displayName: methodOverride.displayName || method.displayName,
-          description: methodOverride.description || method.description,
-          example: methodOverride.example || method.example,
-        };
-      }
-      return method;
+      return applyToolMethodOverride(
+        method,
+        getOverride(methodKey),
+        descriptionOverride
+      );
     });
 
   return {
@@ -336,6 +342,48 @@ const previewAdapter = computed(() => {
     ? resolveNativeToolAdapter(profile, editForm.modelId)
     : undefined;
 });
+// The expanded tool previews the same joint search declaration as the request.
+const nativePreview = computed(() => {
+  const own = previewDefinition.value;
+  const config = editForm.toolCallConfig;
+  if (
+    !props.expanded ||
+    !config?.semanticSearch ||
+    !own.methods.some((m) => m.searchBinding)
+  )
+    return { definition: own };
+  const selected = (props.catalog ?? [own]).map((tool) =>
+    tool.toolId === own.toolId
+      ? own
+      : {
+          ...tool,
+          methods: tool.methods.filter(
+            (m) =>
+              m.searchBinding &&
+              (config.toolToggles?.[tool.toolId] ??
+                config.defaultToolEnabled) &&
+              (config.methodToggles?.[`${tool.toolId}_${m.name}`] ?? true)
+          ),
+        }
+  );
+  const { definitions, targets } = projectSearch(
+    selected,
+    config,
+    editForm.knowledgeAccess
+  );
+  return {
+    definition: definitions.find((t) => t.toolId === own.toolId) ?? own,
+    search: [...targets.values()].some((t) => t.tool.toolId === own.toolId)
+      ? {
+          declaration: searchDeclaration(
+            targets,
+            previewAdapter.value === "openai-responses"
+          ),
+          source: searchSource(targets),
+        }
+      : undefined,
+  };
+});
 const nativeDeclarations = ref<NativeToolDeclaration[]>([]);
 const nativePreviewError = ref("");
 watch(
@@ -343,10 +391,10 @@ watch(
     [
       props.expanded,
       props.deliveryMode,
-      previewDefinition.value,
+      nativePreview.value,
       previewAdapter.value,
     ] as const,
-  async ([expanded, mode, definition, adapter], _, onCleanup) => {
+  async ([expanded, mode, { definition, search }, adapter], _, onCleanup) => {
     let stale = false;
     onCleanup(() => {
       stale = true;
@@ -356,7 +404,7 @@ watch(
     if (!expanded || mode === "text") return;
     try {
       const declarations = await Promise.all(
-        definition.methods.map(async (method) => {
+        definition.methods.filter(isNativeToolMethod).map(async (method) => {
           const bytes = await crypto.subtle.digest(
             "SHA-256",
             new TextEncoder().encode(
@@ -374,6 +422,7 @@ watch(
           );
         })
       );
+      if (search) declarations.unshift(search.declaration);
       if (!stale) nativeDeclarations.value = declarations;
     } catch {
       if (!stale)
@@ -861,6 +910,11 @@ const pasteToolSettings = async () => {
               <NativeToolDeclarations
                 v-else
                 :declarations="nativeDeclarations"
+                :sources="
+                  nativePreview.search
+                    ? [nativePreview.search.source]
+                    : undefined
+                "
               />
             </el-tab-pane>
             <el-tab-pane v-if="deliveryMode === 'auto'" label="VCP 文本">

@@ -71,7 +71,8 @@ it("preserves the existing file mode across an atomic edit", async () => {
   await fs.writeFile(file("target"), "before");
   await fs.chmod(file("target"), 0o640);
   const mode = (await fs.stat(file("target"))).mode;
-  await invoke("write_file", {
+  await invoke("write", {
+    mode: "write",
     path: file("target"),
     content: "after",
     allowOverwrite: true,
@@ -89,7 +90,8 @@ it.runIf(process.platform === "win32")(
     );
     await acl(file("note"), true);
     const before = await acl(file("note"));
-    await invoke("write_file", {
+    await invoke("write", {
+      mode: "write",
       path: file("note"),
       content: "edited body",
       allowOverwrite: true,
@@ -101,7 +103,7 @@ it.runIf(process.platform === "win32")(
     expect(await acl(file("note"))).toBe(before);
   }
 );
-it.runIf(process.platform === "win32").each(["copy_file", "move_file"])(
+it.runIf(process.platform === "win32").each(["copy", "move"])(
   "preserves metadata through real %s publication without hardlinks",
   async (method) => {
     await fs.mkdir(file("source"));
@@ -115,7 +117,8 @@ it.runIf(process.platform === "win32").each(["copy_file", "move_file"])(
     vi.spyOn(fs, "link").mockRejectedValue(
       Object.assign(Error("non-hardlink volume"), { code: "EOPNOTSUPP" })
     );
-    await invoke(method, {
+    await invoke("transfer", {
+      mode: method,
       sourcePath: file("source"),
       targetPath: file("target"),
       allowOverwrite: true,
@@ -132,7 +135,7 @@ it.runIf(process.platform === "win32").each(["copy_file", "move_file"])(
         () => true,
         () => false
       )
-    ).toBe(method === "copy_file");
+    ).toBe(method === "copy");
   }
 );
 it.each(["existing", "new-with-parents", "new-whitelist-root"])(
@@ -150,7 +153,8 @@ it.each(["existing", "new-with-parents", "new-whitelist-root"])(
       )
     );
     await expect(
-      invoke("write_file", {
+      invoke("write", {
+        mode: "write",
         path: target,
         content: "replacement",
         allowOverwrite: true,
@@ -173,7 +177,8 @@ it("leaves source and old target untouched when metadata cannot be captured", as
     Error("metadata denied")
   );
   await expect(
-    invoke("move_file", {
+    invoke("transfer", {
+      mode: "move",
       sourcePath: file("source"),
       targetPath: file("target"),
       allowOverwrite: true,
@@ -191,7 +196,8 @@ it("retains the original target when extended attributes cannot be applied to a 
     },
   });
   await expect(
-    invoke("write_file", {
+    invoke("write", {
+      mode: "write",
       path: file("target"),
       content: "new",
       allowOverwrite: true,
@@ -211,7 +217,8 @@ it("does not adopt an external file replacing the metadata target during applica
     },
   });
   await expect(
-    invoke("write_file", {
+    invoke("write", {
+      mode: "write",
       path: file("target"),
       content: "new",
       allowOverwrite: true,
@@ -231,7 +238,8 @@ it.runIf(process.platform === "win32")(
     await fs.writeFile(file("source"), "read-only body");
     await fs.chmod(file("source"), 0o444);
     try {
-      await invoke("copy_file", {
+      await invoke("transfer", {
+        mode: "copy",
         sourcePath: file("source"),
         targetPath: file("target"),
       });
@@ -252,7 +260,8 @@ it.runIf(process.platform !== "win32")(
     await fs.writeFile(file("source/body"), "keep");
     await fs.chmod(file("source"), 0o555);
     try {
-      await invoke("copy_file", {
+      await invoke("transfer", {
+        mode: "copy",
         sourcePath: file("source"),
         targetPath: file("target"),
       });
@@ -275,7 +284,8 @@ it.runIf(process.platform === "win32")(
       windowsHide: true,
     });
     await expect(
-      invoke("move_file", {
+      invoke("transfer", {
+        mode: "move",
         sourcePath: file("source"),
         targetPath: file("target"),
         allowOverwrite: true,

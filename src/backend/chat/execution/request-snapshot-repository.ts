@@ -30,6 +30,7 @@ export function boundAttempt(
   attempt.sources = [];
   delete attempt.transformations;
   delete attempt.presetConditionSkips;
+  delete attempt.presetToolWarnings;
   attempt.captureQuality = "partial";
   for (const message of [
     ...attempt.messages,

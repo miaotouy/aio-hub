@@ -248,6 +248,7 @@ export class ChatContextRuntime {
         compression: executionAgent.parameters?.contextCompression,
         vcpWsUrl: scope.vcpWsUrl,
         discover: macros.getToolDefinitions,
+        searchContext: macros.searchContext,
       });
       const path: ChatMessageNode[] = [];
       for (
@@ -273,6 +274,7 @@ export class ChatContextRuntime {
         capabilities: model.capabilities ?? {},
         isVcpTextChannel: toolPlan.isVcpTextChannel,
         toolDelivery: toolPlan.delivery,
+        toolMethods: toolPlan.methods,
         nativeToolTurn: toolPlan.native && {
           target: { profileId, modelId, adapterId: toolPlan.native.adapterId },
         },

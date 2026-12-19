@@ -131,29 +131,53 @@
               <div class="methods-list">
                 <div
                   v-for="cmd in tool.capabilities.invocationCommands"
-                  :key="cmd.command"
+                  :key="
+                    bridgeMethodName(cmd, tool.capabilities.invocationCommands)
+                  "
                   class="method-item"
                 >
                   <div class="method-info">
                     <div class="method-header">
                       <div class="method-title-group">
                         <span class="method-name">{{
-                          cmd.displayName || cmd.command
+                          cmd.displayName ||
+                          cmd.commandIdentifier ||
+                          cmd.command
                         }}</span>
-                        <code class="method-raw-name">{{ cmd.command }}</code>
+                        <code class="method-raw-name">{{
+                          bridgeMethodName(
+                            cmd,
+                            tool.capabilities.invocationCommands
+                          )
+                        }}</code>
                       </div>
                       <el-switch
-                        v-if="cmd.command"
+                        v-if="cmd.command || cmd.commandIdentifier"
                         :model-value="
-                          !isCommandDisabled(tool.name, cmd.command!)
+                          !isCommandDisabled(
+                            tool.name,
+                            (cmd.command || cmd.commandIdentifier)!
+                          )
                         "
                         size="small"
                         @change="
                           (val: boolean) =>
-                            toggleCommand(tool.name, cmd.command!, val)
+                            toggleCommand(
+                              tool.name,
+                              (cmd.command || cmd.commandIdentifier)!,
+                              val
+                            )
                         "
                       />
                     </div>
+                    <span
+                      v-if="
+                        tool.agentCallable !== false &&
+                        !hasBridgeParameters(cmd)
+                      "
+                      class="method-warning"
+                      >缺少参数声明，请更新插件</span
+                    >
                     <span v-if="cmd.description" class="method-desc">{{
                       cmd.description
                     }}</span>
@@ -195,6 +219,7 @@ import { useVcpDistributedStore } from "../../stores/vcpDistributedStore";
 import { vcpBridgeFactory } from "../../services/VcpBridgeFactory";
 import { ChevronRight, RefreshCw } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
+import { bridgeMethodName, hasBridgeParameters } from "@/shared/vcp/bridge";
 
 const distStore = useVcpDistributedStore();
 const expandedTools = ref<Set<string>>(new Set());
@@ -455,6 +480,11 @@ const toggleCommand = async (
   font-size: 12px;
   color: var(--el-text-color-regular);
   line-height: 1.4;
+}
+
+.method-warning {
+  font-size: 12px;
+  color: var(--el-color-warning);
 }
 
 .method-example {

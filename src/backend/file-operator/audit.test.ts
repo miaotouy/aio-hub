@@ -71,7 +71,8 @@ async function submit(
 // Protects the public audit payload, capture-time switch, durable receipt and reconnect contract.
 it("projects accepted file outcomes and bounded descriptive parameters without returning file bodies, and preserves capture decisions across restart", async () => {
   const secret = "private document body\n";
-  const written = await submit("write_file", {
+  const written = await submit("write", {
+    mode: "write",
     path: filename(),
     content: secret,
     allowOverwrite: true,
@@ -82,10 +83,11 @@ it("projects accepted file outcomes and bounded descriptive parameters without r
   expect((await audit()).entries).toEqual([
     {
       timestamp: written.task.updatedAt,
-      method: "安全写入文件",
+      method: "写入或追加文本",
       params: {
         路径: filename(),
         允许覆盖: "是",
+        操作: "写入",
         内容字节数: Buffer.byteLength(secret),
         文件字节数: Buffer.byteLength(secret),
       },
@@ -225,13 +227,13 @@ it("projects bounded historical task results and keeps older rows hidden after c
     operationId: crypto.randomUUID(),
     expectedAuditRevision: history.revision,
   });
-  const created = await submit("path_exists", { path: filename() });
+  const created = await submit("inspect", { mode: "exists", path: filename() });
   expect(created.task.status).toBe("completed");
   await services.shutdown();
   services = new BackendServices({ root });
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
-  expect((await audit()).entries[0].method).toBe("检查路径是否存在");
+  expect((await audit()).entries[0].method).toBe("检查文件或目录");
   expect(await services.tools.list()).toHaveLength(1);
   const retained = await services.tools.history({ limit: 100 });
   expect(retained.tasks).toHaveLength(100);
@@ -250,11 +252,11 @@ it("rejects an old clear when the latest hundred summaries look identical but be
       id: "same-" + index,
       operationId: "same-op-" + index,
       toolId: "aio-file-operator",
-      method: "path_exists",
+      method: "inspect",
       status: "completed" as const,
       createdAt: now,
       updatedAt: now,
-      requestSummary: { 路径: filename() },
+      requestSummary: { 操作: "存在性", 路径: filename() },
       result: { success: true, data: { path: filename(), exists: false } },
     },
   }));
@@ -269,7 +271,7 @@ it("rejects an old clear when the latest hundred summaries look identical but be
   await services.initialize();
   const old = await audit();
   vi.spyOn(Date, "now").mockReturnValue(now);
-  const next = await submit("path_exists", { path: filename() });
+  const next = await submit("inspect", { mode: "exists", path: filename() });
   expect(next.task.status).toBe("completed");
   const current = await audit();
   expect(current.entries).toEqual(old.entries);
@@ -310,8 +312,13 @@ it("retains actionable recovery paths after cancellation, audit clearing and bac
   const task = await services.tools.submitUser({
     operationId: crypto.randomUUID(),
     toolId: "aio-file-operator",
-    method: "move_file",
-    args: { sourcePath: source, targetPath: target, allowOverwrite: true },
+    method: "transfer",
+    args: {
+      mode: "move",
+      sourcePath: source,
+      targetPath: target,
+      allowOverwrite: true,
+    },
   });
   try {
     await started;
@@ -345,8 +352,9 @@ it("retains actionable recovery paths after cancellation, audit clearing and bac
   expect(history.entries).toEqual([
     {
       timestamp: finished.updatedAt,
-      method: "移动/重命名文件/目录",
+      method: "复制或移动文件和目录",
       params: {
+        操作: "移动或重命名",
         源路径: source,
         目标路径: target,
         允许覆盖: "是",
@@ -449,12 +457,12 @@ it("preserves a legacy cross-tool clear boundary after cold archival and later f
   );
   expect(projection[1]).not.toHaveProperty("result");
   await journal.close();
-  await submit("path_exists", { path: filename() });
+  await submit("inspect", { mode: "exists", path: filename() });
   await services.shutdown();
   services = new BackendServices({ root });
   await services.initialize();
   expect((await audit()).entries).toHaveLength(1);
-  expect((await audit()).entries[0].method).toBe("检查路径是否存在");
+  expect((await audit()).entries[0].method).toBe("检查文件或目录");
 });
 
 // Startup recovery errors must retain every actionable path in the bounded file-audit projection.

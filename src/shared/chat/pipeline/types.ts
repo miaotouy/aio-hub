@@ -52,6 +52,7 @@ export interface PipelineContext {
   /** This model request continues the current generation after a tool exchange. */
   readonly toolFollowup?: boolean;
   readonly toolDelivery?: import("../tool-delivery").ChatToolDelivery;
+  readonly toolMethods?: import("../../tool-calling/protocol").ToolDefinitionInput[];
   /** Replay compatible native exchanges as protected groups within branch history. */
   readonly nativeToolTurn?: {
     target: import("../types/message").NativeToolReplayTarget;

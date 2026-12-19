@@ -72,6 +72,26 @@ export interface PresetConditionSkip {
   condition: PresetToolCondition;
 }
 
+export interface PresetToolWarning {
+  id: string;
+  name?: string;
+  index: number;
+  reference: string;
+  reason: "access" | "schema" | "prompt" | "channel" | "renamed";
+}
+
+export const presetToolWarningHelp: Record<
+  PresetToolWarning["reason"],
+  string
+> = {
+  access: "检查角色的工具和方法开关，或修改预设引用。",
+  schema: "更新 VCP 插件的参数声明，或切换到本地文本调用。",
+  prompt: "在预设中加入工具定义，或启用工具提示的自动注入。",
+  channel: "检查当前模型渠道的工具投递方式，或修改预设引用。",
+  renamed:
+    "请使用 media-generator:agent 下的当前方法。分类生成方法已合并为 generate。",
+};
+
 export function matchesPresetToolCondition(
   condition: PresetToolCondition,
   delivery?: ChatToolDelivery

@@ -22,7 +22,7 @@ function noLinks(code = "EPERM") {
     .mockRejectedValue(Object.assign(Error("Hardlinks unavailable"), { code }));
 }
 async function invoke(
-  method = "move_file",
+  method = "move",
   controller = new AbortController(),
   writeArgs?: { path: string; content: string; allowOverwrite: boolean }
 ) {
@@ -36,13 +36,18 @@ async function invoke(
   });
   try {
     return await tool.methods
-      .find((entry) => entry.metadata.name === method)!
+      .find(
+        (entry) => entry.metadata.name === (writeArgs ? "write" : "transfer")
+      )!
       .invoke(
-        writeArgs ?? {
-          sourcePath: file("source"),
-          targetPath: file("target"),
-          allowOverwrite: true,
-        },
+        writeArgs
+          ? { ...writeArgs, mode: "write" }
+          : {
+              mode: method,
+              sourcePath: file("source"),
+              targetPath: file("target"),
+              allowOverwrite: true,
+            },
         {
           taskId: crypto.randomUUID(),
           signal: controller.signal,
@@ -75,10 +80,10 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 it.each([
-  ["copy_file", "file", "EPERM"],
-  ["move_file", "directory", "EOPNOTSUPP"],
-  ["copy_file", "directory", "ENOTSUP"],
-  ["move_file", "file", "EXDEV"],
+  ["copy", "file", "EPERM"],
+  ["move", "directory", "EOPNOTSUPP"],
+  ["copy", "directory", "ENOTSUP"],
+  ["move", "file", "EXDEV"],
 ])(
   "%s publishes a complete %s with exclusive copying after %s",
   async (method, kind, code) => {
@@ -92,7 +97,7 @@ it.each([
     ).toEqual(bytes);
     if (directory) expect(await fs.readdir(file("target"))).toEqual(["nested"]);
     expect((await fs.readdir(files)).sort()).toEqual(
-      method === "move_file" ? ["target"] : ["source", "target"]
+      method === "move" ? ["target"] : ["source", "target"]
     );
   }
 );
@@ -115,7 +120,7 @@ it("handles short writes without truncating or duplicating the copied file", asy
     }
     return handle;
   });
-  await invoke("copy_file");
+  await invoke("copy");
   expect(await fs.readFile(file("target"))).toEqual(bytes);
 });
 it("keeps an external target and the old backup when exclusive creation loses a race", async () => {
@@ -195,9 +200,7 @@ it.each(["disk-full", "cancelled", "external-edit"])(
       }
       return handle;
     });
-    const failure = await invoke("move_file", controller).catch(
-      (error) => error
-    );
+    const failure = await invoke("move", controller).catch((error) => error);
     expect(failure).toMatchObject({
       code: "FILE_REPLACE_BACKUP_RETAINED",
       details: { targetPath: file("target") },
@@ -231,7 +234,7 @@ it("propagates access denial without attempting exclusive-copy fallback", async 
 
 // A network provider can report its client clock until the first synchronized reopen.
 // Settling that clock before version checks keeps an unchanged, durable copy publishable.
-it.each(["copy_file", "move_file"])(
+it.each(["copy", "move"])(
   "%s publishes copies whose storage clock settles on synchronization",
   async (method) => {
     await write("source", bytes);
@@ -273,12 +276,12 @@ it.each(["copy_file", "move_file"])(
     await invoke(method);
     expect(await fs.readFile(file("target"))).toEqual(bytes);
     expect((await fs.readdir(files)).sort()).toEqual(
-      method === "copy_file" ? ["source", "target"] : ["target"]
+      method === "copy" ? ["source", "target"] : ["target"]
     );
   }
 );
 
-it.each(["copy_file", "move_file", "write_file"])(
+it.each(["copy", "move", "write"])(
   "%s verifies completed bytes after the storage provider closes its writer",
   async (method) => {
     await write("source", bytes);
@@ -306,7 +309,7 @@ it.each(["copy_file", "move_file", "write_file"])(
       }
       return handle;
     });
-    if (method === "write_file") {
+    if (method === "write") {
       const tool = createFileOperatorTool(app, {
         loadPolicy: async () => ({
           sandboxMode: "whitelist",
@@ -317,9 +320,10 @@ it.each(["copy_file", "move_file", "write_file"])(
       });
       try {
         await tool.methods
-          .find((entry) => entry.metadata.name === method)!
+          .find((entry) => entry.metadata.name === "write")!
           .invoke(
             {
+              mode: "write",
               path: file("target"),
               content: "edited body",
               allowOverwrite: true,
@@ -343,7 +347,7 @@ it.each(["copy_file", "move_file", "write_file"])(
       expect(await fs.readFile(file("target"))).toEqual(bytes);
     }
     expect((await fs.readdir(files)).sort()).toEqual(
-      method === "move_file" ? ["target"] : ["source", "target"]
+      method === "move" ? ["target"] : ["source", "target"]
     );
   }
 );
@@ -369,7 +373,7 @@ it("retains a same-size external edit made while the copied writer closes", asyn
     }
     return handle;
   });
-  const failure = await invoke("move_file").catch((error) => error);
+  const failure = await invoke("move").catch((error) => error);
   expect(failure).toMatchObject({ code: "FILE_REPLACE_BACKUP_RETAINED" });
   expect(await fs.readFile(file("target"))).toEqual(external);
   expect(await fs.readFile(file("source"))).toEqual(bytes);
@@ -378,9 +382,7 @@ it("retains a same-size external edit made while the copied writer closes", asyn
   ).toBe("old body");
 });
 
-it
-  .runIf(process.platform === "linux")
-  .each(["write_file", "copy_file", "move_file"])(
+it.runIf(process.platform === "linux").each(["write", "copy", "move"])(
   "%s completes on CIFS when hardlinking would refresh delayed inode timestamps",
   async (method) => {
     await write("source", bytes);
@@ -398,15 +400,15 @@ it
     await invoke(
       method,
       undefined,
-      method === "write_file"
+      method === "write"
         ? { path: file("target"), content: "edited body", allowOverwrite: true }
         : undefined
     );
     expect(await fs.readFile(file("target"))).toEqual(
-      method === "write_file" ? Buffer.from("edited body") : bytes
+      method === "write" ? Buffer.from("edited body") : bytes
     );
     expect((await fs.readdir(files)).sort()).toEqual(
-      method === "move_file" ? ["target"] : ["source", "target"]
+      method === "move" ? ["target"] : ["source", "target"]
     );
   }
 );

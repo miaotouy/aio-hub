@@ -144,6 +144,7 @@
             class="tool-delivery-overview"
             :delivery="contextData.toolDelivery"
             :preset-condition-skips="contextData.presetConditionSkips"
+            :preset-tool-warnings="contextData.presetToolWarnings"
             hide-native-method-count
           />
         </template>
@@ -165,6 +166,7 @@
         class="tool-delivery-overview"
         :delivery="contextData.toolDelivery"
         :preset-condition-skips="contextData.presetConditionSkips"
+        :preset-tool-warnings="contextData.presetToolWarnings"
       />
     </InfoCard>
     <!-- 世界书条目 -->

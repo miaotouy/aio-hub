@@ -285,8 +285,8 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     const fileCommand = {
       operationId: "durable-file-append",
       toolId: "aio-file-operator",
-      method: "append_file",
-      args: { path: filename, content: "accepted once\n" },
+      method: "write",
+      args: { mode: "append", path: filename, content: "accepted once\n" },
     };
     const fileReceipt = await client.submit(fileCommand);
     const fileResult = await observe(
@@ -330,8 +330,8 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
       },
       {
         timestamp: fileResult.snapshot.updatedAt,
-        method: "追加内容到文件",
-        params: { 路径: filename, 内容字节数: 14, 文件字节数: 14 },
+        method: "写入或追加文本",
+        params: { 操作: "追加", 路径: filename, 内容字节数: 14, 文件字节数: 14 },
         result: { success: true, message: "操作已完成" },
       },
     ]);
@@ -426,8 +426,8 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
     expect(transferred.size).toBe(14);
     const vcpRequest = {
       toolId: "aio_file_operator",
-      method: "append_file",
-      args: { path: filename, content: "distributed once\n" },
+      method: "write",
+      args: { mode: "append", path: filename, content: "distributed once\n" },
       source: {
         serverId: "wss://fixture.invalid/ws?private=hidden",
         requestId: "worker-vcp",
@@ -678,8 +678,8 @@ it("persists versioned Agent RPC writes and retries across a packaged Bun restar
     const invocation = {
       operationId: "saved-agent-worker-tool",
       toolId: "aio-file-operator",
-      method: "list_directory",
-      args: { path: workspace },
+      method: "inspect",
+      args: { mode: "list", path: workspace },
       agent: { id: command.agent.id, expectedRevision: receipt.revision },
     };
     const acceptedTask = await toolClient.submitAgent(invocation);
@@ -1161,10 +1161,15 @@ it.each([
     const command: ToolTaskCommand = {
       operationId: "crash-file-transfer",
       toolId: "aio-file-operator",
-      method: creating ? "create_directory" : "move_file",
+      method: creating ? "create_directory" : "transfer",
       args: creating
         ? { path: target }
-        : { sourcePath: source, targetPath: target, allowOverwrite: true },
+        : {
+            mode: "move",
+            sourcePath: source,
+            targetPath: target,
+            allowOverwrite: true,
+          },
     };
     let running: Awaited<ReturnType<typeof worker>> | undefined;
     try {

@@ -14,11 +14,13 @@ import {
   createNativeToolPlan,
   resolveNativeToolAdapter,
   type NativeToolPlan,
+  type SearchContext,
 } from "./native-tools";
 
 export interface ChatToolPlan {
   delivery: ChatToolDelivery;
   isVcpTextChannel: boolean;
+  methods: ToolDefinitionInput[];
   native?: NativeToolPlan;
   compaction?: boolean;
 }
@@ -31,6 +33,7 @@ export function resolveChatToolPlan({
   config,
   vcpWsUrl,
   discover,
+  searchContext,
   compression,
 }: {
   profile: LlmProfile;
@@ -39,6 +42,7 @@ export function resolveChatToolPlan({
   config?: ToolCallConfig;
   vcpWsUrl?: string;
   discover: () => ToolDefinitionInput[];
+  searchContext?: SearchContext;
   compression?: ContextCompressionConfig;
 }): ChatToolPlan {
   const channel = resolveChannelToolHandling(profile, vcpWsUrl);
@@ -50,6 +54,7 @@ export function resolveChatToolPlan({
   ): ChatToolPlan => ({
     delivery: { transport, reason, ...detail },
     isVcpTextChannel,
+    methods: [],
   });
   const blocked = (conflict: string) => plan("disabled", { conflict });
   const observeHostedCalls = (result: ChatToolPlan): ChatToolPlan => {
@@ -129,9 +134,10 @@ export function resolveChatToolPlan({
     warning?: string
   ): ChatToolPlan => {
     const result = plan(transport, warning ? { warning } : undefined);
+    result.methods = definitions ?? discover();
     result.compaction =
       transport === "local_text" && compression?.enabled === true;
-    result.delivery.textToolCount = (definitions ?? discover()).reduce(
+    result.delivery.textToolCount = result.methods.reduce(
       (count, tool) => count + tool.methods.length,
       0
     );
@@ -185,16 +191,20 @@ export function resolveChatToolPlan({
     );
 
   const compaction = compression?.enabled === true;
-  const native = createNativeToolPlan(adapterId, [
-    ...(definitions ?? discover()),
-    ...(compaction ? [COMPACTION_TOOL] : []),
-  ]);
+  const methods = definitions ?? discover();
+  const native = createNativeToolPlan(
+    adapterId,
+    [...methods, ...(compaction ? [COMPACTION_TOOL] : [])],
+    config,
+    searchContext
+  );
   if (isVcpTextChannel && !native.declarations.length)
     return blocked(
       "请为智能体启用要在 AIO 执行的方法；只使用 VCP 工具时请关闭 AIO 工具调用。"
     );
   return {
     isVcpTextChannel,
+    methods,
     delivery: {
       transport: isVcpTextChannel ? "vcp_mixed" : "local_native",
       reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,

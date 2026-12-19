@@ -877,6 +877,7 @@ export class ChatSingleNodeRuntime {
                 compression: pipeline.agent.parameters?.contextCompression,
                 vcpWsUrl: pipeline.vcpWsUrl,
                 discover: pipeline.macros.getToolDefinitions,
+                searchContext: pipeline.macros.searchContext,
               }),
             session: owner.session,
             executionAgent: pipeline.agent,

@@ -226,6 +226,7 @@ export interface ContextPreviewData {
   processorIds?: string[];
   toolDelivery?: import("./tool-delivery").ChatToolDelivery;
   presetConditionSkips?: import("./tool-delivery").PresetConditionSkip[];
+  presetToolWarnings?: import("./tool-delivery").PresetToolWarning[];
   nativeToolDeclarations?: import("../../llm-apis/types").LlmRequestOptions["tools"];
   /** Per-method local estimates, apportioned to the authoritative declaration total. */
   nativeToolDetails?: Array<{

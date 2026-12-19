@@ -45,6 +45,7 @@ export interface InjectionAssemblerPorts extends Pick<
   ReturnType<typeof createMacroProcessingFunctions>,
   "buildMacroContext" | "processMacros"
 > {
+  getKnownToolMethods?(): Array<{ toolId: string; method: string }>;
   sources?: import("../module-contributions").ChatModuleContribution["sources"];
   logger: ContextLogger;
   createMacroProcessor(): InstanceType<

@@ -339,6 +339,7 @@ export class ChatPipelineRuntime {
                 compression: agentConfig.parameters?.contextCompression,
                 vcpWsUrl: summary.vcpWsUrl,
                 discover: summary.macros.getToolDefinitions,
+                searchContext: summary.macros.searchContext,
               });
               const selected = new Set(input.selected.map((node) => node.id));
               const sharedData = new Map<string, any>([

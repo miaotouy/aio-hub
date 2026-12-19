@@ -98,7 +98,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/new-file.txt",
         content: "hello world",
       });
@@ -114,7 +115,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/exists.txt",
         content: "overwritten",
         allowOverwrite: true,
@@ -134,7 +136,8 @@ describe("AioFileOperator Registry", () => {
           return args.path === "C:/Safe/report.txt";
         return null;
       });
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/Safe/report.txt",
         content: "fixture",
       });
@@ -157,7 +160,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/exists.txt",
         content: "new content",
         allowOverwrite: false,
@@ -176,7 +180,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/exists.txt",
         content: "forced overwrite",
         allowOverwrite: false,
@@ -197,7 +202,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/exists.txt",
         content: "no overwrite",
         allowOverwrite: true,
@@ -214,7 +220,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.write_file({
+      const result = await registry.write({
+        mode: "write",
         path: "C:/test/fail.txt",
         content: "test",
       });
@@ -488,7 +495,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.append_file({
+      const result = await registry.write({
+        mode: "append",
         path: "C:/test/log.txt",
         content: "new line\n",
       });
@@ -502,7 +510,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.append_file({
+      const result = await registry.write({
+        mode: "append",
         path: "C:/test/missing.txt",
         content: "data",
       });
@@ -530,7 +539,8 @@ describe("AioFileOperator Registry", () => {
       });
       expect(
         (
-          await registry.write_file({
+          await registry.write({
+            mode: "write",
             path: "C:/test/size.md",
             content: "中文a",
           })
@@ -568,8 +578,13 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
       const results = await Promise.all([
-        registry.write_file({ path: "C:/test/report.md", content: "first" }),
-        registry.write_file({
+        registry.write({
+          mode: "write",
+          path: "C:/test/report.md",
+          content: "first",
+        }),
+        registry.write({
+          mode: "write",
           path: "C:/test/report(1).md",
           content: "second",
         }),
@@ -622,11 +637,12 @@ describe("AioFileOperator Registry", () => {
         replace: "new",
       });
       const controller = new AbortController();
-      const cancelled = registry.append_file(
-        { path: "C:/test/same.md", content: "ignored" },
+      const cancelled = registry.write(
+        { mode: "append", path: "C:/test/same.md", content: "ignored" },
         { signal: controller.signal } as any
       );
-      const independent = await registry.append_file({
+      const independent = await registry.write({
+        mode: "append",
         path: "C:/test/other.md",
         content: "ok",
       });
@@ -664,11 +680,13 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
       const result = await Promise.all([
-        registry.copy_file({
+        registry.transfer({
+          mode: "copy",
           sourcePath: "C:/test/a",
           targetPath: "C:/test/b",
         }),
-        registry.copy_file({
+        registry.transfer({
+          mode: "copy",
           sourcePath: "C:/test/b",
           targetPath: "C:/test/a",
         }),
@@ -710,7 +728,7 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.list_directory({ path: "C:/test" });
+      const result = await registry.inspect({ mode: "list", path: "C:/test" });
       expect(result.success).toBe(true);
       expect(result.data.entries).toHaveLength(2);
       expect(result.data.entries[0].name).toBe("file1.txt");
@@ -726,7 +744,7 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.list_directory({ path: "C:/test" });
+      const result = await registry.inspect({ mode: "list", path: "C:/test" });
       expect(result.success).toBe(true);
       expect(result.data.entries).toHaveLength(1);
       expect(result.data.entries[0].size).toBe(0);
@@ -781,7 +799,10 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.path_exists({ path: "C:/test/exists.txt" });
+      const result = await registry.inspect({
+        mode: "exists",
+        path: "C:/test/exists.txt",
+      });
       expect(result.success).toBe(true);
       expect(result.data.exists).toBe(true);
     });
@@ -792,7 +813,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.path_exists({
+      const result = await registry.inspect({
+        mode: "exists",
         path: "C:/test/missing.txt",
       });
       expect(result.success).toBe(true);
@@ -998,7 +1020,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      await registry.write_file({
+      await registry.write({
+        mode: "write",
         path: "C:/test/log-test.txt",
         content: "logged",
       });
@@ -1017,7 +1040,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      await registry.write_file({
+      await registry.write({
+        mode: "write",
         path: "C:/test/fail-log.txt",
         content: "test",
       });
@@ -1036,7 +1060,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      await registry.write_file({
+      await registry.write({
+        mode: "write",
         path: "C:/test/no-log.txt",
         content: "silent",
       });
@@ -1219,7 +1244,8 @@ describe("AioFileOperator Registry", () => {
 
       // 写入 105 次
       for (let i = 0; i < 105; i++) {
-        await registry.write_file({
+        await registry.write({
+          mode: "write",
           path: `C:/test/file-${i}.txt`,
           content: `content ${i}`,
         });
@@ -1298,7 +1324,8 @@ describe("AioFileOperator Registry", () => {
           throw "打开文件失败: Permission denied (os error 13)";
         return null;
       });
-      const result = await registry.append_file({
+      const result = await registry.write({
+        mode: "append",
         path: "C:/test/readonly.txt",
         content: "fixture",
       });
@@ -1435,10 +1462,11 @@ describe("AioFileOperator Registry", () => {
           { id: "blocked", path: "C:/Secret", type: "block" },
         ],
       });
-      for (const method of ["copy_file", "move_file"]) {
+      for (const mode of ["copy", "move"]) {
         expect(
           (
-            await registry.checkSecurityPolicy(method, {
+            await registry.checkSecurityPolicy("transfer", {
+              mode,
               sourcePath: "C:/Review/file.txt",
               targetPath: "C:/Secret/file.txt",
             })
@@ -1571,7 +1599,8 @@ describe("AioFileOperator Registry", () => {
 
     it("move/copy 双路径中任一超长路径都应被安全回显", async () => {
       await whitelistDirs(["C:/Safe"]);
-      const result = await registry.checkSecurityPolicy("copy_file", {
+      const result = await registry.checkSecurityPolicy("transfer", {
+        mode: "copy",
         sourcePath: "C:/Safe/a.txt",
         targetPath: `C:/Unsafe/${buildHugePayload()}`,
       });
@@ -1614,7 +1643,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.copy_file({
+      const result = await registry.transfer({
+        mode: "copy",
         sourcePath: "C:/src/a.txt",
         targetPath: "C:/dst/a.txt",
         allowOverwrite: true,
@@ -1635,7 +1665,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.copy_file({
+      const result = await registry.transfer({
+        mode: "copy",
         sourcePath: "C:/src/a.txt",
         targetPath: "C:/dst/a.txt",
       });
@@ -1654,7 +1685,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.move_file({
+      const result = await registry.transfer({
+        mode: "move",
         sourcePath: "C:/src/old.txt",
         targetPath: "C:/src/new.txt",
       });
@@ -1671,7 +1703,8 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.copy_file({
+      const result = await registry.transfer({
+        mode: "copy",
         sourcePath: "C:/Safe/a.txt",
         targetPath: "C:/Outside/b.txt",
       });
@@ -1681,21 +1714,13 @@ describe("AioFileOperator Registry", () => {
 
     it("白名单模式下 moveFile 源路径越界应被整体拦截", async () => {
       await whitelistDirs(["C:/Safe"]);
-      const result = await registry.move_file({
+      const result = await registry.transfer({
+        mode: "move",
         sourcePath: "C:/Outside/a.txt",
         targetPath: "C:/Safe/b.txt",
       });
       expect(result.success).toBe(false);
       expect(result.message).toContain("安全沙箱拦截");
-    });
-
-    it("copy_file 元数据应注册为 agentCallable", () => {
-      const metadata = registry.getMetadata();
-      const names = metadata.methods.map((m) => m.name);
-      expect(names).toContain("copy_file");
-      expect(names).toContain("move_file");
-      expect(names).toContain("get_file_info");
-      expect(names).toContain("search_files");
     });
   });
 
@@ -1720,7 +1745,10 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.get_file_info({ path: "C:/test/a.txt" });
+      const result = await registry.inspect({
+        mode: "stat",
+        path: "C:/test/a.txt",
+      });
       expect(result.success).toBe(true);
       expect(result.data.metadata.size).toBe(4096);
       expect(result.data.metadata.isFile).toBe(true);
@@ -1732,7 +1760,10 @@ describe("AioFileOperator Registry", () => {
         return null;
       });
 
-      const result = await registry.get_file_info({ path: "C:/missing.txt" });
+      const result = await registry.inspect({
+        mode: "stat",
+        path: "C:/missing.txt",
+      });
       expect(result.success).toBe(false);
       expect(result.message).toContain("路径不存在");
     });
@@ -1793,16 +1824,12 @@ describe("AioFileOperator Registry", () => {
       const metadata = registry.getMetadata();
       const methodNames = metadata.methods.map((m) => m.name);
       expect(methodNames).toContain("read_file");
-      expect(methodNames).toContain("write_file");
-      expect(methodNames).toContain("append_file");
+      expect(methodNames).toContain("write");
       expect(methodNames).toContain("delete_file");
-      expect(methodNames).toContain("list_directory");
+      expect(methodNames).toContain("inspect");
       expect(methodNames).toContain("apply_diff");
       expect(methodNames).toContain("create_directory");
-      expect(methodNames).toContain("path_exists");
-      expect(methodNames).toContain("copy_file");
-      expect(methodNames).toContain("move_file");
-      expect(methodNames).toContain("get_file_info");
+      expect(methodNames).toContain("transfer");
       expect(methodNames).toContain("search_files");
     });
 

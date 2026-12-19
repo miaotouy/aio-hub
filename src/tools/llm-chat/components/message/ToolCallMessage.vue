@@ -248,6 +248,7 @@ const editorRef = ref<any>(null);
 const previewDialogVisible = ref(false);
 const previewDialogContent = ref("");
 const previewDialogLabel = ref("执行结果");
+const previewAsSource = ref(false);
 
 const collapseLocked = computed(
   () =>
@@ -888,10 +889,35 @@ const onToggleTranslationVisible = () => {
 const getElement = () => messageRef.value;
 
 const handlePreviewResult = (content: string, label?: string) => {
+  previewAsSource.value = false;
   previewDialogContent.value = content;
   previewDialogLabel.value = label ?? "执行结果";
   previewDialogVisible.value = true;
 };
+
+async function showProcessOutput(id: unknown) {
+  if (typeof id !== "string") return;
+  const task = await asyncTaskStore.readTask(id);
+  if (task?.toolId !== "process" || !task.result) {
+    customMessage.warning("执行记录已清理或暂时无法读取");
+    return;
+  }
+  previewAsSource.value = true;
+  previewDialogLabel.value = "进程输出";
+  // The task store serializes the captured streams. Show their actual line breaks as plain text.
+  try {
+    const { exitCode, stdout, stderr, truncated } = JSON.parse(task.result);
+    previewDialogContent.value = [
+      task.error,
+      `退出码：${exitCode ?? "无"}${truncated ? "（已达采集上限）" : ""}`,
+      stderr && `stderr\n${stderr}`,
+      stdout && `stdout\n${stdout}`,
+    ].filter(Boolean).join("\n\n");
+  } catch {
+    previewDialogContent.value = task.result;
+  }
+  previewDialogVisible.value = true;
+}
 
 defineExpose({
   openContextMenu,
@@ -1315,6 +1341,18 @@ defineExpose({
               >重新加载任务</el-button
             >
           </div>
+          <template v-if="!props.screenshotMode && !isSessionReadOnly">
+            <template v-for="(tc, index) in toolCalls" :key="tc.requestId">
+              <button
+                v-if="tc.resultMetadata?.shortenedProcessOutput"
+                class="preview-btn"
+                @click="showProcessOutput(tc.resultMetadata.taskId)"
+              >
+                <Eye :size="14" />
+                {{ toolCalls.length > 1 ? `#${index + 1} ` : "" }}查看完整输出
+              </button>
+            </template>
+          </template>
           <!-- 异步任务状态块 -->
           <div v-if="asyncTaskStatus" class="async-task-status-block">
             <!-- 运行中 -->
@@ -1683,13 +1721,22 @@ defineExpose({
   <BaseDialog
     v-if="previewDialogVisible"
     v-model="previewDialogVisible"
-    :title="`预览渲染：${previewDialogLabel}`"
+    :title="previewAsSource ? previewDialogLabel : `预览渲染：${previewDialogLabel}`"
     width="90%"
     height="80vh"
     :show-close-button="true"
     :close-on-backdrop-click="true"
   >
+    <CodeMirrorSourceViewer
+      v-if="previewAsSource"
+      :content="previewDialogContent"
+      :is-expanded="true"
+      :code-font-size="13"
+      :word-wrap-enabled="true"
+      :closed="true"
+    />
     <RichTextRenderer
+      v-else
       v-bind="rendererSettingsProps"
       :content="previewDialogContent"
       :regex-rules="processedRules"

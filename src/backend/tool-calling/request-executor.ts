@@ -56,11 +56,58 @@ function failure(
     },
   };
 }
+/** Keep the exit status and both ends of diagnostics ahead of the chat budget. */
+function processReceipt(task: ToolTaskSnapshot) {
+  const data = task.result;
+  if (
+    task.toolId !== "process" ||
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    typeof data.stdout !== "string" ||
+    typeof data.stderr !== "string"
+  )
+    return;
+  const {
+    exitCode,
+    stdout,
+    stderr,
+    truncated,
+    durationMs: _duration,
+    ...rest
+  } = data;
+  const failed = task.status !== "completed" || exitCode !== 0;
+  let shortened = false;
+  const excerpt = (text: string) => {
+    if (!failed || text.length <= 4096) return text;
+    shortened = true;
+    const head = text.slice(0, 2048).replace(/[\ud800-\udbff]$/, "");
+    const tail = text.slice(-2048).replace(/^[\udc00-\udfff]/, "");
+    return `${head}\n[…省略 ${text.length - head.length - tail.length} 字符…]\n${tail}`;
+  };
+  const text = JSON.stringify({
+    exitCode,
+    ...(truncated && { truncated }),
+    ...rest,
+    ...(stderr && { stderr: excerpt(stderr) }),
+    ...(stdout && { stdout: excerpt(stdout) }),
+  });
+  return { text, shortened };
+}
 function present(
   task: ToolTaskSnapshot,
   request: ParsedToolRequest,
-  started: number
+  started: number,
+  caller: ExecutorOptions["caller"]
 ): ToolExecutionResult {
+  const output =
+    caller !== "user" &&
+    (task.status === "completed" || task.status === "failed")
+      ? processReceipt(task)
+      : undefined;
+  const outputMetadata = output?.shortened
+    ? { shortenedProcessOutput: true }
+    : {};
   if (task.status !== "completed") {
     const result = failure(
       request,
@@ -69,8 +116,10 @@ function present(
       task.error?.code ?? task.status,
       task.id
     );
+    if (output) result.result += "\n" + output.text;
     result.metadata = {
       ...result.metadata,
+      ...outputMetadata,
       ...(task.approvalOrigin ? { approvalOrigin: task.approvalOrigin } : {}),
       ...(task.approval?.audit ? { approvalAudit: task.approval.audit } : {}),
     };
@@ -106,11 +155,12 @@ function present(
     requestId: request.requestId,
     toolName: request.toolName,
     status: failed ? "error" : "success",
-    result: stringifyToolResult(value),
+    result: output?.text ?? stringifyToolResult(value),
     durationMs: Date.now() - started,
     ...(localMedia?.length ? { localMedia } : {}),
     metadata: {
       ...structured?.executionMetadata,
+      ...outputMetadata,
       taskId: task.id,
       ...(task.approvalOrigin ? { approvalOrigin: task.approvalOrigin } : {}),
       ...(task.approval?.audit ? { approvalAudit: task.approval.audit } : {}),
@@ -220,7 +270,7 @@ async function executeSingle(
           }
         : {}),
     });
-    const result = present(task, request, started);
+    const result = present(task, request, started, options.caller);
     options.onStatusChange?.(
       request.requestId,
       result.status === "success" ? "completed" : "error"

@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolSettingField } from "../runtime/tool-settings";
-import type { ToolParameter } from "../runtime/tools";
+import type { ToolArguments, ToolParameter } from "../runtime/tools";
 import type { VcpBridgeCommand } from "./distributed";
 // Preserve existing method names; use identifiers to disambiguate shared commands.
 export function bridgeMethodName(
@@ -54,87 +54,72 @@ export function normalizeVcpResult(result: any): any {
   return result;
 }
 
-export function parseVcpParameters(cmd: VcpBridgeCommand): ToolParameter[] {
-  // 1. 如果有显式的参数定义，优先使用
-  if (cmd.parameters && typeof cmd.parameters === "object") {
-    // 如果是符合 AIO 格式的数组，直接返回
-    if (Array.isArray(cmd.parameters)) {
-      return cmd.parameters;
+function isObject(value: unknown): value is ToolArguments {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function hasBridgeParameters(command: VcpBridgeCommand): boolean {
+  return (
+    Array.isArray(command.parameters) ||
+    (isObject(command.parameters) && isObject(command.parameters.properties))
+  );
+}
+
+/** The model gets the declared schema; execution uses the existing parameter metadata. */
+export function readBridgeParameters(
+  command: VcpBridgeCommand
+): { parameters: ToolParameter[]; schema?: ToolArguments } | undefined {
+  const schema = command.parameters;
+  if (schema === undefined) return;
+  if (Array.isArray(schema)) return { parameters: schema };
+  if (!isObject(schema)) throw Error("VCP 命令参数格式无效");
+
+  const { type, properties, required } = schema;
+  // Some older manifests provide a field map without declaring an object schema.
+  if (properties === undefined) return;
+  if (
+    (type !== undefined && type !== "object") ||
+    !isObject(properties) ||
+    (required !== undefined &&
+      (!Array.isArray(required) ||
+        required.some(
+          (name) =>
+            typeof name !== "string" ||
+            !Object.prototype.hasOwnProperty.call(properties, name)
+        )))
+  )
+    throw Error("VCP 命令参数格式无效");
+
+  const requiredNames = new Set(Array.isArray(required) ? required : []);
+  const parameters = Object.entries(properties).map(([name, property]) => {
+    if (typeof property === "boolean") {
+      return { name, type: "any", required: requiredNames.has(name) };
     }
-    // 如果是 JSON Schema 格式，尝试简单转换
-    if (cmd.parameters.properties) {
-      return Object.entries(cmd.parameters.properties).map(([name, value]) => {
-        if (!value || typeof value !== "object" || Array.isArray(value))
-          throw Error("VCP 参数定义无效");
-        const prop = value as Record<string, any>;
-        return {
-          name,
-          type: prop.type === "integer" ? "number" : prop.type || "string",
-          ...(prop.description === undefined
-            ? {}
-            : { description: prop.description }),
-          ...(prop.default === undefined ? {} : { defaultValue: prop.default }),
-          required:
-            Array.isArray(cmd.parameters.required) &&
-            cmd.parameters.required.includes(name),
-        };
-      });
-    }
-  }
-
-  // 2. 启发式解析：从描述中提取参数
-  // 匹配模式：- 参数名 (类型, 必需/可选): 描述
-  // 例如：- SearchTopic (字符串, 必需): 检索的目标主题
-  const parameters: ToolParameter[] = [];
-  const names = new Set<string>();
-  const lines = cmd.description.split("\n");
-  const paramRegex = /[-*]\s*([a-zA-Z0-9_-]+)\s*\(([^)]+)\):\s*(.*)/;
-
-  for (const line of lines) {
-    const match = line.match(paramRegex);
-    if (match) {
-      const [, name, typeAndRequired, description] = match;
-      // Descriptions may repeat parameters for different invocation modes.
-      if (names.has(name)) continue;
-      names.add(name);
-      const isRequired =
-        typeAndRequired.includes("必需") ||
-        typeAndRequired.includes("必填") ||
-        typeAndRequired.includes("required");
-      let type = "string";
-
-      if (
-        typeAndRequired.includes("布尔") ||
-        typeAndRequired.includes("boolean")
-      )
-        type = "boolean";
-      else if (
-        typeAndRequired.includes("数字") ||
-        typeAndRequired.includes("number") ||
-        typeAndRequired.includes("整数")
-      )
-        type = "number";
-      else if (
-        typeAndRequired.includes("数组") ||
-        typeAndRequired.includes("array")
-      )
-        type = "array";
-      else if (
-        typeAndRequired.includes("对象") ||
-        typeAndRequired.includes("object")
-      )
-        type = "object";
-
-      parameters.push({
-        name: name.trim(),
-        type,
-        description: description.trim(),
-        required: isRequired,
-      });
-    }
-  }
-
-  return parameters;
+    if (
+      !isObject(property) ||
+      (property.description !== undefined &&
+        typeof property.description !== "string")
+    )
+      throw Error("VCP 命令参数格式无效");
+    return {
+      name,
+      // Keep string-to-number conversion for the text protocol.
+      type:
+        property.type === "integer"
+          ? "number"
+          : typeof property.type === "string"
+            ? property.type
+            : "any",
+      ...(property.description === undefined
+        ? {}
+        : { description: property.description }),
+      ...(property.default === undefined
+        ? {}
+        : { defaultValue: property.default }),
+      required: requiredNames.has(name),
+    };
+  });
+  return { parameters, schema };
 }
 
 /** Project remote data into the shared backend configuration contract. */

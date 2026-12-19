@@ -110,7 +110,10 @@ import { computed, reactive, ref, watch } from "vue";
 import { ChevronRight, Wrench, Search } from "lucide-vue-next";
 import type { ContextPreviewData } from "@/shared/chat/context";
 import { groupNativeToolDeclarations } from "./nativeToolGroups";
-import type { NativeToolDeclaration } from "@/shared/tool-calling/native-declarations";
+import type {
+  NativeToolDeclaration,
+  NativeToolMethodSource,
+} from "@/shared/tool-calling/native-declarations";
 const props = withDefaults(
   defineProps<{
     declarations: NativeToolDeclaration[];
@@ -119,6 +122,7 @@ const props = withDefaults(
     emptyText?: string;
     defaultExpanded?: boolean;
     details?: ContextPreviewData["nativeToolDetails"];
+    sources?: NativeToolMethodSource[];
   }>(),
   {
     title: "原生工具声明",
@@ -152,7 +156,10 @@ function setAll(open: boolean) {
 const search = ref("");
 const query = computed(() => search.value.trim().toLocaleLowerCase());
 const toolGroups = computed(() =>
-  groupNativeToolDeclarations(props.declarations, props.details)
+  groupNativeToolDeclarations(
+    props.declarations,
+    props.details ?? props.sources
+  )
 );
 const filteredGroups = computed(() =>
   toolGroups.value

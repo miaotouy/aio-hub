@@ -52,24 +52,27 @@ export function inspectAssetMedia(
       name: INSPECT_ASSET_MEDIA,
       displayName: "查看资产媒体",
       description:
-        "用 asset_id 查看当前聊天中的图片、音频或视频；或用 ref 单次调用聊天视觉模型或图片转写模型查看角色图片，返回文字答案。两者选一。",
+        "二选一：asset_id 查看当前聊天的图片、音视频；ref 调用一次视觉模型，返回角色图片的文字解答。",
       agentCallable: true,
       executionMode: "sync",
       parameters: [
         {
           name: "asset_id",
           type: "string",
-          description: "消息附件或生成回执中的媒体资产 ID",
+          required: false,
+          description: "附件或生成回执中的 ID",
         },
         {
           name: "ref",
           type: "string",
-          description: "query_assets 返回的 agent-asset://self/组/名称",
+          required: false,
+          description: "agent-asset://self/组/名称",
         },
         {
           name: "question",
           type: "string",
-          description: "需要核对的细节，例如：招牌上是否写着 OPEN？",
+          required: false,
+          description: "仅 ref：想核对的细节",
         },
       ],
       returnType: "object",
@@ -140,14 +143,14 @@ export function getAssetMediaPath(ports: AssetMediaPorts): ToolMethod {
       name: GET_ASSET_MEDIA_PATH,
       displayName: "查询媒体文件路径",
       description:
-        "按当前聊天的 asset_id 查询图片、音频或视频的本机绝对路径，用于脚本处理或 copy_file 复制到项目目录。路径属于 AIO 所在机器；读取、复制和执行继续遵循对应工具权限。请先复制成副本再编辑。",
+        "返回当前聊天媒体在 AIO 主机上的绝对路径。编辑前先复制副本。",
       agentCallable: true,
       parameters: [
         {
           name: "asset_id",
           type: "string",
           required: true,
-          description: "当前聊天附件或生成回执中的媒体资产 ID",
+          description: "附件或生成回执中的 ID",
         },
       ],
       returnType: "object",

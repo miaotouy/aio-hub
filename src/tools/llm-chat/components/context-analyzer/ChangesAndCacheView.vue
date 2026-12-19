@@ -196,6 +196,7 @@
         v-if="selected.toolDelivery || selected.presetConditionSkips?.length"
         :delivery="selected.toolDelivery"
         :preset-condition-skips="selected.presetConditionSkips"
+        :preset-tool-warnings="selected.presetToolWarnings"
       />
       <!-- ========== 概览区：诊断 + 缓存账单 ========== -->
       <div class="overview-grid">

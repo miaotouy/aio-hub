@@ -68,6 +68,7 @@ import {
 
 import { runContextOperation } from "../runContextOperation";
 import type { InjectionAssemblerPorts } from "../service-ports";
+import { recordPresetToolWarnings } from "../preset-tool-warnings";
 
 function historyWithoutPastTurns(
   context: PipelineContext
@@ -110,6 +111,7 @@ export function createInjectionAssembler({
   processMacros,
   freezeDatetimeDisplay,
   resolvePresetAttachments,
+  getKnownToolMethods,
   sources = [],
 }: InjectionAssemblerPorts) {
   const isModelMatchSatisfied = createModelMatchResolver({ logger });
@@ -462,6 +464,13 @@ export function createInjectionAssembler({
       const activePresetMessages = presetMessages.filter(
         (msg: ChatMessageNode) => msg.isEnabled !== false
       );
+      const presetReferences = new Map(
+        presetMessages.flatMap((msg, index) =>
+          msg.isEnabled !== false && (!msg.type || msg.type === "message")
+            ? [[msg.id, { name: msg.name, index }] as const]
+            : []
+        )
+      );
 
       // 保留显式宏的放置，缺少时再补工具提示与运行时上下文。
       const toolCallConfig = agentConfig.toolCallConfig;
@@ -549,6 +558,7 @@ export function createInjectionAssembler({
         activePresetMessages.length === 0 &&
         worldbookInHistory.length === 0
       ) {
+        recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
         ensureRuntimeInstructions(context);
         context.logs.push({
           processorId: "primary:injection-assembler",
@@ -1113,6 +1123,7 @@ export function createInjectionAssembler({
           sourceId: "context-compaction-tool",
         });
       }
+      recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
       ensureRuntimeInstructions(context);
       if (runtimeToolMessage) insertRuntimeContext(context, runtimeToolMessage);
       const message = `注入组装完成，最终消息数: ${context.messages.length}。`;

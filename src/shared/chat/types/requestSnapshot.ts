@@ -80,6 +80,7 @@ export interface ChatRequestAttemptSnapshot {
   messages: SnapshotMessageItem[];
   toolDelivery?: import("../tool-delivery").ChatToolDelivery;
   presetConditionSkips?: import("../tool-delivery").PresetConditionSkip[];
+  presetToolWarnings?: import("../tool-delivery").PresetToolWarning[];
   nativeToolsDigest?: { count: number; schemaHash: string };
   sources: SnapshotSource[];
   transformations?: SnapshotTransformation[];

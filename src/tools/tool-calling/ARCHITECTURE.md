@@ -299,6 +299,8 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 一次性进程执行使用全局环境设置：显式 Shell 和 `cwd` 优先，其次是已保存的默认值与平台回退。Windows 自动模式优先 `pwsh`，缺少时回退 `powershell`；指定 `bash` 时自动查找 Git Bash 并跳过 WSL 启动器。权限独立保存在后台工具数据库，按本机 Agent 身份匹配一次性进程与会话 Shell 调用；恢复备份保留本机授权。显式允许或拒绝基于最终解析的可执行文件、参数或完整脚本、目录；用户在后台任务保存规则时，规则和审批决议在同一写入中提交。
 
+[进程回执](../../backend/tool-calling/request-executor.ts)把退出码和标准错误放在标准输出前。命令非零退出或任务失败时，两路输出各自超过 4,096 字符就保留首尾，保留任务错误和会话状态。工具卡的「查看完整输出」按任务 ID 读取采集结果，原有进程采集上限仍生效。
+
 `process.run` 按参数数组启动外部程序。`process.run_js` 在智能体的「进程与脚本」中单独启用后，可直接提交 JS/TS 正文，用于处理 JSON、文本和文件。后台用自身的 Bun 可执行文件启动独立进程，复用 `run` 的程序与参数精确匹配规则；审批展示完整代码和工作目录。`process.shell` 适用于 Shell 管道、Bash 脚本和 Windows 管理任务，一次性和会话 PowerShell 都以 UTF-8 处理控制台和原生命令管道输入。
 
 `process.shell_session` 需要在保存态智能体上单独启用。共享后台以智能体和可信聊天会话标识持有内存态 PowerShell；同一会话串行完成解析、权限决定和执行。会话脚本复用 `shell` 规则，以当前实际目录匹配；完全访问保留显式拒绝，其余命令直接执行；逐次确认交给人工，按规则或沿用原审批时可由激进模式的 AI 审批处理权限请求。每段脚本单独保留任务回执。关闭、超时、运行中的取消或服务退出会回收所属进程树；目录、变量和函数随进程结束清除。
@@ -353,6 +355,8 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 桌面聊天的「模型原生」覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini generateContent。后台从同一份已启用的方法目录生成函数声明，模型返回结构化调用后转入共用的审批与执行链。调用、结果和 Provider 重放数据成组保存在工具节点上；同一渠道和模型重新打开会话后按原顺序回传。启用方式及后续协议范围见[原生工具调用计划](../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md#第-1-批实现记录)。
 
+本地工具的模块说明随本轮首个可用的原生函数发送一次，各方法保留自己的用途、示例和用户覆盖。Agent 编辑器预览与聊天共用[声明生成器](../../shared/tool-calling/native-declarations.ts)，把字符串字面量联合类型转为枚举、`string[]` 转为字符串数组，已声明的 `defaultValue` 写入参数 Schema。VCP 桥接方法按[桥接清单](../vcp-connector/ARCHITECTURE.md#232-桥接工具-vcp---aio)取短说明。
+
 ### 工具投递与执行归属
 
 **生成参数时的展示**：Chat Completions、Responses、Anthropic Messages 将调用增量交给聊天后台；Gemini generateContent 的 `partialArgs` 按路径生成可读预览，最终参数仍由协议解码器拼接。支持参数分片的 Gemini 端点可在额外请求体中设置 `toolConfig.functionCallingConfig.streamFunctionCallArguments: true`，工具选择和声明沿用本轮投递计划。上游只发完整调用时，窗口直接展示解析后的调用。预览与执行的交接见 [LLM Chat 多会话架构](../llm-chat/ARCHITECTURE.md#121-多会话架构与子管理器-multi-session-sub-managers)。
@@ -362,6 +366,10 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 - 「自动」根据解析出的工具执行归属、聊天协议续轮支持和模型工具能力选择原生调用，其余情况走文本路径。渠道显式声明优先；官方直连和 New API 默认由 AIO 执行，New API 按透明代理处理；旧 VCP 类型及同主机规则继续兼容，其余缺省渠道沿用 AIO 执行。设置页展示当前归属和判断依据。经 VCP 投递 AIO 文本定义时，渠道需确认分布式工具注册齐全。
 - 「VCP 文本」通过提示词投递 AIO 方法。直连时 AIO 解析执行，经 VCP 时由服务端分派。
 - 「模型原生」将勾选的 AIO 方法作为函数发送，AIO 按调用 ID 审批、执行、回填。经 VCP 的 Chat Completions 或 Responses 也支持此方式，角色预设中的 VCP 工具仍由服务端展开和执行。两边的工具可在同一轮对话中先后调用。
+
+工具说明由各方法维护，聊天组装器只记录显式预设引用的诊断。文件工具在注册时合并为 `inspect`、`write` 和 `transfer` 等方法，原生与文本投递使用同一组参数。直连文本模式以已展开的工具定义为准。上下文分析和请求记录会提示生效预设中明确点名、当轮未投递的 AIO 方法，并标出需要检查的角色权限、参数声明或渠道。
+
+Agent 可在原生投递时开启「合并搜索」（`toolCallConfig.semanticSearch`）。[搜索投影](../../shared/tool-calling/semantic-search.ts)按已选方法的 `searchBinding` 合并来源，保留自定义说明的独立入口。`search` 的 `query`、`limit` 映射到真实参数，`web`、`library` 只接受对应来源的高级选项。资料库名称通过授权目录解析，歧义和缺失范围在审批前返回错误。实际审批与执行沿用对应的业务方法，模型续轮和历史回放使用原函数、原始参数和调用 ID。详见[完整任务与多模型对照](../../../docs/Plan/semantic-tools-and-vcp-jev.md#跨工具的语义目录合并搜索已实施)。
 
 关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
 

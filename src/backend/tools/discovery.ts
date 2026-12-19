@@ -16,6 +16,7 @@ import type {
 } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { ToolDefinitionInput } from "../../shared/tool-calling/protocol";
+import { applyToolMethodOverride } from "../../shared/tool-calling/native-declarations";
 import {
   generateVcpToolDefinitions,
   generateVcpUsageInstructions,
@@ -157,6 +158,10 @@ export class BackendToolDiscovery {
         )
         .map((tool) => {
           const override = agent.toolCallConfig!.overrides?.[tool.id];
+          const descriptionOverride =
+            override?.enabled && override.description !== tool.description
+              ? override.description
+              : undefined;
           return {
             toolId: tool.id,
             toolName: override?.enabled
@@ -179,26 +184,24 @@ export class BackendToolDiscovery {
                   agent.toolCallConfig!.overrides?.[
                     `${tool.id}:${method.name}`
                   ];
-                const result = { ...method };
-                if (override?.enabled) {
-                  result.displayName =
-                    override.displayName || result.displayName;
-                  result.description =
-                    override.description || result.description;
-                  result.example = override.example || result.example;
-                }
-                if (result.executionMode === "async") {
-                  const seconds = result.asyncConfig?.estimatedDuration;
-                  result.description =
-                    `[长任务] 后台持有执行与进度，完成后返回结果${seconds ? ` (预计耗时: ${seconds}秒)` : ""}\n${result.description || ""}`.trim();
-                }
-                return result;
+                return applyToolMethodOverride(
+                  method,
+                  override,
+                  descriptionOverride
+                );
               }),
           };
         });
     };
     return {
       agent: structuredClone(agent),
+      getKnownToolMethods() {
+        return catalog.flatMap((tool) =>
+          tool.methods
+            .filter((method) => method.agentCallable)
+            .map((method) => ({ toolId: tool.id, method: method.name }))
+        );
+      },
       getSkillList(): string {
         signal?.throwIfAborted();
         if (

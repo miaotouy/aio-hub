@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveSearchLibraries } from "../../shared/knowledge/access";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
 import { registerKnowledgeMacros } from "./macro-engine/macros/knowledge-runtime";
 import os from "node:os";
@@ -95,16 +96,15 @@ export function createBackendMacroScope(
   registerFunctionMacros(registry);
   registerAssetMacros(registry);
   registerRecallMacros(registry);
-  registerKnowledgeMacros(registry, {
-    loadLibraries: () =>
-      owner.observe(() => {
-        if (!options.listKnowledgeLibraries)
-          throw new ContextDependencyError(
-            "知识库目录服务尚未连接，请重启应用后重试"
-          );
-        return options.listKnowledgeLibraries(signal);
-      }),
-  });
+  const loadLibraries = () =>
+    owner.observe(() => {
+      if (!options.listKnowledgeLibraries)
+        throw new ContextDependencyError(
+          "知识库目录服务尚未连接，请重启应用后重试"
+        );
+      return options.listKnowledgeLibraries(signal);
+    });
+  registerKnowledgeMacros(registry, { loadLibraries });
   registerSystemMacros(registry, {
     ...(options.system ?? createNodeSystemMacroPorts(logger)),
     workspacePath: options.workspacePath ?? options.system?.workspacePath,
@@ -166,6 +166,11 @@ export function createBackendMacroScope(
     });
   };
   return {
+    searchContext: {
+      access: agent?.knowledgeAccess,
+      resolveScope: (names?: string[]) =>
+        resolveSearchLibraries(agent?.knowledgeAccess, names, loadLibraries),
+    },
     buildMacroContext,
     processMacros: processing.processMacros,
     createMacroProcessor: () => new Processor(),

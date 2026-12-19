@@ -18,7 +18,21 @@ export interface ToolParameter {
   required?: boolean;
   defaultValue?: JsonValue;
 }
+export interface VcpBridgeNativeDefinition {
+  description?: string;
+  schema?: ToolArguments;
+}
+/** Native search vocabulary. Only the owning method knows its wire keys. */
+export interface SearchBinding {
+  options: string;
+  source: string;
+  query: string;
+  limit: string;
+  scope?: string;
+  hint: string;
+}
 export interface ToolMethodDescriptor {
+  searchBinding?: SearchBinding;
   name: string;
   displayName?: string;
   description?: string;
@@ -29,6 +43,8 @@ export interface ToolMethodDescriptor {
   /** A domain-owned permission request supersedes the routine tool confirmation. */
   approval?: "always";
   example?: string;
+  /** Null marks a bridge method whose parameters are only documented as text. */
+  bridgeNative?: VcpBridgeNativeDefinition | null;
   protocolConfig?: { vcpCommand?: string };
   executionMode?: "sync" | "async";
   asyncConfig?: {

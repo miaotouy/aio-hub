@@ -139,6 +139,45 @@ describe("Agent authoritative repository", () => {
     });
     expect(await fs.readFile(filename, "utf8")).toBe(original);
   });
+  it("merges file grants once and requires review for mixed permissions", async () => {
+    const repository = new AgentRepository(root);
+    const agent = fixture();
+    agent.toolCallConfig.methodToggles = {
+      "aio-file-operator_copy_file": true,
+      "aio-file-operator_move_file": false,
+      "aio-file-operator_list_directory": true,
+    };
+    agent.toolCallConfig.autoApproveMethods = {
+      "aio-file-operator_copy_file": true,
+      "aio-file-operator_write_file": true,
+      "aio-file-operator_append_file": true,
+    };
+    agent.toolCallConfig.overrides = {
+      "aio-file-operator:copy_file": {
+        enabled: true,
+        description: "旧版复制说明",
+      },
+    };
+    await save(repository, agent);
+    const current = (await repository.get(agent.id))!;
+    expect(current.toolCallConfig?.methodToggles).toEqual({
+      "aio-file-operator_transfer": false,
+      "aio-file-operator_inspect": true,
+    });
+    expect(current.toolCallConfig?.autoApproveMethods).toEqual({
+      "aio-file-operator_transfer": false,
+      "aio-file-operator_write": true,
+    });
+    expect(
+      current.toolCallConfig?.overrides?.["aio-file-operator:transfer"]
+    ).toMatchObject({
+      enabled: false,
+      description: expect.stringContaining("旧版复制说明"),
+    });
+    expect(
+      (await new AgentRepository(root).get(agent.id))?.repositoryRevision
+    ).toBe(current.repositoryRevision);
+  });
   it("combines media grants without extending partial access or approval", async () => {
     const repository = new AgentRepository(root);
     const key = "media-generator:agent_generate";

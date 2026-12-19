@@ -51,7 +51,13 @@ function text(value: unknown, label: string): string {
     throw new ToolRuntimeError("INVALID_ARGUMENTS", `请提供有效的${label}`);
   return value;
 }
-function integer(value: unknown, fallback: number, min: number, max: number) {
+function integer(
+  name: string,
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number
+) {
   const result = value === undefined ? fallback : value;
   if (
     typeof result !== "number" ||
@@ -61,7 +67,7 @@ function integer(value: unknown, fallback: number, min: number, max: number) {
   )
     throw new ToolRuntimeError(
       "INVALID_ARGUMENTS",
-      `数字参数需在 ${min} 至 ${max} 之间`
+      `${name} 需为 ${min} 至 ${max} 之间的整数`
     );
   return result;
 }
@@ -98,21 +104,22 @@ export function createProcessTool(
     {
       name: "cwd",
       type: "string",
-      description:
-        "绝对工作目录；优先使用已保存的默认目录，其次使用会话或全局工作区",
+      required: false,
+      description: "绝对路径，默认用已设目录或任务工作区",
     },
     {
       name: "timeoutMs",
       type: "number",
+      required: false,
       defaultValue: 60000,
-      description:
-        "本次脚本或程序的执行超时，默认 60000 毫秒，范围 100 至 3600000 毫秒；排队与审批等待单独保留",
+      description: "100–3600000，排队和审批另计",
     },
     {
       name: "maxOutputBytes",
       type: "number",
+      required: false,
       defaultValue: 256 * 1024,
-      description: "标准输出与错误合计的字节上限；超出部分截断并继续排空",
+      description: "输出和错误合计 1024–1048576 字节，超限截断",
     },
   ];
   async function workingDirectory(
@@ -254,8 +261,9 @@ export function createProcessTool(
     );
     const { cwd } = resolvedDirectory;
     const programId = identity(await fs.stat(executable));
-    const timeoutMs = integer(args.timeoutMs, 60000, 100, 3600000);
+    const timeoutMs = integer("timeoutMs", args.timeoutMs, 60000, 100, 3600000);
     const maxOutputBytes = integer(
+      "maxOutputBytes",
       args.maxOutputBytes,
       256 * 1024,
       1024,
@@ -352,8 +360,9 @@ export function createProcessTool(
         "INVALID_ARGUMENTS",
         "脚本正文过长，请改用工作目录中的脚本文件"
       );
-    const timeoutMs = integer(args.timeoutMs, 60000, 100, 3600000);
+    const timeoutMs = integer("timeoutMs", args.timeoutMs, 60000, 100, 3600000);
     const maxOutputBytes = integer(
+      "maxOutputBytes",
       args.maxOutputBytes,
       256 * 1024,
       1024,
@@ -525,8 +534,7 @@ export function createProcessTool(
       if (!replacementJournals) await journals.close();
     },
     name: "进程与脚本",
-    description:
-      "在后台运行本机程序和 Shell；外部命令优先按参数数组执行，跨平台脚本优先使用已启用的 JS/TS 方法。",
+    description: "本机执行。外部程序优先用参数数组，跨平台脚本优先用 JS/TS。",
     methods: [
       {
         timeoutPolicy: "domain" as const,
@@ -538,18 +546,23 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "显式启用后，仅当前智能体聊天可用。使用 Windows PowerShell 或 pwsh，保留目录、变量和函数；脚本串行执行，遵循智能体的进程权限与审批设置。run 执行脚本（默认），reset 在新环境执行，status 查看目录，close 结束会话。请提交能自行结束的命令，避免交互输入和后台作业。",
+            "当前聊天串行执行，保留目录、变量和函数。默认 run；换目录或解释器用 reset，status 查目录。避免交互输入和后台作业。",
           parameters: [
-            { name: "action", type: "string" },
+            {
+              name: "action",
+              type: "'run' | 'reset' | 'status' | 'close'",
+              required: false,
+            },
             {
               name: "script",
               type: "string",
-              description: "run 和 reset 的脚本正文",
+              required: false,
+              description: "run 和 reset 必填，最多 15000 字节",
             },
             {
               name: "shell",
-              type: "string",
-              description: "首次启动或 reset 时可选择 powershell 或 pwsh",
+              type: "'powershell' | 'pwsh'",
+              required: false,
             },
             ...sharedParameters,
           ],
@@ -648,10 +661,15 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "按字面参数数组运行程序，返回标准输出、错误、退出码与截断状态。通过解释器运行文件脚本时，把脚本路径作为独立参数。",
+            "参数按字面传入，脚本路径单列。返回输出、错误、退出码和截断状态。",
           parameters: [
             { name: "executable", type: "string", required: true },
-            { name: "args", type: "array" },
+            {
+              name: "args",
+              type: "array",
+              required: false,
+              description: "最多 128 个字符串",
+            },
             ...sharedParameters,
           ],
         },
@@ -669,7 +687,7 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "用应用自带的 Bun 在独立进程执行 JavaScript 或 TypeScript。处理 JSON、文本和文件时优先使用；script 直接填写代码，可用顶层 await，通过 console.log 返回输出。",
+            "独立 Bun 进程，适合处理 JSON、文本和文件。支持顶层 await，用 console.log 输出。",
           parameters: [
             { name: "script", type: "string", required: true },
             ...sharedParameters,
@@ -688,10 +706,10 @@ export function createProcessTool(
           approval: "always",
           returnType: "object",
           description:
-            "每次启动独立的 Shell。省略 shell 时使用已保存的解释器或平台默认值（Windows 优先 pwsh，再用 Windows PowerShell；其他平台用 sh）；Windows 指定 bash 时会自动查找 Git Bash。宿主路径使用绝对路径。",
+            "每次独立运行，宿主用绝对路径。默认用已设解释器，否则 Windows 优先 pwsh、再 PowerShell，其他平台用 sh。Windows 的 bash 可用 Git Bash。",
           parameters: [
             { name: "script", type: "string", required: true },
-            { name: "shell", type: "string" },
+            { name: "shell", type: "string", required: false },
             ...sharedParameters,
           ],
         },

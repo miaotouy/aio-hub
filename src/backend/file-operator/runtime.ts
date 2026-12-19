@@ -174,6 +174,14 @@ export function createFileOperatorTool(
     args: ToolArguments,
     context: ToolCallContext
   ): Promise<JsonValue> {
+    if (method === "transfer" && args.mode !== "copy" && args.mode !== "move")
+      fail("INVALID_ARGUMENTS", "transfer 的 mode 请选择 copy 或 move");
+    if (method === "write") {
+      if (args.mode !== "write" && args.mode !== "append")
+        fail("INVALID_ARGUMENTS", "write 的 mode 请选择 write 或 append");
+      if (args.mode === "append" && args.allowOverwrite !== undefined)
+        fail("INVALID_ARGUMENTS", "追加文本时请省略 allowOverwrite");
+    }
     if (
       method === "get_working_directory" &&
       args.scope !== undefined &&
@@ -194,19 +202,22 @@ export function createFileOperatorTool(
             args.scope === "global" ? undefined : context.chatSessionId
           )
         : targetPath(
-            text(args.path ?? args.directoryPath ?? args.sourcePath, "路径")
+            text(
+              method === "transfer"
+                ? args.sourcePath
+                : (args.path ?? args.directoryPath),
+              "路径"
+            )
           );
     const targets = [
       filename,
-      ...(["copy_file", "move_file"].includes(method)
+      ...(method === "transfer"
         ? [targetPath(text(args.targetPath, "目标路径"))]
         : []),
     ];
     const mode = [
       "read_file",
-      "list_directory",
-      "get_file_info",
-      "path_exists",
+      "inspect",
       "search_files",
       "search_content",
     ].includes(method)
@@ -216,7 +227,9 @@ export function createFileOperatorTool(
       targets,
       context.signal,
       async () => {
-        const access = await authorize(method, targets, context, mode),
+        // Tree checks and recovery journals distinguish a move from a copy.
+        const operation = method === "transfer" ? `${args.mode}_file` : method;
+        const access = await authorize(operation, targets, context, mode),
           real = access.paths.get(filename)!;
         switch (method) {
           case "get_working_directory":
@@ -228,20 +241,29 @@ export function createFileOperatorTool(
               replacementJournals
             );
             return result("任务工作目录", { path: real });
-          case "path_exists":
-            return result("路径检查已完成", {
-              exists: await fs.stat(real).then(
-                () => true,
-                (error) => {
-                  if (missing(error)) return false;
-                  throw error;
-                }
-              ),
+          case "inspect": {
+            const view = args.mode ?? "stat";
+            if (view !== "stat" && view !== "exists" && view !== "list")
+              fail(
+                "INVALID_ARGUMENTS",
+                "inspect 的 mode 请选择 stat、exists 或 list"
+              );
+            const info = await fs.stat(real).catch((error) => {
+              if (missing(error)) return undefined;
+              throw error;
             });
-          case "get_file_info":
+            if (!info || view === "exists")
+              return result("路径检查已完成", { exists: !!info });
+            if (view === "list")
+              return result("目录读取已完成", {
+                exists: true,
+                entries: await entries(real, access, context),
+              });
             return result("文件元数据", {
-              metadata: metadata(await fs.stat(real)),
+              exists: true,
+              metadata: metadata(info),
             });
+          }
           case "create_directory":
             await createDirectory(
               method,
@@ -252,10 +274,6 @@ export function createFileOperatorTool(
             );
             await access.guard();
             return result("目录已创建", { path: real });
-          case "list_directory":
-            return result("目录读取已完成", {
-              entries: await entries(real, access, context),
-            });
           case "read_file": {
             const name = path.basename(real),
               extension = path.extname(name).slice(1).toLowerCase(),
@@ -370,9 +388,9 @@ export function createFileOperatorTool(
             if (nextOffset < selected.length) details.nextOffset = nextOffset;
             return result("文件读取已完成", details);
           }
-          case "write_file":
-          case "append_file":
+          case "write":
           case "apply_diff": {
+            const append = method === "write" && args.mode === "append";
             let existing = await fs.stat(real).catch((error) => {
               if (missing(error)) return undefined;
               throw error;
@@ -384,7 +402,7 @@ export function createFileOperatorTool(
               expected = existing ? version(existing) : null,
               content: string;
             let diffDetails: Record<string, JsonValue> = {};
-            if (method === "write_file") {
+            if (method === "write" && !append) {
               content = text(args.content, "文件内容");
               const overwrite =
                 overwritePolicy === "always" ||
@@ -439,8 +457,7 @@ export function createFileOperatorTool(
               if (original.includes("\0"))
                 fail("BINARY_FILE", "请选择文本文件");
               expected = before?.version ?? null;
-              if (method === "append_file")
-                content = original + text(args.content, "追加内容");
+              if (append) content = original + text(args.content, "追加内容");
               else {
                 const helper = createLineEndingHelper(original),
                   diff = applySearchReplaceDiff(
@@ -463,7 +480,8 @@ export function createFileOperatorTool(
             }
             if (
               args.expectedContentHash !== undefined &&
-              method === "write_file"
+              method === "write" &&
+              !append
             ) {
               const before = existing
                 ? await readBytes(filename, access, context.signal)
@@ -517,10 +535,9 @@ export function createFileOperatorTool(
             );
             return result("文件已移入回收站", { path: filename });
           }
-          case "copy_file":
-          case "move_file":
+          case "transfer":
             await relocate(
-              method,
+              operation,
               filename,
               targets[1],
               access.overwritePolicy === "always" ||
@@ -531,7 +548,7 @@ export function createFileOperatorTool(
               replacementJournals
             );
             return result(
-              method === "copy_file" ? "文件复制已完成" : "文件移动已完成",
+              args.mode === "copy" ? "文件复制已完成" : "文件移动已完成",
               { sourcePath: filename, targetPath: targets[1] }
             );
           case "search_content": {
@@ -566,7 +583,7 @@ export function createFileOperatorTool(
   const service: ToolService = {
     id: "aio-file-operator",
     name: "文件交互工具",
-    description: "本地文件读写、目录管理、搜索、差异修改与聊天媒体资产查看",
+    description: "本地文件、目录与聊天媒体",
     initialize() {
       legacyDocuments = new LegacyDocumentText(root);
       if (!ports.replacementJournals)
@@ -584,21 +601,18 @@ export function createFileOperatorTool(
         ...metadata,
         ...(metadata.name === "read_file"
           ? {
-              description: `读取 UTF-8 文本、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}，可选择行范围；DOC、PPT、XLS 使用保存的文档转换设置。图片、音频、视频返回本地媒体引用。读取遵循保存的路径安全规则和大小限制。`,
+              description: `按行读 UTF-8、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}；DOC、PPT、XLS 依赖转换设置。媒体请省略行号和偏移。`,
             }
           : {}),
         parameters: [
           ...metadata.parameters,
-          ...(["write_file", "append_file", "apply_diff"].includes(
-            metadata.name
-          )
+          ...(["write", "apply_diff"].includes(metadata.name)
             ? [
                 {
                   name: "expectedContentHash",
                   type: "string",
                   required: false,
-                  description:
-                    "可选的 read_file 内容版本，用于拒绝基于旧内容的修改",
+                  description: "填 read_file 的 contentHash，版本变化时拒绝修改",
                 },
               ]
             : []),
@@ -608,11 +622,9 @@ export function createFileOperatorTool(
         ? { maxTimeoutMs: 15_000 }
         : { timeoutPolicy: "domain" as const }),
       completionBound: [
-        "copy_file",
-        "move_file",
+        "transfer",
         "delete_file",
-        "write_file",
-        "append_file",
+        "write",
         "apply_diff",
         "create_directory",
         "get_working_directory",

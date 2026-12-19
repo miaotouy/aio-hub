@@ -429,6 +429,7 @@ export async function runChatOrchestration(
               splitVcpResponses:
                 toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
               toolDelivery: delivery,
+              toolMethods: toolPlan?.methods,
               nativeTools: nativePlan && {
                 adapterId: nativePlan.adapterId,
                 declarations: nativePlan.declarations,
@@ -785,7 +786,7 @@ export async function runChatOrchestration(
 
         // --- 提前解析并创建节点 ---
         const preParsedRequests = nativePlan
-          ? nativePlan.parseCalls(nativeCalls)
+          ? await nativePlan.parseCalls(nativeCalls)
           : ports.parseRequests(
               responseContent,
               requestToolConfig.protocol || "vcp"

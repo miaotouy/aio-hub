@@ -20,6 +20,7 @@
       v-if="contextData.toolDelivery || contextData.presetConditionSkips?.length"
       :delivery="contextData.toolDelivery"
       :preset-condition-skips="contextData.presetConditionSkips"
+      :preset-tool-warnings="contextData.presetToolWarnings"
     />
     <DocumentViewer
       :content="formattedJson"

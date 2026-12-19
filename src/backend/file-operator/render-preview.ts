@@ -20,7 +20,10 @@ import {
 import { type createFileAccess, targetPath } from "./file-access";
 import type { AssetMediaPorts } from "./inspect-media";
 import type { FileOperationLanes } from "./lanes";
-import { snapshotPreviewImages, type PreviewAgentImageReader } from "./preview-images";
+import {
+  snapshotPreviewImages,
+  type PreviewAgentImageReader,
+} from "./preview-images";
 
 export interface PreviewCaptureRequest extends PreviewArtifact {
   width?: number;
@@ -82,7 +85,7 @@ export function createRenderPreviewMethod(
       name: "render_preview",
       displayName: "预览聊天作品",
       description:
-        "预览当前会话工作区的局部排版、交互网页或 SVG，截图随回执另附。可只看效果。要整块展示作品时，将本次执行返回的 embed 独占一行；补答或修改后请重新预览。",
+        "回执附截图。展示作品时将本次的 embed 独占一行；补答或修改后重新预览。",
       agentCallable: true,
       requiresVisualPreview: true,
       executionMode: "sync",
@@ -91,20 +94,20 @@ export function createRenderPreviewMethod(
           name: "path",
           type: "string",
           required: true,
-          description: "工作区相对路径，例如 scene/card.md",
+          description: "会话工作区相对路径，如 scene/card.md",
         },
         {
           name: "mode",
           required: false,
-          type: "string",
-          description: "auto（默认）自动识别；message 按聊天正文渲染 Markdown 与 HTML 混排；interactive 运行完整 HTML 页面；svg 显示矢量图。",
+          type: "'auto' | 'message' | 'interactive' | 'svg'",
+          description:
+            "默认 auto；message 按聊天混排 Markdown/HTML；interactive 运行完整网页",
         },
         {
           name: "width",
           required: false,
           type: "number",
-          description:
-            "内容区宽度（1 至 4096 CSS 像素），省略时使用聊天正文宽度",
+          description: "1–4096 CSS 像素，默认聊天正文宽度",
         },
       ],
       returnType: "object",

@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import type { ContextPreviewData } from "@/shared/chat/context";
-import type { NativeToolDeclaration } from "@/shared/tool-calling/native-declarations";
+import type {
+  NativeToolDeclaration,
+  NativeToolMethodSource,
+} from "@/shared/tool-calling/native-declarations";
 
 type MethodUsage = NonNullable<ContextPreviewData["nativeToolDetails"]>[number];
 export interface NativeToolGroup {
@@ -13,7 +16,7 @@ export interface NativeToolGroup {
 
 export function groupNativeToolDeclarations(
   declarations: NativeToolDeclaration[],
-  details: MethodUsage[] = []
+  details: (MethodUsage | NativeToolMethodSource)[] = []
 ): NativeToolGroup[] {
   const counts = new Map(details.map((item) => [item.name, item]));
   const groups = new Map<string, NativeToolGroup>();
@@ -41,11 +44,11 @@ export function groupNativeToolDeclarations(
         (label.startsWith(prefix) ? label.slice(prefix.length) : label),
     });
     group.tokenCount =
-      group.tokenCount !== undefined && usage
+      group.tokenCount !== undefined && usage && "tokenCount" in usage
         ? group.tokenCount + usage.tokenCount
         : undefined;
     group.charCount =
-      group.charCount !== undefined && usage
+      group.charCount !== undefined && usage && "charCount" in usage
         ? group.charCount + usage.charCount
         : undefined;
   }

@@ -4,12 +4,11 @@ import fs from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { JSONParser, TokenType } from "@streamparser/json";
 import { applicationPath } from "../../background-runtime/host/application-files";
-import { fileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
 import type { OperationLogEntry } from "../../shared/file-operator/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import { ToolRuntimeError } from "../tools/types";
-import { summarizeFileRequest } from "./audit";
+import { fileAuditLabels, summarizeFileRequest } from "./audit";
 
 export interface LegacyFileAudit {
   version: 1;
@@ -33,10 +32,6 @@ const methods: Record<string, string> = {
   searchFiles: "search_files",
   externalFileTransfer: "external_file_transfer",
 };
-const labels = new Map(
-  fileOperatorMethods.map((m) => [m.name, m.displayName ?? m.name])
-);
-labels.set("external_file_transfer", "原始文件外传");
 const securityMethods = new Set([
   "新增安全规则",
   "更新安全规则",
@@ -117,7 +112,9 @@ function project(value: unknown): OperationLogEntry {
   return {
     timestamp: entry.timestamp as number,
     ...(security ? { category: "security" as const } : {}),
-    method: security ? entry.method : (labels.get(method) ?? "历史文件操作"),
+    method: security
+      ? entry.method
+      : (fileAuditLabels.get(method) ?? "历史文件操作"),
     params: summary,
     result: {
       success: result.success,

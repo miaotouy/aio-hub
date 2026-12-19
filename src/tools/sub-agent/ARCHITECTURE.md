@@ -1,10 +1,12 @@
 # Sub-Agent 与后台任务系统
 
-> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。最后更新：2026-11-19。
+> 状态：后台调度、任务中心、Companion 投影、历史迁移、基线补全与备份恢复已接线，旧 Renderer 执行及持久化所有者已移除。实现基线：2026-11-19。
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 后台仓储：[共享后台子 Agent 说明](../../backend/README.md#子-agent-历史与归档)。
 > 专项设计：[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 > 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，承接已交付的 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
+>
+> 外部执行扩展（2026-12-19，规划中）：[调度分工](../../../docs/design/agent-orchestration-and-external-runtimes.md)与[工作台实施计划](../../../docs/Plan/external-agent-workbench.md)。下文描述已接入的内置子生成；外部会话与轮次由适配器关联，`generationId` 仍专指 AIO 生成。
 
 ## 1. 所有权与装配
 
@@ -84,7 +86,7 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 - `ask({ agentId, message, conversationId?, mode? })`：默认 `foreground` 等待结果；`background` 在子生成受理后返回任务与会话句柄。
 - `get_task_status`：返回 `status` 信封中的任务状态。
 - `get_task_activity`：返回活动及数量，默认最近 5 条、最多 8 条。
-- `send_task_message`：追加指导。
+- `send_task_message`：等待已受理轮次结束后写入指导，供下一次 `ask` 使用。详见下方 4.1。
 - `cancel_task`：返回任务状态和是否发生取消，终态调用保持幂等。
 
 `ask` 返回的 Agent 可读结果保留 `response`、Agent 身份及会话／任务句柄；工具执行信封的 `executionMetadata.backgroundTask` 提供自包含关系快照，供派发卡片降级展示。

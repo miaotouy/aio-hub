@@ -1,6 +1,6 @@
 # 桌面端计划总览
 
-最近整理：2026-12-13。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
+最近整理：2026-12-19。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
 
 ## 1. 设备验收入口
 
@@ -12,6 +12,7 @@
 | --- | --- |
 | [虚拟渠道](./llm-virtual-channel-investigation.md) | 主备、模型绑定和媒体回退已接通。补组合探测、统一重试预算和异步任务归属。 |
 | [模型元数据](./model-metadata-system-optimization-plan.md) | 共享物化、内置目录更新及桌面来源管理已有实现，继续移动端目录管理。设备验收见集中清单。 |
+| [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 已有会话完成手工联调。首版交付后台派工、会话时间线与用户直接插话；随后验证 Claude Code 和 AGY。见[调度设计](../design/agent-orchestration-and-external-runtimes.md)。 |
 | [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 核对存量角色的退役工具绑定和媒体调用权限，继续处理长任务回执及 VCP 接续。 |
 | [真实渠道项目实测](./desktop-agent-live-projects.md) | 原生改图、后台失败回执和网页局部核读已复验，双来源报告仍需取得 PNG 正式原文并完成交付。 |
 

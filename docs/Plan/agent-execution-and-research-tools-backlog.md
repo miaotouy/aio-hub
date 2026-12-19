@@ -1,7 +1,9 @@
 # Agent 工作执行工具链缺口与规划待办清单
 
-> 状态：待具体设计与技术选型  
-> 涉及模块：`src-tauri` (Rust 后端), `src/tools/tool-calling/` (工具调度引擎), `src/tools/` (前端工具体系)  
+> 状态：2026-12-19 已核对通用 Shell，Step 2 部分完成。搜索与深度研究保留原规划，现状待单独复核。
+>
+> 涉及模块：桌面后台 `src/backend/`、进程宿主 `src/background-runtime/host/` 和 `src/tools/`。原案中的 Rust 路线保留供对照。
+>
 > 核心目标：补全 Agent 在操作系统交互（Shell/Terminal）、互联网信息检索（Web Search）与全网深度调研（Deep Research）三个维度的能力缺口。
 
 ---
@@ -10,7 +12,7 @@
 
 | 能力维度                         | 当前现状                                                                  | 核心痛点与缺口                                                                                          | 建议规划形态                                          | 优先级 |
 | :------------------------------- | :------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------ | :---------------------------------------------------- | :----- |
-| **通用 Shell / 终端执行**        | 仅业务命令内部私有拉起进程（如 ffmpeg、git、sidecar），无通用执行器       | 缺乏通用 Shell 执行、后台作业生命周期管控、输出流控与安全沙箱机制，Agent 无法在系统层执行排错与代码构建 | 新增 `system-shell` 工具模块 + Tauri 进程管理后端     | **P0** |
+| **通用 Shell / 终端执行**        | [进程与脚本](../../src/backend/tools/process.ts)已支持一次性执行和会话 Shell | 现有调用等待命令结束，缺少按作业 ID 独立管理后台进程的接口 | 复用 `process`，按需评估后台作业管理 | **P0** |
 | **公网搜索引擎 (Web Search)**    | 仅有本地知识库/会话搜索及模型原生黑盒 Grounding（Gemini 专属）            | Agent 无法主动以 Tool 形式查询互联网 SERP（标题/链接/摘要），信息检索链路中断                           | 新增 `web-search` 工具模块（多搜索引擎/聚合器适配）   | **P0** |
 | **深度研究循环 (Deep Research)** | 本地知识库已有完整自治研究状态机（`research.ts`），但数据源局限在本地 RAG | 缺少将“公网搜索 + 网页爬取蒸馏”融入深度研究循环的桥梁                                                   | 升级 `research.ts` / 抽象通用 `agent-researcher` 引擎 | **P1** |
 
@@ -18,28 +20,20 @@
 
 ## 2. 待办事项与详细架构设计规划
 
-### 2.1. 通用 Shell 执行与管理模块 (`system-shell`)
+### 2.1. 通用 Shell 执行与管理（`process`）
 
-#### 2.1.1. 目标
-为应用内 Agent (`tool-calling` 体系) 提供可控、安全、结构化的系统命令行执行与进程管理能力。
+#### 2.1.1. 已有实现
 
-#### 2.1.2. 核心架构规划
-1. **Rust 后端 (`src-tauri/src/commands/shell_manager.rs`)**：
-   * **命令执行命令**：`exec_command(command, args, cwd, env, timeout, is_background)`。
-   * **作业与进程生命周期管理**：
-     * 维护 `ActiveProcessTable`（进程映射表：`job_id` -> `Child` / `AbortHandle`）。
-     * 提供 `kill_process(job_id)`、`list_processes()`、`poll_process_status(job_id)`。
-   * **输出捕获与流控**：
-     * 前置限制：输出字符硬上限（如 100KB），超出自动截断并保存到临时文件（避免爆上下文 Token）。
-     * 编码兼容：Windows PowerShell / CMD 下 UTF-8 / GBK 智能探测与转换。
-2. **安全防护机制（沙箱与防御）**：
-   * **工作目录限制（CWD Jail）**：默认限定在项目工作区或应用临时目录，禁止逃逸到系统根目录（除非用户明确授权）。
-   * **高危命令拦截黑名单**：正则检测拦截 `rm -rf /`、`Format-Volume`、破坏性管道操作等。
-   * **用户二次确认钩子**：与 `tool-calling` 的权限提示打通，可配置“高危操作需人工确认”。
-3. **Agent 接口定义 (`system-shell.registry.ts`)**：
-   * 暴露方法（`agentCallable: true`）：
-     * `exec(command: string, cwd?: string, timeoutMs?: number): Promise<string>`
-     * `startBackgroundJob(...)` / `killJob(...)`
+- **入口**：[桌面后台](../../src/backend/services.ts)注册[进程与脚本工具](../../src/backend/tools/process.ts)。`run` 按参数数组启动程序，`shell` 启动一次性 Shell，`run_js` 用内置 Bun 执行 JS/TS，`shell_session` 复用 PowerShell 环境。后两项需为角色[显式开启](../../src/shared/runtime/process-settings.ts)。`test_environment` 和 `close_shell_session` 仅供应用调用。
+- **权限**：命令以宿主当前账户权限运行。[进程规则](../../src/shared/runtime/process-permissions.ts)支持逐次确认、按规则审批和完全访问。规则匹配程序、参数或脚本及工作目录；规则模式未命中时请求审批，完全访问仍尊重拒绝规则。启动前校验程序和目录，[工作区检查](../../src/background-runtime/host/file-security.ts)限制跨会话选用工作目录，进程仍可访问账户有权访问的其他路径。
+- **执行与输出**：[一次性进程](../../src/background-runtime/host/process-runner.ts)和[会话命令](../../src/background-runtime/host/powershell-session.ts)按次计时，`timeoutMs` 默认 60 秒，范围 100 毫秒至 1 小时，排队和审批另计。`stdout` 与 `stderr` 共用 `maxOutputBytes`，默认 256 KiB，可设 1 KiB 至 1 MiB。超限后继续排空，回执标记 `truncated`，并返回退出码和耗时。超时或取消时终止进程树或结束当前 Shell 会话。
+- **生命周期**：[会话 Shell](../../src/backend/tools/conversation-shells.ts)按角色和聊天会话隔离，串行执行，空闲 15 分钟后关闭。`shell_session` 的 `run`、`reset`、`status`、`close` 管理的是解释器环境。每次执行仍等待命令结束，`status` 查询环境状态与目录。
+
+#### 2.1.2. 原设想与剩余缺口
+
+外部 Agent 可以通过一次短命令接收派工，再由自己的运行时持续执行。命令结束、下游开工、轮次完成分别确认。会话关联、用户插话与结果投递见[外部 Agent 调度与独立工作台](./external-agent-workbench.md)，无需等待通用后台作业接口。
+
+原案拟新增 Rust `system-shell`。通用执行已由 `process` 承担。按 `job_id` 启动、列举、轮询和终止独立后台作业仍属待评估能力。原案中的工作目录强隔离、危险命令黑名单、超限输出另存和 GBK 自动探测也未在上述执行路径实现。
 
 ---
 
@@ -108,5 +102,5 @@
 ## 3. 任务排期与落地步骤建议
 
 - [ ] **Step 1（先行基建）**：创建 `src/tools/web-search` 工具，优先落地 DuckDuckGo / SearXNG 零门槛适配器与 Tavily API 适配，注册入 `tool-calling`。
-- [ ] **Step 2（执行基建）**：在 Rust `src-tauri` 落地通用安全 Shell 执行接口，提供 `system-shell` 工具及超时/截断/白名单安全保护。
+- [ ] **Step 2（执行基建，部分完成）**：`process` 已提供命令执行、权限审批、超时与输出截断。剩余工作是确认独立后台作业的使用场景，再决定是否扩展启动、列举、状态查询和终止接口，见 2.1。
 - [ ] **Step 3（深度集成）**：解耦 `knowledge-base` 中的 `research.ts`，支持外接 Web Searcher 数据源，形成通用的 Deep Research 解决方案。

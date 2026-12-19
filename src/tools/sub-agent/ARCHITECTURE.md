@@ -6,7 +6,7 @@
 > 专项设计：[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
 > 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，承接已交付的 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
 >
-> 外部执行扩展（2026-12-19，规划中）：[调度分工](../../../docs/design/agent-orchestration-and-external-runtimes.md)与[工作台实施计划](../../../docs/Plan/external-agent-workbench.md)。下文描述已接入的内置子生成；外部会话与轮次由适配器关联，`generationId` 仍专指 AIO 生成。
+> 外部执行扩展已接入开发版。各下游的实测范围见[工作台实施计划](../../../docs/Plan/external-agent-workbench.md)。
 
 ## 1. 所有权与装配
 
@@ -24,6 +24,20 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 `BackgroundRuntimeServices` 装配完整聊天能力时注册子 Agent 服务。注册入口使用延迟取得的运行时，首轮上下文发现即可取得工具元数据。退出时先停止子任务观察和受理，再由共享生成所有者结算活动生成与资源。
 
 任务中心、派发卡片、标题栏和 Companion 通过 `backend-sub-agents-client.ts` 消费后台快照。任务受理、调度、审批和投递统一由后台持有；`services/background-tasks` 保留窗口与后台共用的数据契约。旧任务及续聊文件由后台迁移入口读取。
+
+### 外部 Agent
+
+同一个 `sub-agent` 工具可派发到已获授权的外部会话。`ExternalAgentRuntime` 持有派工回执，按关联会话、任务和原生轮次核对结果。Codex 会话由原生执行者持有。Claude Code 和 Antigravity 的受管会话由后台调度，停止与续聊按各自适配器的能力执行。`generationId` 仍专指 AIO 生成。
+
+共享 Codex 会话的「中断后发送」等待目标原生轮次确认中断，再使用现有队列派发草稿。相同发送操作重试时复用已保存的回执。
+
+工作台通过同一条共享 Codex 订阅接收审批、当前轮次状态和公开的回复文本增量。后台按原生轮次和消息维护临时预览，消息结束后从原生日志读取完整内容。关联已有会话时先查询当前轮次的状态和标识，时间线从关联位置开始。
+
+Chat 的任务卡带会话关联和任务 ID，可直接打开工作台。归属明确的结算结果追加到来源分支，通知已打开的 Chat 刷新。关闭工作台后，后台继续观察。原生端独立发起的轮次和工作台手动发出的消息留在各自会话。授权与原生审批的分工见[调度设计](../../../docs/design/agent-orchestration-and-external-runtimes.md)。
+
+Antigravity 的 ACP 表单问题随当前轮挂起，Chat 任务卡显示「等待回答」，用户在工作台提交或跳过。后台按会话、当前轮和问题 ID 路由回答。停止轮次会取消待回答项，轮次结束后提交的回答会返回已失效。
+
+Claude Code 与 Antigravity 通过 ACP 发到工作台的权限请求使用同一份下游审批策略，默认逐项确认。模型审核沿用已配置的审批模型渠道，下游放行条件和阈值由工作台设置保存。
 
 ## 2. 数据与恢复
 

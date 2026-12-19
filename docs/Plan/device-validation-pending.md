@@ -10,6 +10,7 @@
 
 | 场景 | 设备或环境 | 待执行操作与结果判据 | 实现与操作入口 |
 | --- | --- | --- | --- |
+| 外部智能体工作台 | Windows 商店版 Codex Desktop；已登录的 Antigravity IDE 和可用的 Gemini API | 商店版提供可连接的会话所有者后，复验未打开会话唤醒、新建会话可见性和工作台审批。以 `modelProvider: gemini` 和启动环境中的 `GEMINI_API_KEY` 从工作台完成云端首轮与同一会话续聊，再在已登录的 Antigravity IDE 打开相同项目，检查能否找到 CLI 和工作台已有的会话。 | [工作台实施计划](./external-agent-workbench.md#1-验证基线) |
 | 安装与正式更新 | Windows／Linux／macOS；Tauri、Electron 对应候选包 | 安装、启动、覆盖升级、资源修复、卸载与协议关联；核对正式签名、更新渠道可达性、升级后配置与数据，以及页面存储 API 读回。 | [更新发布指南](../guide/release-updater.md)、[Electron 开发](../guide/electron-development.md) |
 | macOS 共享后台 | macOS x64／arm64；Tauri、Electron | Bun／Worker 就绪、ping、虚拟候选解析、模型／向量／决策／列表请求、刷新重连和退出回收；核对包内资源布局及升级覆盖。双架构资源准备已有记录，实机运行待验。 | [后台服务](../../src/backend/README.md)、[平台隔离层](../architecture/platform-bridge-architecture.md) |
 | macOS 网络 | 同上；可用测试渠道与代理环境 | 对照直连、系统代理／PAC、自定义 HTTP(S)／SOCKS、TLS 严格／放宽、上传、流式取消、虚拟回退与 Inspector 归因。 | [执行路由](../architecture/llm-execution-routing.md)、[Electron 网络](../guide/electron-development.md) |

@@ -30,10 +30,8 @@ internal static class NativeUiProgram
     {
         NativeUiOptions? options = null;
         string? treePath = null;
-        Point? initialMousePosition = null;
         try
         {
-            initialMousePosition = Mouse.Position;
             options = NativeUiOptions.Parse(args);
             Directory.CreateDirectory(options.ArtifactDirectory);
 
@@ -96,20 +94,6 @@ internal static class NativeUiProgram
             var screenshotPath = TryCaptureScreen(artifactDirectory);
             WriteResult(new NativeUiResult(false, options?.Command, null, null, treePath, screenshotPath, exception.Message, null));
             return 1;
-        }
-        finally
-        {
-            if (initialMousePosition is Point position)
-            {
-                try
-                {
-                    NativeWindows.SetCursorPosition(position);
-                }
-                catch
-                {
-                    // Restoring the test runner's cursor must not mask the test result.
-                }
-            }
         }
     }
 
@@ -218,19 +202,21 @@ internal static class NativeUiProgram
 
     private static void ConfirmDialog(Window dialog)
     {
+        var windowHandle = new IntPtr(dialog.Properties.NativeWindowHandle.ValueOrDefault);
         var confirmButton = FindConfirmButton(dialog)
             ?? throw new NativeUiException("The native picker confirm button was not found.");
         confirmButton.Patterns.Invoke.Pattern.Invoke();
-        WaitUntilClosed(dialog);
+        WaitUntilClosed(windowHandle);
     }
 
     private static void CancelDialog(Window dialog)
     {
+        var windowHandle = new IntPtr(dialog.Properties.NativeWindowHandle.ValueOrDefault);
         var cancelButton = dialog.FindFirstDescendant(cf =>
             cf.ByAutomationId("2").And(cf.ByControlType(ControlType.Button)))
             ?? throw new NativeUiException("The native picker cancel button was not found.");
         cancelButton.Patterns.Invoke.Pattern.Invoke();
-        WaitUntilClosed(dialog);
+        WaitUntilClosed(windowHandle);
     }
 
     private static AutomationElement? FindListItem(Window dialog, string itemName)
@@ -246,8 +232,30 @@ internal static class NativeUiProgram
             throw new NativeUiException($"Fixture directory does not exist: {path}");
         }
 
+        var folderEdit = dialog.FindFirstChild(cf =>
+            cf.ByAutomationId("1152").And(cf.ByControlType(ControlType.Edit)));
+        if (folderEdit?.Patterns.Value.IsSupported == true)
+        {
+            folderEdit.Patterns.Value.Pattern.SetValue(path);
+            ConfirmDialog(dialog);
+            return;
+        }
+
+        var cursorPosition = Mouse.Position;
+        try
+        {
+            SelectFolderByAddress(dialog, path);
+        }
+        finally
+        {
+            NativeWindows.SetCursorPosition(cursorPosition);
+        }
+    }
+
+    private static void SelectFolderByAddress(Window dialog, string path)
+    {
         var windowHandle = new IntPtr(dialog.Properties.NativeWindowHandle.ValueOrDefault);
-        var normalizedPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        var normalizedPath = Path.TrimEndingDirectorySeparator(path);
         NavigateToPath(dialog, normalizedPath);
         var targetName = new DirectoryInfo(normalizedPath).Name;
         var navigationResult = Retry.WhileNull(
@@ -257,13 +265,7 @@ internal static class NativeUiProgram
                 {
                     return new NativeNavigationResult(true, null);
                 }
-                var addressMatches = dialog
-                    .FindAllDescendants(cf => cf.ByAutomationId("1001"))
-                    .Any(element =>
-                        (element.Properties.Name.ValueOrDefault ?? string.Empty)
-                        .TrimEnd(Path.DirectorySeparatorChar)
-                        .EndsWith(normalizedPath, StringComparison.OrdinalIgnoreCase));
-                if (addressMatches)
+                if (AddressShowsPath(dialog, normalizedPath))
                 {
                     return new NativeNavigationResult(false, null);
                 }
@@ -300,12 +302,12 @@ internal static class NativeUiProgram
             ignoreException: true).Result;
         (confirmButton ?? throw new NativeUiException("The folder picker confirm button was not found."))
             .Patterns.Invoke.Pattern.Invoke();
-        WaitUntilClosed(dialog);
+        WaitUntilClosed(windowHandle);
     }
 
     private static void NavigateToPath(Window dialog, string path)
     {
-        var normalizedPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        var normalizedPath = Path.TrimEndingDirectorySeparator(path);
         var addressRoot = dialog.FindFirstDescendant(cf =>
             cf.ByAutomationId("41477").And(cf.ByClassName("Address Band Root")))
             ?? throw new NativeUiException("The native picker address band was not found.");
@@ -345,12 +347,13 @@ internal static class NativeUiProgram
 
     private static bool AddressShowsPath(Window dialog, string normalizedPath)
     {
+        var target = normalizedPath.TrimEnd(Path.DirectorySeparatorChar);
         return dialog
             .FindAllDescendants(cf => cf.ByAutomationId("1001"))
             .Any(element =>
                 (element.Properties.Name.ValueOrDefault ?? string.Empty)
                 .TrimEnd(Path.DirectorySeparatorChar)
-                .EndsWith(normalizedPath, StringComparison.OrdinalIgnoreCase));
+                .EndsWith(target, StringComparison.OrdinalIgnoreCase));
     }
 
     private static AutomationElement? FindConfirmButton(Window dialog)
@@ -359,9 +362,8 @@ internal static class NativeUiProgram
             cf.ByAutomationId("1").And(cf.ByControlType(ControlType.Button)));
     }
 
-    private static void WaitUntilClosed(Window dialog)
+    private static void WaitUntilClosed(IntPtr windowHandle)
     {
-        var windowHandle = new IntPtr(dialog.Properties.NativeWindowHandle.ValueOrDefault);
         var result = Retry.WhileTrue(
             () => NativeWindows.Exists(windowHandle),
             TimeSpan.FromSeconds(10),

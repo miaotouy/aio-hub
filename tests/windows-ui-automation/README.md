@@ -73,8 +73,9 @@ signal. Child controls use `AutomationId`, `ControlType`, and UIA patterns:
   `FileNameControlHost`. The target parent must exist and the target must be new,
   keeping the fixture flow clear of overwrite prompts;
 - confirm button: AutomationId `1`, then `InvokePattern`;
-- folder selection: navigate to the absolute path through the same address-band
-  contract, verify the address, then invoke AutomationId `1`;
+- folder selection: set the folder editor (`AutomationId` `1152`) with
+  `ValuePattern` and invoke AutomationId `1`. For dialog layouts without this
+  editor, navigate through the address band, verify the address, and confirm;
 - cancellation: invoke the dialog's `AutomationId` `2` button and wait for the
   dialog to close. The product driver checks its `null` result or unchanged state.
 
@@ -84,21 +85,15 @@ failure it also stores a desktop screenshot and returns a JSON error result.
 
 ## Current input ownership
 
-Treat the current helper as visible-desktop automation with these boundaries:
-
-- File selection and save selection write the absolute path with `ValuePattern`;
-  confirm and cancel use `InvokePattern`.
-- Folder navigation clicks the address toolbar, focuses the editor and sends a
-  real Enter key. Reserve an agreed foreground/input interval for this action.
-- Every command, including `probe` and `dump-tree`, captures the initial pointer
-  position and restores it on exit. This can move the pointer away from a position
-  the user chose while the command was running.
-- Opening or restoring a dialog/window can change foreground ownership. Check
-  this separately from whether a control operation uses UIA patterns.
-
-Background-mode improvements remain pending. Page screenshots use Dev Control;
-native-window screenshots should use targeted capture when available, keeping
-foreground changes explicit.
+- File selection, save selection and folder selection through the folder editor
+  use `ValuePattern`. Confirm and cancel use `InvokePattern`. These operations
+  send no mouse or keyboard input.
+- The folder address-band fallback clicks the toolbar, focuses the editor and
+  sends a real Enter key. It also restores the pointer on exit. Reserve a
+  foreground/input interval when working with that dialog layout.
+- Opening or restoring a dialog can change foreground ownership. Page
+  screenshots use Dev Control, and native-window screenshots should use
+  targeted capture when available.
 
 Absolute-path drag/drop is intentionally not claimed by this helper yet. That
 requires controlling a visible Explorer item and performing a real pointer

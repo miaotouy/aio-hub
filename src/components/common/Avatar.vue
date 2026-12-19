@@ -103,6 +103,7 @@ const isImagePath = computed(() => {
       s.startsWith("http://") ||
       s.startsWith("https://") ||
       s.startsWith("data:") ||
+      s.startsWith("blob:") ||
       // 匹配 Windows 绝对路径 (如 C:\ 或 \\)
       /^[a-zA-Z]:\\/.test(s) ||
       s.startsWith("\\\\") ||
@@ -151,6 +152,7 @@ const processSrc = async () => {
   if (
     currentSrc.startsWith("http") ||
     currentSrc.startsWith("data:") ||
+    currentSrc.startsWith("blob:") ||
     currentSrc.startsWith("/")
   ) {
     processedSrc.value = currentSrc;

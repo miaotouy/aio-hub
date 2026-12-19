@@ -68,8 +68,9 @@ const getAssetPaths = (agent: { id?: string }) =>
 const getAvatarAssetPath = (agent: { id?: string; icon?: string }) => {
   if (!agent.icon) return undefined;
   const assetPaths = getAssetPaths(agent);
-  if (assetPaths.includes(agent.icon)) return agent.icon;
-  const prefixedPath = `assets/${agent.icon}`;
+  const icon = agent.icon.replace(/\\/g, "/");
+  if (assetPaths.includes(icon)) return icon;
+  const prefixedPath = `assets/${icon}`;
   return assetPaths.includes(prefixedPath) ? prefixedPath : undefined;
 };
 
@@ -232,7 +233,7 @@ watch(
     if (newResult) {
       initializeResolvedAgents(newResult);
       createAvatarPreviews(newResult);
-    }
+    } else revokeAvatarPreviews();
   },
   { immediate: true }
 );
@@ -380,7 +381,7 @@ const handleCancel = () => {
             :key="agent.id || index"
             class="agent-resolve-item"
           >
-            <ElDescriptions :column="3" border>
+            <ElDescriptions :column="3" label-width="72px" border>
               <ElDescriptionsItem label="智能体">
                 <div class="agent-identity">
                   <Avatar

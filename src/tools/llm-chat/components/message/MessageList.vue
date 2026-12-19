@@ -821,24 +821,28 @@ function createMessageActions(msg: ChatMessageNode) {
       guardedStore.toggleNodeEnabled(msg.id, scopedSessionId.value),
     edit: (
       content: string | ChatMessageNode["content"],
-      attachments?: Asset[]
+      attachments?: Asset[],
+      virtualAttachments?: ChatMessageNode["virtualAttachments"]
     ) =>
       guardedStore.editMessage(
         msg.id,
         content,
         attachments,
-        scopedSessionId.value
+        scopedSessionId.value,
+        virtualAttachments
       ),
     "save-to-branch": (
       content: string | ChatMessageNode["content"],
-      attachments?: Asset[]
+      attachments?: Asset[],
+      virtualAttachments?: ChatMessageNode["virtualAttachments"]
     ) =>
       changeBranch(msg, () =>
         guardedStore.createBranchFromEdit(
           msg.id,
           content,
           attachments,
-          scopedSessionId.value
+          scopedSessionId.value,
+          virtualAttachments ? { virtualAttachments } : undefined
         )
       ),
     abort: () => guardedStore.abortNodeGeneration(msg.id),

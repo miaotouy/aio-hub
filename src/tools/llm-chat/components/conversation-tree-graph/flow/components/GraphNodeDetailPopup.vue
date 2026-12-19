@@ -87,28 +87,32 @@ const handleClose = () => {
 
 const handleEdit = (
   newContent: string | ChatMessageNode["content"],
-  attachments?: Asset[]
+  attachments?: Asset[],
+  virtualAttachments?: ChatMessageNode["virtualAttachments"]
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     store.editMessage(
       props.message.id,
       newContent,
       attachments,
-      props.sessionDetail.id
+      props.sessionDetail.id,
+      virtualAttachments
     );
   }
 };
 
 const handleSaveToBranch = (
   newContent: string | ChatMessageNode["content"],
-  attachments?: Asset[]
+  attachments?: Asset[],
+  virtualAttachments?: ChatMessageNode["virtualAttachments"]
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     store.createBranchFromEdit(
       props.message.id,
       newContent,
       attachments,
-      props.sessionDetail.id
+      props.sessionDetail.id,
+      virtualAttachments ? { virtualAttachments } : undefined
     );
   }
 };

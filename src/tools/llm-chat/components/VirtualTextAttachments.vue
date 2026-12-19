@@ -53,6 +53,7 @@ const props = withDefaults(
   defineProps<{
     attachments: VirtualTextAttachment[];
     draft?: boolean;
+    removable?: boolean;
     sorting?: boolean;
     inline?: boolean;
     restorePasteId?: string;
@@ -279,7 +280,10 @@ defineExpose({ openNew: () => open() });
             }}</span>
           </span>
         </button>
-        <div v-if="draft && editable && !sorting" class="text-card-actions">
+        <div
+          v-if="(removable || (draft && editable)) && !sorting"
+          class="text-card-actions"
+        >
           <button
             v-if="item.attachment.id === restorePasteId"
             type="button"
@@ -333,13 +337,14 @@ defineExpose({ openNew: () => open() });
               @reorder="emit('reorder', $event)"
               @sort="emit('sort')"
             />
-            <ElDropdownItem
-              divided
-              class="remove-item"
-              @click="emit('remove', menuItem)"
-              >移除附件</ElDropdownItem
-            >
           </template>
+          <ElDropdownItem
+            v-if="(removable || (draft && editable)) && !busy"
+            divided
+            class="remove-item"
+            @click="emit('remove', menuItem)"
+            >移除附件</ElDropdownItem
+          >
         </ElDropdownMenu>
       </template>
     </ElDropdown>

@@ -11,6 +11,7 @@ export type SessionTreeMutation =
       nodeId: string;
       content: string | MessagePart[];
       attachments?: Asset[];
+      virtualAttachments?: ChatMessageNode["virtualAttachments"];
     }
   | { kind: "update"; nodeId: string; updates: Partial<ChatMessageNode> }
   | { kind: "delete" | "toggle"; nodeId: string }

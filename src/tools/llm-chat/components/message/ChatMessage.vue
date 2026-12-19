@@ -89,7 +89,8 @@ interface Emits {
   (
     e: "edit",
     newContent: ChatMessageNode["content"],
-    attachments?: Asset[]
+    attachments?: Asset[],
+    virtualAttachments?: ChatMessageNode["virtualAttachments"]
   ): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
@@ -102,7 +103,8 @@ interface Emits {
   (
     e: "save-to-branch",
     newContent: ChatMessageNode["content"],
-    attachments?: Asset[]
+    attachments?: Asset[],
+    virtualAttachments?: ChatMessageNode["virtualAttachments"]
   ): void;
   (
     e: "update-translation",
@@ -177,26 +179,28 @@ const startEdit = () => {
 // 保存编辑
 const saveEdit = (
   newContent: ChatMessageNode["content"],
-  attachments?: Asset[]
+  attachments?: Asset[],
+  virtualAttachments?: ChatMessageNode["virtualAttachments"]
 ) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
   }
-  emit("edit", newContent, attachments);
+  emit("edit", newContent, attachments, virtualAttachments);
   isEditing.value = false;
 };
 
 // 保存到分支
 const onSaveToBranch = (
   newContent: ChatMessageNode["content"],
-  attachments?: Asset[]
+  attachments?: Asset[],
+  virtualAttachments?: ChatMessageNode["virtualAttachments"]
 ) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
   }
-  emit("save-to-branch", newContent, attachments);
+  emit("save-to-branch", newContent, attachments, virtualAttachments);
   isEditing.value = false;
 };
 

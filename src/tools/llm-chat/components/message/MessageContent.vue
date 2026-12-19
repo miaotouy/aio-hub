@@ -170,9 +170,9 @@ interface Props {
 }
 
 interface Emits {
-  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[]): void;
+  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[]): void;
   (e: "cancel-edit"): void;
-  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[]): void;
+  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[]): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -499,6 +499,12 @@ function hostedToolProps(call: HostedVcpBatch["calls"][number]) {
 }
 
 // 编辑状态
+const removedTextIds = ref(new Set<string>());
+const visibleTextAttachments = computed(() =>
+  props.isEditing && removedTextIds.value.size
+    ? props.message.virtualAttachments?.filter(item => !removedTextIds.value.has(item.id))
+    : props.message.virtualAttachments
+);
 const draftParts = ref<MessagePart[]>([]);
 const editingPartId = ref("");
 const editingContent = computed({
@@ -726,6 +732,7 @@ function canSaveEdit() {
 // 当进入编辑模式时，初始化编辑内容和附件
 const initEditMode = () => {
   if (isSessionReadOnly.value) return;
+  removedTextIds.value.clear();
   draftParts.value = props.message.content.map((part) => ({ ...part }));
   if (!draftParts.value.length) addEditingText();
   editingPartId.value =
@@ -758,7 +765,8 @@ const saveEdit = () => {
   emit(
     "save-edit",
     draftParts.value.map((part) => ({ ...part })),
-    attachmentManager.attachments.value
+    attachmentManager.attachments.value,
+    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined
   );
 };
 
@@ -776,7 +784,8 @@ const saveToBranch = () => {
   emit(
     "save-to-branch",
     draftParts.value.map((part) => ({ ...part })),
-    attachmentManager.attachments.value
+    attachmentManager.attachments.value,
+    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined
   );
 };
 
@@ -836,6 +845,7 @@ const handleEditClearAllAttachments = async () => {
       lockScroll: false,
     });
     attachmentManager.clearAttachments();
+    for (const item of visibleTextAttachments.value ?? []) removedTextIds.value.add(item.id);
   } catch {
     // 用户取消
   }
@@ -1422,7 +1432,7 @@ reportMessageCharacterCount(() => props.message, charCount);
     <!-- 附件展示区域 - 非编辑模式 (始终显示在顶部) -->
     <div
       v-if="
-        (!isEditing && hasAttachments) || message.virtualAttachments?.length
+        (!isEditing && hasAttachments) || visibleTextAttachments?.length
       "
       class="attachments-section"
     >
@@ -1438,8 +1448,10 @@ reportMessageCharacterCount(() => props.message, charCount);
           @preview-document="handlePreviewDocument"
         />
         <VirtualTextAttachments
-          v-if="message.virtualAttachments?.length"
-          :attachments="message.virtualAttachments"
+          v-if="visibleTextAttachments?.length"
+          :attachments="visibleTextAttachments"
+          :removable="isEditing && !isSessionReadOnly && !screenshotMode"
+          @remove="removedTextIds.add($event.id)"
           inline
           :editable="!isSessionReadOnly && !isEditing && !screenshotMode"
           :busy="

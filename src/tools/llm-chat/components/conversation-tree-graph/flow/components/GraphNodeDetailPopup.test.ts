@@ -131,8 +131,8 @@ describe("graph detail actions", () => {
     };
     child.vm.$emit("regenerate", model);
     child.vm.$emit("continue", model);
-    child.vm.$emit("edit", "edited", []);
-    child.vm.$emit("save-to-branch", "alternative", []);
+    child.vm.$emit("edit", "edited", [], []);
+    child.vm.$emit("save-to-branch", "alternative", [], []);
     child.vm.$emit("create-branch");
     child.vm.$emit("toggle-enabled");
     child.vm.$emit("update-translation", translation);
@@ -152,13 +152,15 @@ describe("graph detail actions", () => {
       "reply",
       "edited",
       [],
-      "viewed-session"
+      "viewed-session",
+      []
     );
     expect(mocks.store.createBranchFromEdit).toHaveBeenCalledExactlyOnceWith(
       "reply",
       "alternative",
       [],
-      "viewed-session"
+      "viewed-session",
+      { virtualAttachments: [] }
     );
     expect(mocks.store.createBranch).toHaveBeenCalledExactlyOnceWith(
       "reply",

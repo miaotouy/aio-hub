@@ -50,7 +50,8 @@ export function useGraphActions(
     nodeId: string,
     content: string | ChatMessageNode["content"],
     attachments?: Asset[],
-    sessionId?: string | null
+    sessionId?: string | null,
+    virtualAttachments?: ChatMessageNode["virtualAttachments"]
   ): Promise<void> {
     if (nodeId.startsWith("preset-")) {
       if (
@@ -71,6 +72,7 @@ export function useGraphActions(
         nodeId,
         content,
         ...(attachments === undefined ? {} : { attachments }),
+        ...(virtualAttachments === undefined ? {} : { virtualAttachments }),
       },
       sessionId
     );

@@ -299,6 +299,10 @@ export function applyTreeMutation(
           node.attachments = clone(mutation.attachments);
         else delete node.attachments;
       }
+      if (mutation.virtualAttachments !== undefined)
+        node.virtualAttachments = normalizeVirtualAttachments(
+          mutation.virtualAttachments
+        );
       node.updatedAt = timestamp;
       clearNodeTokenCache(node);
       tag = "NODE_EDIT";

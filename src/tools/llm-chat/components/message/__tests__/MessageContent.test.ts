@@ -70,7 +70,6 @@ vi.mock("../../../utils/chatRegexUtils", () => ({
 vi.mock("../MessageStatistics.vue", () => ({
   default: { template: "<div />" },
 }));
-vi.mock("../../VirtualTextAttachments.vue", () => ({ default: {} }));
 vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
   default: {
     inheritAttrs: false,
@@ -111,7 +110,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function editMessage() {
+async function editMessage(
+  virtualAttachments?: ChatMessageNode["virtualAttachments"]
+) {
   fileInteraction.state = {
     isDraggingOver: ref(false),
     isPasting: ref(false),
@@ -126,6 +127,7 @@ async function editMessage() {
         role: "user",
         status: "complete",
         content: textMessageParts("original"),
+        virtualAttachments,
       },
       sessionIndex: null,
       sessionDetail: null,
@@ -183,6 +185,27 @@ it.each([
     expect(wrapper.get(".thinking-time").text()).toBe("2.4s");
   }
 );
+
+it("stages pasted text removal until save and restores it after cancelling", async () => {
+  const item = {
+    id: "paste",
+    kind: "text" as const,
+    title: "note",
+    text: "draft material",
+  };
+  const items = [item];
+  const view = await editMessage(items);
+  await view.get(".text-remove").trigger("click");
+  expect(view.find(".text-remove").exists()).toBe(false);
+  expect(items).toEqual([item]);
+  await view.setProps({ isEditing: false });
+  await view.setProps({ isEditing: true });
+  await view.get(".text-remove").trigger("click");
+  await view
+    .get("textarea")
+    .trigger("keydown", { key: "Enter", ctrlKey: true });
+  expect(view.emitted("save-edit")![0][2]).toEqual([]);
+});
 
 function pendingAsset() {
   return reactive<Asset>({

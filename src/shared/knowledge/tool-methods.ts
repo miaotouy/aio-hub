@@ -10,6 +10,14 @@ export const knowledgeToolMethods = [
   },
   {
     name: "search",
+    searchBinding: {
+      source: "资料库",
+      options: "library",
+      query: "query",
+      limit: "topK",
+      scope: "libraryIds",
+      hint: "查授权资料片段，默认 8 条。已知库名直接填 scope，重名再用 ID。仅允许搜全部授权库时可省略 scope。",
+    },
     displayName: "搜索资料库",
     description: "返回授权库的命中片段、分数、检索信号、实际策略和降级原因。",
     parameters: [

@@ -248,6 +248,7 @@ export class ChatContextRuntime {
         compression: executionAgent.parameters?.contextCompression,
         vcpWsUrl: scope.vcpWsUrl,
         discover: macros.getToolDefinitions,
+        searchContext: macros.searchContext,
       });
       const path: ChatMessageNode[] = [];
       for (

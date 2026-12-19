@@ -63,7 +63,7 @@ export function applyToolMethodOverride<T extends MethodMetadata>(
   return result;
 }
 
-function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
+export function parameterSchema(parameter: MethodMetadata["parameters"][number]) {
   const { type, description, defaultValue } = parameter;
   const details = {
     ...(description ? { description } : {}),

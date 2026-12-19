@@ -22,7 +22,17 @@ export interface VcpBridgeNativeDefinition {
   description?: string;
   schema?: ToolArguments;
 }
+/** Native search vocabulary. Only the owning method knows its wire keys. */
+export interface SearchBinding {
+  options: string;
+  source: string;
+  query: string;
+  limit: string;
+  scope?: string;
+  hint: string;
+}
 export interface ToolMethodDescriptor {
+  searchBinding?: SearchBinding;
   name: string;
   displayName?: string;
   description?: string;

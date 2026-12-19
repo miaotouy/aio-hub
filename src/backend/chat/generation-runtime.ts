@@ -183,6 +183,7 @@ export class ChatGenerationRuntime {
           compression: pipeline.agent.parameters?.contextCompression,
           vcpWsUrl: pipeline.vcpWsUrl,
           discover: pipeline.macros.getToolDefinitions,
+          searchContext: pipeline.macros.searchContext,
         });
         if (toolPlan.delivery.conflict)
           fail("CHAT_TOOL_DELIVERY_CONFLICT", toolPlan.delivery.conflict);

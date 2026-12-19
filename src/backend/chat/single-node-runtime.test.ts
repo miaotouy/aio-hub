@@ -7097,6 +7097,133 @@ async function enableKnowledge() {
   }) as ContextKnowledgePort;
   return calls;
 }
+it("resolves a named library before approval and replays the original search call", async () => {
+  const calls = await enableKnowledge();
+  const backend = runtime.backend!;
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(
+    config.profiles.map((profile) => ({
+      ...profile,
+      models: profile.models.map((model) => ({
+        ...model,
+        capabilities: { toolUse: true },
+      })),
+    })),
+    config.revision
+  );
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        formatMode: "native",
+        mode: "manual",
+        semanticSearch: true,
+        toolToggles: { knowledge: true },
+        methodToggles: {
+          knowledge_listLibraries: false,
+          knowledge_read: false,
+        },
+      },
+    },
+  });
+  const input = JSON.stringify({
+    source: "资料库",
+    query: "A [B] 【C】",
+    scope: ["Saved knowledge"],
+    limit: 5,
+    library: { strategy: "keyword" },
+  });
+  frames = async function* () {
+    if (requests.length === 1) {
+      yield frame(
+        "find",
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "lookup",
+              type: "function",
+              function: { name: "search", arguments: input },
+            },
+          ],
+        },
+        "tool_calls"
+      );
+    } else yield frame("reply", { content: "Done" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const { owner, executor, pipeline } = await scope();
+  const approve = vi.fn(async () => "approved" as const);
+  const result = await executor.orchestrate(
+    {
+      session: owner.session,
+      assistantNode: owner.session.nodes.answer,
+      pathToUserNode: [owner.session.nodes.user],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: pipeline.agent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+    },
+    approve
+  );
+  expect(result).toMatchObject({ status: "complete", iterations: 2 });
+  expect(requests[0].body).toMatchObject({
+    value: { tools: [{ function: { name: "search" } }] },
+  });
+  const args = {
+    libraryIds: ["allowed"],
+    query: "A [B] 【C】",
+    topK: 5,
+    strategy: "keyword",
+  };
+  expect(approve).toHaveBeenCalledWith(
+    expect.objectContaining({
+      request: expect.objectContaining({
+        toolId: "knowledge",
+        methodName: "search",
+        nativeArgs: args,
+      }),
+    })
+  );
+  expect(calls).toMatchObject([
+    {
+      command: "knowledge_search",
+      args: {
+        request: {
+          libraryIds: args.libraryIds,
+          query: args.query,
+          strategy: args.strategy,
+        },
+      },
+    },
+  ]);
+  expect(requests[1].body).toMatchObject({
+    value: {
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          role: "assistant",
+          tool_calls: [
+            expect.objectContaining({
+              id: "lookup",
+              function: { name: "search", arguments: input },
+            }),
+          ],
+        }),
+        expect.objectContaining({
+          role: "tool",
+          tool_call_id: "lookup",
+          content: expect.stringContaining("Saved knowledge evidence"),
+        }),
+      ]),
+    },
+  });
+});
 it("accepts explicit Knowledge search with saved authorization and persists its tool evidence before the model request", async () => {
   const calls = await enableKnowledge(),
     entered = deferred<void>(),

@@ -61,6 +61,13 @@ export const distilleryToolMethods = [
   },
   {
     name: "searchWeb",
+    searchBinding: {
+      source: "网页",
+      options: "web",
+      query: "query",
+      limit: "count",
+      hint: "公开检索，按次计费，限 128 字符，支持 site:，默认 10 条。私有查询留在本地。",
+    },
     displayName: "搜索网页",
     agentCallable: true,
     description:

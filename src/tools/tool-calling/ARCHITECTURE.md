@@ -367,7 +367,9 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 - 「VCP 文本」通过提示词投递 AIO 方法。直连时 AIO 解析执行，经 VCP 时由服务端分派。
 - 「模型原生」将勾选的 AIO 方法作为函数发送，AIO 按调用 ID 审批、执行、回填。经 VCP 的 Chat Completions 或 Responses 也支持此方式，角色预设中的 VCP 工具仍由服务端展开和执行。两边的工具可在同一轮对话中先后调用。
 
-日记、检索、媒体生成和角色素材指引随当轮方法生成，放在聊天历史前。文件工具在注册时合并为 `inspect`、`write` 和 `transfer` 等方法，原生与文本投递使用同一组参数。直连文本模式以已展开的工具定义为准。上下文分析和请求记录会提示生效预设中明确点名、当轮未投递的 AIO 方法，并标出需要检查的角色权限、参数声明或渠道。
+工具说明由各方法维护，聊天组装器只记录显式预设引用的诊断。文件工具在注册时合并为 `inspect`、`write` 和 `transfer` 等方法，原生与文本投递使用同一组参数。直连文本模式以已展开的工具定义为准。上下文分析和请求记录会提示生效预设中明确点名、当轮未投递的 AIO 方法，并标出需要检查的角色权限、参数声明或渠道。
+
+Agent 可在原生投递时开启「合并搜索」（`toolCallConfig.semanticSearch`）。[搜索投影](../../shared/tool-calling/semantic-search.ts)按已选方法的 `searchBinding` 合并来源，保留自定义说明的独立入口。`search` 的 `query`、`limit` 映射到真实参数，`web`、`library` 只接受对应来源的高级选项。资料库名称通过授权目录解析，歧义和缺失范围在审批前返回错误。实际审批与执行沿用对应的业务方法，模型续轮和历史回放使用原函数、原始参数和调用 ID。详见[完整任务与多模型对照](../../../docs/Plan/semantic-tools-and-vcp-jev.md#跨工具的语义目录合并搜索已实施)。
 
 关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
 

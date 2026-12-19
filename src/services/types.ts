@@ -32,6 +32,7 @@ export interface MethodParameter {
 }
 
 export interface MethodMetadata {
+  searchBinding?: import("../shared/runtime/tools").SearchBinding;
   name: string;
   /** 所属工具/插件的显示名称 */
   toolName?: string;

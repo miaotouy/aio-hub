@@ -356,6 +356,22 @@ const pasteAllToolSettings = async () => {
           </el-select>
         </el-form-item>
 
+        <el-form-item
+          v-if="selectedToolDeliveryMode !== 'text'"
+          label="合并搜索"
+        >
+          <el-tooltip
+            content="使用原生函数时，网页和资料库共用搜索入口，支持按库名查找。自定义过说明的方法保留独立入口。"
+            placement="top"
+            :show-after="300"
+          >
+            <el-switch
+              v-model="editForm.toolCallConfig.semanticSearch"
+              aria-label="合并搜索"
+            />
+          </el-tooltip>
+        </el-form-item>
+
         <el-form-item v-if="canUseTextToolPrompt" label="角色转换">
           <template #label>
             <el-tooltip
@@ -493,6 +509,7 @@ const pasteAllToolSettings = async () => {
             v-for="tool in filteredTools"
             :key="tool.toolId"
             :tool="tool"
+            :catalog="discoveredTools"
             :delivery-mode="selectedToolDeliveryMode"
             :advanced="advancedTools"
             :expanded="expandedToolId === tool.toolId"

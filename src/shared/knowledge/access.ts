@@ -74,6 +74,32 @@ export function resolveAuthorizedLibraryIds(
   return requested;
 }
 
+/** Resolve names only against the accepted Agent’s own directory, before approval. */
+export async function resolveSearchLibraries(
+  access: AgentKnowledgeAccess | undefined,
+  names: string[] | undefined,
+  load: () => Promise<KnowledgeLibrary[]>
+): Promise<string[]> {
+  if (!names) return resolveAuthorizedLibraryIds(access);
+  const available = resolveAuthorizedKnowledgeLibraries(
+    access,
+    await load()
+  ).filter((l) => l.availability === "available");
+  const ids = names.map((name) => {
+    const key = name.trim();
+    const matches = available.filter((l) => l.id === key || l.name === key);
+    if (matches.length !== 1)
+      throw new KnowledgeAccessError(
+        "INVALID_REQUEST",
+        matches.length
+          ? `资料库「${key}」重名，请指定授权库 ID`
+          : `找不到可用的授权资料库「${key}」，请确认库名或 ID`
+      );
+    return matches[0].id;
+  });
+  return resolveAuthorizedLibraryIds(access, ids);
+}
+
 function toAvailableSummary(
   library: KnowledgeLibrary
 ): KnowledgeLibrarySummary {

@@ -570,7 +570,7 @@ it("keeps tool results in their original position in the analyzer and its histor
   expect(data.chatHistory.find((message) => message.nodeId === "result")?.role).toBe("tool");
 });
 
-it("uses historical models until a temporary input model is selected", async () => {
+it("uses the current agent model for draft analysis unless a temporary model is selected", async () => {
   const saved = (await runtime.backend!.sessions.get("session"))!;
   saved.detail.nodes.user.metadata = {
     profileId: "profile",
@@ -581,18 +581,18 @@ it("uses historical models until a temporary input model is selected", async () 
     expectedRevision: saved.index.repositoryRevision!,
     session: { ...saved.index, ...saved.detail },
   });
-  const historical = await preview({ pendingInput: { text: "{{modelName}}" } });
-  expect(historical.finalMessages?.slice(-1)[0]?.content).toBe(
-    "Saved history\n\n---\n\nTemporary model"
+  const draft = await preview({ pendingInput: { text: "{{modelName}}" } });
+  expect(draft.finalMessages?.slice(-1)[0]?.content).toBe(
+    "Saved history\n\n---\n\nSaved model"
   );
   const temporary = await preview({
     pendingInput: {
       text: "{{modelName}}",
-      temporaryModel: { profileId: "profile", modelId: "model" },
+      temporaryModel: { profileId: "profile", modelId: "temporary" },
     },
   });
   expect(temporary.finalMessages?.slice(-1)[0]?.content).toBe(
-    "Saved history\n\n---\n\nSaved model"
+    "Saved history\n\n---\n\nTemporary model"
   );
 });
 

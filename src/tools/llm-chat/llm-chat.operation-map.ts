@@ -427,7 +427,7 @@ const controls = group(
 const analyzer = group(
   "context-analyzer",
   "上下文分析器",
-  "在输入框下方选择「分析当前上下文」（没固定时到「更多工具」找）。看历史消息时使用该消息的「上下文分析」。",
+  "在输入框下方选择「分析当前上下文」，按会话顶栏选中的智能体和本轮临时模型预览草稿。查看原回复时，使用该消息的「上下文分析」。",
   [
     action(
       "analyzer.structured",

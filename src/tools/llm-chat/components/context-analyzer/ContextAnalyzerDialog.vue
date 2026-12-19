@@ -184,16 +184,12 @@ async function analyzeContext(signal: AbortSignal) {
   try {
     const chatStore = useLlmChatStore();
 
-    const node = props.sessionDetail.nodes?.[props.nodeId];
-    const historicalAgentId = node?.metadata?.agentId;
-
-    // 从 store 获取待发送输入
     const pendingInput = chatStore.contextAnalyzerPendingInput;
 
     const result = await getLlmContextForPreview(
       props.sessionDetail,
       props.nodeId,
-      historicalAgentId,
+      undefined,
       {
         pendingInput,
         signal,

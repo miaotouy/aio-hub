@@ -189,18 +189,19 @@ export class ChatContextRuntime {
         "SESSION_NODE_NOT_FOUND",
         "所选回复已变化，请重新打开预览"
       );
-    const historical = reply?.metadata ?? target.metadata;
+    const historical = command.pendingInput || command.purpose === "statistics"
+      ? undefined
+      : reply?.metadata ?? target.metadata;
     const agentId =
       command.agent?.id ?? historical?.agentId ?? session.index.displayAgentId;
     if (!agentId) return null;
-    // Toolbar counts follow the next send; the analyzer inspects the saved node.
+    // Draft analysis and automatic counts both follow the next send.
     const statistics = command.purpose === "statistics";
     // Branch exports require complete content. Only the interactive analyzer can omit bytes.
     const attachmentLimits =
       !owned && !statistics ? new Map<string, string>() : undefined;
     const pending = command.pendingInput;
-    const binding =
-      pending?.temporaryModel ?? (statistics ? undefined : historical);
+    const binding = pending?.temporaryModel ?? historical;
     report?.("正在加载智能体和模型配置…");
     const scope = await this.pipelines.createScope({
       agent: command.agent ?? { id: agentId },

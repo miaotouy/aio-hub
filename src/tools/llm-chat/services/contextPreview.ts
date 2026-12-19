@@ -48,7 +48,10 @@ export function createChatContextPreview() {
                 child.parentId === targetNodeId && child.role === "assistant"
             )
         : undefined;
-    const historical = reply?.metadata ?? node?.metadata;
+    const historical =
+      options?.pendingInput || statistics
+        ? undefined
+        : (reply?.metadata ?? node?.metadata);
     const trace = {
       requestId,
       sessionId: session.id,
@@ -64,9 +67,7 @@ export function createChatContextPreview() {
     const agent = trace.agentId
       ? useAgentStore().getAgentById(trace.agentId)
       : undefined;
-    const binding =
-      options?.pendingInput?.temporaryModel ??
-      (statistics ? undefined : historical);
+    const binding = options?.pendingInput?.temporaryModel ?? historical;
     const target = {
       ...trace,
       profileId: binding?.profileId || agent?.profileId,

@@ -50,7 +50,14 @@ describe("context preview command boundary", () => {
   const session = {
     id: "session",
     repositoryRevision: 3,
-    nodes: { user: { id: "user", role: "user", content: "local text" } },
+    nodes: {
+      user: {
+        id: "user",
+        role: "user",
+        content: "local text",
+        metadata: { agentId: "previous" },
+      },
+    },
   } as unknown as ChatSessionDetail;
   it("flushes the saved session before forwarding identities and transient raw input", async () => {
     const response = {

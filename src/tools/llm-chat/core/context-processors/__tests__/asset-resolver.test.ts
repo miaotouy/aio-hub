@@ -268,7 +268,7 @@ describe("asset resolver media-only request compatibility", () => {
     ).toEqual([...exchange.messages, { role: "user", content: [image] }]);
     expect(sendRequest).toHaveBeenCalledWith(
       expect.objectContaining({ messages: result.messagesForRequest }),
-      []
+      { referenceMediaAssetIds: [], collectibleMediaAssetIds: [] }
     );
     expect(tool.localMedia[0].path).toBe("C:/media/photo.png");
   });

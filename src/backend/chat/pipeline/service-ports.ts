@@ -79,6 +79,7 @@ export interface ContextResizeOptions {
   format?: "png" | "jpeg" | "webp";
 }
 export interface AssetResolverPorts extends ContextServicePorts {
+  attachmentLimits?: Map<string, string>;
   convertArrayBufferToBase64(data: ArrayBuffer | Uint8Array): Promise<string>;
   convertPdfToImages(
     buffer: ArrayBuffer | Uint8Array,

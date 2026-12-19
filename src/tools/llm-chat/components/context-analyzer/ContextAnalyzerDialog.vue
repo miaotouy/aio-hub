@@ -25,6 +25,22 @@
   >
     <template #content>
       <div class="analyzer-content">
+        <details
+          v-if="
+            contextData?.attachmentWarnings?.length && activeTab !== 'changes'
+          "
+          class="attachment-warnings"
+        >
+          <summary>
+            {{
+              contextData.attachmentWarnings.length
+            }}
+            个附件超出大小限制，预览仅保留附件信息，Token 用量为估算值。查看详情
+          </summary>
+          <div v-for="(warning, i) in contextData.attachmentWarnings" :key="i">
+            {{ warning }}
+          </div>
+        </details>
         <el-tabs
           v-model="activeTab"
           class="analyzer-tabs"
@@ -209,6 +225,20 @@ async function analyzeContext(signal: AbortSignal) {
 </script>
 
 <style scoped>
+.attachment-warnings {
+  flex: none;
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--el-color-warning);
+  line-height: 1.6;
+  margin-bottom: 8px;
+}
+
+.attachment-warnings summary {
+  cursor: pointer;
+}
+
 .analyzer-tabs.show-status {
   flex: none;
 }

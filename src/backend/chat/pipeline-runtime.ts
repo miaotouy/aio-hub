@@ -49,6 +49,7 @@ export interface ChatPipelineScopeOptions {
   agent: ToolAgentReference;
   profileId?: string;
   statistics?: boolean;
+  attachmentLimits?: Map<string, string>;
   signal?: AbortSignal;
 }
 /** Shared production assembly for previews and accepted chat turns. Flags stay on each caller's context. */
@@ -145,7 +146,8 @@ export class ChatPipelineRuntime {
           scope,
           settings,
           profiles,
-          logger
+          logger,
+          options.attachmentLimits
         );
         const tokenPorts = {
           logger,
@@ -212,6 +214,7 @@ export class ChatPipelineRuntime {
           assetResolver: {
             ...diagnostics,
             ...scope,
+            attachmentLimits: options.attachmentLimits,
             getAttachmentBuffer: attachments.read,
             convertPdfToImages: scope.convertPdfToImages,
           },

@@ -4,7 +4,10 @@ import {
   createAttachmentResolution,
   type TranscriptionReadPorts,
 } from "./context-utils/attachment-resolution";
-import { ContextDependencyError } from "../../shared/chat/context-errors";
+import {
+  AttachmentSizeError,
+  ContextDependencyError,
+} from "../../shared/chat/context-errors";
 import { ContextAttachmentError } from "./context-attachment-error";
 import { createDocxParser } from "../../utils/docx-core";
 import { createZipDocumentSplitter } from "./context-utils/zip-document-split-runtime";
@@ -42,7 +45,8 @@ export function createContextAttachments(
   scope: Scope,
   settings: ChatSettings,
   profiles: LlmProfile[],
-  logger: ContextLogger
+  logger: ContextLogger,
+  attachmentLimits?: Map<string, string>
 ) {
   const smartDecode = createTextDecoder(logger).smartDecode;
   const metadata = new Map<string, Promise<Asset | null>>();
@@ -65,6 +69,7 @@ export function createContextAttachments(
       return await scope.getAttachmentBuffer(attachment);
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw error;
+      if (attachmentLimits && error instanceof AttachmentSizeError) throw error;
       throw new ContextAttachmentError(attachment, "读取", error);
     }
   };
@@ -90,6 +95,8 @@ export function createContextAttachments(
           })
         );
       } catch (error) {
+        if (attachmentLimits && error instanceof AttachmentSizeError)
+          throw error;
         throw new ContextDependencyError(
           "已保存的附件转写无法读取，请在资产库检查转写结果",
           { cause: error }
@@ -110,6 +117,7 @@ export function createContextAttachments(
   };
   const resolver = createAttachmentResolution({
     logger,
+    attachmentLimits,
     getAssetById,
     getAttachmentBuffer: read,
     smartDecode,

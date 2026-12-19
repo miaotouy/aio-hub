@@ -220,6 +220,8 @@ export interface GetContextPreviewOptions {
  * 上下文预览分析结果
  */
 export interface ContextPreviewData {
+  /** 附件超限时保留元数据和估算值，预览省略对应的二进制内容。 */
+  attachmentWarnings?: string[];
   /** 本次预览实际启用的处理器，按执行顺序排列。 */
   processorIds?: string[];
   toolDelivery?: import("./tool-delivery").ChatToolDelivery;

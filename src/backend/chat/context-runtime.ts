@@ -195,6 +195,9 @@ export class ChatContextRuntime {
     if (!agentId) return null;
     // Toolbar counts follow the next send; the analyzer inspects the saved node.
     const statistics = command.purpose === "statistics";
+    // Branch exports require complete content. Only the interactive analyzer can omit bytes.
+    const attachmentLimits =
+      !owned && !statistics ? new Map<string, string>() : undefined;
     const pending = command.pendingInput;
     const binding =
       pending?.temporaryModel ?? (statistics ? undefined : historical);
@@ -204,6 +207,7 @@ export class ChatContextRuntime {
       themeVariables,
       profileId: binding?.profileId,
       statistics,
+      attachmentLimits,
       signal,
     });
     try {
@@ -391,6 +395,9 @@ export class ChatContextRuntime {
       report?.("正在生成分析结果…");
       return {
         ...preview,
+        ...(attachmentLimits?.size && {
+          attachmentWarnings: [...attachmentLimits.values()],
+        }),
         processorIds: scope.processorIds,
         ...(!statistics && {
           toolDelivery: toolPlan.delivery,
@@ -421,6 +428,7 @@ export class ChatContextRuntime {
           ...preview.statistics,
           isEstimated:
             preview.statistics.isEstimated ||
+            !!attachmentLimits?.size ||
             context.sharedData.get("hasDeferredMedia") === true ||
             context.sharedData.get("hasDeferredVcpMemory") === true ||
             declarations.length > 0,

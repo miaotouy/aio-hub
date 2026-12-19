@@ -274,6 +274,67 @@ it("budgets a long Responses video as a reference and previews it without loadin
   );
 });
 
+it("keeps analyzing text and later media when attachments exceed read and inline limits", async () => {
+  const dir = path.join(root, "assets");
+  await fs.mkdir(dir, { recursive: true });
+  const large = path.join(dir, "large.png");
+  await fs.writeFile(large, "");
+  await fs.truncate(large, 65 * 1024 * 1024);
+  await fs.writeFile(path.join(dir, "short.wav"), "sample");
+  const audio = {
+    id: "short",
+    name: "short.wav",
+    type: "audio",
+    mimeType: "audio/wav",
+    path: "short.wav",
+    size: 6,
+  };
+  const result = await preview({
+    pendingInput: {
+      text: "Keep this message",
+      attachments: [
+        {
+          id: "large",
+          name: "large.png",
+          path: "large.png",
+          type: "image",
+          mimeType: "image/png",
+        },
+        {
+          ...audio,
+          id: "long",
+          name: "long.wav",
+          path: "long.wav",
+          size: 10 * 1024 * 1024,
+        },
+        audio,
+      ],
+    },
+  });
+  expect(result.attachmentWarnings).toEqual([
+    expect.stringContaining("large.png"),
+    expect.stringContaining("long.wav"),
+  ]);
+  expect(result.statistics.isEstimated).toBe(true);
+  const parts = result.finalMessages.flatMap((msg) =>
+    Array.isArray(msg.content) ? msg.content : []
+  );
+  expect(parts).toContainEqual(
+    expect.objectContaining({
+      type: "text",
+      text: expect.stringContaining("Keep this message"),
+    })
+  );
+  expect(parts).toContainEqual({
+    type: "audio",
+    source: {
+      type: "base64",
+      media_type: "audio/wav",
+      data: Buffer.from("sample").toString("base64"),
+    },
+  });
+});
+
 it.each(["missing", "decoder"])(
   "returns an actionable attachment failure and persists its cause when %s fails",
   async (failure) => {

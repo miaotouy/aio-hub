@@ -18,13 +18,18 @@ import {
 } from "../../image-references";
 import { usesClientVideo } from "../../media-input";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
-import { ContextDependencyError } from "../../../../shared/chat/context-errors";
+import {
+  AttachmentSizeError,
+  ContextDependencyError,
+} from "../../../../shared/chat/context-errors";
 import {
   ContextAttachmentError,
   attachmentDiagnostics,
 } from "../../context-attachment-error";
 import {
   encodedMediaBytes,
+  MAX_INLINE_MEDIA_PART_BYTES,
+  MAX_INLINE_MEDIA_TOTAL_BYTES,
   exceedsInlineMediaBudget,
   toolMediaSizeNotice,
 } from "../../../../shared/chat/request-budget";
@@ -53,10 +58,11 @@ interface ProcessedImage {
   sent: ImageDimensions;
 }
 
-class InlineMediaSizeError extends ContextDependencyError {}
+class InlineMediaSizeError extends AttachmentSizeError {}
 
 /** Original processor with execution-owned host services. */
 export function createAssetResolver({
+  attachmentLimits,
   logger,
   errorHandler,
   convertArrayBufferToBase64,
@@ -375,17 +381,44 @@ export function createAssetResolver({
             });
             continue;
           }
+          const type = asset.type;
+          if (type === "other") {
+            logger.warn("跳过不支持的附件类型", {
+              assetType: type,
+              assetName: asset.name,
+            });
+            continue;
+          }
           const ensureFits = (encodedBytes: number) => {
             if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal)) {
               stage = "大小检查";
+              const limit =
+                encodedBytes > MAX_INLINE_MEDIA_PART_BYTES
+                  ? `单项 ${MAX_INLINE_MEDIA_PART_BYTES / 1024 ** 2} MiB`
+                  : `合计 ${MAX_INLINE_MEDIA_TOTAL_BYTES / 1024 ** 2} MiB`;
               throw new InlineMediaSizeError(
-                `附件「${asset.name}」超出内联媒体大小限制。请压缩、剪成片段，或减少本次发送的附件。`
+                `附件「${asset.name}」超出内联媒体大小限制（编码后${limit}）。请压缩或减少附件。`
               );
             }
           };
           const reserve: ReserveInlineMedia = (encodedBytes) => {
             ensureFits(encodedBytes);
             encodedMediaTotal += encodedBytes;
+          };
+          const deferMedia = () => {
+            // 统计按元数据估算媒体 Token，保留附件供计算器使用。
+            // PDF 在视觉模型下会转为图片，空消息占位文字沿用最终媒体类型。
+            const deferredType =
+              type === "document" &&
+              asset.mimeType === "application/pdf" &&
+              !context.capabilities?.document &&
+              context.capabilities?.vision
+                ? "image"
+                : type;
+            const types = deferredMedia.get(msg) || [];
+            types.push(deferredType);
+            deferredMedia.set(msg, types);
+            context.sharedData.set("hasDeferredMedia", true);
           };
           const previousMediaTotal = encodedMediaTotal;
           let stage = "准备";
@@ -408,32 +441,10 @@ export function createAssetResolver({
           };
           try {
             if (
-              asset.type !== "image" &&
-              asset.type !== "document" &&
-              asset.type !== "audio" &&
-              asset.type !== "video"
+              context.previewPurpose === "statistics" ||
+              attachmentLimits?.has(asset.id)
             ) {
-              logger.warn("跳过不支持的附件类型", {
-                assetType: asset.type,
-                assetName: asset.name,
-              });
-              continue;
-            }
-
-            if (context.previewPurpose === "statistics") {
-              // 统计按元数据估算媒体 Token，保留附件供计算器使用。
-              // PDF 在视觉模型下会转为图片，空消息占位文字沿用最终媒体类型。
-              const type =
-                asset.type === "document" &&
-                asset.mimeType === "application/pdf" &&
-                !context.capabilities?.document &&
-                context.capabilities?.vision
-                  ? "image"
-                  : asset.type;
-              const types = deferredMedia.get(msg) || [];
-              types.push(type);
-              deferredMedia.set(msg, types);
-              context.sharedData.set("hasDeferredMedia", true);
+              deferMedia();
               continue;
             }
 
@@ -551,6 +562,12 @@ export function createAssetResolver({
             context.signal?.throwIfAborted();
             if (error instanceof Error && error.name === "AbortError")
               throw error;
+            if (attachmentLimits && error instanceof AttachmentSizeError) {
+              encodedMediaTotal = previousMediaTotal;
+              attachmentLimits.set(asset.id, error.message);
+              deferMedia();
+              continue;
+            }
             if (error instanceof ContextDependencyError) throw error;
             if (
               !isAgentImageDelivery(asset) &&

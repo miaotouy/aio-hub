@@ -14,7 +14,10 @@ import {
 } from "../../../shared/chat/pipeline-attachment";
 import type { Asset } from "../../../types/asset-management";
 import type { ContextLogger } from "../../../shared/chat/pipeline/ports";
-import { ContextDependencyError } from "../../../shared/chat/context-errors";
+import {
+  AttachmentSizeError,
+  ContextDependencyError,
+} from "../../../shared/chat/context-errors";
 export interface ResolvedAttachment<TAttachment extends AttachmentLike> {
   type: "text" | "media";
   /** 格式化后的文本内容 (包含 [文件: xxx] 或 [转写: xxx] 包装) */
@@ -39,6 +42,7 @@ export interface TranscriptionReadPorts {
   getTranscriptionText(asset: Asset): Promise<string | null>;
 }
 export interface AttachmentResolutionPorts {
+  attachmentLimits?: Map<string, string>;
   logger: ContextLogger;
   getAssetById(id: string): Promise<Asset | null>;
   getAttachmentBuffer(attachment: AttachmentLike): Promise<ArrayBuffer>;
@@ -315,6 +319,10 @@ export function createAttachmentResolution(ports: AttachmentResolutionPorts) {
         asset,
       };
     } catch (error) {
+      if (ports.attachmentLimits && error instanceof AttachmentSizeError) {
+        ports.attachmentLimits.set(asset.id, error.message);
+        return { type: "media", asset };
+      }
       if (needsGeneratedImageText) return unavailableImage();
       if (error instanceof ContextDependencyError) throw error;
       logger.error("解析附件内容出错", error, { assetId: attachment.id });

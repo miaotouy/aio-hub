@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import {
+  AttachmentSizeError,
+  ContextDependencyError,
+} from "../../shared/chat/context-errors";
 import {
   containedApplicationPath,
   applicationPath,
@@ -14,6 +19,9 @@ import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import type { VcpLocalMediaBinding } from "../../types/local-media";
 
 const MAX_BYTES = 64 * 1024 * 1024;
+const digest = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
+
 export interface ContextAttachmentHost {
   root: string;
   getAssetRoot(): Promise<string>;
@@ -27,6 +35,8 @@ export interface ContextAttachmentHost {
 /** Task-scoped immutable byte snapshots. Every local access rechecks current path policy. */
 export class NodeContextAttachments {
   private snapshots = new Map<string, Promise<ArrayBuffer>>();
+  private cachedImages = new Map<string, ArrayBuffer>();
+  private evictedImages = new Map<string, string>();
   private bytes = 0;
   private closed = false;
   private owner: AsyncOperationOwner;
@@ -45,6 +55,17 @@ export class NodeContextAttachments {
   }
   read(attachment: PipelineAttachment): Promise<ArrayBuffer> {
     return this.owner.observe(() => this.readSnapshot(attachment));
+  }
+  // Only library images can be reloaded. Keep local files pinned and preserve
+  // the content used by earlier token estimates and slice plans on a cache miss.
+  private makeRoom(size: number) {
+    for (const [key, image] of this.cachedImages) {
+      if (this.bytes + size <= MAX_BYTES) break;
+      this.evictedImages.set(key, digest(new Uint8Array(image)));
+      this.cachedImages.delete(key);
+      this.snapshots.delete(key);
+      this.bytes -= image.byteLength;
+    }
   }
   private async readSnapshot(
     attachment: PipelineAttachment
@@ -83,41 +104,62 @@ export class NodeContextAttachments {
     let pending = this.snapshots.get(key);
     if (!pending) {
       pending = (async () => {
+        const tooLarge = () =>
+          new AttachmentSizeError(
+            `附件「${attachment.name}」超过单文件读取上限 64 MiB，请压缩后重试。`
+          );
         let data: Uint8Array;
         if (source.kind === "message-text") {
-          if (source.text.length > MAX_BYTES)
-            throw new Error("正文附件超过 64 MiB");
+          if (source.text.length > MAX_BYTES) throw tooLarge();
           data = new TextEncoder().encode(source.text);
         } else if (source.kind === "inline") {
+          if (source.base64.length > Math.ceil(MAX_BYTES / 3) * 4)
+            throw tooLarge();
           if (
-            source.base64.length > Math.ceil(MAX_BYTES / 3) * 4 ||
             !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
               source.base64
             )
           )
-            throw new Error("附件 Base64 数据无效或过大");
+            throw new Error("附件 Base64 数据无效");
           data = Buffer.from(source.base64, "base64");
         } else if (security) data = await security.readBytes(file!);
         else {
           const handle = await fs.open(file!, "r");
           try {
             const stat = await handle.stat();
-            if (!stat.isFile() || stat.size > MAX_BYTES)
-              throw new Error("附件需为 64 MiB 内的普通文件");
+            if (!stat.isFile()) throw new Error("附件需为普通文件");
+            if (stat.size > MAX_BYTES) throw tooLarge();
             data = await handle.readFile();
           } finally {
             await handle.close();
           }
         }
         this.check();
-        if (
-          data.byteLength > MAX_BYTES ||
-          this.bytes + data.byteLength > MAX_BYTES
-        )
-          throw new Error("上下文附件总量超过 64 MiB，请减少附件");
-        this.bytes += data.byteLength;
+        if (data.byteLength > MAX_BYTES) throw tooLarge();
+        const previous = this.evictedImages.get(key);
+        if (previous && previous !== digest(data))
+          throw new ContextDependencyError(
+            `附件「${attachment.name}」内容已变化，请重新发送。`
+          );
+        const reloadable =
+          source.kind === "asset-library" && attachment.type === "image";
+        this.makeRoom(data.byteLength);
+        const fits = this.bytes + data.byteLength <= MAX_BYTES;
+        if (!fits && !reloadable)
+          throw new AttachmentSizeError(
+            `加入「${attachment.name}」后，上下文附件总量超过 64 MiB，请减少附件后重试。`
+          );
         const snapshot = new ArrayBuffer(data.byteLength);
         new Uint8Array(snapshot).set(data);
+        if (fits) {
+          this.bytes += snapshot.byteLength;
+          if (reloadable) this.cachedImages.set(key, snapshot);
+          this.evictedImages.delete(key);
+        } else {
+          // Pinned files occupy the cache; process this image without retaining it.
+          this.evictedImages.set(key, previous ?? digest(data));
+          this.snapshots.delete(key);
+        }
         return snapshot;
       })();
       this.snapshots.set(key, pending);
@@ -131,7 +173,7 @@ export class NodeContextAttachments {
     security?.ensureSize(snapshot.byteLength);
     return snapshot;
   }
-  /** Reopen derived transcription bytes after send preparation; source media snapshots stay pinned. */
+  /** Reopen derived transcription bytes after send preparation; preserve source media identity. */
   async invalidateTranscriptions() {
     await Promise.all(
       [...this.snapshots].map(async ([key, pending]) => {
@@ -152,6 +194,8 @@ export class NodeContextAttachments {
     this.closed = true;
     return (this.disposal ??= this.owner.dispose().then(() => {
       this.snapshots.clear();
+      this.cachedImages.clear();
+      this.evictedImages.clear();
       this.bytes = 0;
     }));
   }

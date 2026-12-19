@@ -342,7 +342,7 @@ Cookie 身份的共享原生加密叶子通过 `secret-tool` 访问桌面 Secret
 
 ## 共享上下文附件与图片服务
 
-`src/background-runtime/context/attachments.ts` 的 `NodeContextAttachments` 接受应用根、当前资产根和本地文件安全策略端口，支持正文、inline、资产库、本地文件与智能体私有附件。任务第一次读取时固定字节快照；预算和发送复用同一份内容。本地路径每次访问都重新检查当前沙箱、死区与审批，外部策略更新可撤销后续读取。应用与资产路径继续使用现有真实祖先路径校验，单文件和任务字节快照总量上限为 64 MiB。生命周期结束后调用 `dispose()`。
+`src/background-runtime/context/attachments.ts` 的 `NodeContextAttachments` 接受应用根、当前资产根和本地文件安全策略端口，支持正文、inline、资产库、本地文件与智能体私有附件。任务内的单文件读取上限和快照缓存容量均为 64 MiB。缓存空间不足时优先释放资产库原图，再次读取时核对内容摘要，确保估算和发送使用相同内容。其他附件保留首次读取的快照。图片按切片、缩放和压缩后的 Base64 大小计入发送预算。本地路径每次访问都重新检查当前沙箱、死区与审批，外部策略更新可撤销后续读取。应用与资产路径继续使用现有真实祖先路径校验。生命周期结束后调用 `dispose()`。
 
 `src/background-runtime/context/images.ts` 的 `NodeContextImages` 由执行所有者持有，加载 `native-runtime/knowledge-addon.node` 的 `RasterImageRuntime`。解码、EXIF 方向归一化、像素方差分析、裁剪、缩放与编码在原生后台线程执行；同时只保留一个活动解码组，队列上限 32。输入和输出单张上限 64 MiB，解码像素上限 32 Mi；支持 PNG/JPEG/WebP/GIF/BMP/TIFF/ICO/PNM 解码，动图按静态首帧处理。输出支持 PNG、白底 JPEG 与按质量编码 WebP。SVG、AVIF 与 PDF/Office 转图继续在专门服务中适配。
 

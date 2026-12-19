@@ -380,6 +380,69 @@ describe("Node production context images", () => {
     });
   });
 
+  it("compresses library images beyond the snapshot budget and checks reloaded originals", async () => {
+    const dir = path.join(root, "assets");
+    await fs.mkdir(dir);
+    const originals: PipelineAttachment[] = [];
+    for (const color of [60, 180]) {
+      const name = `${color}.png`;
+      const file = path.join(dir, name);
+      const png = pngFixture(40, 20, () => [color, 20, 30, 255]);
+      await fs.writeFile(file, bytes(png.buffer));
+      // Sparse padding exercises the real byte limit without decoding millions of pixels.
+      await fs.truncate(file, 33 * 1024 * 1024);
+      originals.push({
+        ...asset(name),
+        source: { kind: "asset-library", path: name },
+      });
+    }
+    const scope = images.createScope(attachments(), { logger });
+    try {
+      const ctx = {
+        messages: originals.map((original) => ({
+          role: "user",
+          content: "",
+          _attachments: [original],
+        })),
+        agentConfig: {
+          modelId: "local",
+          parameters: {
+            imageCompression: {
+              enabled: true,
+              format: "webp",
+              maxDimension: 20,
+            },
+          },
+        },
+        settings: { requestSettings: {} },
+        sharedData: new Map(),
+        logs: [],
+      } as unknown as PipelineContext;
+      await createAssetResolver({
+        ...scope,
+        logger,
+        errorHandler: { handle: vi.fn() },
+        convertPdfToImages: vi.fn(),
+      }).execute(ctx);
+      for (const message of ctx.messages) {
+        expect(message.content).toContainEqual({
+          type: "image",
+          imageBase64: expect.stringMatching(/^UklGR/),
+        });
+        expect(message._attachments?.[0].imageAnalysis?.sent).toMatchObject([
+          { width: 20, height: 10 },
+        ]);
+      }
+      await scope.getAttachmentBuffer(originals[0]);
+      await fs.writeFile(path.join(dir, originals[1].name), "replacement");
+      await expect(scope.getAttachmentBuffer(originals[1])).rejects.toThrow(
+        "内容已变化"
+      );
+    } finally {
+      await scope.dispose();
+    }
+  });
+
   it("pins authorized bytes across budget and actual asset materialization and uses per-slice image costs", async () => {
     const fixture = longImageFixture();
     await fs.writeFile(path.join(root, "long.png"), bytes(fixture.buffer));

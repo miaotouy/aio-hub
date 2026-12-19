@@ -29,7 +29,9 @@ export class ContextAttachmentError extends ContextDependencyError {
     readBytes?: number
   ) {
     super(
-      `附件「${asset.name}」${stage}失败，请检查原文件及资产目录，或移除该附件后重试。`,
+      cause instanceof ContextDependencyError
+        ? cause.message
+        : `附件「${asset.name}」${stage}失败，请检查原文件及资产目录，或移除该附件后重试。`,
       { cause }
     );
     this.name = "ContextAttachmentError";

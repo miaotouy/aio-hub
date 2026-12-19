@@ -11,3 +11,6 @@ export class ContextDependencyError extends Error {
     this.name = "ContextDependencyError";
   }
 }
+
+/** The analyzer may omit the bytes but keep the attachment for token estimates. */
+export class AttachmentSizeError extends ContextDependencyError {}

@@ -1,6 +1,14 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+/** Seed new agents only; existing agents without this setting retain their behavior. */
+export const DEFAULT_AGENT_IMAGE_COMPRESSION = {
+  enabled: true,
+  maxDimension: 2048,
+  format: "webp",
+  quality: 0.85,
+} as const;
+
 export function resolveEffectiveImageMaxDimension(
   capabilities?: { maxImageDimension?: number } | null,
   imageCompression?: { enabled: boolean; maxDimension?: number } | null

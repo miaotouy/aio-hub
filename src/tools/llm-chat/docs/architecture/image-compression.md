@@ -1,10 +1,12 @@
 # 图片压缩
 
-> 核对：2026-12-12。生产处理在 Bun 后台执行，原附件继续保留在资产库。
+> 核对：2026-12-19。生产处理在 Bun 后台执行，原附件继续保留在资产库。
 
 ## 配置
 
 Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控制用户压缩策略，编辑入口为 [ModelParametersEditor.vue](../../../agent-manager/components/parameters/ModelParametersEditor.vue) 的图片压缩面板。
+
+首次使用时创建的向导和新建 Agent 默认开启图片压缩，使用 WebP、质量 85%、长边上限 2048 像素。预设中指定的图片压缩配置优先，已有 Agent 沿用原设置。
 
 | 字段 | 行为 |
 | --- | --- |

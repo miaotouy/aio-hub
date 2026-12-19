@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { DEFAULT_AGENT_IMAGE_COMPRESSION } from "@/shared/chat/image-dimensions";
 
 import { reactive, watch, ref, computed, shallowRef } from "vue";
 import { ElMessageBox } from "element-plus";
@@ -271,6 +272,9 @@ const loadFormData = async () => {
 
   Object.assign(editForm, formValues(sourceData));
   if (props.mode === "create") {
+    editForm.parameters.imageCompression ??= {
+      ...DEFAULT_AGENT_IMAGE_COMPRESSION,
+    };
     for (const asset of editForm.assets) asset.entryId = crypto.randomUUID();
   }
 

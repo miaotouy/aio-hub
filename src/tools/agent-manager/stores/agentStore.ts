@@ -24,6 +24,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
  */
 
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
+import { DEFAULT_AGENT_IMAGE_COMPRESSION } from "@/shared/chat/image-dimensions";
 import { defineStore } from "pinia";
 import { toRaw } from "vue";
 import { listen } from "@/platform/native/events";
@@ -322,6 +323,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
         parameters: {
           // 默认值
           maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
+          imageCompression: { ...DEFAULT_AGENT_IMAGE_COMPRESSION },
           // 传入的标准参数会覆盖默认值
           ...(options?.parameters || {}),
           // 单独处理自定义参数容器，确保它不会被上面的展开覆盖掉

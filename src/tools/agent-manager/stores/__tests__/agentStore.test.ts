@@ -86,6 +86,7 @@ describe("agentStore migration loading", () => {
       profileId: "profile-1",
       modelId: "model-1",
       defaultGreetingId: "wizard-greeting",
+      parameters: { imageCompression: { enabled: true, format: "webp" } },
       toolCallConfig: {
         enabled: true,
         skillAccess: { bindings: { "aio-guide": { enabled: true } } },
@@ -97,6 +98,27 @@ describe("agentStore migration loading", () => {
     expect(guide).not.toHaveProperty("builtinSkillIds");
     await store.createDefaultAgents();
     expect(store.agents).toHaveLength(1);
+  });
+
+  it("keeps an explicit opt-out when creating an agent from a preset", () => {
+    const store = useAgentStore();
+    const imageCompression = {
+      enabled: false,
+      format: "jpeg" as const,
+      quality: 0.7,
+    };
+    const id = store.createAgent(
+      "Custom",
+      "profile",
+      "model",
+      {
+        parameters: { imageCompression },
+      },
+      false
+    );
+    expect(store.getAgentById(id)?.parameters?.imageCompression).toEqual(
+      imageCompression
+    );
   });
 
   it("waits for a usable model before preparing the first-use guide", async () => {

@@ -584,7 +584,7 @@ function buildMethods(
         name: MEDIA_GENERATE,
         displayName: "生成媒体",
         description:
-          "返回媒体资产。展示图片用回执的 display；音视频用带 controls 的 audio/video 标签，src 填资产 path。",
+          "使用默认模型时直接填 kind 和 prompt。展示图片用回执的 display；音视频用带 controls 的 audio/video 标签，src 填资产 path。",
         agentCallable: true,
         executionMode: "sync",
         parameters: generationFields,

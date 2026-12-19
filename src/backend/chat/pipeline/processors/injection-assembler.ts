@@ -68,7 +68,7 @@ import {
 
 import { runContextOperation } from "../runContextOperation";
 import type { InjectionAssemblerPorts } from "../service-ports";
-import { applyToolGuidance } from "../tool-guidance";
+import { recordPresetToolWarnings } from "../preset-tool-warnings";
 
 function historyWithoutPastTurns(
   context: PipelineContext
@@ -558,7 +558,7 @@ export function createInjectionAssembler({
         activePresetMessages.length === 0 &&
         worldbookInHistory.length === 0
       ) {
-        applyToolGuidance(context, presetReferences, getKnownToolMethods);
+        recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
         ensureRuntimeInstructions(context);
         context.logs.push({
           processorId: "primary:injection-assembler",
@@ -1123,7 +1123,7 @@ export function createInjectionAssembler({
           sourceId: "context-compaction-tool",
         });
       }
-      applyToolGuidance(context, presetReferences, getKnownToolMethods);
+      recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
       ensureRuntimeInstructions(context);
       if (runtimeToolMessage) insertRuntimeContext(context, runtimeToolMessage);
       const message = `注入组装完成，最终消息数: ${context.messages.length}。`;

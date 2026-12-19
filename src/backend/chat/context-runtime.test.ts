@@ -2549,7 +2549,7 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
 });
 
-it("guides tool choices from delivered methods and flags references in active presets", async () => {
+it("reports unavailable tool references in active presets", async () => {
   const { registry, agents } = runtime.backend!;
   const method = (name: string, bridgeNative?: null) => ({
     metadata: {
@@ -2570,11 +2570,6 @@ it("guides tool choices from delivered methods and flags references in active pr
     id: "vcp:LightMemo",
     name: "LightMemo",
     methods: [method("SearchRAG", null)],
-  });
-  await registry.register({
-    id: "vcp:VSearch",
-    name: "VSearch",
-    methods: [method("VSearch")],
   });
   const llm = runtime.configuration!;
   const config = await llm.load();
@@ -2602,7 +2597,7 @@ it("guides tool choices from delivered methods and flags references in active pr
       ...preset,
       name: "日记预设",
       content: textMessageParts(
-        "使用 vcp:DailyNote.create 或 vcp:DailyNote.update，并用 vcp:LightMemo.SearchRAG 查找。联网调研用 VSearch，查网页。"
+        "使用 vcp:DailyNote.create 或 vcp:DailyNote.update，并用 vcp:LightMemo.SearchRAG 查找。"
       ),
     },
     {
@@ -2630,13 +2625,6 @@ it("guides tool choices from delivered methods and flags references in active pr
   };
   await save("native", false);
   const native = await preview();
-  const guide = native.nativeRequestMessages!
-    .map((msg) => msg.content)
-    .join("\n")
-    .split("## 工具使用指引");
-  expect(guide).toHaveLength(2);
-  expect(guide[1]).toContain("用创建记录新事件");
-  expect(guide[1]).not.toMatch(/优先更新|LightMemo/);
   expect(native.presetToolWarnings).toEqual([
     expect.objectContaining({
       id: preset.id,
@@ -2648,11 +2636,6 @@ it("guides tool choices from delivered methods and flags references in active pr
       reference: "vcp:LightMemo.SearchRAG",
       reason: "schema",
     }),
-    expect.objectContaining({
-      id: preset.id,
-      reference: "vcp:VSearch.VSearch",
-      reason: "access",
-    }),
   ]);
   expect((await preview({ purpose: "statistics" })).statistics).toEqual(
     native.statistics
@@ -2660,19 +2643,12 @@ it("guides tool choices from delivered methods and flags references in active pr
 
   await save("text", true);
   const text = await preview();
-  expect(text.finalMessages.map((msg) => msg.content).join("\n")).toContain(
-    "用 LightMemo 搜索旧对话线索和日记"
-  );
   expect(text.presetToolWarnings?.map(({ reference }) => reference)).toEqual([
     "vcp:DailyNote.update",
-    "vcp:VSearch.VSearch",
   ]);
 
   await save("text", false);
   const withoutDefinitions = await preview();
-  expect(
-    withoutDefinitions.finalMessages.map((msg) => msg.content).join("\n")
-  ).not.toContain("工具使用指引");
   expect(withoutDefinitions.presetToolWarnings).toEqual(
     expect.arrayContaining([
       expect.objectContaining({

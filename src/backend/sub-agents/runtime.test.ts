@@ -27,7 +27,11 @@ import type {
   ToolTaskSnapshot,
   ToolArguments,
 } from "../../shared/runtime/tools";
-import type { SubAgentTaskSnapshot } from "../../shared/runtime/sub-agents";
+import type {
+  SubAgentHistoryPage,
+  SubAgentRpc,
+  SubAgentTaskSnapshot,
+} from "../../shared/runtime/sub-agents";
 let root: string, assets: string, runtime: BackgroundRuntimeServices;
 let requests: WireRequest[],
   frames: (options: TransportOptions) => AsyncIterable<string>;
@@ -150,6 +154,27 @@ function result(task: ToolTaskSnapshot) {
     state: string;
   };
 }
+type Continuation = SubAgentRpc["subAgents.continueConversation"];
+function followUp(
+  {
+    taskId,
+    conversationId,
+    childSessionId,
+  }: Pick<SubAgentTaskSnapshot, "taskId" | "conversationId" | "childSessionId">,
+  message: string
+): Continuation["params"] {
+  return {
+    operationId: crypto.randomUUID(),
+    taskId,
+    conversationId,
+    childSessionId,
+    message,
+  };
+}
+const send = (command: Continuation["params"]) =>
+  call("subAgents.continueConversation", command) as Promise<
+    Continuation["result"]
+  >;
 const snapshot = (taskId: string) => runtime.subAgents!.get(taskId);
 const completed = (taskId: string) =>
   until(
@@ -470,8 +495,110 @@ it("accepts background work immediately, queues continuation, and appends guidan
     )
   ).toHaveLength(1);
   expect(requests).toHaveLength(3);
+  const inputs = Object.values(saved!.detail.nodes).filter(
+    (node) => node.role === "user"
+  );
+  for (const task of [first, second, last]) {
+    expect(
+      inputs.find(
+        (node) =>
+          node.metadata?.origin?.taskId === task.taskId &&
+          node.metadata.origin.kind === "agent"
+      )?.metadata?.origin
+    ).toMatchObject({
+      actorId: "parent",
+      channel: "sub_agent",
+    });
+  }
+  expect(
+    inputs.find((node) => getMessageText(node) === "keep this guidance")
+      ?.metadata?.origin
+  ).toMatchObject({ kind: "user", channel: "user_intervention" });
+});
+it("queues one human turn per operation, preserves senders on reload and continues from the latest reply", async () => {
+  const first = result(await ask({ agentId: "child", message: "initial" }));
+  const guidance = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "send_task_message",
+    args: { taskId: first.taskId, message: "agent guidance" },
+    agent: { id: "parent" },
+  });
+  expect((await finish(guidance.id)).status).toBe("completed");
+  const started = deferred(),
+    release = deferred();
+  frames = async function* () {
+    if (requests.length === 2) {
+      started.resolve();
+      await release.promise;
+    }
+    yield frame(`answer ${requests.length}`);
+    yield "data: [DONE]\n\n";
+  };
+  const next = await send(followUp(first, "first human turn"));
+  const command = followUp(first, "another question\nsecond line");
+  let queued: Continuation["result"];
+  try {
+    await started.promise;
+    expect(next.queued).toBe(false);
+    const [a, b] = await Promise.all([send(command), send(command)]);
+    queued = a;
+    expect(b).toEqual(a);
+    expect(a).toMatchObject({
+      queued: true,
+      childSessionId: first.childSessionId,
+      conversationId: first.conversationId,
+    });
+    expect(a.taskId).not.toBe(next.taskId);
+    expect(requests).toHaveLength(2);
+    await expect(send({ ...command, message: "changed" })).rejects.toThrow(
+      "SUB_AGENT_OPERATION_CONFLICT"
+    );
+    await expect(send({ ...command, taskId: next.taskId })).rejects.toThrow(
+      "SUB_AGENT_OPERATION_CONFLICT"
+    );
+    await expect(send({ ...command, childSessionId: "wrong" })).rejects.toThrow(
+      "SUB_AGENT_CONVERSATION_MISMATCH"
+    );
+    await expect(
+      call("subAgents.continueConversation", { ...command, agentId: "other" })
+    ).rejects.toThrow("INVALID_ARGUMENTS");
+  } finally {
+    release.resolve();
+  }
+  expect((await completed(queued.taskId)).result?.summary).toBe("answer 3");
+  expect(JSON.stringify(requests[2].body)).toContain("answer 2");
+  expect((await snapshot(first.taskId)).result?.summary).toBe("child reply");
+  await runtime.shutdown();
+  runtime = create();
+  expect(await send(command)).toEqual(queued);
+  expect(requests).toHaveLength(3);
+  const saved = (await runtime.backend!.sessions.get(first.childSessionId))!;
+  const nodes = Object.values(saved.detail.nodes);
+  expect(
+    nodes.find((node) => getMessageText(node) === "agent guidance")?.metadata
+      ?.origin
+  ).toMatchObject({ kind: "agent", actorId: "parent" });
+  const inputs = nodes.filter(
+    (node) => getMessageText(node) === command.message
+  );
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0]).toMatchObject({
+    role: "user",
+    metadata: {
+      origin: {
+        kind: "user",
+        channel: "user_intervention",
+        taskId: queued.taskId,
+      },
+    },
+  });
+  expect(
+    nodes.find((node) => getMessageText(node) === "answer 3")
+  ).toMatchObject({ role: "assistant", metadata: { agentId: "child" } });
 });
 it("cancels the actual model signal and enforces saved caller ownership", async () => {
+  const source = result(await ask({ agentId: "child", message: "start" }));
   let signal: AbortSignal | undefined;
   const started = deferred();
   frames = async function* (options) {
@@ -491,9 +618,7 @@ it("cancels the actual model signal and enforces saved caller ownership", async 
     options.signal?.throwIfAborted();
     yield frame("late");
   };
-  const handle = result(
-    await ask({ agentId: "child", message: "wait", mode: "background" })
-  );
+  const handle = await send(followUp(source, "wait"));
   await started.promise;
   const foreign = await runtime.backend!.tools.submitAgent({
     operationId: crypto.randomUUID(),
@@ -801,6 +926,13 @@ it.each(["approve", "deny"] as const)("settles the same child generation after a
   expect(projected).toEqual([
     { taskId: pending.id, approval: pending.approval },
   ]);
+  const follow = decision === "approve"
+    ? await send(followUp(handle, "after approval"))
+    : undefined;
+  if (follow) {
+    expect(follow.queued).toBe(true);
+    expect((await snapshot(follow.taskId)).state).toBe("queued");
+  }
   const unrelated = await runtime.backend!.tools.submitUser({
     operationId: crypto.randomUUID(),
     toolId: "sub-approval-fixture",
@@ -830,6 +962,10 @@ it.each(["approve", "deny"] as const)("settles the same child generation after a
   } else {
     expect(done.state).toBe("completed");
     expect(done.result?.summary).toContain("approval completed");
+  }
+  if (follow) {
+    expect((await completed(follow.taskId)).state).toBe("completed");
+    expect(JSON.stringify(requests.at(-1)!.body)).toContain("approval completed");
   }
   const audited = decision === "approve" ? "approved" : "denied";
   expect(done.approvals).toEqual([
@@ -910,6 +1046,22 @@ it("links nested delegations to their accepted parent and permits ancestor task 
     nested.generationId!
   );
   expect(run.delegationDepth).toBe(2);
+  const follow = await send(followUp(nested.snapshot, "human follow-up"));
+  const human = await completed(follow.taskId);
+  expect(human).toMatchObject({
+    owner: { kind: "user" },
+    callerAgent: { kind: "user" },
+    parentSessionId: top.childSessionId,
+    parentTaskId: top.taskId,
+    state: "completed",
+  });
+  expect(
+    (await runtime.backend!.sessions.generations.get(human.generationId!))
+      .delegationDepth
+  ).toBe(2);
+  expect(
+    (await runtime.backend!.sessions.subAgents.get(human.taskId)).delivery
+  ).toBe("none");
   const inspect = await runtime.backend!.tools.submitAgent({
     operationId: crypto.randomUUID(),
     toolId: "sub-agent",
@@ -1015,6 +1167,9 @@ it("adopts old handles beside existing backend tasks, permits explicit continuat
   })) as SubAgentTaskSnapshot;
   expect(imported).toMatchObject({ state: "interrupted", seq: 8 });
   expect(imported.generationId).toBeUndefined();
+  await expect(send(followUp(imported, "resume"))).rejects.toThrow(
+    "SUB_AGENT_BINDING_UNAVAILABLE"
+  );
   expect((await snapshot(existing.taskId)).state).toBe("completed");
   expect(
     await call("subAgents.getApprovals", { taskId: imported.taskId })
@@ -1272,6 +1427,7 @@ it("serves bounded public subtask history while preserving cold dispatch replay 
     { limit: 0 },
     { limit: 101 },
     { limit: 1, other: true },
+    { limit: 1, childSessionId: "" },
     { limit: 1, before: { createdAt: "bad", taskId: handle.taskId } },
     { limit: 1, before: { createdAt: page.tasks[0].createdAt, taskId: "" } },
   ])
@@ -1306,6 +1462,23 @@ it("serves bounded public subtask history while preserving cold dispatch replay 
   );
   expect(continued.childSessionId).toBe(handle.childSessionId);
   expect(requests).toHaveLength(requestsBefore + 1);
+  await ask({ agentId: "child", message: "another session" });
+  const filter = { limit: 1, childSessionId: handle.childSessionId };
+  const recent = (await call(
+    "subAgents.taskHistory",
+    filter
+  )) as SubAgentHistoryPage;
+  expect(recent.tasks).toMatchObject([
+    { taskId: continued.taskId, requestPreview: "continue" },
+  ]);
+  const older = (await call("subAgents.taskHistory", {
+    ...filter,
+    before: recent.next,
+  })) as SubAgentHistoryPage;
+  expect(older.tasks).toMatchObject([
+    { taskId: handle.taskId, requestPreview: "remember this" },
+  ]);
+  expect(older.next).toBeUndefined();
 });
 it("clears only task-owned summaries through the public command, retaining independent outputs, identity and restart receipts", async () => {
   const args = { agentId: "child", message: "keep this conversation" };

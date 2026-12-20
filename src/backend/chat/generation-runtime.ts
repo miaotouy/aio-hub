@@ -264,7 +264,8 @@ export class ChatGenerationRuntime {
                 command.input!,
                 pipeline,
                 combined?.inputNodeIds?.[combined.inputNodeIds.length - 1],
-                suppressedToolMacros(toolPlan.delivery)
+                suppressedToolMacros(toolPlan.delivery),
+                subAgentOwner?.inputOrigin
               )
             : undefined;
         let assistant = target;

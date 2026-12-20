@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessageOrigin } from "../../services/background-tasks/types";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatMessageInput } from "../../shared/runtime/chat-generation";
 import type { ChatPipelineScope } from "./pipeline-runtime";
@@ -12,7 +13,8 @@ export async function prepareMessageInput(
   input: ChatMessageInput,
   pipeline: ChatPipelineScope,
   macroParentId = parentId,
-  suppressTools?: "definitions" | "all"
+  suppressTools?: "definitions" | "all",
+  origin?: MessageOrigin
 ) {
   const model = pipeline.profile.models.find(
     (item) => item.id === pipeline.agent.modelId
@@ -53,19 +55,22 @@ export async function prepareMessageInput(
           suppressTools,
         });
   pipeline.signal.throwIfAborted();
-  const profile = pipeline.userProfile;
+  const profile = origin?.kind === "agent" ? undefined : pipeline.userProfile;
   const user = executionNodes.createNode({
     role: "user",
     content,
     parentId,
-    metadata: profile
-      ? {
-          userProfileId: profile.id,
-          userProfileName: profile.name,
-          userProfileDisplayName: profile.displayName || profile.name,
-          ...(profile.icon ? { userProfileIcon: profile.icon } : {}),
-        }
-      : {},
+    metadata: {
+      ...(origin ? { origin } : {}),
+      ...(profile
+        ? {
+            userProfileId: profile.id,
+            userProfileName: profile.name,
+            userProfileDisplayName: profile.displayName || profile.name,
+            ...(profile.icon ? { userProfileIcon: profile.icon } : {}),
+          }
+        : {}),
+    },
   });
   if (attachments.length) user.attachments = attachments;
   if (input.virtualAttachments?.length)

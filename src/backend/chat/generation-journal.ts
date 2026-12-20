@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { MessageOrigin } from "../../services/background-tasks/types";
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import {
@@ -84,7 +85,11 @@ export interface ChatGenerationCheckpoint {
   expectedOutput?: Record<string, GenerationOwnedOutput>;
 }
 export interface ChatGenerationSeed {
-  subAgentOwner?: { taskId: string; epoch: string | undefined };
+  subAgentOwner?: {
+    taskId: string;
+    epoch: string | undefined;
+    inputOrigin?: MessageOrigin;
+  };
   session: SessionDocument;
   assistantNodeId: string;
   deferredAssistant?: boolean;

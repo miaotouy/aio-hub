@@ -1953,6 +1953,15 @@ async function operation(
       return imageClipboard.write(args.image);
     case "clipboard.readText":
       return clipboard.readText();
+    case "clipboard.hasQqRichContent":
+      return (
+        process.platform === "win32" &&
+        (await clipboard.read()).some((item) =>
+          item.types.includes(
+            'electron application/osclipboard;format="QQ_Unicode_RichEdit_Format"'
+          )
+        )
+      );
     case "clipboard.writeText":
       return clipboard.writeText(str(args.text));
     case "clipboard.clear":

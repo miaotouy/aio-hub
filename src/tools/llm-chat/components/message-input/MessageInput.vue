@@ -31,6 +31,8 @@ import {
 } from "vue";
 import { useElementSize, useWindowSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
+import { isNativeRuntime } from "@/platform/core/env";
+import { hasQqRichClipboard } from "@/platform/native/clipboard";
 import { getCurrentWindow, currentMonitor } from "@/platform/native/window";
 import { useDetachable } from "@/composables/useDetachable";
 import { useWindowResize } from "@/composables/useWindowResize";
@@ -61,6 +63,7 @@ import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
 // Composables
 import { useMessageInputResize } from "../../composables/input/useMessageInputResize";
 import { provideChatContext } from "../../composables/chat/useChatContext";
+import { getQqClipboardImagePaths } from "../../services/qqClipboardImages";
 
 const logger = createModuleLogger("MessageInput");
 const errorHandler = createModuleErrorHandler("MessageInput");
@@ -337,6 +340,40 @@ async function addSelectedPaths(paths: string[]) {
       textareaRef.value,
       settings.value.transcription.autoInsertPlaceholder
     );
+  }
+}
+
+async function handleQqImagePaste(event: ClipboardEvent) {
+  const data = event.clipboardData;
+  if (
+    props.disabled ||
+    !event.isTrusted ||
+    !isNativeRuntime() ||
+    !data ||
+    data.files.length ||
+    !data.types.includes("text/html")
+  )
+    return;
+
+  const paths = getQqClipboardImagePaths(data.getData("text/html"));
+  if (!paths.length) return;
+  if (!data.getData("text/plain").trim()) event.preventDefault();
+
+  const sessionId = inputManager.activeSessionId.value;
+  const agentId = currentAgentId.value;
+  try {
+    if (
+      (await hasQqRichClipboard()) &&
+      sessionId === inputManager.activeSessionId.value &&
+      agentId === currentAgentId.value &&
+      containerRef.value
+    ) {
+      await addSelectedPaths(paths);
+    }
+  } catch (error) {
+    errorHandler.handle(error, {
+      userMessage: "无法粘贴 QQ 图片，请重新复制或保存图片后添加附件",
+    });
   }
 }
 
@@ -670,6 +707,7 @@ const handleDragStart = (e: MouseEvent) => {
       { 'detached-mode': isDetached, 'dragging-over': isDraggingOver },
     ]"
     @mousedown="handleDragStart"
+    @paste.capture="handleQqImagePaste"
   >
     <div v-if="isDraggingOver" class="file-drop-hint" role="status">
       {{

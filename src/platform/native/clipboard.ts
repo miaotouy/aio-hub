@@ -15,6 +15,7 @@
 import * as tauri from "@tauri-apps/plugin-clipboard-manager";
 import * as electron from "../electron/image-clipboard";
 import { getElectronBridge, request } from "../electron/client";
+import { invoke } from "./core";
 export * from "@tauri-apps/plugin-clipboard-manager";
 
 export const readText: typeof tauri.readText = getElectronBridge()
@@ -32,3 +33,8 @@ export const readImage: typeof tauri.readImage = getElectronBridge()
 export const clear: typeof tauri.clear = getElectronBridge()
   ? () => request("clipboard.clear")
   : tauri.clear;
+
+export const hasQqRichClipboard = (): Promise<boolean> =>
+  getElectronBridge()
+    ? request("clipboard.hasQqRichContent")
+    : invoke("has_qq_rich_clipboard");

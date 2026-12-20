@@ -77,3 +77,22 @@ pub fn get_clipboard_content_type(state: State<ClipboardMonitorState>) -> String
         "text".to_string()
     }
 }
+
+#[tauri::command]
+pub fn has_qq_rich_clipboard() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::w;
+        use windows::Win32::System::DataExchange::{
+            IsClipboardFormatAvailable, RegisterClipboardFormatW,
+        };
+
+        // Both calls query a registered format without opening the clipboard.
+        unsafe {
+            let format = RegisterClipboardFormatW(w!("QQ_Unicode_RichEdit_Format"));
+            format != 0 && IsClipboardFormatAvailable(format).is_ok()
+        }
+    }
+    #[cfg(not(windows))]
+    false
+}

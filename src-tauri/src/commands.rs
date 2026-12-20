@@ -127,6 +127,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         start_clipboard_monitor,
         stop_clipboard_monitor,
         get_clipboard_content_type,
+        has_qq_rich_clipboard,
         crate::commands::symlink_mover::move_and_link,
         crate::commands::symlink_mover::create_links_only,
         crate::commands::symlink_mover::cancel_move_operation,

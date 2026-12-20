@@ -13,7 +13,7 @@
 | [虚拟渠道](./llm-virtual-channel-investigation.md) | 主备、成员探测、工具自检和媒体回退已接通。后续统一重试预算和异步任务归属。 |
 | [模型元数据](./model-metadata-system-optimization-plan.md) | 共享物化、内置目录更新及桌面来源管理已有实现，继续移动端目录管理。设备验收见集中清单。 |
 | [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 与 Claude Code 已验证 Chat 派工回传。Antigravity 已验证兼容端点首轮与续聊。剩余为商店版 Codex 会话接管、Antigravity 云端模型与 IDE 会话可见性，见[设备验收](./device-validation-pending.md#桌面端)。 |
-| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 核对存量角色的退役工具绑定和媒体调用权限，继续处理长任务回执及 VCP 接续。 |
+| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 本地媒体任务支持先回执再取回。后续核对存量角色的退役工具绑定和媒体权限，处理 VCP 接续。 |
 | [真实渠道项目实测](./desktop-agent-live-projects.md) | 原生改图、后台失败回执和网页局部核读已复验，双来源报告仍需取得 PNG 正式原文并完成交付。 |
 
 ## 3. 产品与平台计划

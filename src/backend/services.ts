@@ -178,7 +178,11 @@ import {
   type AssetMediaPorts,
 } from "./file-operator/inspect-media";
 import { MediaFileExports } from "./media-generation/file-export";
-import { queryMediaTask } from "./media-generation/task-status";
+import {
+  cancelMediaTask,
+  chatMediaReceipt,
+  queryMediaTask,
+} from "./media-generation/task-status";
 import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
 import { createRecallTool, type BackendRecallPorts } from "./tools/recall";
@@ -204,7 +208,10 @@ export interface BackendServicesOptions {
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
   importVcpToolAsset?: VcpRuntimePorts["importToolAsset"];
-  mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask" | "exports">;
+  mediaAgent?: Omit<
+    MediaAgentPorts,
+    "settings" | "queryTask" | "cancelTask" | "exports"
+  >;
   assetMedia?: AssetMediaPorts;
   fetchResource?: (url: string, init: RequestInit) => Promise<Response>;
   publishVcpSettingsChanged?: () => void;
@@ -937,6 +944,8 @@ export class BackendServices {
                   mediaAgent.resolveAssetPath
                 ),
                 queryTask: (id, context) => queryMediaTask(tools, id, context),
+                cancelTask: (id, context) =>
+                  cancelMediaTask(tools, id, context),
                 settings: async () =>
                   (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID)).settings,
               }),
@@ -1021,8 +1030,12 @@ export class BackendServices {
       tools,
       registry,
       createToolTaskWaiter({
-        read: (id, cursor) =>
-          this.withRepositoryAccess(() => tools.read(id, cursor)),
+        read: async (id, cursor) => {
+          const read = await this.withRepositoryAccess(() =>
+            tools.read(id, cursor)
+          );
+          return { ...read, snapshot: chatMediaReceipt(read.snapshot) };
+        },
         resolveApproval: (input) =>
           this.withRepositoryAccess(() => tools.resolveApproval(input)),
         wait: (task, cursor, signal) =>

@@ -113,6 +113,7 @@ async function fixture(count = 1) {
     resolveAssetPath,
     readReferenceImage: vi.fn(),
     queryTask: vi.fn(),
+    cancelTask: vi.fn(),
   });
   const methods = await tool.getMethods!(context.signal);
   const invoke = (args: ToolArguments) =>
@@ -175,6 +176,7 @@ it("exports original bytes, returns usable paths with auto image delivery off, a
     "generation",
     { chatSessionId: "chat", agent: { id: "agent" } }
   );
+  expect(status).not.toHaveProperty("localMedia");
   expect(status).toMatchObject({
     requested_size: "1024x1024",
     assets: [
@@ -210,6 +212,7 @@ it.each(["whitelist", "block", "rejected"])(
 
 it("waits for target approval before generation and reuses that grant when publishing", async () => {
   const { invoke, generate, context } = await fixture();
+  Object.assign(context, { allowAsyncMedia: true });
   policy.blackListRules = [{ path: external, type: "approve" }];
   let approve!: () => void;
   let requested!: () => void;
@@ -222,9 +225,17 @@ it("waits for target approval before generation and reuses that grant when publi
       approve = resolve;
     });
   });
-  const task = invoke({ export_path: path.join(external, "hero.png") });
+  const task = invoke({
+    async: true,
+    export_path: path.join(external, "hero.png"),
+  });
   await waiting;
   expect(generate).not.toHaveBeenCalled();
+  expect(context.reportProgress).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.objectContaining({ mediaAccepted: true })
+  );
   approve();
   expect(await task).toMatchObject({
     success: true,

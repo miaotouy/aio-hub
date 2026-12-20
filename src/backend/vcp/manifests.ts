@@ -1,6 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolDescriptor } from "../../shared/runtime/tools";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  MEDIA_CANCEL,
+  MEDIA_GENERATE,
+} from "../../shared/runtime/media-generation";
 import type { VcpDistributedConfig } from "../../shared/vcp/settings";
 import type { VcpToolManifest } from "../../shared/vcp/distributed";
 import {
@@ -18,14 +23,26 @@ export function createVcpManifests(
   const manifests: VcpToolManifest[] = [];
   for (const tool of catalog) {
     if (!tool.enabled || tool.id.startsWith("vcp:")) continue;
-    const methods = tool.methods.filter(
-      (method) =>
-        !method.requiresVisualPreview &&
-        (method.agentCallable || method.distributedExposed) &&
-        !config.disabledToolIds.includes(`${tool.id}:${method.name}`) &&
-        (config.autoRegisterTools ||
-          config.exposedToolIds.includes(`${tool.id}:${method.name}`))
-    );
+    const methods = tool.methods
+      .filter(
+        (method) =>
+          !(tool.id === MEDIA_AGENT_TOOL_ID && method.name === MEDIA_CANCEL) &&
+          !method.requiresVisualPreview &&
+          (method.agentCallable || method.distributedExposed) &&
+          !config.disabledToolIds.includes(`${tool.id}:${method.name}`) &&
+          (config.autoRegisterTools ||
+            config.exposedToolIds.includes(`${tool.id}:${method.name}`))
+      )
+      .map((method) =>
+        tool.id === MEDIA_AGENT_TOOL_ID && method.name === MEDIA_GENERATE
+          ? {
+              ...method,
+              parameters: method.parameters.filter(
+                (field) => field.name !== "async"
+              ),
+            }
+          : method
+      );
     if (!methods.length) continue;
     const properties: Record<string, unknown> = {},
       required = new Set<string>();

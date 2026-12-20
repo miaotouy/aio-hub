@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
-import { isMediaGeneration } from "../../shared/runtime/media-generation";
+import { isMediaDelivery } from "../../shared/runtime/media-generation";
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
@@ -91,7 +91,7 @@ export function resultMedia(
   const media = result.localMedia ?? [];
   if (
     result.status === "success" &&
-    isMediaGeneration(request.toolId, request.methodName)
+    isMediaDelivery(request.toolId, request.methodName)
   )
     return media;
   return media.map(({ generatedByAgentId: _author, ...item }) => item);

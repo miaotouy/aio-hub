@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 import {
   MEDIA_AGENT_TOOL_ID,
+  MEDIA_CANCEL,
+  MEDIA_GENERATE,
   isChatMediaMethod,
 } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
@@ -96,6 +98,9 @@ export class BackendVcpTools {
     );
     if (
       !method ||
+      (tool.id === MEDIA_AGENT_TOOL_ID &&
+        (method.name === MEDIA_CANCEL ||
+          (method.name === MEDIA_GENERATE && command.args.async !== undefined))) ||
       method.requiresVisualPreview ||
       !(method.agentCallable || method.distributedExposed)
     )

@@ -1136,8 +1136,7 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
     {
       id: "media-params-qwen-image",
       matchType: "modelPrefix",
-      matchValue: "qwen-image|Qwen/Qwen",
-      useRegex: true,
+      matchValue: "qwen-image",
       properties: {
         capabilities: { imageGeneration: true },
         mediaGenParams: {

@@ -1193,6 +1193,23 @@ describe("audited model-list metadata coverage", () => {
     expect(fluxVideo?.mediaGenParams).toBeUndefined();
   });
 
+  it("distinguishes Qwen vision and image generation in namespaced IDs", () => {
+    const chat = getMatchedModelProperties(
+      DEFAULT_METADATA_RULES,
+      "Qwen/Qwen3.8-Flash-Next"
+    );
+    expect(chat?.capabilities?.vision).toBe(true);
+    expect(chat?.capabilities?.imageGeneration).toBeFalsy();
+    expect(chat?.mediaGenParams).toBeUndefined();
+
+    expect(
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, "Qwen/Qwen-Image-Edit")
+    ).toMatchObject({
+      capabilities: { imageGeneration: true },
+      mediaGenParams: { size: { mode: "preset" } },
+    });
+  });
+
   it("consolidates Qwen3, Hunyuan and Kimi metadata groups", () => {
     for (const id of [
       "qwen3.8-max",

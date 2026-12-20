@@ -11,6 +11,7 @@ import {
   toolStep,
 } from "@/shared/chat/message-steps";
 export { exposed, silent, stepsTitle } from "@/shared/chat/message-steps";
+import { hasDispatch } from "@/tools/sub-agent/components/taskDispatch";
 import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
@@ -209,8 +210,9 @@ export function projectMessageProcesses(
     } = {}
   ) {
     const result: MessageProcessSlot[] = [];
+    // 子任务条目留在主聊天中，调用细节仍由工具消息自行折叠。
     const isSilent = (node: ChatMessageNode) =>
-      silent(node, foldToolFailures, node === activeTail);
+      !hasDispatch(node) && silent(node, foldToolFailures, node === activeTail);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
@@ -278,6 +280,7 @@ export function projectMessageProcesses(
       (node) =>
         node !== final &&
         node !== terminal &&
+        !hasDispatch(node) &&
         !exposed(node, node !== tail || active, node === activeTail)
     );
     if (nodes.length < 2 || !process.length || !nodes.some(isToolStep))

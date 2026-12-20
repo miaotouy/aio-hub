@@ -14,7 +14,10 @@ import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import type { BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import BackgroundTaskList from "@/tools/sub-agent/components/BackgroundTaskList.vue";
 import { useBackgroundTaskCenter } from "@/tools/sub-agent/composables/useBackgroundTaskCenter";
-import { isActiveTaskState } from "@/tools/sub-agent/components/backgroundTaskPresentation";
+import {
+  compareTaskPriority,
+  isActiveTaskState,
+} from "@/tools/sub-agent/components/backgroundTaskPresentation";
 
 const props = defineProps<{ active: boolean }>();
 
@@ -31,7 +34,7 @@ const activeCount = computed(
 );
 
 function refreshTasks(): void {
-  tasks.value = subAgentTasks.listTasks();
+  tasks.value = subAgentTasks.listTasks().sort(compareTaskPriority);
   refreshError.value = subAgentTasks.error;
   hasMore.value = subAgentTasks.hasMore;
   loadingHistory.value = subAgentTasks.loadingHistory;

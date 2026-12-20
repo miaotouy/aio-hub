@@ -43,7 +43,10 @@ import {
 import { customMessage } from "@/utils/customMessage";
 import { useBackgroundTaskCenter } from "../composables/useBackgroundTaskCenter";
 import { Bot, Activity } from "lucide-vue-next";
-import { isActiveTaskState } from "./backgroundTaskPresentation";
+import {
+  compareTaskPriority,
+  isActiveTaskState,
+} from "./backgroundTaskPresentation";
 
 interface Props {
   /** 是否显示任务中心（v-model） */
@@ -115,7 +118,7 @@ const activeCount = computed(
 
 /** 读取窗口内的后台投影，保留当前选择。 */
 function refreshTasks(): void {
-  tasks.value = subAgentTasks.listTasks();
+  tasks.value = subAgentTasks.listTasks().sort(compareTaskPriority);
   refreshError.value = subAgentTasks.error;
   hasMore.value = subAgentTasks.hasMore;
   loadingHistory.value = subAgentTasks.loadingHistory;

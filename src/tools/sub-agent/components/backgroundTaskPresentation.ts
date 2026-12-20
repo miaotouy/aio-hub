@@ -23,7 +23,7 @@
  */
 
 import type {
-  BackgroundTaskResult,
+  BackgroundTaskSnapshot,
   BackgroundTaskStaleReason,
   BackgroundTaskState,
   MessageOrigin,
@@ -124,27 +124,42 @@ export function getActivityActorName(origin: MessageOrigin): string {
 export function getTaskDispatchAnchorId(taskId: string): string {
   return `background-task-dispatch-${taskId}`;
 }
-/** 列表卡片用的“最后操作摘要”，无摘要时给出中性占位。
- *
- * 依据状态与可用摘要展示，便于派遣卡片在 registry 实时快照缺失时
- * 使用工具节点内嵌的关系快照降级渲染（T3.4）。
- */
-export function getTaskSummary(snapshot: {
-  lastOperationSummary?: string;
-  result?: BackgroundTaskResult;
-  resultClearedAt?: string;
-  state: BackgroundTaskState;
-}): string {
+
+type TaskPreviewSource = Pick<
+  BackgroundTaskSnapshot,
+  "state" | "currentOperation" | "result" | "error" | "resultClearedAt"
+> & { lastOperationSummary?: string };
+
+/** 当前操作比通用状态更具体；旧派发快照仅保留最后一条摘要。 */
+export function getTaskPreview(snapshot: TaskPreviewSource): string {
   if (snapshot.resultClearedAt) return "结果摘要已清除";
-  if (!isActiveTaskState(snapshot.state)) {
-    return snapshot.state === "completed"
-      ? snapshot.result?.summary?.trim() ||
-          getTaskStatePresentation(snapshot.state).label
-      : getTaskStatePresentation(snapshot.state).label;
-  }
-  const summary = snapshot.lastOperationSummary?.trim();
-  if (summary) {
-    return summary;
-  }
-  return getTaskStatePresentation(snapshot.state).label;
+  const text = isActiveTaskState(snapshot.state)
+    ? snapshot.currentOperation?.summary
+    : snapshot.state === "completed"
+      ? snapshot.result?.summary
+      : snapshot.error?.message;
+  const preview = text?.trim() || snapshot.lastOperationSummary?.trim() || "";
+  return preview === getTaskStatePresentation(snapshot.state).label
+    ? ""
+    : preview;
+}
+
+export function getTaskSummary(snapshot: TaskPreviewSource): string {
+  return (
+    getTaskPreview(snapshot) || getTaskStatePresentation(snapshot.state).label
+  );
+}
+
+/** 投影已按更新时间倒序，组内保留原顺序。 */
+export function compareTaskPriority(
+  a: BackgroundTaskSnapshot,
+  b: BackgroundTaskSnapshot
+) {
+  const rank = (task: BackgroundTaskSnapshot) =>
+    task.state === "awaiting_approval"
+      ? 0
+      : isActiveTaskState(task.state)
+        ? 1
+        : 2;
+  return rank(a) - rank(b);
 }

@@ -4,7 +4,7 @@
 > 关联模块：`src/backend/sub-agents`、`src/backend/chat`、`src/background-runtime`、`src/shared/runtime/sub-agents.ts`、`src/services/backend-sub-agents-client.ts`。
 > 后台仓储：[共享后台子 Agent 说明](../../backend/README.md#子-agent-历史与归档)。
 > 专项设计：[任务观察与介入](./docs/Plan/background-agent-observability-and-intervention.md)、[内置基线](./docs/Plan/builtin-baseline-subagent.md)、[工具审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
-> 后续体验方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（设计草案，承接已交付的 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
+> 交互方案：[子会话交互改进](./docs/Plan/subagent-interaction-redesign-2026-11-19.md)（承接 [Chat 工作区结构](../../../docs/architecture/llm-chat-ui-structure.md)；当前展示架构仍以正文为准）。
 >
 > 外部执行扩展已接入开发版。各下游的实测范围见[工作台实施计划](../../../docs/Plan/external-agent-workbench.md)。
 
@@ -63,7 +63,7 @@ Claude Code 与 Antigravity 通过 ACP 发到工作台的权限请求使用同�
 
 ### 2.2 任务状态与恢复
 
-任务使用 `BackgroundTaskSnapshot` 的数据结构，并增加 `generationId`。状态从共享生成投影：
+任务使用 `BackgroundTaskSnapshot` 的数据结构，并增加 `generationId` 和任务首行预览 `requestPreview`。状态从共享生成投影：
 
 ```text
 queued → running ↔ awaiting_approval
@@ -111,7 +111,9 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 短受理车道保护同一 `conversationId` 的追加顺序。实际推理交给共享生成队列，以 `chained` 模式沿子会话最新叶节点排队。子任务显式启动原生成，主聊天的手动排队偏好独立保留。
 
-追加指导先占据受理车道，再等待当时已接受轮次结算，随后通过仓储幂等追加 user 消息。后来的 `ask` 排在该指导之后。追加指导本身只写消息，下一次 `ask` 使用新增上下文。旧 `delivery` 参数保留兼容。
+追加指导先占据受理车道，再等待当时已接受轮次结算，随后通过仓储幂等追加 user 消息。后续派发与人工续聊在该指导之后读取新增上下文。旧 `delivery` 参数保留兼容。
+
+「发送并继续」通过 `subAgents.continueConversation` 提交操作 ID、来源任务、子对话、子会话和正文。后台核对绑定与任务归属，复用派发受理流程解析目标 Agent 和模型，沿最新上下文创建新任务。回执含新任务 ID 与是否排队，重试复用操作 ID。人工任务保留父级关系，结果在子会话中查看。派发与追问均使用 `user` 输入角色，`metadata.origin` 记录实际发起人，主 Agent 派遣与人工追问分别署名。
 
 ### 4.2 取消、审批与结果投递
 
@@ -123,14 +125,17 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ### 4.3 人工操作 RPC
 
-`src/shared/runtime/sub-agents.ts` 定义客户端与六个公共方法：
+`src/shared/runtime/sub-agents.ts` 定义客户端与公共方法：
 
 - `subAgents.ensureBaseline`（按需释出内置基线）
 - `subAgents.listTasks`
+- `subAgents.taskHistory`（可按 `childSessionId` 分页）
 - `subAgents.getTask`
+- `subAgents.clearTaskResult`
 - `subAgents.getApprovals`（仅投影该子生成的工具审批及审计）
 - `subAgents.cancelTask`
-- `subAgents.sendMessage`（携带操作身份）
+- `subAgents.sendMessage`（仅补充下轮要求）
+- `subAgents.continueConversation`（受理下一轮生成）
 
 两种宿主使用同一 DTO 和后台分派；Agent 方法的访问约束在后台工具入口执行。
 
@@ -142,13 +147,17 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 ## 6. 伴生视图的展示约束
 
-`CompanionSessionPanel` 接收明确的来源主会话、子会话与任务身份，多个实例分别保留阅读位置：+
-+- `ChatSidePane` 在组件树内直接承载子会话标签；`CompanionSessionHost` 只按当前窗口目标显示显式 PiP。内容通过 `useCompanionSessionContent` 复用读取与订阅。
-+- 功能区按实际工作区宽度调宽，为聊天列保留 480px；窄窗在工作区内覆盖显示。浮动显示与停靠操作移交同一描述及阅读位置，原内容实例随呈现位置释放。
-+- `useChatPanelActions` 统一承接标题栏、派遣卡片和任务中心。标签按来源主会话分组，以子会话身份去重，任务 ID 作为独立定位保存；指定任务通过关联生成的 `nodeIds` 选择对应消息路径。
+`CompanionSessionPanel` 接收明确的来源主会话、子会话与任务身份，多个实例分别保留阅读位置：
+
+- `ChatSidePane` 在组件树内直接承载子会话标签；`CompanionSessionHost` 只按当前窗口目标显示显式 PiP。内容通过 `useCompanionSessionContent` 复用读取与订阅。
+- 功能区按实际工作区宽度调宽，为聊天列保留 480px；窄窗在工作区内覆盖显示。浮动显示与停靠操作移交同一描述及阅读位置，原内容实例随呈现位置释放。
+- `useChatPanelActions` 统一承接标题栏、派遣卡片和任务中心。标签按来源主会话分组，以子会话身份去重，任务 ID 作为独立定位保存；指定任务通过关联生成的 `nodeIds` 选择对应消息路径。
 - 消息继续复用 `MessageList` 的只读属性、菜单约束与工具结果展开。关闭内容释放该视图订阅，后台任务继续由共享运行时管理。
-+- 工作区分离与回收通过上游 `WORKSPACE_UI` 状态保持标签集合与激活视图；PiP 目标窗口关闭后移回上游浮动宿主。+
-+### 6.1 窗口投影与控制
+- 工作区分离与回收通过上游 `WORKSPACE_UI` 状态保持标签集合与激活视图；PiP 目标窗口关闭后移回上游浮动宿主。
+- 标签按子会话分页切换历史任务。结果按该次生成的最终回复节点解析附件与工作区文件。审批区与任务中心共用 `SubAgentApprovals`，操作提交到实际的工具任务。当前路径存在同任务的终态派发卡时，主聊天合并重复完成提示，保留原始投递消息。
+- `useCompanionReply` 按子会话维护发送状态。草稿复用 Chat 输入存储的独立键，分离窗口经主窗口读写。发送受理后只清除对应草稿，阅读位置与新任务入口独立。
+
+### 6.1 窗口投影与控制
 
 `SubAgentTaskProjection` 只缓存后台快照。订阅共享一个轮询，最后一个订阅释放时停止轮询；重新打开视图可从后台恢复。翻页记录缓存在当前窗口，当前详情、消息卡片和 Companion 按订阅声明的任务 ID 补读。快照按 `seq` 合并，命令回执优先于迟到列表。连接失败保留最近内容，任务中心提供错误提示和重试。
 

@@ -95,6 +95,7 @@ import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { describeArbitration } from "@/services/decision-arbiter";
+import { dispatchCalls, hasDispatch, taskLink } from "@/tools/sub-agent/components/taskDispatch";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
 import ExternalAgentDispatchLink from "@/tools/external-agent-workbench/ExternalAgentDispatchLink.vue";
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
@@ -306,6 +307,10 @@ const vcpDisplay = computed(() =>
     : undefined
 );
 
+const dispatchOnly = computed(() => {
+  const calls = dispatchCalls(props.message);
+  return calls.length > 0 && calls.every((call) => taskLink(call)?.snapshot);
+});
 const toolCalls = computed(() => {
   if (
     props.message.metadata?.toolCalls &&
@@ -1126,6 +1131,7 @@ defineExpose({
           <span
             v-if="
               toolCalls.length === 1 &&
+              (!dispatchOnly || detailsExpanded) &&
               !message.metadata?.vcpResponse &&
               !resultImages.length &&
               !resultAttachments.length
@@ -1145,7 +1151,11 @@ defineExpose({
           </span>
           <!-- 放行源徽标（§3.2 审计回溯） -->
           <span
-            v-if="auditBadge && mainStatus !== 'arbitrating'"
+            v-if="
+              auditBadge &&
+              mainStatus !== 'arbitrating' &&
+              (!dispatchOnly || detailsExpanded)
+            "
             class="audit-badge"
             :class="`tone-${auditBadge.tone}`"
             data-testid="tool-audit-badge"
@@ -1158,7 +1168,7 @@ defineExpose({
       </div>
 
       <BackgroundTaskDispatchLink
-        v-if="!continuous || !isCollapsed"
+        v-if="hasDispatch(message)"
         :message="message"
         :screenshot-mode="props.screenshotMode"
       />
@@ -1673,7 +1683,7 @@ defineExpose({
 
       <!-- 折叠时的简短预览 -->
       <div
-        v-if="!continuous && isCollapsed && !isEditing"
+        v-if="!continuous && isCollapsed && !isEditing && !dispatchOnly"
         class="tool-preview-line"
         @click="toggleCollapse"
       >

@@ -27,10 +27,12 @@ test("each task reads its own current final reply in a reused child conversation
   expect(readCompanionResult(a, nodes)).toEqual({
     kind: "available",
     text: "Edited delivery for A",
+    nodeId: "a-final",
   });
   expect(readCompanionResult(b, nodes)).toEqual({
     kind: "available",
     text: "Delivery for B",
+    nodeId: "b-final",
   });
   const { "a-final": _deleted, ...remaining } = nodes;
   expect(readCompanionResult(a, remaining)).toEqual({ kind: "missing" });

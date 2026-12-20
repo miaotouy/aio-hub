@@ -61,6 +61,7 @@ import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
 import { isEqual } from "lodash-es";
 import { initAgentAssetCache } from "../utils/agentAssetUtils";
+import { useTaskReceiptMessages } from "../composables/ui/useTaskReceiptMessages";
 import { provideChatAreaContext } from "../composables/useChatAreaContext";
 
 const QuickActionManagerDialog = defineAsyncComponent(
@@ -148,7 +149,7 @@ const { loadSettings, settings } = useChatSettings();
 // ----- 消息事件处理 -----
 // ChatArea 现在是一个纯粹的视图组件，只负责接收 props 和发出 emits
 // 所有分离逻辑都由 DetachedComponentContainer 通过适配器注入
-const finalMessages = toRef(props, "messages");
+const finalMessages = useTaskReceiptMessages(() => props.messages);
 const finalIsSending = toRef(props, "isSending");
 const screenshotDefaultFileName = computed(() => {
   const session = llmChatStore.currentSession;
@@ -317,11 +318,11 @@ const scrollElement = computed(() => {
 
 // 追踪是否有新消息
 const hasNewMessages = ref(false);
-const previousMessageCount = ref(props.messages?.length ?? 0);
+const previousMessageCount = ref(finalMessages.value.length);
 
 // 监听消息变化以更新新消息标记
 watch(
-  () => props.messages?.length ?? 0,
+  () => finalMessages.value.length,
   (newCount) => {
     if (newCount > previousMessageCount.value) {
       // 检查是否在底部附近

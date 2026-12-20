@@ -61,7 +61,7 @@ const statuses = computed(() => resolveInputToolbarStatuses(props.statusIds));
 const summary = computed(() =>
   describeContext(props.requestUsage, props.contextStats)
 );
-const contextTokens = computed(() => summary.value.total);
+const contextTokens = computed(() => summary.value.input);
 const { settings } = useChatSettings();
 const simple = computed(
   () => settings.value.uiPreferences.simplifyContextUsage !== false
@@ -71,9 +71,6 @@ const shares = computed(() =>
     props.requestUsage?.breakdown ?? props.contextStats?.inputBreakdown,
     simple.value
   )
-);
-const compressionInput = computed(
-  () => props.requestUsage?.input ?? contextTokens.value ?? 0
 );
 const panel = useInputPanel();
 const agentStore = useAgentStore();
@@ -97,15 +94,19 @@ const compression = computed(() =>
     budget.value
   )
 );
-const windowLimit = computed(() => contextLengthLimit.value ?? budget.value);
-const ratio = computed(() => (contextTokens.value ?? 0) / windowLimit.value);
+const compressionRatio = computed(() =>
+  compression.value && compression.value <= budget.value
+    ? compression.value / budget.value
+    : undefined
+);
+const ratio = computed(() => (contextTokens.value ?? 0) / budget.value);
 const usage = computed(() => Math.min(1, ratio.value));
 const usedText = computed(() =>
   formatTokenCount(contextTokens.value ?? 0, summary.value.estimated)
 );
 const occupancy = computed(() => formatShare(ratio.value * 100));
 const usageText = computed(
-  () => usedText.value + " / " + formatTokenCount(windowLimit.value) + " Token"
+  () => usedText.value + " / " + formatTokenCount(budget.value) + " Token"
 );
 const usagePopper = {
   modifiers: [
@@ -284,31 +285,21 @@ const unbindCanvas = () => {
                   ? "上次上下文统计"
                   : summary.label
               }}
-              · {{ contextLengthLimit ? "窗口占用" : "参考占用" }}</strong
+              · 输入占用</strong
             >
             <strong>{{ occupancy }}</strong>
           </div>
           <div class="share-track usage-track" aria-hidden="true">
             <i :style="{ width: usage * 100 + '%' }"></i>
-          </div>
-          <div>
-            {{ usageText
-            }}<span v-if="!contextLengthLimit">（按输入上限）</span>
-          </div>
-          <div v-if="props.requestUsage" class="usage-pair">
             <span
-              >输入
-              {{
-                formatTokenCount(
-                  props.requestUsage.input,
-                  !props.requestUsage.inputReported
-                )
-              }}
-              <template v-if="budget !== windowLimit">
-                / {{ formatTokenCount(budget) }}</template
-              ></span
-            >
-            <span
+              v-if="compressionRatio !== undefined"
+              class="compression-marker"
+              :style="{ left: compressionRatio * 100 + '%' }"
+            />
+          </div>
+          <div class="usage-pair">
+            <span>{{ usageText }}</span>
+            <span v-if="props.requestUsage"
               >输出
               {{
                 formatTokenCount(
@@ -318,22 +309,13 @@ const unbindCanvas = () => {
               }}</span
             >
           </div>
-          <div v-if="!props.requestUsage && budget !== windowLimit">
-            输入上限 {{ formatTokenCount(budget) }} Token
-          </div>
-          <div
-            v-if="compression && (!simple || compressionInput >= compression)"
-          >
-            输入压缩阈值 {{ formatTokenCount(compression) }} Token ·
-            {{
-              compression > budget
-                ? "高于当前输入上限"
-                : compressionInput >= compression
-                  ? "已达阈值"
-                  : "还差 " +
-                    formatTokenCount(compression - compressionInput) +
-                    " Token"
-            }}
+          <div v-if="compression" class="usage-pair">
+            <span>自动压缩线 {{ formatTokenCount(compression) }} Token</span>
+            <span v-if="compression > budget">高于输入上限</span>
+            <span v-else-if="contextTokens >= compression">已达到</span>
+            <span v-else>
+              还差 {{ formatTokenCount(compression - contextTokens) }} Token
+            </span>
           </div>
           <div v-if="shares.total" class="usage-details">
             <div class="usage-pair">
@@ -412,11 +394,7 @@ const unbindCanvas = () => {
       ><span
         class="token-count context-total"
         :aria-label="
-          summary.label +
-          ' · ' +
-          usageText +
-          (contextLengthLimit ? ' · ' : ' · 按输入上限 ') +
-          occupancy
+          summary.label + ' · 输入占用 ' + usageText + ' · ' + occupancy
         "
         tabindex="0"
       >
@@ -441,11 +419,9 @@ const unbindCanvas = () => {
               :stroke-dasharray="usage * 100 + ' 100'"
             />
             <path
-              v-if="compression && compression <= budget"
+              v-if="compressionRatio !== undefined"
               d="M14 0.5V5.5"
-              :transform="
-                'rotate(' + (360 * compression) / windowLimit + ' 14 14)'
-              "
+              :transform="'rotate(' + 360 * compressionRatio + ' 14 14)'"
               stroke="var(--text-color)"
             />
           </svg>
@@ -543,7 +519,15 @@ const unbindCanvas = () => {
   font-size: 16px;
 }
 .usage-track {
-  margin: 3px 0 6px;
+  position: relative;
+  margin: 5px 0 6px;
+}
+.compression-marker {
+  position: absolute;
+  inset-block: -3px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: currentColor;
 }
 .usage-row {
   display: grid;

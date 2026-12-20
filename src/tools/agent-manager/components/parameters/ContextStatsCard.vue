@@ -37,7 +37,6 @@ import {
 
 interface Props {
   requestUsage?: ToolbarUsage;
-  windowLimit?: number;
   simple?: boolean;
   stats: ContextPreviewData["statistics"] | null;
   error?: string | null;
@@ -53,21 +52,20 @@ defineEmits<{ retry: [] }>();
 const summary = computed(() =>
   describeContext(props.requestUsage, props.stats)
 );
-const compressionInput = computed(
-  () => props.requestUsage?.input ?? summary.value.total ?? 0
-);
 const shares = computed(() =>
   inputShares(props.requestUsage?.breakdown, props.simple)
 );
-const capacity = computed(() => props.windowLimit ?? props.maxContextTokens);
 const occupancy = computed(
-  () => ((summary.value.total ?? 0) / capacity.value) * 100
+  () => ((summary.value.input ?? 0) / props.maxContextTokens) * 100
 );
 const compressionThreshold = computed(() =>
   activeCompressionThreshold(props.compression, props.maxContextTokens)
 );
 const compressionPercent = computed(() =>
-  Math.min(100, ((compressionThreshold.value ?? 0) / capacity.value) * 100)
+  Math.min(
+    100,
+    ((compressionThreshold.value ?? 0) / props.maxContextTokens) * 100
+  )
 );
 </script>
 
@@ -77,34 +75,36 @@ const compressionPercent = computed(() =>
     <div class="summary-card">
       <!-- 总数 -->
       <div class="total-section">
-        <div class="stat-label">{{ summary.label }} · Token</div>
+        <div class="stat-label">{{ summary.label }} · 输入 Token</div>
         <div class="total-value">
           <span class="number">{{
-            summary.total === undefined
+            summary.input === undefined
               ? "---"
-              : formatTokenCount(summary.total, summary.estimated)
+              : formatTokenCount(summary.input, summary.estimated)
           }}</span>
         </div>
 
         <!-- 使用率展示 -->
         <div
-          v-if="enabled && maxContextTokens > 0 && summary.total !== undefined"
+          v-if="enabled && maxContextTokens > 0 && summary.input !== undefined"
           class="usage-info"
         >
           <div class="usage-text">
             <span>
-              {{ windowLimit ? "窗口占用" : "参考占用" }}
+              输入占用
               {{ summary.estimated ? "~" : "" }}{{ formatShare(occupancy) }}
             </span>
-            <span class="limit-text">/ {{ capacity.toLocaleString() }}</span>
+            <span class="limit-text"
+              >上限 {{ maxContextTokens.toLocaleString() }}</span
+            >
           </div>
           <div class="usage-track">
             <el-progress
               :percentage="Math.min(100, occupancy)"
               :color="
-                summary.total > capacity
+                summary.input > maxContextTokens
                   ? '#F56C6C'
-                  : summary.total > capacity * 0.8
+                  : summary.input > maxContextTokens * 0.8
                     ? '#E6A23C'
                     : '#67C23A'
               "
@@ -113,7 +113,9 @@ const compressionPercent = computed(() =>
               class="mini-progress"
             />
             <span
-              v-if="compressionThreshold && compressionThreshold <= capacity"
+              v-if="
+                compressionThreshold && compressionThreshold <= maxContextTokens
+              "
               class="compression-marker"
               :style="{ left: `${compressionPercent}%` }"
               :title="`自动压缩：${compressionThreshold.toLocaleString()} Token`"
@@ -125,13 +127,13 @@ const compressionPercent = computed(() =>
             <span v-if="compressionThreshold > maxContextTokens">
               · 高于当前输入上限</span
             >
-            <span v-else-if="compressionInput >= compressionThreshold">
+            <span v-else-if="summary.input >= compressionThreshold">
               · 已达到</span
             >
             <span v-else>
               · 还差
               {{
-                (compressionThreshold - compressionInput).toLocaleString()
+                (compressionThreshold - summary.input).toLocaleString()
               }}</span
             >
           </div>
@@ -147,21 +149,10 @@ const compressionPercent = computed(() =>
 
       <div v-if="requestUsage" class="breakdown-section">
         <div class="item-header">
-          <span
-            >输入
-            {{
-              formatTokenCount(requestUsage.input, !requestUsage.inputReported)
-            }}</span
-          >
-          <span
-            >输出
-            {{
-              formatTokenCount(
-                requestUsage.output,
-                !requestUsage.outputReported
-              )
-            }}</span
-          >
+          <span class="item-label">输出 Token</span>
+          <span class="item-value">{{
+            formatTokenCount(requestUsage.output, !requestUsage.outputReported)
+          }}</span>
         </div>
         <div v-if="shares.total" class="item-header item-label">
           <span>输入构成 · 本地估算</span

@@ -523,7 +523,7 @@ export const settingsConfig: SettingsSection[] = [
           { label: "数字", value: "number" },
           { label: "图标＋进度", value: "ring" },
         ],
-        hint: "输入框下方显示已用 Token。圆环上的刻度表示自动压缩阈值。",
+        hint: "输入框下方显示输入 Token 数或占用比例。整圈对应当前输入上限，刻度表示自动压缩阈值。",
         keywords:
           "token 上下文 用量 进度 输入框 自动压缩 压缩线 进度环 圆环 阈值 刻度",
       },

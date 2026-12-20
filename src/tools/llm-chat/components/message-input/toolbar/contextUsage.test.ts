@@ -7,7 +7,7 @@ import {
   formatShare,
   inputShares,
 } from "@/shared/chat/context-usage-display";
-it("uses only the latest input and output, keeping local shares separate from calibration", () => {
+it("measures input independently of streamed output and local breakdown estimates", () => {
   const request = {
     input: 1200,
     output: 80,
@@ -16,13 +16,16 @@ it("uses only the latest input and output, keeping local shares separate from ca
     inputReported: true,
   };
   expect(describeContext(request, null)).toEqual({
-    total: 1280,
+    input: 1200,
     label: "本次请求",
-    estimated: true,
+    estimated: false,
   });
   expect(
-    describeContext({ ...request, live: false, outputReported: true }, null)
-  ).toEqual({ total: 1280, label: "上次请求", estimated: false });
+    describeContext(
+      { ...request, live: false, inputReported: false, outputReported: true },
+      null
+    )
+  ).toEqual({ input: 1200, label: "上次请求", estimated: true });
   const { total, rows } = inputShares(request.breakdown);
   expect(total).toBe(400);
   expect(rows.map((r) => [r.key, r.percent])).toEqual([

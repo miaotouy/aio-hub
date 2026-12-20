@@ -14,14 +14,13 @@ export function describeContext(
   if (!request)
     return {
       label: "上下文",
-      total: stats?.totalTokenCount,
+      input: stats?.totalTokenCount,
       estimated: stats?.isEstimated,
     };
   return {
     label: request.live ? "本次请求" : "上次请求",
-    total: request.input + request.output,
-    estimated:
-      !request.inputReported || (request.output > 0 && !request.outputReported),
+    input: request.input,
+    estimated: !request.inputReported,
   };
 }
 const labels: Record<InputCategory, string> = {

@@ -517,7 +517,6 @@ const hasActivePostProcessingRules = computed(() => {
               )
             : inputBudget
         "
-        :window-limit="usageDisplay ? usageDisplay.window : modelContextLimit"
         :simple="usageDisplay?.simple"
         :enabled="true"
         :has-active-post-processing-rules="hasActivePostProcessingRules"

@@ -258,14 +258,14 @@ const compactTokenStatistics = computed(() => {
   const showContext = layout.value.statusIds.includes("context-tokens");
   const showInput = layout.value.statusIds.includes("input-tokens");
   const summary = describeContext(props.requestUsage, props.contextStats);
-  const contextTokens = showContext ? summary.total : undefined;
+  const contextTokens = showContext ? summary.input : undefined;
   const inputTokens = showInput ? inputStore.tokenCount : undefined;
   if (!(contextTokens || inputTokens)) return undefined;
   return {
     contextTokens,
     inputTokens,
     contextEstimated: summary.estimated,
-    contextLabel: summary.label,
+    contextLabel: props.requestUsage ? `${summary.label}输入` : summary.label,
     inputEstimated: inputStore.tokenEstimated,
   };
 });

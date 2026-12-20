@@ -18,11 +18,13 @@
   <div class="export-options">
     <div class="options-section">
       <div class="section-title">导出格式</div>
-      <el-radio-group v-model="format" class="format-group separated-group">
-        <el-radio-button value="markdown"
-          >Markdown{{ isSession ? " (树状)" : "" }}</el-radio-button
-        >
-        <el-radio-button value="text">纯文本 (TXT)</el-radio-button>
+      <el-radio-group
+        v-model="format"
+        class="format-group separated-group"
+        size="small"
+      >
+        <el-radio-button value="markdown">Markdown</el-radio-button>
+        <el-radio-button value="text" title="纯文本">TXT</el-radio-button>
         <el-radio-button value="json">JSON</el-radio-button>
         <el-radio-button v-if="isSession" value="backup"
           >备份 JSON</el-radio-button
@@ -31,34 +33,65 @@
       </el-radio-group>
     </div>
 
-    <div
-      v-if="format === 'markdown' || format === 'text'"
-      class="options-section"
-    >
+    <div v-if="isReading" class="options-section reading-section">
       <div class="section-title">消息内容</div>
-      <el-checkbox v-if="format === 'markdown'" v-model="convertHtmlToMarkdown"
-        >HTML 转 Markdown</el-checkbox
-      >
-      <span v-else class="option-hint">提取可读正文，保留段落、代码和链接</span>
-      <p
-        v-if="
-          useContextPipeline && (format === 'text' || convertHtmlToMarkdown)
-        "
-        class="option-hint"
-      >
-        处理后内容的阅读版
-      </p>
+      <el-checkbox v-model="bodyOnly">仅对话正文</el-checkbox>
+      <template v-if="bodyOnly">
+        <el-checkbox v-model="includeSpeaker">保留说话人</el-checkbox>
+        <span class="option-hint"
+          >只保留用户和助手的发言，跳过思考和工具调用</span
+        >
+      </template>
+      <template v-else>
+        <el-checkbox
+          v-if="format === 'markdown'"
+          v-model="convertHtmlToMarkdown"
+          >HTML 转 Markdown</el-checkbox
+        >
+        <span
+          v-if="
+            useContextPipeline && (format === 'text' || convertHtmlToMarkdown)
+          "
+          class="option-hint"
+          >处理后内容的阅读版</span
+        >
+        <span v-else-if="format === 'text'" class="option-hint"
+          >保留段落、代码和链接</span
+        >
+      </template>
     </div>
 
     <div
+      v-if="isReading && !dialogueOnly && !pipelineActive"
+      class="options-section steps-section"
+    >
+      <div class="section-title">无正文步骤</div>
+      <el-radio-group
+        v-model="activeMode"
+        aria-label="无正文步骤"
+        class="format-group separated-group"
+        size="small"
+      >
+        <el-radio-button value="full">逐条保留</el-radio-button>
+        <el-radio-button v-if="format === 'markdown'" value="fold"
+          >合并折叠</el-radio-button
+        >
+        <el-radio-button value="summary">仅留摘要</el-radio-button>
+        <el-radio-button value="omit">省略</el-radio-button>
+      </el-radio-group>
+      <div class="option-hint" aria-live="polite">
+        {{ stepHints[activeMode] }}
+      </div>
+    </div>
+    <div
       v-if="!isSession"
       class="options-section"
-      :class="{ 'is-disabled': useContextPipeline }"
+      :class="{ 'is-disabled': pipelineActive }"
     >
       <div class="section-title">
         导出范围
         <el-tooltip
-          v-if="useContextPipeline"
+          v-if="pipelineActive"
           content="真实 Payload 模式下由管道自动管理上下文窗口，不支持手动选择范围"
           placement="top"
           :show-after="300"
@@ -74,7 +107,7 @@
             :max="range[1]"
             size="small"
             controls-position="right"
-            :disabled="useContextPipeline"
+            :disabled="pipelineActive"
           />
           <span class="range-separator">至</span>
           <el-input-number
@@ -83,7 +116,7 @@
             :max="maxRange"
             size="small"
             controls-position="right"
-            :disabled="useContextPipeline"
+            :disabled="pipelineActive"
           />
           <span class="range-total">/ 共 {{ maxRange }} 条</span>
         </div>
@@ -95,7 +128,7 @@
           :step="1"
           :show-tooltip="true"
           class="range-slider"
-          :disabled="useContextPipeline"
+          :disabled="pipelineActive"
         />
       </div>
     </div>
@@ -107,7 +140,7 @@
       >
       <div v-else class="role-toggles" role="group" aria-label="导出消息角色">
         <el-tooltip
-          v-for="item in roleOptions"
+          v-for="item in visibleRoles"
           :key="item.role"
           :content="item.label"
           placement="top"
@@ -127,14 +160,14 @@
       </div>
     </div>
 
-    <div class="options-section">
+    <div v-if="!dialogueOnly" class="options-section">
       <div class="section-title">包含内容</div>
       <div class="options-grid">
         <template v-if="!isSession">
           <el-checkbox
             v-model="includePreset"
             class="option-checkbox"
-            :disabled="useContextPipeline"
+            :disabled="pipelineActive"
           >
             <span class="option-label">
               智能体预设消息
@@ -191,7 +224,7 @@
         <el-checkbox
           v-if="!isSession"
           v-model="useContextPipeline"
-          class="option-checkbox"
+          class="option-checkbox pipeline-option"
         >
           <span class="option-label">
             使用上下文管道处理
@@ -210,6 +243,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import {
   ElTooltip,
   ElCheckbox,
@@ -221,7 +255,11 @@ import {
 
 import { UserRound, Bot, Settings2, Wrench } from "lucide-vue-next";
 import type { MessageRole } from "../../../../shared/chat/types/common";
-import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
+import {
+  EXPORT_MESSAGE_ROLES,
+  readingStepMode,
+  type StepMode,
+} from "../../../../shared/chat/export-roles";
 
 const roles = defineModel<MessageRole[]>("roles", {
   default: () => [...EXPORT_MESSAGE_ROLES],
@@ -283,6 +321,36 @@ const useContextPipeline = defineModel<boolean>("useContextPipeline", {
   default: false,
 });
 
+const bodyOnly = defineModel<boolean>("bodyOnly", { default: false });
+const includeSpeaker = defineModel<boolean>("includeSpeaker", {
+  default: false,
+});
+const stepMode = defineModel<StepMode>("stepMode", { default: "fold" });
+const activeMode = computed({
+  get: () => readingStepMode(stepMode.value, format.value === "text"),
+  set: (mode: StepMode) => {
+    stepMode.value = mode;
+  },
+});
+const stepHints = {
+  full: "按原顺序逐条列出所选的思考、工具调用和回执。",
+  fold: "连续步骤合为一行，点击展开。复制和保存都包含明细。",
+  summary: "仅保留一行摘要，去掉组内的思考、参数和回执。",
+  omit: "跳过整组步骤，保留正文、附件和异常消息。",
+};
+const isReading = computed(
+  () => format.value === "markdown" || format.value === "text"
+);
+const dialogueOnly = computed(() => isReading.value && bodyOnly.value);
+const pipelineActive = computed(
+  () => useContextPipeline.value && !dialogueOnly.value
+);
+const visibleRoles = computed(() =>
+  dialogueOnly.value
+    ? roleOptions.filter(({ role }) => role === "user" || role === "assistant")
+    : roleOptions
+);
+
 // 仅 Branch 模式使用的选项
 const includePreset = defineModel<boolean>("includePreset", { default: false });
 const mergePresetIntoMessages = defineModel<boolean>(
@@ -302,7 +370,7 @@ const range = defineModel<[number, number]>("range", { default: () => [1, 1] });
 }
 
 .options-section {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   transition: opacity 0.3s;
 }
 
@@ -322,14 +390,26 @@ const range = defineModel<[number, number]>("range", { default: () => [1, 1] });
   margin-bottom: 8px;
 }
 
+.reading-section,
 .roles-section {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 4px 12px;
+}
+.reading-section .section-title {
+  width: 100%;
+}
+.reading-section :deep(.el-checkbox),
+.options-grid :deep(.el-checkbox) {
+  margin: 0;
+  height: 26px;
+}
+.roles-section:not(:last-child) {
   padding-bottom: 12px;
   border-bottom: var(--border-width) solid var(--border-color);
 }
+.reading-section .section-title,
 .roles-section .section-title {
   margin-bottom: 0;
 }
@@ -375,18 +455,31 @@ const range = defineModel<[number, number]>("range", { default: () => [1, 1] });
 
 .format-group {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
+.format-group :deep(.el-radio-button__inner) {
+  padding-inline: 7px;
+}
+
+.steps-section .option-hint {
+  margin-top: 6px;
+  line-height: 1.5;
+}
 .options-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+  gap: 4px 8px;
+}
+
+.pipeline-option {
+  grid-column: 1 / -1;
 }
 
 .option-checkbox {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
 }
 
 .option-label {
@@ -413,6 +506,7 @@ const range = defineModel<[number, number]>("range", { default: () => [1, 1] });
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
+  flex-wrap: wrap;
 }
 
 .range-separator {
@@ -427,6 +521,7 @@ const range = defineModel<[number, number]>("range", { default: () => [1, 1] });
 }
 
 .range-slider {
+  box-sizing: border-box;
   padding: 0 12px;
   margin-bottom: 8px;
 }

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import {
+  dialogueMessage,
   readingMessageContent,
   readingVirtualAttachments,
 } from "./reading-content";
@@ -19,6 +20,7 @@ import {
   filterSessionExportReasoning,
   getBranchExportPath,
 } from "./export-content";
+import { projectReadingSteps } from "./reading-steps";
 import { messageAssetPattern } from "../agents/asset-bindings";
 import { portableSessionPart } from "./content";
 import { cloneVirtualAttachments } from "./virtual-attachments";
@@ -166,10 +168,6 @@ export function createBranchReader(ports: BranchReadingPorts) {
     const emphasis = (value: string, marker = "*") =>
       text ? value : `${marker}${value}${marker}`;
     const separator = text ? "" : "---";
-    presetMessages = filterExportMessages(
-      presetMessages.map(materializePresetMessage),
-      options.roles
-    );
     // 设置默认值
     const {
       mergePresetIntoMessages = true,
@@ -189,7 +187,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
     );
 
     // 管道结果为空或被筛空时仍导出管道结果。
-    if (useContextPipeline) {
+    if (useContextPipeline && !options.bodyOnly) {
       const lines = boundedLines(
         [
           heading(
@@ -265,14 +263,43 @@ export function createBranchReader(ports: BranchReadingPorts) {
       const [start, end] = options.range;
       messagePath = messagePath.slice(start - 1, end);
     }
-    messagePath = filterExportMessages(messagePath, options.roles);
-
+    const { visible, groups } = projectReadingSteps(
+      messagePath,
+      options,
+      options.signal
+    );
+    messagePath = visible;
+    if (options.bodyOnly) {
+      const lines = boundedLines([], ports.maxBytes);
+      let first = true;
+      for (const node of messagePath) {
+        options.signal?.throwIfAborted();
+        const body = dialogueMessage(node, options, ports.resolveAssets);
+        if (!body) continue;
+        if (!first) lines.push("");
+        lines.push(body);
+        first = false;
+      }
+      return lines.join("\n");
+    }
+    const groupCount = groups.size;
+    if (includePreset) {
+      const presets = projectReadingSteps(
+        presetMessages.map(materializePresetMessage),
+        options,
+        options.signal
+      );
+      presetMessages = presets.visible;
+      for (const [head, group] of presets.groups) groups.set(head, group);
+    }
     const lines = boundedLines(
       [
         heading(`对话记录: ${index.name}`, 1),
         "",
         `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
-        `消息统计：共 ${messagePath.length} 条消息`,
+        groupCount
+          ? `导出条目：共 ${messagePath.length} 条（含 ${groupCount} 组步骤）`
+          : `消息统计：共 ${messagePath.length} 条消息`,
       ],
       ports.maxBytes
     );
@@ -315,63 +342,52 @@ export function createBranchReader(ports: BranchReadingPorts) {
     lines.push(separator);
     lines.push("");
 
-    // 准备要导出的消息列表
-    let allMessages: ChatMessageNode[] = [];
-
-    if (includePreset && presetMessages.length > 0) {
-      if (mergePresetIntoMessages) {
-        // 合并模式：将预设消息和会话消息合并到一起
-        allMessages = [...presetMessages, ...messagePath];
-      } else {
-        // 分离模式：先显示预设消息
-        lines.push(heading("📋 智能体预设消息"));
-        lines.push("");
-
-        presetMessages.forEach((node) => {
-          const nameStr = node.name ? ` - ${node.name}` : "";
-          if (node.role === "system") {
-            lines.push(heading(`系统提示${nameStr}`, 3));
-            lines.push("");
-            lines.push(
-              readingMessageContent(node, options, ports.resolveAssets) +
-                readingVirtualAttachments(node.virtualAttachments, options)
-            );
-            lines.push("");
-          } else {
-            const role =
-              node.role === "user"
-                ? "用户"
-                : node.role === "tool"
-                  ? "工具"
-                  : "助手";
-            lines.push(heading(`${role}${nameStr}`, 3));
-            lines.push("");
-            lines.push(
-              readingMessageContent(node, options, ports.resolveAssets) +
-                readingVirtualAttachments(node.virtualAttachments, options)
-            );
-            lines.push("");
-          }
-        });
-
-        lines.push(separator);
-        lines.push("");
-        lines.push(heading("💬 会话消息"));
-        lines.push("");
-
-        // 只添加会话消息
-        allMessages = messagePath;
+    // Only open the selected group here; a summary never serializes parameters or results.
+    function* expand(messages: ChatMessageNode[]) {
+      for (const head of messages) {
+        const group = groups.get(head);
+        if (!group) {
+          yield head;
+          continue;
+        }
+        lines.push(group.label, "");
+        if (group.details) {
+          yield* group.details;
+          lines.push("</details>", "");
+        }
+        lines.push(separator, "");
       }
-    } else {
-      // 不包含预设，只添加会话消息
-      allMessages = messagePath;
     }
-
+    let allMessages = messagePath;
+    if (includePreset && presetMessages.length) {
+      if (mergePresetIntoMessages)
+        allMessages = [...presetMessages, ...messagePath];
+      else {
+        lines.push(heading("📋 智能体预设消息"), "");
+        for (const node of expand(presetMessages)) {
+          const nameStr = node.name ? ` - ${node.name}` : "";
+          const role = {
+            system: "系统提示",
+            user: "用户",
+            tool: "工具",
+            assistant: "助手",
+          }[node.role];
+          lines.push(
+            heading(`${role}${nameStr}`, 3),
+            "",
+            readingMessageContent(node, options, ports.resolveAssets) +
+              readingVirtualAttachments(node.virtualAttachments, options),
+            ""
+          );
+        }
+        lines.push(separator, "", heading("💬 会话消息"), "");
+      }
+    }
     // 添加消息
-    for (const node of allMessages) {
+    for (const node of expand(allMessages)) {
       options.signal?.throwIfAborted();
       const time = node.timestamp
-        ? formatDateTime(node.timestamp, "HH:mm:ss")
+        ? ` (${formatDateTime(node.timestamp, "HH:mm:ss")})`
         : "";
       const enabledStatus = node.isEnabled === false ? " [已禁用]" : "";
 
@@ -409,7 +425,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : "";
 
         const userLabel = userIcon ? `${userIcon} ${userName}` : userName;
-        lines.push(heading(`${userLabel} (${time})${enabledStatus}`));
+        lines.push(heading(`${userLabel}${time}${enabledStatus}`));
         lines.push("");
       } else if (node.role === "assistant") {
         // 助手消息
@@ -434,7 +450,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
             : "";
 
         const agentLabel = agentIcon ? `${agentIcon} ${agentName}` : agentName;
-        lines.push(heading(`${agentLabel} (${time})${enabledStatus}`));
+        lines.push(heading(`${agentLabel}${time}${enabledStatus}`));
         lines.push("");
 
         // 添加模型信息
@@ -458,11 +474,11 @@ export function createBranchReader(ports: BranchReadingPorts) {
           }
         }
       } else if (node.role === "tool") {
-        lines.push(heading(`🛠️ 工具 (${time})${enabledStatus}`));
+        lines.push(heading(`🛠️ 工具${time}${enabledStatus}`));
         lines.push("");
       } else {
         // 系统消息
-        lines.push(heading(`⚙️ 系统 (${time})${enabledStatus}`));
+        lines.push(heading(`⚙️ 系统${time}${enabledStatus}`));
         lines.push("");
       }
 

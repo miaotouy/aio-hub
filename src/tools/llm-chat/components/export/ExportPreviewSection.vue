@@ -22,28 +22,37 @@
         <span v-if="loading" class="preview-stats" role="status"
           >正在生成预览…</span
         >
+        <span v-else-if="!error && !content" class="preview-stats" role="status"
+          >没有可导出的正文，请调整筛选条件</span
+        >
         <span v-else class="preview-stats">{{ previewStats }}</span>
       </div>
       <div class="header-actions">
         <el-button-group>
           <el-tooltip
             v-if="format === 'markdown'"
-            content="切换视图"
+            :content="
+              viewMode === 'preview' ? '查看 Markdown 源码' : '查看渲染预览'
+            "
             placement="top"
             :show-after="500"
           >
             <el-button
-              :disabled="loading || !!error"
+              :disabled="loading || !!error || !content"
               size="small"
               :icon="viewMode === 'preview' ? Code : Book"
+              :aria-label="
+                viewMode === 'preview' ? '查看 Markdown 源码' : '查看渲染预览'
+              "
               @click="toggleViewMode"
             />
           </el-tooltip>
           <el-tooltip content="复制内容" placement="top" :show-after="500">
             <el-button
-              :disabled="loading || !!error"
+              :disabled="loading || !!error || !content"
               size="small"
               :icon="Copy"
+              aria-label="复制内容"
               @click="handleCopy"
             />
           </el-tooltip>
@@ -114,7 +123,7 @@ const rendererSettingsProps = computed(() =>
   buildRichTextRendererSettings(settings.value.uiPreferences)
 );
 
-const viewMode = ref<"preview" | "source">("source");
+const viewMode = ref<"preview" | "source">("preview");
 const { copy } = useClipboard();
 
 const previewLanguage = computed(() => {
@@ -164,7 +173,8 @@ const toggleViewMode = () => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 500px;
+  min-height: 0;
+  min-width: 0;
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   overflow: hidden;
@@ -183,6 +193,7 @@ const toggleViewMode = () => {
 
 .header-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }

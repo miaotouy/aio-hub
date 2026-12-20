@@ -170,6 +170,321 @@ it("仅导出助手时仍保留空正文中的原生调用和参数，工具结�
   expect(json.messages[0]).toMatchObject({ toolCallsRequested: [request] });
 });
 
+describe("对话正文导出", () => {
+  const ports = {
+    formatDateTime,
+    getProfileById: () => undefined,
+    now: () => new Date(),
+  };
+  const request = `<<<[TOOL_REQUEST]>>>
+tool_name:「始」Search「末」
+<<<[END_TOOL_REQUEST]>>>`;
+  const makeSession = () => {
+    const session = structuredClone(roleDetail);
+    const call = session.nodes["message-2"];
+    call.content = [
+      { id: "reason", type: "reasoning", text: "先想一下" },
+      ...textMessageParts("  "),
+    ];
+    call.metadata = {
+      toolCallFormat: "native",
+      toolCallsRequested: [
+        { requestId: "r1", toolName: "Lookup", args: {}, status: "completed" },
+      ],
+    };
+    session.nodes["message-3"].role = "user";
+    session.nodes["message-3"].metadata = {
+      vcpResponse: { kind: "tool", requestId: "request" },
+    };
+    session.nodes["message-4"].content = textMessageParts(
+      `查到了。\n${request}\n结果如下。`
+    );
+    return session;
+  };
+  it.each(["markdown", "text"] as const)(
+    "%s 同时保留调用前后的发言和代码示例",
+    async (readingFormat) => {
+      const session = makeSession();
+      const options = { bodyOnly: true, readingFormat };
+      const reader = branchReader();
+      const tree = await renderSessionMarkdownTree(
+        index,
+        session,
+        options,
+        ports
+      );
+      const branch = await reader.exportBranchAsMarkdown(
+        index,
+        session,
+        "message-4",
+        true,
+        [roleNodes[0]],
+        options
+      );
+      expect(tree).toBe(branch);
+      expect(tree.trim().split(/\n+/)).toEqual([
+        "content-0",
+        "查到了。",
+        "结果如下。",
+      ]);
+      session.nodes["message-4"].content = textMessageParts(
+        "```text\n" + request + "\n```"
+      );
+      const sample = await reader.exportBranchAsMarkdown(
+        index,
+        session,
+        "message-4",
+        false,
+        [],
+        {
+          ...options,
+          range: [5, 5],
+          includeSpeaker: true,
+        }
+      );
+      expect(sample).toContain("助手");
+      expect(sample).toContain(request);
+      expect(sample).not.toContain("content-0");
+    }
+  );
+  it("跳过纯调用后重接可见分支，按原始范围筛选且允许空结果", async () => {
+    const session = makeSession();
+    session.nodes["message-2"].content = textMessageParts(request);
+    session.nodes["message-2"].metadata = undefined;
+    session.nodes["message-2"].childrenIds.push("other");
+    session.nodes.other = {
+      ...session.nodes["message-4"],
+      id: "other",
+      parentId: "message-2",
+      content: textMessageParts("另一条回复"),
+    };
+    const tree = await renderSessionMarkdownTree(
+      index,
+      session,
+      { bodyOnly: true },
+      ports
+    );
+    expect(tree).toMatch(/content-0.*分支 1.*结果如下。.*分支 2.*另一条回复/s);
+    expect(
+      await branchReader().exportBranchAsMarkdown(
+        index,
+        session,
+        "message-4",
+        false,
+        [],
+        {
+          bodyOnly: true,
+          range: [2, 4],
+        }
+      )
+    ).toBe("");
+  });
+  const readBoth = async (
+    session: ChatSessionDetail,
+    options: import("./session-reading").SessionReadingOptions
+  ) =>
+    Promise.all([
+      renderSessionMarkdownTree(index, session, options, ports),
+      branchReader().exportBranchAsMarkdown(
+        index,
+        session,
+        "message-4",
+        false,
+        [],
+        options
+      ),
+    ]);
+  const loop = () => {
+    const session = makeSession();
+    const calls = ["a", "b"].map((requestId) => ({
+      requestId,
+      toolName: "文件 / 读取",
+      args: { path: "参数样本" },
+      status: "completed" as const,
+    }));
+    session.nodes["message-2"].metadata!.toolCallsRequested = calls;
+    const receipt = session.nodes["message-3"];
+    receipt.role = "tool";
+    receipt.metadata = { toolCalls: calls };
+    receipt.content = textMessageParts("结果样本");
+    return session;
+  };
+  it("合并并行原生调用和回执，折叠保留明细，摘要与省略不写入明细", async () => {
+    const session = loop();
+    const snapshot = structuredClone(session);
+    for (const output of await readBoth(session, {
+      stepMode: "fold",
+      convertHtmlToMarkdown: true,
+    })) {
+      expect(output.match(/<details>/g)).toHaveLength(1);
+      expect(output).toMatch(
+        /<summary>读取 × 2<\/summary>.*先想一下.*参数样本.*结果样本.*<\/details>.*查到了。/s
+      );
+    }
+    for (const stepMode of ["summary", "omit"] as const) {
+      for (const output of await readBoth(session, { stepMode })) {
+        expect(output.includes("〔读取 × 2〕")).toBe(stepMode === "summary");
+        expect(output).not.toMatch(/参数样本|结果样本|先想一下|<details>/);
+        expect(output).toMatch(/查到了。.*Search.*结果如下。/s);
+      }
+    }
+    for (const output of await readBoth(session, {
+      stepMode: "fold",
+      readingFormat: "text",
+    })) {
+      expect(output).toContain("〔读取 × 2〕");
+      expect(output).not.toMatch(/<details>|结果样本|参数样本/);
+    }
+    expect(session).toEqual(snapshot);
+  });
+  it("按原始范围截取，角色筛选与关闭思考都作用于折叠明细", async () => {
+    const session = loop();
+    for (const output of await readBoth(session, {
+      stepMode: "fold",
+      roles: ["assistant"],
+      includeReasoning: false,
+    })) {
+      expect(output).toMatch(/<summary>读取 × 2<\/summary>.*参数样本/s);
+      expect(output).not.toMatch(/先想一下|结果样本/);
+    }
+    const result = await branchReader().exportBranchAsMarkdown(
+      index,
+      session,
+      "message-4",
+      false,
+      [],
+      { stepMode: "fold", range: [4, 4] }
+    );
+    expect(result).toMatch(/<summary>读取 × 2<\/summary>.*结果样本/s);
+    expect(result).not.toMatch(/参数样本|查到了。/);
+  });
+  it("旧版 VCP 回执与纯文本请求合并，失败和附件保留在外", async () => {
+    const session = makeSession();
+    const call = session.nodes["message-2"];
+    call.content = textMessageParts(request);
+    call.metadata = undefined;
+    for (const output of await readBoth(session, { stepMode: "summary" })) {
+      expect(output).toContain("〔Search〕");
+      expect(output).not.toContain("content-3");
+    }
+    call.attachments = [{ id: "art", name: "作品.png" }] as Asset[];
+    session.nodes["message-3"].metadata!.vcpResponse!.toolStatus = "error";
+    attachmentClient.read.mockResolvedValueOnce({
+      texts: [],
+      characterCount: 0,
+    });
+    for (const output of await readBoth(session, { stepMode: "omit" })) {
+      expect(output).toMatch(/作品.png.*content-3/s);
+    }
+  });
+  it("分叉处收束摘要，省略后两个后继按原顺序重接", async () => {
+    const session = loop();
+    const first = session.nodes["message-3"];
+    session.nodes["message-2"].childrenIds.push("second");
+    session.nodes.second = {
+      ...first,
+      id: "second",
+      childrenIds: ["end"],
+      content: textMessageParts("另一回执"),
+    };
+    session.nodes.end = {
+      ...session.nodes["message-4"],
+      id: "end",
+      parentId: "second",
+      content: textMessageParts("另一回复"),
+    };
+    const tree = await renderSessionMarkdownTree(
+      index,
+      session,
+      { stepMode: "fold" },
+      ports
+    );
+    expect(tree.match(/<details>/g)).toHaveLength(3);
+    expect(tree).toMatch(
+      /<\/details>.*路径 1:.*结果样本.*<\/details>.*查到了。.*路径 2:.*另一回执.*<\/details>.*另一回复/s
+    );
+    const omitted = await renderSessionMarkdownTree(
+      index,
+      session,
+      { stepMode: "omit" },
+      ports
+    );
+    expect(omitted).toMatch(/路径 1:.*查到了。.*路径 2:.*另一回复/s);
+    expect(omitted).not.toMatch(/参数样本|结果样本|另一回执/);
+  });
+  it("隐藏插话仍切断步骤，单独的思考遵循思考开关", async () => {
+    const session = loop();
+    const question = session.nodes["message-0"];
+    const earlier = session.nodes["message-1"];
+    question.role = "assistant";
+    question.content = [{ id: "thought", type: "reasoning", text: "独立思考" }];
+    earlier.role = "user";
+    const options = {
+      roles: ["assistant", "tool"] as MessageRole[],
+      stepMode: "fold" as const,
+    };
+    for (const output of await readBoth(session, options)) {
+      expect(output).toMatch(
+        /<summary>思考过程<\/summary>.*独立思考.*<\/details>.*<summary>读取 × 2<\/summary>/s
+      );
+      expect(output).not.toContain("content-1");
+    }
+    for (const output of await readBoth(session, {
+      ...options,
+      includeReasoning: false,
+    })) {
+      expect(output).not.toMatch(/独立思考|思考过程/);
+      expect(output.match(/<details>/g)).toHaveLength(1);
+    }
+  });
+  it("合并后的长会话只在分叉时缩进，折叠标题转义工具名", async () => {
+    const session = loop();
+    const name = "读取<文件>&";
+    for (const call of session.nodes["message-2"].metadata!.toolCallsRequested!)
+      call.toolName = name;
+    for (const call of session.nodes["message-3"].metadata!.toolCalls!)
+      call.toolName = name;
+    const output = await renderSessionMarkdownTree(
+      index,
+      session,
+      { stepMode: "fold" },
+      ports
+    );
+    expect(output).toContain("导出条目**: 4 条（含 1 组步骤）");
+    expect(output).toContain(
+      "\n- <details><summary>读取&lt;文件&gt;&amp; × 2</summary>"
+    );
+    expect(output).toMatch(/<\/details>\n\n- \*\*助手/);
+  });
+  it("省略无正文步骤时保留普通消息格式和有正文的调用", async () => {
+    const session = makeSession();
+    const options = {
+      stepMode: "omit" as const,
+      roles: ["assistant"] as MessageRole[],
+    };
+    const tree = await renderSessionMarkdownTree(
+      index,
+      session,
+      options,
+      ports
+    );
+    const branch = await branchReader().exportBranchAsMarkdown(
+      index,
+      session,
+      "message-4",
+      false,
+      [],
+      options
+    );
+    for (const output of [tree, branch]) {
+      expect(output).toContain("1 条");
+      expect(output).toContain("Search");
+      expect(output).toContain("查到了。");
+      expect(output).not.toContain("Lookup");
+    }
+  });
+});
+
 describe("导出消息角色筛选", () => {
   it.each(["markdown", "json", "raw"] as const)(
     "%s 在原消息范围内筛选角色",

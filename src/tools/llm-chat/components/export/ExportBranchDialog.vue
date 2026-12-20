@@ -24,81 +24,83 @@
   >
     <template #content>
       <div class="export-container">
-        <!-- 导出信息摘要 -->
-        <div class="export-summary">
-          <div class="summary-item summary-item-full">
-            <span class="summary-label">参与智能体:</span>
-            <div class="summary-value agents-list">
-              <div
-                v-for="agent in participatingAgents"
-                :key="agent.id || agent.name"
-                class="agent-item"
-              >
-                <Avatar
-                  v-if="agent.icon"
-                  :src="agent.avatarSrc || ''"
-                  :alt="agent.name!"
-                  :size="20"
-                  shape="square"
-                  :radius="4"
-                  :border="false"
-                />
-                <span class="agent-name">{{ agent.name || "未知" }}</span>
+        <div class="export-settings">
+          <ExportOptionsPanel
+            v-model:format="exportFormat"
+            v-model:roles="exportRoles"
+            v-model:body-only="bodyOnly"
+            v-model:include-speaker="includeSpeaker"
+            v-model:step-mode="stepMode"
+            v-model:include-preset="includePreset"
+            v-model:merge-preset-into-messages="mergePresetIntoMessages"
+            v-model:include-user-profile="includeUserProfile"
+            v-model:include-agent-info="includeAgentInfo"
+            v-model:include-model-info="includeModelInfo"
+            v-model:include-token-usage="includeTokenUsage"
+            v-model:include-attachments="includeAttachments"
+            v-model:include-errors="includeErrors"
+            v-model:include-reasoning="includeReasoning"
+            v-model:convert-html-to-markdown="convertHtmlToMarkdown"
+            v-model:use-context-pipeline="useContextPipeline"
+            :preset-count="presetCount"
+            v-model:range="exportRange"
+            :max-range="branchMessageCount"
+          />
+          <!-- 导出信息摘要 -->
+          <div class="export-summary">
+            <div class="summary-item summary-item-full">
+              <span class="summary-label">参与智能体:</span>
+              <div class="summary-value agents-list">
+                <div
+                  v-for="agent in participatingAgents"
+                  :key="agent.id || agent.name"
+                  class="agent-item"
+                >
+                  <Avatar
+                    v-if="agent.icon"
+                    :src="agent.avatarSrc || ''"
+                    :alt="agent.name!"
+                    :size="20"
+                    shape="square"
+                    :radius="4"
+                    :border="false"
+                  />
+                  <span class="agent-name">{{ agent.name || "未知" }}</span>
+                </div>
+                <span v-if="participatingAgents.length === 0" class="agent-name"
+                  >未知</span
+                >
               </div>
-              <span v-if="participatingAgents.length === 0" class="agent-name"
-                >未知</span
+            </div>
+            <div class="summary-item" v-if="participatingModels.length > 0">
+              <span class="summary-label">涉及模型:</span>
+              <span class="summary-value">{{
+                participatingModels.join(", ")
+              }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">对话消息:</span>
+              <span class="summary-value"
+                >{{ branchMessageCount }} 条
+                <span v-if="isRangeActive" class="range-hint"
+                  >(已选 {{ exportRange[1] - exportRange[0] + 1 }} 条)</span
+                ></span
               >
             </div>
-          </div>
-          <div class="summary-item" v-if="participatingModels.length > 0">
-            <span class="summary-label">涉及模型:</span>
-            <span class="summary-value">{{
-              participatingModels.join(", ")
-            }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">对话消息:</span>
-            <span class="summary-value"
-              >{{ branchMessageCount }} 条
-              <span v-if="isRangeActive" class="range-hint"
-                >(已选 {{ exportRange[1] - exportRange[0] + 1 }} 条)</span
-              ></span
-            >
-          </div>
-          <div class="summary-item" v-if="presetCount > 0">
-            <span class="summary-label">预设消息:</span>
-            <span class="summary-value">{{ presetCount }} 条</span>
+            <div class="summary-item" v-if="presetCount > 0">
+              <span class="summary-label">预设消息:</span>
+              <span class="summary-value">{{ presetCount }} 条</span>
+            </div>
           </div>
         </div>
 
-        <ExportOptionsPanel
-          v-model:format="exportFormat"
-          v-model:roles="exportRoles"
-          v-model:include-preset="includePreset"
-          v-model:merge-preset-into-messages="mergePresetIntoMessages"
-          v-model:include-user-profile="includeUserProfile"
-          v-model:include-agent-info="includeAgentInfo"
-          v-model:include-model-info="includeModelInfo"
-          v-model:include-token-usage="includeTokenUsage"
-          v-model:include-attachments="includeAttachments"
-          v-model:include-errors="includeErrors"
-          v-model:include-reasoning="includeReasoning"
-          v-model:convert-html-to-markdown="convertHtmlToMarkdown"
-          v-model:use-context-pipeline="useContextPipeline"
-          :preset-count="presetCount"
-          v-model:range="exportRange"
-          :max-range="branchMessageCount"
+        <ExportPreviewSection
+          :content="previewContent"
+          :loading="previewLoading"
+          :error="previewError"
+          @retry="previewRetry++"
+          :format="exportFormat"
         />
-
-        <div class="preview-wrapper">
-          <ExportPreviewSection
-            :content="previewContent"
-            :loading="previewLoading"
-            :error="previewError"
-            @retry="previewRetry++"
-            :format="exportFormat"
-          />
-        </div>
       </div>
     </template>
 
@@ -137,7 +139,11 @@ import type {
   BranchPreviewResult,
 } from "@/shared/runtime/branch-exports";
 import { getBranchExportPath } from "@/shared/chat/export-content";
-import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
+import {
+  EXPORT_MESSAGE_ROLES,
+  readingStepMode,
+  type StepMode,
+} from "../../../../shared/chat/export-roles";
 import { ElButton, ElIcon } from "element-plus";
 import { Camera } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
@@ -204,6 +210,9 @@ const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
 const includeReasoning = ref(true);
+const bodyOnly = ref(false);
+const includeSpeaker = ref(false);
+const stepMode = ref<StepMode>("fold");
 const convertHtmlToMarkdown = ref(true);
 const useContextPipeline = ref(false);
 
@@ -339,6 +348,9 @@ watch(
     includeAttachments,
     includeErrors,
     includeReasoning,
+    bodyOnly,
+    includeSpeaker,
+    stepMode,
     convertHtmlToMarkdown,
     exportRange,
     useContextPipeline,
@@ -404,6 +416,16 @@ watch(
         timezone: getAppTimezone(),
         options: {
           roles: [...exportRoles.value],
+          ...(exportFormat.value === "markdown" || exportFormat.value === "text"
+            ? {
+                bodyOnly: bodyOnly.value,
+                includeSpeaker: includeSpeaker.value,
+                stepMode: readingStepMode(
+                  stepMode.value,
+                  exportFormat.value === "text"
+                ),
+              }
+            : {}),
           includePreset: includePreset.value,
           mergePresetIntoMessages: mergePresetIntoMessages.value,
           includeUserProfile: includeUserProfile.value,
@@ -506,59 +528,8 @@ const handleExport = async () => {
 };
 </script>
 
+<style scoped src="./export-dialog.css"></style>
 <style scoped>
-.export-container {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0;
-  height: 100%;
-  min-height: 0;
-}
-
-.preview-wrapper {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.export-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
-  background-color: var(--container-bg);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
-  flex-shrink: 0;
-}
-
-.summary-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.summary-item-full {
-  width: 100%;
-}
-
-.summary-label {
-  color: var(--text-color-light);
-  font-weight: 500;
-  min-width: 70px;
-}
-
-.summary-value {
-  color: var(--text-color);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .agents-list {
   gap: 12px;
 }

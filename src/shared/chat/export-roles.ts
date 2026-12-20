@@ -16,6 +16,12 @@ import type { ChatMessageNode } from "./types/message";
 import type { ChatSessionDetail } from "./session";
 import type { MessageRole } from "./types/common";
 
+export const STEP_MODES = ["full", "fold", "summary", "omit"] as const;
+export type StepMode = (typeof STEP_MODES)[number];
+export function readingStepMode(mode: StepMode = "full", text = false) {
+  return text && mode === "fold" ? "summary" : mode;
+}
+
 export const EXPORT_MESSAGE_ROLES: MessageRole[] = [
   "user",
   "assistant",

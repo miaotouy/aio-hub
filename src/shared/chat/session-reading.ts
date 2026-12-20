@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 import {
+  dialogueMessage,
   readingMessageContent,
   readingVirtualAttachments,
 } from "./reading-content";
+import { projectReadingSteps } from "./reading-steps";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import { getEffectiveMessageCount } from "./session-message-count";
-import { filterExportMessages } from "./export-roles";
+import { filterSessionExportRoles, type StepMode } from "./export-roles";
 export interface SessionReadingOptions {
   readingFormat?: "markdown" | "text";
   convertHtmlToMarkdown?: boolean;
@@ -30,6 +32,9 @@ export interface SessionReadingOptions {
   includeAttachments?: boolean;
   includeErrors?: boolean;
   includeReasoning?: boolean;
+  bodyOnly?: boolean;
+  includeSpeaker?: boolean;
+  stepMode?: StepMode;
 }
 export interface ExportProfile {
   id: string;
@@ -87,6 +92,70 @@ export async function renderSessionMarkdownTree(
       lines.push(part);
     }
   };
+  // 收集全树中所有被压缩隐藏的节点 ID
+  const allHiddenNodeIds = new Set<string>();
+  Object.values(detail.nodes || {}).forEach((node) => {
+    if (
+      node.metadata?.isCompressionNode &&
+      node.metadata.compressedNodeIds &&
+      node.isEnabled !== false
+    ) {
+      node.metadata.compressedNodeIds.forEach((id) => allHiddenNodeIds.add(id));
+    }
+  });
+
+  function* orderedNodes() {
+    const pending = [detail.rootNodeId];
+    while (pending.length) {
+      const node = detail.nodes[pending.pop()!];
+      if (!node) continue;
+      if (node.id !== detail.rootNodeId) yield node;
+      for (let i = node.childrenIds.length - 1; i >= 0; i--)
+        pending.push(node.childrenIds[i]);
+    }
+  }
+  const { visible, groups, grouped } = projectReadingSteps(
+    orderedNodes(),
+    options,
+    ports.signal,
+    allHiddenNodeIds
+  );
+  const bodies = new Map<string, string>();
+  const retained = new Set<string>();
+  for (const node of visible) {
+    if (options.bodyOnly) {
+      ports.signal?.throwIfAborted();
+      const body = dialogueMessage(node, options, ports.resolveAssets);
+      if (!body) continue;
+      bodies.set(node.id, body);
+    }
+    retained.add(node.id);
+  }
+  const source = detail;
+  detail = filterSessionExportRoles(detail, undefined, retained);
+  if (options.bodyOnly) {
+    const pending = [{ id: detail.rootNodeId, path: "", fork: false }];
+    while (pending.length) {
+      const { id, path, fork } = pending.pop()!;
+      const body = bodies.get(id);
+      if (body) {
+        if (lines.length) appendRaw("");
+        if (fork) appendRaw(emphasis(`分支 ${path}`, "**"), "");
+        appendRaw(body);
+      }
+      const children = detail.nodes[id].childrenIds;
+      for (let i = children.length - 1; i >= 0; i--) {
+        const fork = children.length > 1;
+        pending.push({
+          id: children[i],
+          fork,
+          path: fork ? `${path ? path + "." : ""}${i + 1}` : path,
+        });
+      }
+    }
+    return lines.join("\n");
+  }
+
   const append = appendRaw;
   append(
     `${text ? "" : "# "}完整对话记录: ${index.name}`,
@@ -100,70 +169,18 @@ export async function renderSessionMarkdownTree(
   );
 
   // 统计有效消息数量（排除根节点和未固化开场白）
-  const totalNodes = getEffectiveMessageCount(
-    Object.fromEntries(
-      filterExportMessages(Object.values(detail.nodes), options.roles).map(
-        (node) => [node.id, node]
-      )
-    ),
-    detail.rootNodeId
+  const totalNodes = getEffectiveMessageCount(detail.nodes, detail.rootNodeId);
+  append(
+    `${emphasis(groups.size ? "导出条目" : "总消息数", "**")}: ${totalNodes} 条${groups.size ? `（含 ${groups.size} 组步骤）` : ""}`
   );
-  append(`${emphasis("总消息数", "**")}: ${totalNodes} 条`);
   append("");
   append(separator);
   append("");
 
-  // 收集全树中所有被压缩隐藏的节点 ID
-  const allHiddenNodeIds = new Set<string>();
-  Object.values(detail.nodes || {}).forEach((node) => {
-    if (
-      node.metadata?.isCompressionNode &&
-      node.metadata.compressedNodeIds &&
-      node.isEnabled !== false
-    ) {
-      node.metadata.compressedNodeIds.forEach((id) => allHiddenNodeIds.add(id));
-    }
-  });
-
-  // 按原树顺序迭代遍历，深层会话保持相同排版。
-  const stack: { id: string; depth: number; marker?: string }[] = [
-    { id: detail.rootNodeId, depth: 0 },
-  ];
-  while (stack.length) {
-    ports.signal?.throwIfAborted();
-    const { id: nodeId, depth, marker } = stack.pop()!;
-    if (marker !== undefined) {
-      append(marker, "");
-      continue;
-    }
-    const node = detail.nodes?.[nodeId];
-    if (!node) continue;
-
-    const isHidden = allHiddenNodeIds.has(nodeId);
-
-    // 跳过系统根节点（不显示）
-    if (node.id === detail.rootNodeId) {
-      // 直接遍历根节点的子节点
-      for (const id of [...node.childrenIds].reverse())
-        stack.push({ id, depth });
-      continue;
-    }
-
-    // 如果节点被隐藏，我们不渲染它，但需要继续遍历它的子节点
-    if (isHidden || (options.roles && !options.roles.includes(node.role))) {
-      if (node.childrenIds && node.childrenIds.length > 0) {
-        for (const id of [...node.childrenIds].reverse())
-          stack.push({ id, depth });
-      }
-      continue;
-    }
-
-    // 生成缩进（每层 2 个空格）
-    const indent = "  ".repeat(depth);
-
+  function appendMessage(node: ChatMessageNode, indent: string) {
     // 格式化时间和状态
     const time = node.timestamp
-      ? formatDateTime(node.timestamp, "HH:mm:ss")
+      ? ` (${formatDateTime(node.timestamp, "HH:mm:ss")})`
       : "";
     const enabledStatus = node.isEnabled === false ? " [已禁用]" : "";
 
@@ -215,7 +232,7 @@ export async function renderSessionMarkdownTree(
     // 添加消息标题（使用列表项）
     const roleLabel = roleIcon ? `${roleIcon} ${roleName}` : roleName;
     append(
-      `${indent}- ${emphasis(roleLabel + nameStr, "**")} (${time})${enabledStatus}`
+      `${indent}- ${emphasis(roleLabel + nameStr, "**")}${time}${enabledStatus}`
     );
 
     // 添加元数据（缩进）
@@ -248,17 +265,8 @@ export async function renderSessionMarkdownTree(
     const messageContent =
       readingMessageContent(node, options, ports.resolveAssets) +
       readingVirtualAttachments(node.virtualAttachments, options);
-    const contentLines = messageContent.split("\n");
-    contentLines.forEach((line, index) => {
-      if (index === 0 && line.trim()) {
-        appendRaw(`${metaIndent}${line}`);
-      } else if (line.trim()) {
-        appendRaw(`${metaIndent}${line}`);
-      } else {
-        append("");
-      }
-    });
-
+    for (const line of messageContent.split("\n"))
+      append(line.trim() ? metaIndent + line : "");
     // 添加附件信息
     if (includeAttachments && node.attachments && node.attachments.length > 0) {
       append(
@@ -284,8 +292,39 @@ export async function renderSessionMarkdownTree(
     }
 
     append(""); // 消息之间添加空行
+  }
 
-    // 递归遍历子节点
+  // 按原树顺序迭代遍历，深层会话保持相同排版。
+  const stack: { id: string; depth: number; marker?: string }[] = [
+    { id: detail.rootNodeId, depth: 0 },
+  ];
+  while (stack.length) {
+    ports.signal?.throwIfAborted();
+    const { id: nodeId, depth, marker } = stack.pop()!;
+    if (marker !== undefined) {
+      append(marker, "");
+      continue;
+    }
+    const node = detail.nodes?.[nodeId];
+    if (!node) continue;
+
+    const indent = "  ".repeat(depth);
+    const group = groups.get(source.nodes[nodeId]);
+    if (group) {
+      append(`${indent}- ${group.label}`, "");
+      if (group.details) {
+        for (const member of group.details) {
+          ports.signal?.throwIfAborted();
+          appendMessage(member, indent + "  ");
+        }
+        append(indent + "  </details>", "");
+      }
+    } else if (nodeId !== detail.rootNodeId) appendMessage(node, indent);
+    // A path stays at the same reading width until it actually forks.
+    const childDepth =
+      nodeId === detail.rootNodeId || (grouped && node.childrenIds.length === 1)
+        ? depth
+        : depth + 1;
     if (node.childrenIds && node.childrenIds.length > 0) {
       // 如果有多个子节点，说明有分支
       if (node.childrenIds.length > 1) {
@@ -298,7 +337,7 @@ export async function renderSessionMarkdownTree(
       }
 
       for (let index = node.childrenIds.length - 1; index >= 0; index--) {
-        stack.push({ id: node.childrenIds[index], depth: depth + 1 });
+        stack.push({ id: node.childrenIds[index], depth: childDepth });
         if (node.childrenIds.length > 1)
           stack.push({
             id: "",

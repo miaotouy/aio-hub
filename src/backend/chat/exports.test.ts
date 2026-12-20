@@ -410,6 +410,53 @@ it("converts reading exports, saves the exact TXT preview and preserves raw exch
     );
   }
 });
+it("validates step modes and renders the same native summary over both preview RPCs", async () => {
+  const doc = document();
+  doc.nodes.assistant.content = [];
+  delete doc.nodes.assistant.attachments;
+  doc.nodes.assistant.metadata = {
+    toolCallFormat: "native",
+    toolCallsRequested: [
+      {
+        requestId: "a",
+        toolName: "Lookup",
+        args: { query: "sample-query" },
+        status: "completed",
+      },
+    ],
+  };
+  await saveDocument(doc);
+  const input = await options();
+  const branch = await branchOptions();
+  for (const result of [
+    await preview({ ...input, options: { stepMode: "summary" } }),
+    await branchPreview({ ...branch, options: { stepMode: "summary" } }),
+  ]) {
+    expect(result.content).toContain("〔Lookup〕");
+    expect(result.content).not.toContain("sample-query");
+  }
+  const bad = { stepMode: "unknown" as never };
+  await expect(preview({ ...input, options: bad })).rejects.toMatchObject({
+    code: "SESSION_EXPORT_INVALID",
+  });
+  await expect(
+    branchPreview({ ...branch, requestId: crypto.randomUUID(), options: bad })
+  ).rejects.toMatchObject({ code: "BRANCH_EXPORT_INVALID" });
+});
+it("previews dialogue alone without loading presets, attachment text or pipeline messages", async () => {
+  const reading = {
+    bodyOnly: true,
+    includeSpeaker: false,
+    stepMode: "fold" as const,
+  };
+  const session = await preview({ ...(await options()), options: reading });
+  const branch = await branchPreview({
+    ...(await branchOptions("text")),
+    options: { ...reading, includePreset: true, useContextPipeline: true },
+  });
+  expect(session.content).toBe("真实用户正文\n\n真实助手正文");
+  expect(branch.content).toBe(session.content);
+});
 it("accepts reasoning selection over RPC for session and branch formats and preserves complete backups", async () => {
   const doc = document();
   doc.nodes.assistant.content.unshift({

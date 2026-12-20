@@ -1,0 +1,71 @@
+/* Copyright 2026 miaotouy(Github@miaotouy) */
+/* SPDX-License-Identifier: Apache-2.0 */
+.export-container {
+  display: grid;
+  grid-template-columns: 404px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+  height: 100%;
+}
+
+.export-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+@media (max-width: 880px) {
+  .export-container {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .export-settings {
+    overflow: visible;
+  }
+  .preview-section {
+    flex: none;
+    height: 50vh;
+  }
+}
+
+.export-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  background-color: var(--container-bg);
+  border-radius: 8px;
+  border: var(--border-width) solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.summary-item {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.summary-item-full {
+  width: 100%;
+}
+
+.summary-label {
+  color: var(--text-color-light);
+  font-weight: 500;
+  min-width: 70px;
+}
+
+.summary-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+  color: var(--text-color);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

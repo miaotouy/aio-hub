@@ -10,6 +10,7 @@ import {
   Tokenizer,
   type TokenSourceRange,
 } from "../../tools/rich-text-renderer/parser/Tokenizer";
+import { processContent } from "./message-steps";
 import { transformContent } from "../content-transform";
 import { htmlElementEnd } from "../content-transform/source";
 import { formatFencedText } from "./fenced-text";
@@ -20,6 +21,47 @@ import type {
   SessionReadingOptions,
   SessionReadingPorts,
 } from "./session-reading";
+
+/** Body-only exports use the same text for a branch and its corresponding tree path. */
+export function dialogueMessage(
+  node: ChatMessageNode,
+  options: SessionReadingOptions,
+  resolveAssets?: SessionReadingPorts["resolveAssets"]
+): string {
+  const meta = node.metadata;
+  if (
+    (node.role !== "user" && node.role !== "assistant") ||
+    meta?.vcpResponse?.kind === "tool" ||
+    meta?.isCompressionNode
+  )
+    return "";
+  let body =
+    node.role === "assistant"
+      ? processContent(node).body
+      : getMessageText(node);
+  if (node.attachments?.length && body.includes("【file::")) {
+    const ids = new Set(node.attachments.map((asset) => asset.id));
+    body = body.replace(/【file::([^】]+)】/g, (marker, id) =>
+      ids.has(id) ? "" : marker
+    );
+  }
+  const content = transformContent(body, {
+    format: options.readingFormat ?? "markdown",
+    purpose: "reading",
+    includeReasoning: false,
+  });
+  const rendered = (resolveAssets?.(content, meta) ?? content).trim();
+  if (!rendered || !options.includeSpeaker) return rendered;
+  const name =
+    meta?.origin?.actorDisplayName ||
+    meta?.origin?.actorName ||
+    (node.role === "user"
+      ? meta?.userProfileDisplayName || meta?.userProfileName || "用户"
+      : meta?.agentDisplayName || meta?.agentName || "助手");
+  return options.readingFormat === "text"
+    ? `${name}：\n${rendered}`
+    : `**${name}**\n\n${rendered}`;
+}
 
 /** Convert message content before export scaffolding and attachment descriptions are added. */
 export function readingMessageContent(

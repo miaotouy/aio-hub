@@ -18,6 +18,7 @@ import {
 import {
   filterSessionExportRoles,
   EXPORT_MESSAGE_ROLES,
+  STEP_MODES,
 } from "../../shared/chat/export-roles";
 import { getEffectiveMessageCount } from "../../shared/chat/session-message-count";
 import {
@@ -93,10 +94,16 @@ function command(value: unknown): SessionPreviewCommand {
     "includeAttachments",
     "includeErrors",
     "includeReasoning",
+    "bodyOnly",
+    "includeSpeaker",
     "convertHtmlToMarkdown",
   ];
   if (
-    Object.keys(options).some((k) => !["roles", ...flags].includes(k)) ||
+    Object.keys(options).some(
+      (k) => !["roles", "stepMode", ...flags].includes(k)
+    ) ||
+    (options.stepMode !== undefined &&
+      !STEP_MODES.some((mode) => mode === options.stepMode)) ||
     flags.some(
       (k) => options[k] !== undefined && typeof options[k] !== "boolean"
     ) ||
@@ -200,7 +207,9 @@ export class SessionExports {
       );
     else {
       const profiles =
-        input.options.includeModelInfo === false ? [] : await this.profiles();
+        input.options.bodyOnly || input.options.includeModelInfo === false
+          ? []
+          : await this.profiles();
       context.signal.throwIfAborted();
       const authors = new Map<string, ChatAgent | null>();
       for (const node of Object.values(saved.detail.nodes)) {

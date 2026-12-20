@@ -24,53 +24,57 @@
   >
     <template #content>
       <div class="export-container">
-        <!-- 导出信息摘要 -->
-        <div class="export-summary">
-          <div class="summary-item summary-item-full">
-            <span class="summary-label">导出来源:</span
-            ><span class="summary-value">已保存的会话内容</span>
-          </div>
-          <div class="summary-item summary-item-full">
-            <span class="summary-label">会话名称:</span>
-            <span class="summary-value">{{
-              sessionIndex?.name || "未命名"
-            }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">创建时间:</span>
-            <span class="summary-value">{{
-              formatDate(sessionIndex?.createdAt)
-            }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">更新时间:</span>
-            <span class="summary-value">{{
-              formatDate(sessionIndex?.updatedAt)
-            }}</span>
-          </div>
-          <div class="summary-item">
-            <span class="summary-label">总消息数:</span>
-            <span class="summary-value">{{ totalMessageCount }} 条</span>
-          </div>
-          <div class="summary-item" v-if="branchCount > 1">
-            <span class="summary-label">分支数:</span>
-            <span class="summary-value">{{ branchCount }} 个</span>
+        <div class="export-settings">
+          <ExportOptionsPanel
+            v-model:format="exportFormat"
+            v-model:roles="exportRoles"
+            v-model:body-only="bodyOnly"
+            v-model:include-speaker="includeSpeaker"
+            v-model:step-mode="stepMode"
+            v-model:include-user-profile="includeUserProfile"
+            v-model:include-agent-info="includeAgentInfo"
+            v-model:include-model-info="includeModelInfo"
+            v-model:include-token-usage="includeTokenUsage"
+            v-model:include-attachments="includeAttachments"
+            v-model:include-errors="includeErrors"
+            v-model:include-reasoning="includeReasoning"
+            v-model:convert-html-to-markdown="convertHtmlToMarkdown"
+            is-session
+          />
+          <!-- 导出信息摘要 -->
+          <div class="export-summary">
+            <div class="summary-item summary-item-full">
+              <span class="summary-label">导出来源:</span
+              ><span class="summary-value">已保存的会话内容</span>
+            </div>
+            <div class="summary-item summary-item-full">
+              <span class="summary-label">会话名称:</span>
+              <span class="summary-value">{{
+                sessionIndex?.name || "未命名"
+              }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">创建时间:</span>
+              <span class="summary-value">{{
+                formatDate(sessionIndex?.createdAt)
+              }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">更新时间:</span>
+              <span class="summary-value">{{
+                formatDate(sessionIndex?.updatedAt)
+              }}</span>
+            </div>
+            <div class="summary-item">
+              <span class="summary-label">总消息数:</span>
+              <span class="summary-value">{{ totalMessageCount }} 条</span>
+            </div>
+            <div class="summary-item" v-if="branchCount > 1">
+              <span class="summary-label">分支数:</span>
+              <span class="summary-value">{{ branchCount }} 个</span>
+            </div>
           </div>
         </div>
-
-        <ExportOptionsPanel
-          v-model:format="exportFormat"
-          v-model:roles="exportRoles"
-          v-model:include-user-profile="includeUserProfile"
-          v-model:include-agent-info="includeAgentInfo"
-          v-model:include-model-info="includeModelInfo"
-          v-model:include-token-usage="includeTokenUsage"
-          v-model:include-attachments="includeAttachments"
-          v-model:include-errors="includeErrors"
-          v-model:include-reasoning="includeReasoning"
-          v-model:convert-html-to-markdown="convertHtmlToMarkdown"
-          is-session
-        />
 
         <ExportPreviewSection
           :content="previewContent"
@@ -109,7 +113,11 @@ import type {
   SessionPreviewResult,
 } from "@/shared/runtime/session-exports";
 import { ref, computed, watch } from "vue";
-import { EXPORT_MESSAGE_ROLES } from "../../../../shared/chat/export-roles";
+import {
+  EXPORT_MESSAGE_ROLES,
+  readingStepMode,
+  type StepMode,
+} from "../../../../shared/chat/export-roles";
 import { ElButton } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
@@ -158,6 +166,9 @@ const includeTokenUsage = ref(true);
 const includeAttachments = ref(true);
 const includeErrors = ref(true);
 const includeReasoning = ref(true);
+const bodyOnly = ref(false);
+const includeSpeaker = ref(false);
+const stepMode = ref<StepMode>("fold");
 const convertHtmlToMarkdown = ref(true);
 
 const exporting = ref(false);
@@ -219,6 +230,9 @@ watch(
     includeAttachments,
     includeErrors,
     includeReasoning,
+    bodyOnly,
+    includeSpeaker,
+    stepMode,
     convertHtmlToMarkdown,
   ],
   async (_value, _previous, onCleanup) => {
@@ -258,6 +272,16 @@ watch(
         format: exportFormat.value,
         options: {
           roles: [...exportRoles.value],
+          ...(exportFormat.value === "markdown" || exportFormat.value === "text"
+            ? {
+                bodyOnly: bodyOnly.value,
+                includeSpeaker: includeSpeaker.value,
+                stepMode: readingStepMode(
+                  stepMode.value,
+                  exportFormat.value === "text"
+                ),
+              }
+            : {}),
           includeUserProfile: includeUserProfile.value,
           includeAgentInfo: includeAgentInfo.value,
           includeModelInfo: includeModelInfo.value,
@@ -363,48 +387,4 @@ const handleExport = async () => {
 };
 </script>
 
-<style scoped>
-.export-container {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0;
-  height: 100%;
-  min-height: 0;
-}
-
-.export-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px;
-  background-color: var(--container-bg);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
-  flex-shrink: 0;
-}
-
-.summary-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.summary-item-full {
-  width: 100%;
-}
-
-.summary-label {
-  color: var(--text-color-light);
-  font-weight: 500;
-  min-width: 70px;
-}
-
-.summary-value {
-  color: var(--text-color);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-</style>
+<style scoped src="./export-dialog.css"></style>

@@ -23,7 +23,10 @@ import type { ContextPreviewData } from "../../shared/chat/context";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
-import { EXPORT_MESSAGE_ROLES } from "../../shared/chat/export-roles";
+import {
+  EXPORT_MESSAGE_ROLES,
+  STEP_MODES,
+} from "../../shared/chat/export-roles";
 import { isEntityId } from "../../shared/runtime/entity-id";
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import { SessionRepositoryError } from "./document";
@@ -123,12 +126,18 @@ function previewCommand(value: unknown): BranchPreviewCommand {
     "includeAttachments",
     "includeErrors",
     "includeReasoning",
+    "bodyOnly",
+    "includeSpeaker",
     "convertHtmlToMarkdown",
     "useContextPipeline",
   ];
   const o = value.options;
   if (
-    Object.keys(o).some((k) => !["roles", "range", ...flags].includes(k)) ||
+    Object.keys(o).some(
+      (k) => !["roles", "range", "stepMode", ...flags].includes(k)
+    ) ||
+    (o.stepMode !== undefined &&
+      !STEP_MODES.some((mode) => mode === o.stepMode)) ||
     flags.some((k) => o[k] !== undefined && typeof o[k] !== "boolean") ||
     (o.roles !== undefined &&
       (!Array.isArray(o.roles) ||
@@ -143,6 +152,16 @@ function previewCommand(value: unknown): BranchPreviewCommand {
   )
     invalid();
   const command = structuredClone(value) as unknown as BranchPreviewCommand;
+  if (
+    (command.format === "markdown" || command.format === "text") &&
+    command.options.bodyOnly
+  ) {
+    command.options.includePreset = false;
+    command.options.useContextPipeline = false;
+    command.options.includeAgentInfo = false;
+    command.options.includeUserProfile = false;
+    command.options.includeModelInfo = false;
+  }
   if (command.format === "raw" || !command.options.includePreset)
     delete command.presetAgent;
   if (command.format === "raw" || !command.options.useContextPipeline)

@@ -23,7 +23,9 @@ import {
   resolveEffectiveProbeEndpointType,
   resolveProbeTarget,
 } from "./endpoint-options";
+import { runToolProbe } from "./tool-probe";
 import type {
+  ToolProbeRequest,
   BatchProbeRequest,
   KeyBatchProbeRequest,
   ChannelProbeRequest,
@@ -56,6 +58,103 @@ export function createChannelProbeService(
     dependencies.monotonicNow ??
     (() =>
       typeof performance === "undefined" ? Date.now() : performance.now());
+
+  function prepareDraft(
+    target: ReturnType<typeof resolveProbeTarget>,
+    request: ChannelProbeRequest
+  ) {
+    // An explicit endpoint is an isolated draft; auto probes retain model bindings
+    // so the owner can resolve the actual protocol from the submitted snapshot.
+    const executionProfile = withExplicitKey(target.profile, request.apiKey);
+    if (request.endpointType && request.endpointType !== "auto") {
+      executionProfile.models = executionProfile.models.map((item) =>
+        item.id === request.modelId ? { ...item, routing: undefined } : item
+      );
+    }
+    return executionProfile;
+  }
+
+  async function prepareExecutor(
+    executionProfile: LlmProfile,
+    model: LlmModelInfo,
+    plan: ProbePlan,
+    request: ChannelProbeRequest,
+    requestId: string
+  ) {
+    let executor: ProbeBackgroundClient | undefined;
+    let browserAdapterId: string | undefined;
+    if (dependencies.background !== undefined)
+      executor = dependencies.background ?? undefined;
+    else if (getHostCapability("backgroundJsRuntime").available)
+      executor = (
+        await import("@/services/desktop-channel-client")
+      ).createDesktopChannelClient();
+    if (!executor) {
+      const browser = await (
+        await import("./browser-probe-executor")
+      ).prepareBrowserProbe({
+        profile: executionProfile,
+        model,
+        plan,
+        request,
+        adapters: dependencies.adapters,
+        callSystemOne: dependencies.callSystemOne,
+      });
+      executor = browser.executor;
+      browserAdapterId = browser.route.adapterId;
+      executionProfile = browser.route.effectiveProfile;
+      if (inspectorHookRegistry.shouldCaptureInternal()) {
+        inspectorHookRegistry.setContext(requestId, {
+          ...inspectorHookRegistry.getContext(requestId),
+          channelType: request.profile.type,
+          effectiveAdapterId: browser.route.adapterId,
+          executionOperation: browser.route.operation,
+          routeSource: browser.route.routeSource,
+        });
+      }
+    }
+    return { executor, browserAdapterId, profile: executionProfile };
+  }
+
+  async function probeTools(input: ToolProbeRequest) {
+    const request: ChannelProbeRequest = {
+      ...input,
+      kind: "inference",
+      capability: "chat",
+      profile: cloneProfile(input.profile),
+    };
+    const target = resolveProbeTarget(request.profile, request.endpointType);
+    const profile = prepareDraft(target, request);
+    return runToolProbe(
+      { ...input, profile },
+      now,
+      monotonicNow,
+      async (requestId, observer) => {
+        const selected = requireModel(profile, input.modelId);
+        const plan = resolveProbePlan(selected, { capability: "chat" });
+        const prepared = await prepareExecutor(
+          profile,
+          selected,
+          plan,
+          request,
+          requestId
+        );
+        const options = baseProbeOptions({
+          ...prepared,
+          model: selected,
+          plan,
+          request,
+          requestId,
+          observer,
+        });
+        return (chat: Partial<LlmRequestOptions>) =>
+          prepared.executor.sendProbeRequest(prepared.profile, {
+            ...options,
+            ...chat,
+          });
+      }
+    );
+  }
 
   async function probe(
     request: ChannelProbeRequest
@@ -142,46 +241,17 @@ export function createChannelProbeService(
         });
       }
 
-      // An explicit endpoint is an isolated draft; auto probes retain model bindings
-      // so the owner can resolve the actual protocol from the submitted snapshot.
-      let executionProfile = withExplicitKey(target.profile, request.apiKey);
-      if (request.endpointType && request.endpointType !== "auto") {
-        executionProfile.models = executionProfile.models.map((item) =>
-          item.id === model.id ? { ...item, routing: undefined } : item
-        );
-      }
-      let executor: ProbeBackgroundClient | undefined;
-      let browserAdapterId: string | undefined;
-      if (dependencies.background !== undefined)
-        executor = dependencies.background ?? undefined;
-      else if (getHostCapability("backgroundJsRuntime").available)
-        executor = (
-          await import("@/services/desktop-channel-client")
-        ).createDesktopChannelClient();
-      if (!executor) {
-        const browser = await (
-          await import("./browser-probe-executor")
-        ).prepareBrowserProbe({
-          profile: executionProfile,
-          model,
-          plan,
-          request,
-          adapters: dependencies.adapters,
-          callSystemOne: dependencies.callSystemOne,
-        });
-        executor = browser.executor;
-        browserAdapterId = browser.route.adapterId;
-        executionProfile = browser.route.effectiveProfile;
-        if (inspectorHookRegistry.shouldCaptureInternal()) {
-          inspectorHookRegistry.setContext(requestId, {
-            ...inspectorHookRegistry.getContext(requestId),
-            channelType: profile.type,
-            effectiveAdapterId: browser.route.adapterId,
-            executionOperation: browser.route.operation,
-            routeSource: browser.route.routeSource,
-          });
-        }
-      }
+      const {
+        executor,
+        browserAdapterId,
+        profile: executionProfile,
+      } = await prepareExecutor(
+        prepareDraft(target, request),
+        model,
+        plan,
+        request,
+        requestId
+      );
       const execution = await executePlan({
         executor,
         model,
@@ -316,7 +386,7 @@ export function createChannelProbeService(
     return results;
   }
 
-  return { probe, probeBatch, probeKeyBatch };
+  return { probe, probeTools, probeBatch, probeKeyBatch };
 
   function successResult(
     request: ChannelProbeRequest,
@@ -379,10 +449,9 @@ interface ExecutePlanOptions {
   observer: TransportObserver;
 }
 
-async function executePlan(options: ExecutePlanOptions) {
-  const { executor, model, plan, profile, request, requestId, observer } =
-    options;
-  const baseOptions = {
+function baseProbeOptions(options: ExecutePlanOptions) {
+  const { model, plan, profile, request, requestId, observer } = options;
+  return {
     ...(model.customParameters ?? {}),
     profileId: profile.id,
     modelId: model.id,
@@ -404,7 +473,11 @@ async function executePlan(options: ExecutePlanOptions) {
     relaxIdCerts: profile.relaxIdCerts,
     http1Only: profile.http1Only,
   };
+}
 
+async function executePlan(options: ExecutePlanOptions) {
+  const { executor, plan, profile } = options;
+  const baseOptions = baseProbeOptions(options);
   if (plan.capability === "decision") {
     const probeResponse = await executor.sendProbeRequest(profile, {
       ...baseOptions,
@@ -435,6 +508,7 @@ async function executePlan(options: ExecutePlanOptions) {
       let streamDeltaReceived = false;
       const chatOptions: LlmRequestOptions = {
         ...baseOptions,
+        _forceChatMode: true,
         messages: [{ role: "user", content: plan.chat!.prompt }],
         maxTokens: plan.chat!.maxTokens,
         stream: plan.stream,

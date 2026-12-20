@@ -72,3 +72,34 @@ export interface KeyBatchProbeRequest {
   signal?: AbortSignal;
   onResult?: (key: string, result: ChannelProbeResult) => void | Promise<void>;
 }
+
+export interface ToolProbeRequest {
+  profile: LlmProfile;
+  modelId: string;
+  endpointType?: ProbeEndpointType;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface ToolProbeResult extends ChannelProbeResult {
+  profileId: string;
+  profileName: string;
+  modelId: string;
+  outcome:
+    | "passed"
+    | "single-call"
+    | "text-only"
+    | "empty"
+    | "invalid-arguments"
+    | "invalid-calls"
+    | "result-mismatch"
+    | "protocol-rejected"
+    | "request-failed"
+    | "unsupported"
+    | "cancelled";
+  rounds: number;
+  callCount: number;
+  validCallCount: number;
+  matchedCount: number;
+  summary: string;
+}

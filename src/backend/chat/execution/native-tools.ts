@@ -25,10 +25,7 @@ import type {
 } from "../../../llm-apis/types";
 import type { ToolArguments } from "../../../shared/runtime/tools";
 import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
-import type {
-  ParsedToolRequest,
-  ToolExecutionResult,
-} from "../../../shared/tool-calling/types";
+import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 import type { MethodMetadata } from "../../../services/types";
 import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
 
@@ -171,17 +168,6 @@ export function createNativeToolPlan(
   };
 }
 
-function toolInput(call: NativeCall): ToolArguments {
-  try {
-    const input = JSON.parse(call.function.arguments);
-    if (input && typeof input === "object" && !Array.isArray(input))
-      return input;
-  } catch {
-    // The tool cycle already records malformed arguments as an error result.
-  }
-  return {};
-}
-
 /** The same paired replay is used in the live loop and from a saved branch. */
 export function nativeReplayTokenText(messages: readonly LlmMessage[]): string {
   return messages
@@ -221,57 +207,4 @@ export function nativeReplayTokenText(messages: readonly LlmMessage[]): string {
     .join("\n");
 }
 
-export function nativeToolReplay(
-  adapterId: NativeToolPlan["adapterId"],
-  response: LlmResponse,
-  calls: readonly NativeCall[],
-  results: readonly ToolExecutionResult[]
-): LlmMessage[] {
-  const byId = new Map(results.map((result) => [result.requestId, result]));
-  const assistant: LlmMessage = {
-    role: "assistant",
-    content: [
-      ...(response.content
-        ? [{ type: "text" as const, text: response.content }]
-        : []),
-      ...calls.map((call) => ({
-        type: "tool_use" as const,
-        toolUseId: call.syntheticId ? "" : call.id,
-        toolName: call.function.name,
-        toolInput: toolInput(call),
-        rawArguments: call.function.arguments,
-      })),
-    ],
-    reasoningContent: response.reasoningContent,
-    reasoningArtifacts: response.reasoningArtifacts,
-  };
-  const outputs = calls.map((call) => {
-    const result = byId.get(call.id);
-    if (!result)
-      throw new Error("工具执行结果缺失，请检查本次对话的工具状态。");
-    return {
-      type: "tool_result" as const,
-      toolResultId: call.syntheticId ? "" : call.id,
-      toolName: call.function.name,
-      toolResultContent:
-        result.status === "success"
-          ? result.result
-          : JSON.stringify({ status: result.status, error: result.result }),
-      isError: result.status !== "success" || undefined,
-    };
-  });
-  if (
-    adapterId === "anthropic-messages" ||
-    adapterId === "gemini-generate-content"
-  ) {
-    return [assistant, { role: "tool", content: outputs }];
-  }
-  return [
-    assistant,
-    ...outputs.map((output): LlmMessage => ({
-      role: "tool",
-      toolCallId: output.toolResultId,
-      content: output.toolResultContent,
-    })),
-  ];
-}
+export { nativeToolReplay } from "../../../shared/chat/native-tool-replay";

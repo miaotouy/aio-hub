@@ -180,14 +180,16 @@ GPT-6.2 Sol、GLM、Agnes 的口述都倾向先列库，实际首轮却直接按
 
 普通 `parameters` 路径下，`gemini-helium` 也填对了两路；`gemini-4-helium` 的任务和访谈请求均因 `additionalProperties` 被渠道拒收。Carbon 的普通路径结果无法套用到所有 Gemini 入口。保留当前托管投递，Carbon 单独核对上游转发。
 
-#### 换渠道后，怎样确认工具还能用？（后续候选）
+#### 换渠道后，怎样确认工具还能用？
 
 GPT、Claude Opus、Gemini、GLM、Agnes、千问都出现过合并搜索首轮两路参数正确的样本。共同用到的是语义字段、方法说明和本地绑定。DeepSeek 先列库也是可行路径。继续比较整轮代价，保留模型自己选择步骤的空间。
 
-**渠道工具自检。** 在[渠道探测](../../src/views/Settings/llm-service/probe/channel-probe-service.ts)旁提供手动选项，沿用当前型号和实际聊天协议。普通连通性测试照旧。参考[合成工具往返样例](./llm-live-channel-checklist.md)，一次自检最多两轮：
+**渠道工具自检（2026-12-20 已实现）。** 在「渠道与模型 → 模型检查」中选中一个聊天模型，点「原生工具自检」。自动识别沿用模型实际绑定的聊天协议；手选聊天端点时只改本次检查草稿。普通检查、批量检查和密钥检查各走原流程。每次自检最多两轮非流式请求，按渠道计费，可手动停止。见[合成工具往返样例与实测](./llm-live-channel-checklist.md#原生工具自检)。
 
-1. 临时声明一个虚拟查询工具，让模型查两个虚构对象。嵌套参数里的随机枚举值只写进 Schema，题面只说选哪个含义。分别核对原生调用、枚举、对象与数组，以及同轮是否返回两条调用。只发一条记作「本轮只收到一次调用」，保留已验证的部分。
-2. 给合法调用按调用 ID 回传不同的临时结果码，请模型按对象复述，核对回执能否正确配对。整个过程只处理合成数据。按渠道、请求型号、协议和时间保留结果摘要，方便换线前后对照。协议拒收、仅文字、参数填错、续答丢结果分开提示。System 指令和备用传参方式按需单测，避免每次探测都多花额度。
+1. 临时声明 `sample_lookup`，请模型同时查询 FIR、MOSS 两个虚构观测站。随机模式枚举和含义只写进 Schema，题面只说用快速模式。核对原生调用、对象名、嵌套对象、枚举及有序数组。只收到一次调用时保留这次的参数和回执结果，单列为部分验证。
+2. 用[聊天回放逻辑](../../src/shared/chat/native-tool-replay.ts)按调用 ID 返回不同的临时结果码，核对续答里的对象与结果码。两次调用和两份回执全部匹配才通过。自检摘要分别提示请求被拒、仅有文字、参数错误和回执错配。窗口内「自检对照」保留最近 12 次普通渠道自检的渠道名、请求型号、协议、时间、分项计数和可用的 Token 用量，方便换线比较。System 指令与备用传参方式仍按需单测。
+
+[服务入口](../../src/views/Settings/llm-service/probe/channel-probe-service.ts)为 `createChannelProbeService().probeTools({ profile, modelId, signal })`，传入指定物理渠道的快照。可选 `endpointType` 默认 `auto`，`timeoutMs` 默认每轮 60 秒。返回 [ToolProbeResult](../../src/views/Settings/llm-service/probe/types.ts)，`summary` 可直接展示，`outcome` 区分完整通过、部分验证与失败原因。
 
 **工具声明计量。** 两个 Helium 入口从任务换成访谈，独立和合并两组输入都增加 24 Token；从独立换成合并，`gemini-helium` 两次都少 109，`gemini-4-helium` 两次都少 70。下次用同一题分别发空工具、短声明和长声明，对照实际发出的声明与渠道报告值。旧渠道自述的 Workspace、笔记本等只作排查线索，上游实现待核实。
 

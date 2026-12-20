@@ -598,6 +598,42 @@ it("keeps native form state mounted while a completed message is offscreen", asy
   expect(input.value).toBe("unsaved edit");
 });
 
+it("preserves authored disclosure layout without injecting a second toolbar", async () => {
+  const state = host(
+    `<details class="note-foot"><summary class="toggle" aria-label="执行详情" title="展开" style="position:absolute;right:0" onclick="bad()"><span>✓</span></summary><div class="log">回执</div></details>`
+  );
+  await settle();
+  const card = state.renderer().get("details.note-foot");
+  const toggle = card.get("summary.toggle");
+  expect(toggle.attributes("aria-label")).toBe("执行详情");
+  expect(toggle.attributes("title")).toBe("展开");
+  expect(toggle.attributes("onclick")).toBeUndefined();
+  expect((toggle.element as HTMLElement).style.position).toBe("absolute");
+  expect(
+    card.find(".details-arrow, .details-actions, .details-title, .log").exists()
+  ).toBe(false);
+  (card.element as HTMLDetailsElement).open = true;
+  await card.trigger("toggle");
+  expect(card.find(".details-content").exists()).toBe(false);
+  expect(card.get(".log").text()).toBe("回执");
+});
+
+it("honors summary-only styling, native opt-in and explicit panel variants", async () => {
+  const state = host(
+    `<details open><summary style="position:fixed;color:red">Styled</summary>\n\n**正文**\n\n</details>\n\n` +
+      `<details data-variant="native"><summary>Native</summary>body</details>\n\n` +
+      `<details data-variant="card" style="margin:0"><summary>Panel</summary>body</details>`
+  );
+  await settle();
+  const [styled, native, panel] = state.renderer().findAll("details");
+  expect(styled.find(".details-arrow").exists()).toBe(false);
+  expect(styled.get("summary").attributes("style")).not.toContain("fixed");
+  expect(styled.get("strong").text()).toBe("正文");
+  expect(native.find(".details-action-btn").exists()).toBe(false);
+  expect(panel.classes()).toContain("variant-card");
+  expect(panel.find(".details-action-btn").exists()).toBe(true);
+});
+
 // Protect deferred initialization and visited reading state, independently of AST caching.
 it("initializes nested details on first open and keeps visited reading state", async () => {
   const state = host(

@@ -16,14 +16,37 @@
 
 <template>
   <details
-    class="details-node"
-    :class="[`variant-${variant}`, `tone-${tone}`, { 'is-dense': isDense }]"
+    :class="[
+      attributes.class,
+      !nativeLayout && [
+        'details-node',
+        `variant-${variant}`,
+        `tone-${tone}`,
+        { 'is-dense': isDense },
+      ],
+    ]"
+    :title="attributes.title"
+    :aria-label="attributes['aria-label']"
     :open="isOpen"
     :data-node-id="nodeId"
     :style="sanitizedStyle"
     @toggle="handleToggle"
   >
-    <summary class="details-summary" @click="handleSummaryClick">
+    <summary
+      v-if="nativeLayout"
+      :class="summaryAttrs.class"
+      :style="summaryAttrs.style && sanitizeInlineStyle(summaryAttrs.style)"
+      :title="summaryAttrs.title"
+      :aria-label="summaryAttrs['aria-label']"
+    >
+      <AstNodeRenderer
+        v-if="summaryNodes.length"
+        :nodes="summaryNodes"
+        :enable-enter-animation="false"
+      />
+      <template v-else-if="!summaryNode">{{ fallbackSummary }}</template>
+    </summary>
+    <summary v-else class="details-summary">
       <span class="details-arrow" :class="{ 'is-expanded': isOpen }">
         <ChevronRight :size="16" />
       </span>
@@ -52,7 +75,12 @@
       </div>
     </summary>
 
+    <AstNodeRenderer
+      v-if="nativeLayout && bodyInitialized && bodyNodes.length"
+      :nodes="bodyNodes"
+    />
     <div
+      v-else-if="!nativeLayout"
       ref="contentRef"
       class="details-content"
       :class="{ 'has-max-height': !!maxHeightStyle }"
@@ -83,7 +111,7 @@ import {
   watch,
 } from "vue";
 import { ChevronRight, Copy, Check } from "lucide-vue-next";
-import type { AstNode } from "../../../../shared/rich-text/types";
+import type { AstNode, GenericHtmlNode } from "../../../../shared/rich-text/types";
 import AstNodeRenderer from "../AstNodeRenderer";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
@@ -193,38 +221,36 @@ const sanitizedStyle = computed(() => {
 
 // ============ summary / body 拆分 ============
 
-/**
- * 从 sourceNodes 中拣出第一个 tagName="summary" 的节点作为标题区，
- * 其余作为正文。
- */
-const summaryNodes = computed<AstNode[]>(() => {
-  const list = props.sourceNodes ?? [];
-  for (const child of list) {
-    if (
-      child.type === "generic_html" &&
-      (child.props as any)?.tagName?.toLowerCase() === "summary"
-    ) {
-      return (child.children ?? []) as AstNode[];
-    }
-  }
-  return [];
-});
+const summaryNode = computed(() =>
+  props.sourceNodes?.find(
+    (node): node is GenericHtmlNode =>
+      node.type === "generic_html" &&
+      node.props.tagName.toLowerCase() === "summary"
+  )
+);
+const summaryAttrs = computed<Record<string, string>>(
+  () => summaryNode.value?.props.attributes ?? {}
+);
+const summaryNodes = computed(() => summaryNode.value?.children ?? []);
+const bodyNodes = computed(() =>
+  (props.sourceNodes ?? []).filter((node) => node !== summaryNode.value)
+);
 
-const bodyNodes = computed<AstNode[]>(() => {
-  const list = props.sourceNodes ?? [];
-  let foundSummary = false;
-  const result: AstNode[] = [];
-  for (const child of list) {
-    const isSummary =
-      child.type === "generic_html" &&
-      (child.props as any)?.tagName?.toLowerCase() === "summary";
-    if (isSummary && !foundSummary) {
-      foundSummary = true;
-      continue;
-    }
-    result.push(child);
+// Keep authored child selectors intact. Explicit AIO panel controls take priority.
+const nativeLayout = computed(() => {
+  const attrs = props.attributes;
+  if (attrs["data-variant"] === "native") return true;
+  if (
+    VALID_VARIANTS.has(attrs["data-variant"]) ||
+    VALID_TONES.has(attrs["data-tone"]) ||
+    isDense.value ||
+    maxHeightStyle.value
+  ) {
+    return false;
   }
-  return result;
+  return [attrs, summaryAttrs.value].some(
+    (part) => part.class?.trim() || part.style?.trim()
+  );
 });
 
 // ============ 展开/折叠状态 ============
@@ -255,11 +281,6 @@ function handleToggle(event: Event) {
   if (target) {
     isOpen.value = target.open;
   }
-}
-
-function handleSummaryClick(_event: MouseEvent) {
-  // 留空：交给 <details> 的原生 toggle 行为处理。
-  // 这里只是占位，方便后续按需扩展（比如自定义快捷键）。
 }
 
 // ============ 复制按钮 ============

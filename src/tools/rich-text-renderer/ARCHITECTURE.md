@@ -435,7 +435,7 @@ src/tools/rich-text-renderer/
   - **在浏览器中打开**：桌面端把独立预览写入应用共享临时目录，由系统的 HTML 关联应用打开；浏览器环境在新标签页中打开。独立页面保留主题、资源策略和下载检查，内置 CDN 脚本按需随页携带。
   - **性能冻结 (Freeze) 策略**: HTML 预览节点接收 `shouldFreeze` 控制是否运行 iframe。聊天场景中该值由 `MessageContent.vue` 根据消息深度和用户设置计算；弹窗打开时内嵌预览会冻结，避免同一内容同时运行两份。
 - **折叠面板增强 (`<details>`)**:
-  - 当解析到 `<details>` 标签时，引擎自动拦截并交给 `DetailsNode` 接管渲染，提供统一的折叠面板视觉语言（旋转箭头、强调色边框、复制按钮等），取代浏览器默认的朴素样式。
+  - 普通 `<details>` 使用 `DetailsNode` 的统一面板。若 `<details>` 或首个 `<summary>` 有非空 `class` / `style`，则按作者布局渲染，保留类名、清理后的样式、`title` 和 `aria-label`，省去面板、额外箭头与复制按钮。显式选择有效面板变体或色调、启用紧凑模式或指定最大高度时优先使用增强面板；`data-variant="native"` 可强制使用原生布局。两种布局共用正文延迟挂载、嵌套状态和宿主回收恢复。
   - 由于 `<details>` 不在解析器的 Raw Mode 名单内，**内部可正常嵌套 Markdown 代码块（` ``` `）、表格、再一个 `<details>` 等任意内容**，是包裹「带代码块的 README 片段」的理想容器（避免与外层 ` ``` ` 围栏冲突）。
   - `<summary>` 子节点会被自动识别为标题区，其余子节点作为正文区。标题区支持 Markdown 内联格式（粗体、行内代码、斜体等）的递归渲染。
   - 通过 HTML 属性进行参数化定制：
@@ -443,7 +443,7 @@ src/tools/rich-text-renderer/
     | 属性              | 取值                                                  | 默认      | 说明                                                                           |
     | ----------------- | ----------------------------------------------------- | --------- | ------------------------------------------------------------------------------ |
     | `open`            | 原生 boolean                                          | 否        | HTML 标准属性，存在即默认展开                                                  |
-    | `data-variant`    | `default` / `card` / `ghost`                          | `default` | 视觉变体                                                                       |
+    | `data-variant`    | `default` / `card` / `ghost` / `native`               | 自动      | 视觉变体                                                                       |
     | `data-tone`       | `neutral` / `info` / `success` / `warning` / `danger` | `neutral` | 强调色调（与 GitHub Alert 体系对齐）                                           |
     | `data-max-height` | 数字（px）或 CSS 长度                                 | 无        | 内容区最大高度，超出启用纵向滚动                                               |
     | `data-summary`    | 字符串                                                | 无        | 当 `<summary>` 标签缺失时的兜底标题                                            |

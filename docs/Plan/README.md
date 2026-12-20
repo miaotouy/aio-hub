@@ -1,6 +1,6 @@
 # 桌面端计划总览
 
-最近整理：2026-12-19。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
+最近整理：2026-12-20。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
 
 ## 1. 设备验收入口
 
@@ -29,6 +29,7 @@
 
 ## 4. 候选与按需复查
 
+- **角色空间**：[随 Agent 切换窗口主题与壁纸](./agent-space-appearance.md)待排期，按窗口覆盖全局外观，支持角色素材与壁纸取色。
 - **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。先补 VCP 结构化参数、清理原生声明里的旧模板，再改进工具选择、回执和按需发现，试用文件方法合并与语义调用。
 - **VCP 记忆**：[AIO 构造查询，VCP 执行记忆召回](./vcp-query-embeddings.md)。优先验证会话线索与多模态查询融合，按需回调保留给 VCP 动态产生的输入。
 - **渠道和模型**：[聚合渠道高级路由](./llm-aggregate-channel-routing-investigation.md)、[Embedding 空间兼容探针](./model-identity-and-embedding-space-design.md)、[决策模型与 Decisions API](./decision-model-and-decisions-api-coverage.md)。

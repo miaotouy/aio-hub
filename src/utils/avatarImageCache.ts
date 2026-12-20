@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { reactive } from "vue";
+import { inferMimeTypeFromExtension } from "./fileTypeMetadata";
 import { invoke } from "@/platform/native/core";
 import { readAgentPrivateResource } from "@/services/agent-private-resource-reader";
 
@@ -87,7 +88,11 @@ export async function acquireBlobUrl(src: string): Promise<string | null> {
     }
 
     const uint8Array = new Uint8Array(bytes);
-    const blob = new Blob([uint8Array]);
+    // Chromium 根据 Blob 类型为另存的图片补全扩展名。
+    const mime = inferMimeTypeFromExtension(src.split("?", 1)[0]);
+    const blob = new Blob([uint8Array], {
+      type: mime.startsWith("image/") ? mime : "",
+    });
     const blobUrl = URL.createObjectURL(blob);
     cache.set(src, { blobUrl, refCount: 1 });
     return blobUrl;

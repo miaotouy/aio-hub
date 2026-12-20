@@ -84,6 +84,7 @@ function summarizeUrlForLog(url: string): string {
     const head = commaIdx > 0 ? url.slice(0, commaIdx) : url.slice(0, 64);
     return `<data-url ${head}, length=${url.length}>`;
   }
+  if (url.startsWith("asset://")) return "<local-asset>";
   if (url.startsWith("blob:")) {
     return `<blob-url, length=${url.length}>`;
   }

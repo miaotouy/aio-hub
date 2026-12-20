@@ -44,6 +44,7 @@ import type {
 import fs from "node:fs/promises";
 import { watch as watchFiles } from "node:fs";
 import { installDevToolsShortcuts } from "./devtools-shortcuts";
+import { installContextMenu } from "./context-menu";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
@@ -435,6 +436,18 @@ const canvasPreviews = new CanvasPreviews(
 );
 const tokens = new Map<number, string>();
 const assets = new Map<string, Map<string, Promise<string>>>();
+function windowAssetPath(contentsId: number, src: string): string | undefined {
+  if (!src.startsWith("asset://local/")) return;
+  const token = tokens.get(contentsId);
+  const url = new URL(src);
+  if (!token || url.searchParams.get("token") !== token) return;
+  try {
+    const file = filePath(decodeURIComponent(url.pathname.slice(1)), undefined, basePaths());
+    if (assets.get(token)?.has(file)) return file;
+  } catch {
+    // Only offer file actions for a local resource registered by this window.
+  }
+}
 const pluginResources = new PluginResources(app.getPath("userData"), (token) =>
   assets.has(token)
 );
@@ -963,6 +976,7 @@ async function createWindow(
   tokens.set(win.webContents.id, token);
   assets.set(token, new Map());
   const contentsId = win.webContents.id;
+  installContextMenu(win, (src) => windowAssetPath(contentsId, src));
   win.webContents.setWindowOpenHandler(({ url }) => {
     void Promise.resolve()
       .then(() => shell.openExternal(externalUrl(url)))
@@ -2111,6 +2125,11 @@ void app
         contents?.getURL() ?? "",
         devOrigin
       );
+    // An asset URL encodes the whole path in one segment. Suggest only its basename.
+    session.defaultSession.on("will-download", (_event, item, contents) => {
+      const file = contents && windowAssetPath(contents.id, item.getURL());
+      if (file) item.setSaveDialogOptions({ defaultPath: path.basename(file) });
+    });
     session.defaultSession.setPermissionRequestHandler(
       (contents, permission, callback, details) =>
         callback(fontPermission(contents, permission, details))

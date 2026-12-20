@@ -107,6 +107,17 @@ it("refreshes the active directory while preserving the image and paused state",
   expect(theme.currentWallpaper.value).toBe(previous);
 });
 
+it("keeps the displayed wallpaper and reveal target together when its list entry changes", async () => {
+  const theme = useThemeAppearance();
+  const index =
+    theme.appearanceSettings.value.wallpaperSlideshowCurrentIndex ?? 0;
+  const replacement = "C:/app/wallpapers/replacement.png";
+  state.files[index] = replacement;
+  await refreshWallpaperDirectory("C:/app/wallpapers");
+  expect(theme.currentWallpaper.value).toBe(`asset://${replacement}`);
+  expect(theme.currentWallpaperPath.value).toBe(replacement);
+});
+
 it("ignores changes to a directory other than the selected one", async () => {
   state.invoke.mockClear();
   await refreshWallpaperDirectory("D:/other");
@@ -128,6 +139,7 @@ it("applies a wallpaper selected in another window and saves it after stopping p
     wallpaperPath: path,
   });
   expect(theme.currentWallpaper.value).toBe(`asset://${path}`);
+  expect(theme.currentWallpaperPath.value).toBe(path);
   expect(theme.currentWallpaperList.value).toEqual([]);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(theme.currentWallpaper.value).toBe(`asset://${path}`);

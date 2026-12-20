@@ -160,6 +160,19 @@
                         :disabled="!isShuffleEnabled"
                       />
                     </el-tooltip>
+                    <el-tooltip
+                      v-if="currentWallpaperPath"
+                      content="打开所在目录"
+                      placement="top"
+                      :show-after="500"
+                    >
+                      <el-button
+                        :icon="FolderOpened"
+                        circle
+                        aria-label="打开所在目录"
+                        @click="revealWallpaper"
+                      />
+                    </el-tooltip>
                   </div>
                 </div>
               </div>
@@ -226,6 +239,21 @@
                 v-model="wallpaperPath"
                 placeholder="输入图片路径或选择文件"
               >
+                <template #suffix>
+                  <el-tooltip
+                    content="打开所在目录"
+                    placement="top"
+                    :show-after="500"
+                  >
+                    <el-button
+                      :icon="FolderOpened"
+                      link
+                      aria-label="打开所在目录"
+                      :disabled="!currentWallpaperPath"
+                      @click.stop="revealWallpaper"
+                    />
+                  </el-tooltip>
+                </template>
                 <template #append>
                   <el-button @click="selectWallpaper">选择图片</el-button>
                 </template>
@@ -708,6 +736,7 @@ import {
   VideoPlay,
   Sort,
   MagicStick,
+  FolderOpened,
   RefreshLeft,
   QuestionFilled,
 } from "@element-plus/icons-vue";
@@ -720,10 +749,12 @@ import {
 } from "@/utils/appSettings";
 import { convertFileSrc } from "@/platform/native/core";
 import { type } from "@/platform/native/os";
+import { revealItemInDir } from "@/platform/native/opener";
 
 const {
   appearanceSettings,
   currentWallpaper,
+  currentWallpaperPath,
   currentWallpaperList,
   isSlideshowPaused,
   isShuffleEnabled,
@@ -772,28 +803,10 @@ const isGlassEffectActive = computed(
 
 const imageViewer = useImageViewer();
 
-const showWallpaperPreview = () => {
-  if (!currentWallpaper.value) return;
-
-  if (wallpaperMode.value === "static") {
-    if (appearanceSettings.value.wallpaperSource === "builtin") {
-      // 内置壁纸直接用 currentWallpaper (它是 URL)
-      imageViewer.show(currentWallpaper.value);
-    } else {
-      // 自定义壁纸使用原始路径，而不是转换后的 URL
-      if (appearanceSettings.value.wallpaperPath) {
-        imageViewer.show(appearanceSettings.value.wallpaperPath);
-      }
-    }
-  } else {
-    // currentWallpaperList 已经是原始路径列表
-    // 仅显示当前图片以避免性能问题
-    const currentImage = currentWallpaperList.value[currentIndex.value];
-    if (currentImage) {
-      imageViewer.show(currentImage);
-    }
-  }
-};
+function showWallpaperPreview() {
+  // 保留点击时的图片 URL，轮播换图后仍可定位到预览中的原文件。
+  if (currentWallpaper.value) imageViewer.show(currentWallpaper.value);
+}
 
 const blendModes: BlendMode[] = [
   "normal",
@@ -844,6 +857,19 @@ const MAX_VISIBLE_THUMBNAILS = 5; // 奇数以保证当前项居中
 const currentIndex = computed(
   () => appearanceSettings.value.wallpaperSlideshowCurrentIndex ?? 0
 );
+
+async function revealWallpaper() {
+  const path = currentWallpaperPath.value;
+  if (!path) return;
+  try {
+    await revealItemInDir(path);
+  } catch (error) {
+    wallpaperErrorHandler.error(
+      error,
+      "无法定位当前壁纸，请检查图片是否已移动或删除"
+    );
+  }
+}
 
 const visibleThumbnails = computed(() => {
   const list = currentWallpaperList.value;

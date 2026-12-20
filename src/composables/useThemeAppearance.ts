@@ -229,7 +229,10 @@ const debouncedCssUpdate = debounce(
 
 // 这些是运行时 UI 状态，不持久化
 const appearanceSettings = ref<AppearanceSettings>(defaultAppearanceSettings);
-const currentWallpaper = ref<string>("");
+// 预览和文件定位始终指向同一张图，目录刷新时列表和索引可能先于画面变化。
+const displayedWallpaper = ref<{ url: string; path?: string }>();
+const currentWallpaper = computed(() => displayedWallpaper.value?.url ?? "");
+const currentWallpaperPath = computed(() => displayedWallpaper.value?.path);
 const isSlideshowPaused = ref(false); // 新增:幻灯片是否暂停
 
 let slideshowTimer: number | null = null;
@@ -641,12 +644,10 @@ async function _switchToWallpaper(index: number, settings: AppearanceSettings) {
 
   const imagePath = list[index];
   try {
-    // 如果是内置壁纸 URL，直接使用；否则进行路径转换
-    if (imagePath.startsWith("/wallpapers/")) {
-      currentWallpaper.value = imagePath;
-    } else {
-      currentWallpaper.value = convertFileSrc(imagePath);
-    }
+    displayedWallpaper.value =
+      settings.wallpaperSource === "custom"
+        ? { url: convertFileSrc(imagePath), path: imagePath }
+        : { url: imagePath };
     _updateCssVariables(settings);
 
     // 更新并保存当前索引
@@ -762,23 +763,12 @@ async function _startSlideshow(settings: AppearanceSettings) {
         _switchToWallpaper(nextIndex, appearanceSettings.value);
       };
 
-      // 尝试维持当前壁纸，而不是强制切换
-      // 我们通过当前正在显示的 URL 来反找它在列表中的位置
-      const currentUrl = currentWallpaper.value;
-      const isShuffle = settings.wallpaperSlideshowShuffle;
-      const list = isShuffle ? shuffledList.value : wallpaperList.value;
-
-      let targetIndex = -1;
-
-      if (currentUrl) {
-        // 尝试在当前列表中找到对应的路径
-        targetIndex = list.findIndex((path) => {
-          const url = path.startsWith("/wallpapers/")
-            ? path
-            : convertFileSrc(path);
-          return url === currentUrl;
-        });
-      }
+      const list = wallpaperSlideshowShuffle
+        ? shuffledList.value
+        : wallpaperList.value;
+      const currentSource =
+        currentWallpaperPath.value ?? currentWallpaper.value;
+      let targetIndex = list.indexOf(currentSource);
 
       // 如果没找到（说明是首次启动或文件已丢失），则尝试恢复保存的索引
       if (targetIndex === -1) {
@@ -794,10 +784,9 @@ async function _startSlideshow(settings: AppearanceSettings) {
         targetIndex = 0;
       }
 
-      // 关键修改：只有当当前没有壁纸，或者索引确实发生了变化时，才执行切换
-      // 这样在进入设置页刷新列表时，如果壁纸没变，就不会触发 _switchToWallpaper 里的逻辑（如提取颜色）
+      // 目录换了，原来的索引也可能恰好落在另一张图上。
       if (
-        !currentUrl ||
+        list[targetIndex] !== currentSource ||
         appearanceSettings.value.wallpaperSlideshowCurrentIndex !== targetIndex
       ) {
         await _switchToWallpaper(targetIndex, settings);
@@ -1021,26 +1010,20 @@ async function _updateWallpaper(
   if (settings.wallpaperMode === "static") {
     // 处理静态壁纸（内置或自定义）
     try {
-      let wallpaperUrl = "";
-      const source = settings.wallpaperSource ?? "builtin";
-
-      if (source === "builtin") {
+      if (settings.wallpaperSource === "custom") {
+        const path = settings.wallpaperPath;
+        displayedWallpaper.value = path
+          ? { url: convertFileSrc(path), path }
+          : undefined;
+      } else {
         const filename =
           settings.builtinWallpaperName || BUILTIN_WALLPAPERS[0].filename;
-        wallpaperUrl = getBuiltinWallpaperUrl(filename);
-        logger.info("加载内置壁纸", { filename, url: wallpaperUrl });
-      } else if (settings.wallpaperPath) {
-        wallpaperUrl = convertFileSrc(settings.wallpaperPath);
-        logger.info("加载自定义壁纸", {
-          path: settings.wallpaperPath,
-          url: wallpaperUrl,
-        });
+        displayedWallpaper.value = { url: getBuiltinWallpaperUrl(filename) };
       }
 
-      if (wallpaperUrl) {
-        wallpaperList.value = []; // 清空列表
+      if (currentWallpaper.value) {
+        wallpaperList.value = [];
         shuffledList.value = [];
-        currentWallpaper.value = wallpaperUrl;
         logger.info("静态壁纸加载成功");
 
         // 如果开启了自动取色（背景色），从壁纸提取颜色
@@ -1071,8 +1054,6 @@ async function _updateWallpaper(
           }
         }
       } else {
-        // 如果是自定义模式但没有路径，或者其他异常情况
-        currentWallpaper.value = "";
         logger.warn("未找到有效的壁纸路径");
       }
     } catch (error) {
@@ -1080,19 +1061,19 @@ async function _updateWallpaper(
         operation: "加载静态壁纸",
         settings,
       });
-      currentWallpaper.value = "";
+      displayedWallpaper.value = undefined;
     }
   } else if (settings.wallpaperMode === "slideshow") {
     // 切换到轮播模式时，立即清除当前壁纸，防止显示旧的静态壁纸
     // 仅在刚刚切换到幻灯片模式时清除。
     if (modeJustSwitchedToSlideshow) {
-      currentWallpaper.value = "";
+      displayedWallpaper.value = undefined;
     }
     // 无论是 builtin 还是 custom，都由 _startSlideshow 内部处理
     await _startSlideshow(settings);
   } else {
     // 如果当前模式没有设置路径，则清除壁纸
-    currentWallpaper.value = "";
+    displayedWallpaper.value = undefined;
     wallpaperList.value = [];
     shuffledList.value = [];
     logger.info("当前壁纸模式无有效路径，壁纸已清除");
@@ -1601,7 +1582,8 @@ export function useThemeAppearance() {
 
   return {
     appearanceSettings: computed(() => appearanceSettings.value),
-    currentWallpaper: computed(() => currentWallpaper.value),
+    currentWallpaper,
+    currentWallpaperPath,
     currentWallpaperList: computed(() =>
       appearanceSettings.value.wallpaperSlideshowShuffle
         ? shuffledList.value

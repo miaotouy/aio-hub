@@ -315,6 +315,7 @@ export async function buildCompressionSummaryRequest(
       onStream: () => {},
       streamOptions: { includeUsage: true },
       ...(!cacheOptimization && {
+        temperature: undefined,
         thinkingEnabled: false,
         thinkingBudget: undefined,
         reasoningEffort: undefined,
@@ -331,9 +332,6 @@ export async function buildCompressionSummaryRequest(
           "供继续当前任务使用的完整交接正文，保留任务要求的细节与格式",
       },
       signal,
-      temperature: cacheOptimization
-        ? parameters.temperature
-        : (config.summaryTemperature ?? 0.3),
       maxTokens: summaryMaxTokens,
       maxCompletionTokens: summaryMaxTokens,
       timeout: pipeline.settings.requestSettings.timeout,

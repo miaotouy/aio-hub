@@ -118,6 +118,15 @@ export interface ParameterConfig {
   hideSwitch?: boolean;
 }
 
+export const outputTokenPresets = [
+  { label: "4K", value: 4096 },
+  { label: "8K", value: 8192 },
+  { label: "16K", value: 16384 },
+  { label: "32K", value: 32768 },
+  { label: "64K", value: 65536 },
+  { label: "128K", value: OUTPUT_TOKEN_INPUT_MAX },
+];
+
 export const parameterConfigs: ParameterConfig[] = [
   // --- Basic Parameters ---
   {
@@ -145,14 +154,7 @@ export const parameterConfigs: ParameterConfig[] = [
     // max will be dynamic based on model context limit
     step: 256,
     defaultValue: DEFAULT_MAX_OUTPUT_TOKENS,
-    suggestions: [
-      { label: "4K", value: 4096 },
-      { label: "8K", value: 8192 },
-      { label: "16K", value: 16384 },
-      { label: "32K", value: 32768 },
-      { label: "64K", value: 65536 },
-      { label: "128K", value: OUTPUT_TOKEN_INPUT_MAX },
-    ],
+    suggestions: outputTokenPresets,
   },
   {
     key: "topP",

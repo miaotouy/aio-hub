@@ -312,9 +312,6 @@ export function createContextCompressor(ports: ContextCompressionPorts) {
             description:
               "供继续当前任务使用的完整交接正文，保留任务要求的细节与格式",
           },
-          temperature:
-            config.summaryTemperature ??
-            DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryTemperature,
           maxTokens:
             config.summaryMaxTokens ??
             DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens,

@@ -73,6 +73,7 @@ function fixture() {
 it("freezes the source prefix, removes runtime and trailing injections, and appends the summary instruction", async () => {
   const { input, rebuild, messages } = fixture();
   input.parameters = {
+    temperature: 0.8,
     thinkingEnabled: true,
     thinkingBudget: 32768,
     reasoningEffort: "high",
@@ -93,6 +94,7 @@ it("freezes the source prefix, removes runtime and trailing injections, and appe
     thinkingEnabled: false,
     includeThoughts: false,
   });
+  expect(request.temperature).toBeUndefined();
   expect(request.thinkingBudget).toBeUndefined();
   expect(request.reasoningEffort).toBeUndefined();
   expect(rebuild).not.toHaveBeenCalled();

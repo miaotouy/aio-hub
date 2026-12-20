@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { getOutputTokenInputMax } from "@aiohub/llm-core";
+import { outputTokenPresets } from "@/shared/chat/parameter-config";
 import { getModelOutputTokenInputMax } from "@/utils/outputTokenLimits";
 import { computed, ref, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
@@ -23,6 +24,7 @@ import { Maximize2 } from "lucide-vue-next";
 import {
   type ContextCompressionConfig,
   type ContextCompressionCountUnit,
+  DEFAULT_CONTEXT_COMPRESSION_CONFIG,
   DEFAULT_CONTEXT_COMPRESSION_PROMPT,
   CONTINUE_CONTEXT_COMPRESSION_PROMPT,
   contextCompressionPromptFormat,
@@ -140,6 +142,20 @@ const summaryOutputLimit = computed(() =>
   config.value.summaryModel
     ? getModelOutputTokenInputMax(summaryModelValue.value)
     : getOutputTokenInputMax(props.modelOutputLimit)
+);
+const summaryTokenPresets = computed(() => {
+  const limit = summaryOutputLimit.value;
+  const presets = outputTokenPresets.filter(({ value }) => value <= limit);
+  if (!presets.some(({ value }) => value === limit)) {
+    presets.push({ label: "上限", value: limit });
+  }
+  return presets;
+});
+const selectedSummaryPreset = computed(
+  () =>
+    summaryTokenPresets.value.find(
+      ({ value }) => value === config.value.summaryMaxTokens
+    )?.value
 );
 watch(
   () => props.modelValue.summaryModel,
@@ -506,34 +522,39 @@ const handleSavePrompt = () => {
                   </div>
                 </el-form-item>
 
-                <el-form-item label="摘要生成温度">
-                  <el-slider
-                    v-model="config.summaryTemperature"
-                    class="compact-slider"
-                    :min="0"
-                    :max="1"
-                    :step="0.1"
-                    show-input
-                    :input-size="'small'"
-                  />
-                  <div class="form-helper">
-                    独立摘要请求使用此温度；同模型缓存优先请求沿用对话温度。
-                  </div>
-                </el-form-item>
-
                 <el-form-item label="摘要最大 Token 数">
-                  <el-input-number
-                    v-model="config.summaryMaxTokens"
-                    :min="100"
-                    :precision="0"
-                    controls-position="right"
-                    :max="summaryOutputLimit"
-                    :step="1"
-                    style="width: 100%"
-                  />
+                  <div class="summary-token-controls">
+                    <el-input-number
+                      v-model="config.summaryMaxTokens"
+                      aria-label="摘要最大 Token 数"
+                      :min="Math.min(100, summaryOutputLimit)"
+                      :max="summaryOutputLimit"
+                      :precision="0"
+                      :controls="false"
+                      :placeholder="
+                        String(
+                          DEFAULT_CONTEXT_COMPRESSION_CONFIG.summaryMaxTokens
+                        )
+                      "
+                    />
+                    <el-select
+                      :model-value="selectedSummaryPreset"
+                      aria-label="摘要 Token 预设"
+                      placeholder="预设"
+                      @change="config.summaryMaxTokens = $event"
+                    >
+                      <el-option
+                        v-for="preset in summaryTokenPresets"
+                        :key="preset.value"
+                        :label="preset.label"
+                        :value="preset.value"
+                      >
+                        {{ preset.label }} · {{ preset.value.toLocaleString() }}
+                      </el-option>
+                    </el-select>
+                  </div>
                   <div class="form-helper">
-                    摘要请求的输出预算，默认 32,768
-                    tokens，并受模型输出上限约束。长对话需要足够预算才能完整生成交接。
+                    默认 32,768 Token。实际输出受模型上限和剩余上下文限制。
                   </div>
                 </el-form-item>
               </div>
@@ -831,8 +852,15 @@ const handleSavePrompt = () => {
   justify-content: flex-end;
 }
 
-.compact-slider :deep(.el-slider__input) {
-  width: 90px;
+.summary-token-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px;
+  gap: 8px;
+  width: 100%;
+}
+
+.summary-token-controls .el-input-number {
+  width: 100%;
 }
 
 .label-with-action {

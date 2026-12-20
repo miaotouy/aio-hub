@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { captureBuildLog } from "./build-log";
 import { assertProcessSucceeded } from "./process-exit";
+import { scheduleDevCleanup } from "./dev-control/cleanup";
 import { prepareDevControl } from "./dev-control/launch";
 import { prepareLinuxDesktop } from "./dev-control/linux-environment";
 import { INSTANCE_ID_PATTERN } from "./dev-control/protocol";
@@ -227,6 +228,7 @@ try {
     for (const [key, value] of Object.entries(process.env))
       if (key.startsWith("AIO_DEV_CONTROL")) env[key] = value;
   }
+  if (mode === "dev" || agent) scheduleDevCleanup();
   if (mode === "build" || mode === "package") {
     await run([process.execPath, "run", "check:electron"]);
     await run([process.execPath, "run", "build:tsc"]);

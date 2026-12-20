@@ -224,7 +224,7 @@ export function validateInstance(value: unknown): DevInstance {
     throw new ControlError("INVALID_INSTANCE", "未知前端运行模式。");
   return data as DevInstance;
 }
-function readInstances(id?: string): DevInstance[] {
+export function readInstances(id?: string): DevInstance[] {
   const dir = path.join(CONTROL_ROOT, "instances");
   if (!fs.existsSync(dir)) return [];
   return fs

@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:net";
 import { parseArgs } from "node:util";
+import { scheduleDevCleanup } from "./dev-control/cleanup";
 import { INSTANCE_ID_PATTERN } from "./dev-control/protocol";
 import { loadDevSettings, applyDevEnvironment } from "./dev-settings";
 import { prepareLinuxDesktop } from "./dev-control/linux-environment";
@@ -70,6 +71,7 @@ const control = agent
   : undefined;
 const { idSuffix, dataDir, port, hmrPort, productName } = settings;
 applyDevEnvironment(settings, staticFrontend);
+scheduleDevCleanup();
 
 if (staticFrontend) {
   // 提前检查，避免 Tauri 将已有的 HMR 服务误当作该实例的静态服务。

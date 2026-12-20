@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { loadDevSettings, applyDevEnvironment } from "../dev-settings";
+import { scheduleDevCleanup } from "./cleanup";
 import { prepareDevControl } from "./launch";
 import { prepareLinuxDesktop } from "./linux-environment";
 import {
@@ -132,6 +133,7 @@ async function main() {
   process.env.AIO_ID_SUFFIX = values.instance;
   const settings = loadDevSettings({ agent: true });
   const control = await prepareDevControl(settings, false, true);
+  scheduleDevCleanup();
   applyDevEnvironment(settings);
   delete process.env.TAURI_DEV_URL;
   const child = spawn(binary, [], {

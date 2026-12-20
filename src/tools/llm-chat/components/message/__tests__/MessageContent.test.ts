@@ -75,7 +75,7 @@ vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
     inheritAttrs: false,
     name: "TestProse",
     props: ["content", "streamSource"],
-    template: '<div class="test-prose">{{ content }}</div>',
+    template: '<div class="test-prose">{{ content }}<slot name="after-content" /></div>',
   },
 }));
 vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
@@ -139,6 +139,85 @@ async function editMessage(
   await wrapper.get("textarea").setValue("edited draft");
   return wrapper;
 }
+
+it("edits a call without inserting an empty body or coercing typed arguments", async () => {
+  fileInteraction.state = {
+    isDraggingOver: ref(false),
+    isPasting: ref(false),
+    isProcessing: ref(false),
+  };
+  const args = { script: "line A\nnext", nested: { enabled: false }, list: [3, "3"] };
+  wrapper = mount(MessageContent, {
+    props: {
+      message: {
+        id: "native-fixture", parentId: "user", childrenIds: [],
+        role: "assistant", status: "complete", content: [],
+        metadata: { toolCallFormat: "native", toolCallsRequested: [{
+          requestId: "call-one", toolName: "Synthetic script", status: "completed",
+          nativeArguments: JSON.stringify(args), args: {},
+        }] },
+      },
+      sessionIndex: null,
+      sessionDetail: null,
+      isEditing: true,
+    },
+    global: { plugins: [ElementPlus] },
+  });
+  const field = wrapper.get(".native-argument-editor textarea");
+  expect((field.element as HTMLTextAreaElement).value).toBe(args.script);
+  await field.setValue("line B\nnext");
+  await field.trigger("keydown", { key: "Enter", ctrlKey: true });
+  const [content, , , edits] = wrapper.emitted("save-edit")![0] as [
+    unknown, unknown, unknown, { requestId: string; arguments: string }[],
+  ];
+  expect(content).toEqual([]);
+  expect(edits[0].requestId).toBe("call-one");
+  expect(JSON.parse(edits[0].arguments)).toEqual({ ...args, script: "line B\nnext" });
+  await field.trigger("keydown", { key: "Escape" });
+  expect(wrapper.emitted("cancel-edit")).toHaveLength(1);
+  expect(wrapper.emitted("save-edit")).toHaveLength(1);
+});
+
+it("keeps unmatched native notes and edited requests visible alongside a partial receipt", async () => {
+  fileInteraction.state = {
+    isDraggingOver: ref(false),
+    isPasting: ref(false),
+    isProcessing: ref(false),
+  };
+  const note = (id: string, content: string) => ({
+    requestId: id, toolId: "vcp:DailyNote", toolName: "日记", methodName: "create",
+    nativeArguments: JSON.stringify({ Content: content }),
+    args: { Content: content }, status: "completed" as const,
+  });
+  const completed = note("one", "配对日记");
+  const edited = note("two", "编辑后的日记");
+  const previous = note("two", "历史日记");
+  const pending = note("three", "尚无回执的日记");
+  wrapper = mount(MessageContent, {
+    props: {
+      message: {
+        id: "assistant", parentId: "user", childrenIds: ["receipt"],
+        role: "assistant", status: "complete", content: textMessageParts("保留的助手正文"),
+        metadata: { toolCallFormat: "native", toolCallsRequested: [completed, edited, pending] },
+      },
+      pairedToolResult: {
+        id: "receipt", parentId: "assistant", childrenIds: [],
+        role: "tool", status: "complete", content: textMessageParts("合成回执"),
+        metadata: { toolCallFormat: "native", toolCalls: [completed, previous].map((call) => ({
+          ...call, rawArgs: call.args, status: "success" as const,
+        })) },
+      },
+      sessionIndex: null,
+      sessionDetail: null,
+    },
+    global: { plugins: [ElementPlus] },
+  });
+  expect(wrapper.findAll(".vcp-daily-note-container")).toHaveLength(2);
+  expect(wrapper.text()).toContain("保留的助手正文");
+  expect(wrapper.text()).toContain("编辑后的日记");
+  expect(wrapper.text()).toContain("尚无回执的日记");
+  expect(wrapper.text()).not.toContain("配对日记");
+});
 
 it.each([
   {

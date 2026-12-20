@@ -85,10 +85,12 @@ const handleClose = () => {
   emit("close");
 };
 
+type NativeArgumentEdit = import("@/shared/chat/native-tool-history").NativeArgumentEdit;
 const handleEdit = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[],
-  virtualAttachments?: ChatMessageNode["virtualAttachments"]
+  virtualAttachments?: ChatMessageNode["virtualAttachments"],
+  nativeArgumentEdits?: NativeArgumentEdit[]
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     store.editMessage(
@@ -96,7 +98,8 @@ const handleEdit = (
       newContent,
       attachments,
       props.sessionDetail.id,
-      virtualAttachments
+      virtualAttachments,
+      ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
     );
   }
 };
@@ -104,7 +107,8 @@ const handleEdit = (
 const handleSaveToBranch = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[],
-  virtualAttachments?: ChatMessageNode["virtualAttachments"]
+  virtualAttachments?: ChatMessageNode["virtualAttachments"],
+  nativeArgumentEdits?: NativeArgumentEdit[]
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     store.createBranchFromEdit(
@@ -112,7 +116,8 @@ const handleSaveToBranch = (
       newContent,
       attachments,
       props.sessionDetail.id,
-      virtualAttachments ? { virtualAttachments } : undefined
+      virtualAttachments ? { virtualAttachments } : undefined,
+      ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
     );
   }
 };
@@ -179,7 +184,7 @@ const handleUpdateTranslation = (
 const handleReparseTools = async (options?: GenerationOptions) => {
   if (props.readonly || !props.message || !props.sessionDetail) return;
   try {
-    await store.reparseNodeToolsInSession(
+    const accepted = await store.reparseNodeToolsInSession(
       props.message.id,
       props.sessionDetail.id,
       {
@@ -189,9 +194,9 @@ const handleReparseTools = async (options?: GenerationOptions) => {
             : null,
       }
     );
-    customMessage.success("工具重新解析完成");
+    if (accepted) customMessage.success("已提交工具重新解析");
   } catch (error) {
-    errors.handle(error, { userMessage: "工具重新解析失败，请重试" });
+    errors.handle(error, { userMessage: error instanceof Error ? error.message : "工具重新解析失败，请重试" });
   }
 };
 const handleCompressToHere = async () => {

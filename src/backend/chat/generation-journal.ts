@@ -529,8 +529,8 @@ export class ChatGenerationJournal {
             : command.mode === "reply"
               ? assistant.parentId !== expectedParent ||
                 !!current.document.nodes[assistant.id]
-              : command.mode === "continue" &&
-                  assistant.id !== command.targetNodeId
+              : (command.mode === "continue" && assistant.id !== command.targetNodeId) ||
+                  (command.mode === "reparse" && command.nativeReparseRequestIds?.length)
                 ? !!current.document.nodes[assistant.id] ||
                   assistant.parentId !==
                     current.document.nodes[command.targetNodeId].parentId ||

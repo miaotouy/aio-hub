@@ -78,8 +78,10 @@ interface Props {
   screenshotMode?: boolean;
   /** 阻断所有消息写操作，用于会话只读透视 */
   readonly?: boolean;
+  pairedToolResult?: ChatMessageNode;
 }
 
+type NativeArgumentEdit = import("@/shared/chat/native-tool-history").NativeArgumentEdit;
 interface Emits {
   (e: "delete"): void;
   (e: "regenerate", options?: { modelId?: string; profileId?: string }): void;
@@ -90,7 +92,8 @@ interface Emits {
     e: "edit",
     newContent: ChatMessageNode["content"],
     attachments?: Asset[],
-    virtualAttachments?: ChatMessageNode["virtualAttachments"]
+    virtualAttachments?: ChatMessageNode["virtualAttachments"],
+    nativeArgumentEdits?: NativeArgumentEdit[]
   ): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
@@ -104,7 +107,8 @@ interface Emits {
     e: "save-to-branch",
     newContent: ChatMessageNode["content"],
     attachments?: Asset[],
-    virtualAttachments?: ChatMessageNode["virtualAttachments"]
+    virtualAttachments?: ChatMessageNode["virtualAttachments"],
+    nativeArgumentEdits?: NativeArgumentEdit[]
   ): void;
   (
     e: "update-translation",
@@ -180,13 +184,15 @@ const startEdit = () => {
 const saveEdit = (
   newContent: ChatMessageNode["content"],
   attachments?: Asset[],
-  virtualAttachments?: ChatMessageNode["virtualAttachments"]
+  virtualAttachments?: ChatMessageNode["virtualAttachments"],
+  nativeArgumentEdits?: NativeArgumentEdit[]
 ) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
   }
-  emit("edit", newContent, attachments, virtualAttachments);
+  emit("edit", newContent, attachments, virtualAttachments,
+    ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : []));
   isEditing.value = false;
 };
 
@@ -194,13 +200,15 @@ const saveEdit = (
 const onSaveToBranch = (
   newContent: ChatMessageNode["content"],
   attachments?: Asset[],
-  virtualAttachments?: ChatMessageNode["virtualAttachments"]
+  virtualAttachments?: ChatMessageNode["virtualAttachments"],
+  nativeArgumentEdits?: NativeArgumentEdit[]
 ) => {
   if (isSessionReadOnly.value) {
     isEditing.value = false;
     return;
   }
-  emit("save-to-branch", newContent, attachments, virtualAttachments);
+  emit("save-to-branch", newContent, attachments, virtualAttachments,
+    ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : []));
   isEditing.value = false;
 };
 
@@ -355,6 +363,7 @@ defineExpose({
           :session-detail="props.sessionDetail"
           :message="message"
           :is-editing="isEditing"
+          :paired-tool-result="pairedToolResult"
           :is-translating="isTranslating"
           :translation-content="translationContent"
           :llm-think-rules="llmThinkRules"

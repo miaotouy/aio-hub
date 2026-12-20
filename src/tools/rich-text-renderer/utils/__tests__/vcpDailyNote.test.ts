@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { resolveDailyNoteDisplay } from "../vcpDailyNote";
+import { resolveDailyNoteDisplay, resolveNativeDailyNoteDisplay } from "../vcpDailyNote";
 
 describe("DailyNote field projection", () => {
   it("infers legacy commands and preserves body whitespace and an empty replacement", () => {
@@ -31,5 +31,27 @@ describe("DailyNote field projection", () => {
       expect(
         resolveDailyNoteDisplay({ ...request, args: { Content: "正文" } })
       ).toBeNull();
+  });
+
+  it("projects native DailyNote items independently from lookalikes and partial JSON", () => {
+    const create = {
+      toolId: "vcp:DailyNote",
+      methodName: "create",
+      nativeArguments: JSON.stringify({ Content: "**正文**\n", Tag: "标签" }),
+    };
+    expect(resolveNativeDailyNoteDisplay(create)).toMatchObject({
+      command: "create", content: "**正文**\n", tag: "标签",
+    });
+    expect(resolveNativeDailyNoteDisplay({
+      ...create, methodName: "update", nativeArguments: '{"Target":"旧内容","Replace":""}',
+    })).toMatchObject({ command: "update", target: "旧内容", replace: "" });
+    for (const invalid of [
+      { ...create, toolId: undefined },
+      { ...create, toolId: "vcp:DailyNoteLike" },
+      { ...create, methodName: "remove" },
+      { ...create, methodName: "update", nativeArguments: '{"Target":"旧内容"}' },
+      { ...create, nativeArguments: '{"Content": [' },
+      { ...create, nativeArguments: '{"Content":42}' },
+    ]) expect(resolveNativeDailyNoteDisplay(invalid)).toBeNull();
   });
 });

@@ -554,9 +554,18 @@ export async function executeSingleNode(
     }
   }
 
+  if (params.replyOnly && params.splitVcpResponses) {
+    const marker = "[[VCPToolUse=Forbidden]]";
+    const first = messagesForRequest[0];
+    if (first?.role === "system") {
+      first.content = typeof first.content === "string"
+        ? first.content + marker
+        : [...first.content, { type: "text", text: marker }];
+    } else messagesForRequest.unshift({ role: "system", content: marker });
+  }
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };
-  const replyObserver = params.splitVcpResponses
+  const replyObserver = params.splitVcpResponses && !params.replyOnly
     ? new ToolReplyObserver()
     : undefined;
   const retryInterval = ports.getSettings().requestSettings.retryInterval;
@@ -569,8 +578,8 @@ export async function executeSingleNode(
   const { isStreaming, splitVcpResponses: splitEnabled } =
     ports.getSettings().uiPreferences;
   const splitVcpResponses =
-    params.splitVcpResponses && splitEnabled && isStreaming;
-  const observeVcp = params.splitVcpResponses && isStreaming;
+    params.splitVcpResponses && !params.replyOnly && splitEnabled && isStreaming;
+  const observeVcp = params.splitVcpResponses && !params.replyOnly && isStreaming;
   const assembled = pipelineContext.sharedData.get("assembledInputUsage");
   const meter =
     assembled && ports.reportContextUsage
@@ -585,7 +594,7 @@ export async function executeSingleNode(
   }
   const segmenter = splitVcpResponses ? new VcpStreamSegmenter() : undefined;
   const hosted =
-    params.toolDelivery?.hostedVcpCalls &&
+    !params.replyOnly && params.toolDelivery?.hostedVcpCalls &&
     ports.getSettings().uiPreferences.isStreaming
       ? new HostedVcpObserver()
       : undefined;
@@ -947,8 +956,9 @@ export async function executeSingleNode(
           },
           hostedVcpCalls: !!hosted,
           managedNativeTools: params.nativeTools?.adapterId,
+          disableManagedToolCalls: params.replyOnly || undefined,
           omitNativeToolParameters:
-            !!params.toolDelivery && !params.nativeTools,
+            params.replyOnly || (!!params.toolDelivery && !params.nativeTools),
           ...(params.nativeTools && {
             messages: messagesForRequest,
             tools: params.nativeTools.declarations.length

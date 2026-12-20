@@ -22,6 +22,7 @@ export interface ChatGenerationCommand {
   mode: "send" | "reply" | "continue" | "reparse";
   /** Reply from the saved tool-result boundary of the target's recovery state. */
   retryToolReply?: boolean;
+  nativeReparseRequestIds?: string[];
   /** Required for send; other modes use the saved target. */
   input?: ChatMessageInput;
   /** Send queue policy; omitted uses the saved chat preference. */

@@ -9,6 +9,7 @@ import type {
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { Asset } from "@/types/asset-management";
 import type { SessionTreeMutation } from "@/shared/chat/tree";
+import type { NativeArgumentEdit } from "@/shared/chat/native-tool-history";
 import { useLlmChatUiState } from "../ui/useLlmChatUiState";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -51,7 +52,8 @@ export function useGraphActions(
     content: string | ChatMessageNode["content"],
     attachments?: Asset[],
     sessionId?: string | null,
-    virtualAttachments?: ChatMessageNode["virtualAttachments"]
+    virtualAttachments?: ChatMessageNode["virtualAttachments"],
+    nativeArgumentEdits?: NativeArgumentEdit[]
   ): Promise<void> {
     if (nodeId.startsWith("preset-")) {
       if (
@@ -73,6 +75,7 @@ export function useGraphActions(
         content,
         ...(attachments === undefined ? {} : { attachments }),
         ...(virtualAttachments === undefined ? {} : { virtualAttachments }),
+        ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
       },
       sessionId
     );
@@ -147,7 +150,8 @@ export function useGraphActions(
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
       sessionId?: string | null,
-      nodeData?: Partial<ChatMessageNode>
+      nodeData?: Partial<ChatMessageNode>,
+      nativeArgumentEdits?: NativeArgumentEdit[]
     ) =>
       execute(
         nodeId,
@@ -157,6 +161,7 @@ export function useGraphActions(
           content,
           ...(attachments === undefined ? {} : { attachments }),
           ...(nodeData === undefined ? {} : { nodeData }),
+          ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
         },
         sessionId
       ),

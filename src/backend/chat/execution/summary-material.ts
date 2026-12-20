@@ -23,6 +23,9 @@ export function compressionSourceVersion(node: ChatMessageNode | undefined) {
     localMedia: node.localMedia,
     exchange: node.metadata?.nativeToolExchange,
     calls: node.metadata?.toolCallsRequested,
+    receipts: node.metadata?.toolCallFormat === "native"
+      ? node.metadata.toolCalls ?? node.metadata.toolCall
+      : undefined,
     covered: node.metadata?.compressedNodeIds,
     replay: node.metadata?.reasoningArtifacts,
   });

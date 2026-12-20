@@ -31,6 +31,7 @@ const visibleMembers = computed(() =>
     const next = members[i + 1];
     if (
       node.role !== "assistant" ||
+      node.metadata?.toolCallFormat === "native" ||
       node.status !== "complete" ||
       !requests?.length ||
       node.content.some((part) => part.text.trim()) ||

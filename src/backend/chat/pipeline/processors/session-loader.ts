@@ -32,6 +32,10 @@ import {
 } from "../../image-references";
 import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
+import {
+  describeNativeHistory,
+  matchesNativeExchange,
+} from "../../../../shared/chat/native-tool-history";
 import { mergeVcpResponseHistory } from "../../../../shared/chat/tool-calling/vcp-history-replay";
 import { transformVcpTextOutsideBatches } from "../../../../utils/vcpToolBatch";
 import { projectToolReplyHistory } from "../../../../shared/chat/tool-reply-recovery";
@@ -192,7 +196,10 @@ export function createSessionLoader({
           exchange.target.profileId === nativeTurn.target.profileId &&
           exchange.target.modelId === nativeTurn.target.modelId &&
           exchange.display?.assistant === body &&
+          (exchange.display.reasoning === undefined ||
+            exchange.display.reasoning === getMessageReasoning(node)) &&
           exchange.display.result === getMessageText(resultNode) &&
+          matchesNativeExchange(node, resultNode) &&
           exchange.messages?.length >= 2 &&
           exchange.messages[0]?.role === "assistant" &&
           exchange.messages
@@ -314,6 +321,10 @@ export function createSessionLoader({
         }
 
         // Add boundaries after HTML conversion so role merging keeps the summary distinct.
+        const nativeHistory = describeNativeHistory(node, nodes, resultNode);
+        if (nativeHistory)
+          finalContent = (node.role === "tool" ? [nativeHistory, finalContent] : [finalContent, nativeHistory])
+            .filter(Boolean).join("\n\n");
         if (node.metadata?.isCompressionNode) {
           finalContent = `\n[上下文摘要]\n${formatFencedText(finalContent)}\n`;
         }

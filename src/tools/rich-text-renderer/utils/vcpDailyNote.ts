@@ -2,6 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { DailyNoteDisplay } from "@/shared/rich-text/types";
+import { parseNativeArguments } from "../../../shared/chat/native-tool-history";
+import type { NativeToolCallFields } from "@/shared/chat/types/message";
+
+export function resolveNativeDailyNoteDisplay(call: NativeToolCallFields) {
+  if (call.toolId !== "vcp:DailyNote" ||
+      (call.methodName !== "create" && call.methodName !== "update")) return null;
+  const args = parseNativeArguments(call.nativeArguments);
+  if (!args || Object.values(args).some((value) => typeof value !== "string"))
+    return null;
+  const fields = new Set(Object.keys(args).map((key) => key.toLowerCase()));
+  if (call.methodName === "create" ? !fields.has("content") : !fields.has("target") || !fields.has("replace"))
+    return null;
+  return resolveDailyNoteDisplay({
+    tool_name: "DailyNote",
+    command: call.methodName,
+    args: args as Record<string, string>,
+  });
+}
 
 /** Resolve display fields after the existing protocol/JSON parser has read them. */
 export function resolveDailyNoteDisplay(request: {

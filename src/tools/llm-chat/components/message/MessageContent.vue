@@ -25,6 +25,17 @@ import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachm
 import { getBrowserClipboard } from "@/platform/browser";
 
 import NativeToolProgress from "./NativeToolProgress.vue";
+import NativeToolArgumentEditor from "./NativeToolArgumentEditor.vue";
+import NativeDailyNoteCard from "./NativeDailyNoteCard.vue";
+import { resolveNativeDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
+import {
+  matchesNativeReceipt,
+  nativeHistoryRequests,
+  parseNativeArguments,
+  receiptCalls,
+  resolveNativeHistoryCall,
+  type NativeArgumentEdit,
+} from "@/shared/chat/native-tool-history";
 import { useMessageReading } from "../../composables/ui/useMessageReadingState";
 import MessageStatistics from "./MessageStatistics.vue";
 import { reportMessageCharacterCount } from "../../composables/ui/useMessagePresentation";
@@ -156,6 +167,7 @@ interface Props {
   hideDiagnostics?: boolean;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
+  pairedToolResult?: ChatMessageNode;
   message: ChatMessageNode;
   isEditing?: boolean;
   isTranslating?: boolean;
@@ -170,9 +182,9 @@ interface Props {
 }
 
 interface Emits {
-  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[]): void;
+  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[]): void;
   (e: "cancel-edit"): void;
-  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[]): void;
+  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[]): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -506,6 +518,17 @@ const visibleTextAttachments = computed(() =>
     : props.message.virtualAttachments
 );
 const draftParts = ref<MessagePart[]>([]);
+const draftCalls = ref<Array<{
+  id: string;
+  requestId: string;
+  toolName: string;
+  original: string;
+  arguments: string;
+}>>([]);
+const editingCall = computed(() => draftCalls.value.find((call) => call.id === editingPartId.value));
+const argumentEdits = computed(() => draftCalls.value
+  .filter((call) => call.arguments !== call.original)
+  .map(({ requestId, arguments: raw }) => ({ requestId, arguments: raw })));
 const editingPartId = ref("");
 const editingContent = computed({
   get: () =>
@@ -522,7 +545,7 @@ function removeEditingPart() {
   draftParts.value = draftParts.value.filter(
     (part) => part.id !== editingPartId.value
   );
-  editingPartId.value = draftParts.value[0]?.id ?? "";
+  editingPartId.value = draftParts.value[0]?.id ?? draftCalls.value[0]?.id ?? "";
 }
 function addEditingText() {
   const id = crypto.randomUUID();
@@ -722,6 +745,13 @@ const editSaveBlockedReason = computed(() => {
 
 function canSaveEdit() {
   if (isSessionReadOnly.value) return false;
+  const invalid = draftCalls.value.find((call) =>
+    call.arguments !== call.original && !parseNativeArguments(call.arguments));
+  if (invalid) {
+    editingPartId.value = invalid.id;
+    customMessage.warning("工具参数须为有效的 JSON 对象");
+    return false;
+  }
   if (editSaveBlockedReason.value) {
     customMessage.warning(editSaveBlockedReason.value);
     return false;
@@ -734,10 +764,16 @@ const initEditMode = () => {
   if (isSessionReadOnly.value) return;
   removedTextIds.value.clear();
   draftParts.value = props.message.content.map((part) => ({ ...part }));
-  if (!draftParts.value.length) addEditingText();
+  draftCalls.value = nativeHistoryRequests(props.message).map((call, index) => {
+    const raw = resolveNativeHistoryCall(call, props.message, props.sessionDetail?.nodes).arguments;
+    const parsed = parseNativeArguments(raw);
+    const original = parsed ? JSON.stringify(parsed, null, 2) : raw;
+    return { id: `native-${index}`, requestId: call.requestId, toolName: call.toolName, original, arguments: original };
+  });
+  if (!draftParts.value.length && !draftCalls.value.length) addEditingText();
   editingPartId.value =
     draftParts.value.find((part) => part.type === "text")?.id ??
-    draftParts.value[0].id;
+    draftCalls.value[0]?.id ?? draftParts.value[0].id;
 
   // 自动聚焦并移动光标到末尾
   nextTick(() => {
@@ -766,13 +802,15 @@ const saveEdit = () => {
     "save-edit",
     draftParts.value.map((part) => ({ ...part })),
     attachmentManager.attachments.value,
-    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined
+    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined,
+    ...(argumentEdits.value.length ? [argumentEdits.value] as const : [])
   );
 };
 
 // 取消编辑
 const cancelEdit = () => {
   draftParts.value = [];
+  draftCalls.value = [];
   editingPartId.value = "";
   attachmentManager.clearAttachments();
   emit("cancel-edit");
@@ -785,7 +823,8 @@ const saveToBranch = () => {
     "save-to-branch",
     draftParts.value.map((part) => ({ ...part })),
     attachmentManager.attachments.value,
-    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined
+    removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined,
+    ...(argumentEdits.value.length ? [argumentEdits.value] as const : [])
   );
 };
 
@@ -1320,6 +1359,21 @@ const containerClasses = computed(() => ({
 
 // 元数据响应式提取，确保异步更新能被触发
 const messageMetadata = computed(() => props.message.metadata);
+const nativeRequestPreviews = computed(() => {
+  const receipts = receiptCalls(props.pairedToolResult);
+  return nativeHistoryRequests(props.message).flatMap((request) => {
+    const receipt = receipts.find((call) => call.requestId === request.requestId);
+    const note = resolveNativeDailyNoteDisplay(request);
+    if (receipt && matchesNativeReceipt(request, receipt) &&
+        (!note || resolveNativeDailyNoteDisplay(receipt))) return [];
+    return [{
+      ...request,
+      note,
+      edited: receipt ? !matchesNativeReceipt(request, receipt) : request.argumentsEdited,
+      raw: resolveNativeHistoryCall(request, props.message, props.sessionDetail?.nodes).arguments,
+    }];
+  });
+});
 const errorMessage = computed(() =>
   props.hideDiagnostics || recovery.value
     ? undefined
@@ -1351,7 +1405,9 @@ const emptyContentPlaceholder = computed(() => {
 
   return props.message.metadata?.vcpResponse?.toolRequest
     ? "（已发起工具调用，VCP 未返回调用参数）"
-    : props.message.metadata?.toolCallsRequested?.length
+    : nativeHistoryRequests(props.message).length
+      ? "工具请求"
+      : props.message.metadata?.toolCallsRequested?.length
       ? "（调用了工具）"
       : "（回复内容为空）";
 });
@@ -1475,11 +1531,11 @@ reportMessageCharacterCount(() => props.message, charCount);
       @mousedown="handleEditAreaMouseDown"
     >
       <div
-        v-if="draftParts.length !== 1 || draftParts[0]?.type === 'reasoning'"
+        v-if="draftCalls.length || draftParts.length !== 1 || draftParts[0]?.type === 'reasoning'"
         class="message-part-edit-bar"
       >
         <el-select
-          v-if="draftParts.length"
+          v-if="draftParts.length || draftCalls.length"
           v-model="editingPartId"
           size="small"
           aria-label="选择内容块"
@@ -1490,9 +1546,15 @@ reportMessageCharacterCount(() => props.message, charCount);
             :value="part.id"
             :label="`${index + 1} · ${part.type === 'reasoning' ? '思考' : '正文'}`"
           />
+          <el-option
+            v-for="(call, index) in draftCalls"
+            :key="call.id"
+            :value="call.id"
+            :label="`${index + 1} · ${call.toolName}`"
+          />
         </el-select>
         <el-button
-          v-if="draftParts.length"
+          v-if="!editingCall && draftParts.length"
           size="small"
           text
           @click="removeEditingPart"
@@ -1587,8 +1649,15 @@ reportMessageCharacterCount(() => props.message, charCount);
       </div>
 
       <!-- 文本编辑区域 -->
+      <NativeToolArgumentEditor
+        v-if="editingCall"
+        :key="editingCall.id"
+        v-model="editingCall.arguments"
+        @save="saveEdit"
+        @cancel="cancelEdit"
+      />
       <ChatCodeMirrorEditor
-        v-if="!settings.uiPreferences.useNativeTextarea"
+        v-else-if="!settings.uiPreferences.useNativeTextarea"
         ref="editorRef"
         :value="editingContent"
         placeholder="编辑消息内容、拖入或粘贴文件..."
@@ -1773,6 +1842,25 @@ reportMessageCharacterCount(() => props.message, charCount);
           />
         </template>
         <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" />
+        <div v-if="nativeRequestPreviews.length" class="native-history-requests">
+          <section v-for="request in nativeRequestPreviews" :key="request.requestId">
+            <small v-if="request.edited">参数已编辑</small>
+            <NativeDailyNoteCard
+              v-if="request.note"
+              v-bind="rendererSettingsProps"
+              :node-id="`${message.id}:request:${request.requestId}`"
+              :note="request.note"
+              :resources="resources"
+              :resolve-asset="resolveAsset"
+              :render-file-placeholder="renderFilePlaceholder"
+              :style-options="frozenStyleOptions"
+            />
+            <details>
+              <summary>{{ request.note ? "原始参数" : request.toolName }}</summary>
+              <pre>{{ request.raw }}</pre>
+            </details>
+          </section>
+        </div>
         <div v-else-if="emptyContentPlaceholder" class="empty-content-placeholder">
           {{ emptyContentPlaceholder }}
         </div>
@@ -1967,6 +2055,20 @@ reportMessageCharacterCount(() => props.message, charCount);
 </template>
 
 <style scoped>
+.native-history-requests {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.native-history-requests summary {
+  cursor: pointer;
+  color: var(--text-color-light);
+}
+.native-history-requests pre {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .tool-reply-recovery {
   margin-top: 10px;
   padding: 10px 12px;

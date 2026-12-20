@@ -53,6 +53,7 @@ const props = defineProps<{
   actions?: Record<string, (...args: any[]) => unknown>;
   embedded?: boolean;
   toolbarHost?: HTMLElement | null;
+  pairedToolResult?: ChatMessageNode;
 }>();
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
@@ -339,6 +340,7 @@ const common = computed(() => ({
             ref="content"
             v-else
             v-bind="common"
+            :paired-tool-result="pairedToolResult"
             :siblings="siblingInfo.siblings"
             :current-sibling-index="siblingInfo.currentIndex"
             :is-compressed="compressed"

@@ -82,6 +82,10 @@ import { formatToolResult, nativeResultRows, previewToolResult } from "../../uti
 import { parseVcpToolMessageDisplay } from "@/tools/rich-text-renderer/utils/vcpToolBatchDisplay";
 import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/code-block/CodeMirrorSourceViewer.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
+import NativeDailyNoteCard from "./NativeDailyNoteCard.vue";
+import { useMessageResources } from "../../composables/features/useMessageResources";
+import { resolveNativeDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
+import { matchesNativeReceipt, nativeHistoryRequests, parseNativeArguments, type NativeHistoryRequest } from "@/shared/chat/native-tool-history";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
@@ -264,12 +268,12 @@ const toggleCollapse = () => {
 
 const toggleArgsCollapse = (requestId: string) => {
   if (props.screenshotMode && !isSessionReadOnly.value) return;
-  argsCollapsedMap.value[requestId] = !argsCollapsedMap.value[requestId];
+  argsCollapsedMap.value[requestId] = !isArgsCollapsed(requestId);
 };
 
 const isArgsCollapsed = (requestId: string) => {
   // 默认不折叠，除非明确设置为 true
-  return argsCollapsedMap.value[requestId] === true;
+  return argsCollapsedMap.value[requestId] ?? dailyNotes.value.has(requestId);
 };
 
 // 提供消息 ID 给后代组件
@@ -335,6 +339,25 @@ const toolCalls = computed(() => {
 
   return [];
 });
+const dailyNotes = computed(() => new Map(
+  props.message.metadata?.toolCallFormat === "native"
+    ? toolCalls.value.flatMap((call) => {
+        const note = resolveNativeDailyNoteDisplay(call);
+        return note ? [[call.requestId, note] as const] : [];
+      })
+    : []
+));
+const { resources: noteResources } = useMessageResources(props);
+const originalRequests = computed(() => {
+  const parent = props.sessionDetail?.nodes[props.message.parentId ?? ""];
+  return new Map<string, NativeHistoryRequest>(
+    parent ? nativeHistoryRequests(parent).map((call) => [call.requestId, call]) : []
+  );
+});
+function isOldReceipt(call: (typeof toolCalls.value)[number]) {
+  const request = originalRequests.value.get(call.requestId);
+  return request && !matchesNativeReceipt(request, call);
+}
 
 const totalToolDuration = computed(() => {
   let total = 0;
@@ -831,7 +854,11 @@ const onSaveToBranch = (newContent: string) => {
   isEditing.value = false; // 保存后退出编辑模式
 };
 
-const handleCopyArgs = (args?: Record<string, any>) => {
+const handleCopyArgs = (args?: Record<string, any>, nativeArguments?: string) => {
+  if (nativeArguments !== undefined) {
+    copy(nativeArguments);
+    return;
+  }
   if (args) {
     copy(JSON.stringify(args, null, 2));
     customMessage.success("已复制输入参数");
@@ -1217,8 +1244,18 @@ defineExpose({
                   </div>
                 </div>
               </div>
+              <small v-if="isOldReceipt(tc)">历史回执 · 编辑前的参数</small>
+              <NativeDailyNoteCard
+                v-if="dailyNotes.has(tc.requestId)"
+                v-bind="rendererSettingsProps"
+                :node-id="`${message.id}:receipt:${tc.requestId}`"
+                :note="dailyNotes.get(tc.requestId)!"
+                :resources="noteResources"
+                :resolve-asset="resolveAsset"
+                :style-options="richTextStyleOptions"
+              />
               <div
-                v-if="tc.rawArgs"
+                v-if="tc.rawArgs || tc.nativeArguments !== undefined"
                 class="tool-args-preview mini"
                 :class="{ 'is-collapsed': isArgsCollapsed(tc.requestId) }"
               >
@@ -1235,12 +1272,12 @@ defineExpose({
                         }"
                       />
                     </span>
-                    参数
+                    {{ dailyNotes.has(tc.requestId) ? "原始参数" : "参数" }}
                   </div>
                   <button
                     v-if="!props.screenshotMode"
                     class="copy-small-btn"
-                    @click.stop="handleCopyArgs(tc.rawArgs)"
+                    @click.stop="handleCopyArgs(tc.rawArgs, tc.nativeArguments)"
                   >
                     复制
                   </button>
@@ -1249,7 +1286,8 @@ defineExpose({
                   v-if="!isArgsCollapsed(tc.requestId)"
                   class="args-content-wrapper"
                 >
-                  <div class="args-list">
+                  <pre v-if="tc.nativeArguments !== undefined && (dailyNotes.has(tc.requestId) || !parseNativeArguments(tc.nativeArguments))" class="tool-result-text">{{ tc.nativeArguments }}</pre>
+                  <div v-else class="args-list">
                     <div
                       v-for="(value, key) in tc.rawArgs"
                       :key="key"
@@ -1288,10 +1326,19 @@ defineExpose({
           </div>
 
           <!-- 单工具参数预览 (始终在顶部) -->
+          <template v-else-if="!vcpDisplay && toolCalls.length === 1">
+            <small v-if="isOldReceipt(toolCalls[0])">历史回执 · 编辑前的参数</small>
+            <NativeDailyNoteCard
+              v-if="dailyNotes.has(toolCalls[0].requestId)"
+              v-bind="rendererSettingsProps"
+              :node-id="`${message.id}:receipt:${toolCalls[0].requestId}`"
+              :note="dailyNotes.get(toolCalls[0].requestId)!"
+              :resources="noteResources"
+              :resolve-asset="resolveAsset"
+              :style-options="richTextStyleOptions"
+            />
           <div
-            v-else-if="
-              !vcpDisplay && toolCalls.length === 1 && toolCalls[0].rawArgs
-            "
+            v-if="toolCalls[0].rawArgs || toolCalls[0].nativeArguments !== undefined"
             class="tool-args-preview"
             :class="{ 'is-collapsed': isArgsCollapsed(toolCalls[0].requestId) }"
           >
@@ -1308,12 +1355,12 @@ defineExpose({
                     }"
                   />
                 </span>
-                输入参数
+                {{ dailyNotes.has(toolCalls[0].requestId) ? "原始参数" : "输入参数" }}
               </div>
               <button
                 v-if="!props.screenshotMode"
                 class="copy-small-btn"
-                @click.stop="handleCopyArgs(toolCalls[0].rawArgs)"
+                @click.stop="handleCopyArgs(toolCalls[0].rawArgs, toolCalls[0].nativeArguments)"
               >
                 复制
               </button>
@@ -1322,7 +1369,8 @@ defineExpose({
               v-if="!isArgsCollapsed(toolCalls[0].requestId)"
               class="args-content-wrapper"
             >
-              <div class="args-list">
+              <pre v-if="toolCalls[0].nativeArguments !== undefined && (dailyNotes.has(toolCalls[0].requestId) || !parseNativeArguments(toolCalls[0].nativeArguments))" class="tool-result-text">{{ toolCalls[0].nativeArguments }}</pre>
+              <div v-else class="args-list">
                 <div
                   v-for="(value, key) in toolCalls[0].rawArgs"
                   :key="key"
@@ -1334,6 +1382,7 @@ defineExpose({
               </div>
             </div>
           </div>
+          </template>
 
           <div
             v-if="taskId && asyncTaskStore.errors.has(taskId)"

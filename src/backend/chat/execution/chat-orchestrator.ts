@@ -142,6 +142,22 @@ export interface ChatOrchestrationResult {
   error?: unknown;
 }
 
+function nativeFields(request: ParsedToolRequest, call?: NonNullable<LlmResponse["toolCalls"]>[number]) {
+  if (!call) return { args: request.args };
+  return {
+    args: request.args,
+    ...(request.toolId && { toolId: request.toolId, methodName: request.methodName }),
+    nativeFunctionName: call.function.name,
+    nativeArguments: call.function.arguments,
+  };
+}
+
+function receiptFields(request: ParsedToolRequest | undefined, call?: NonNullable<LlmResponse["toolCalls"]>[number]) {
+  if (!request) return {};
+  const { args, ...fields } = nativeFields(request, call);
+  return { ...fields, rawArgs: args };
+}
+
 export async function runChatOrchestration(
   params: OrchestrateParams,
   ports: ChatOrchestrationPorts
@@ -313,7 +329,12 @@ export async function runChatOrchestration(
       const requestToolConfig = toolConfig;
       // Historical text is explicitly replayed locally; subsequent requests keep
       // the accepted channel plan, including VCP's ownership of upstream calls.
-      const reparseText = isReparse && iterationCount === 1;
+      const reparseNative = iterationCount === 1 ? params.nativeReparse : undefined;
+      const reparseText = isReparse && iterationCount === 1 && !reparseNative;
+      const replyOnly = !reparseNative && (
+        !!params.nativeReparse || (!!params.toolReplySource &&
+          session.nodes[params.toolReplySource.nodeId]?.metadata?.toolCallFormat === "native")
+      );
       const consumeTextCallsLocally =
         reparseText ||
         (delivery
@@ -334,6 +355,8 @@ export async function runChatOrchestration(
         // 重新解析模式：直接使用现有内容
         logger.info(`🔄 重新解析模式：使用现有内容进行工具调用检测`);
         responseContent = getMessageText(currentAssistantNode);
+        if (reparseNative)
+          nativeResponse = { content: responseContent, toolCalls: reparseNative.calls };
       } else {
         if (iterationCount > 1) {
           logger.info(`🔄 开始第 ${iterationCount} 轮工具调用迭代...`);
@@ -430,9 +453,10 @@ export async function runChatOrchestration(
                 toolPlan?.isVcpTextChannel ?? params.splitVcpResponses,
               toolDelivery: delivery,
               toolMethods: toolPlan?.methods,
+              replyOnly,
               nativeTools: nativePlan && {
                 adapterId: nativePlan.adapterId,
-                declarations: nativePlan.declarations,
+                declarations: replyOnly ? [] : nativePlan.declarations,
                 methodSources: nativePlan.methodSources,
               },
               onResponseNode: (node) => {
@@ -702,14 +726,14 @@ export async function runChatOrchestration(
       abortController.signal.throwIfAborted();
       // 3. 工具调用检测与执行
       const nativeCalls = nativeResponse?.toolCalls ?? [];
-      if (nativePlan ? nativeCalls.length > 0 : consumeTextCallsLocally)
+      if (!replyOnly && (nativePlan ? nativeCalls.length > 0 : consumeTextCallsLocally))
         toolConfig = await readToolConfig();
       abortController.signal.throwIfAborted();
       if (
-        nativePlan
+        !replyOnly && (nativePlan
           ? nativeCalls.length > 0
           : consumeTextCallsLocally &&
-            (toolConfig.enabled || requestToolConfig.enabled)
+            (toolConfig.enabled || requestToolConfig.enabled))
       ) {
         let toolNode: ChatMessageNode | null = null;
         const statusCheckpoints = createToolStatusCheckpoint(() =>
@@ -717,11 +741,7 @@ export async function runChatOrchestration(
         );
 
         const ensureNodesCreated = async (
-          parsedRequests: Array<{
-            requestId: string;
-            toolName: string;
-            args: any;
-          }>
+          parsedRequests: typeof preParsedRequests
         ) => {
           if (toolNode) return;
 
@@ -744,10 +764,16 @@ export async function runChatOrchestration(
             toolCallsRequested: parsedRequests.map((req) => ({
               requestId: req.requestId,
               toolName: req.toolName,
-              args: req.args,
+              ...nativeFields(req, nativeCalls.find((call) => call.id === req.requestId)),
               status: "pending",
             })),
           };
+          if (reparseNative) {
+            currentAssistantNode.status = "complete";
+            currentAssistantNode.metadata.isReparse = true;
+            delete currentAssistantNode.metadata.isQueued;
+            delete currentAssistantNode.metadata.waitingPhase;
+          }
 
           // 2. 创建工具节点
           const newNode: ChatMessageNode = {
@@ -767,7 +793,7 @@ export async function runChatOrchestration(
                 requestId: req.requestId,
                 toolName: req.toolName,
                 status: "pending",
-                rawArgs: req.args,
+                ...receiptFields(req, nativeCalls.find((call) => call.id === req.requestId)),
               })),
             },
           };
@@ -785,21 +811,15 @@ export async function runChatOrchestration(
         };
 
         // --- 提前解析并创建节点 ---
-        const preParsedRequests = nativePlan
+        const preParsedRequests = reparseNative?.requests ?? (nativePlan
           ? await nativePlan.parseCalls(nativeCalls)
           : ports.parseRequests(
               responseContent,
               requestToolConfig.protocol || "vcp"
-            );
+            ));
 
         if (preParsedRequests.length > 0) {
-          await ensureNodesCreated(
-            preParsedRequests.map((req) => ({
-              requestId: req.requestId,
-              toolName: req.toolName,
-              args: req.args,
-            }))
-          );
+          await ensureNodesCreated(preParsedRequests);
         }
 
         abortController.signal.throwIfAborted();
@@ -944,6 +964,7 @@ export async function runChatOrchestration(
                   },
                   display: {
                     assistant: getMessageText(currentAssistantNode),
+                    reasoning: getMessageReasoning(currentAssistantNode),
                     result: toolResultText,
                   },
                   messages: nativeToolReplay(
@@ -979,7 +1000,7 @@ export async function runChatOrchestration(
                   toolName: res.toolName,
                   status: res.status,
                   durationMs: res.durationMs,
-                  rawArgs: cycleResult.parsedRequests[idx]?.args,
+                  ...receiptFields(cycleResult.parsedRequests[idx], nativeCalls.find((call) => call.id === res.requestId)),
                   resultMetadata: {
                     ...node.metadata?.toolCalls?.[idx]?.resultMetadata,
                     ...res.metadata,
@@ -1003,8 +1024,10 @@ export async function runChatOrchestration(
           }
 
           if (currentAssistantNode.metadata?.toolCallsRequested) {
-            currentAssistantNode.metadata.toolCallsRequested.forEach((req) => {
-              req.status = "completed";
+            currentAssistantNode.metadata.toolCallsRequested.forEach((req, index) => {
+              const status = cycleResult.executionResults[index]?.status;
+              req.status = nativePlan && (status === "denied" || status === "error")
+                ? status : "completed";
             });
           }
 
@@ -1114,6 +1137,7 @@ export async function runChatOrchestration(
               toolCalls: undefined,
               toolCallsRequested: undefined,
               toolCallFormat: undefined,
+              ...(params.nativeReparse && { toolReplySource: { nodeId: toolNode!.id } }),
             },
           };
 

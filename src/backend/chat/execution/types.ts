@@ -50,11 +50,16 @@ export interface OrchestrateParams {
   splitVcpResponses?: boolean;
   /** 是否为重新解析模式（跳过第一轮 LLM 请求，直接解析现有内容） */
   isReparse?: boolean;
+  nativeReparse?: {
+    calls: NonNullable<import("@/llm-apis/types").LlmResponse["toolCalls"]>;
+    requests: import("../../../shared/tool-calling/types").ParsedToolRequest[];
+  };
   /** 子智能体派发深度（透传至工具执行 ToolContext.delegationDepth） */
   delegationDepth?: number;
 }
 
 export interface SingleNodeExecuteParams {
+  replyOnly?: boolean;
   forceCompaction?: boolean;
   compaction?: boolean;
   automaticCompactionAttempted?: boolean;

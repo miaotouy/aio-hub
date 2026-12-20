@@ -1,11 +1,12 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-07。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
+> 更新：2026-12-20。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
 
 ## 待实施与待补验证
 
 | 事项 | 当前状态和下一步 |
 | --- | --- |
+| [原生工具历史编辑与重新解析](./native-tool-history-edit-reparse.md) | 已实现原生参数编辑、回放修正、按项重跑与 DailyNote 卡片。隔离组件走查通过，待核对完整宿主的消息列表和树图入口。 |
 | [后台迁移交互兼容性复查](./backend-migration-feature-audit-20261207.md) | 静默执行、在途审批超时更新、普通续写模型选择与历史文本工具重新解析共 4 项兼容性修复已完成，相关回归及 Windows Electron 隔离实例验证通过。 |
 | [输入区思考强度快捷控件](./input-thinking-control-20261206.md) | 快捷控件、模型默认偏好、草稿与请求透传、会话覆写清理及预算联动已实施，相关回归与 Electron 界面走查通过；窄屏 compact 视觉效果待单独走查。 |
 | [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |

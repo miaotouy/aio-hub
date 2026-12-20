@@ -23,6 +23,15 @@ import {
   replaceMessageText,
 } from "./content";
 import { treeFail, type SessionTreeMutation } from "./tree";
+import { isEqual } from "lodash-es";
+import {
+  displayNativeArguments,
+  nativeHistoryRequests,
+  parseNativeArguments,
+  projectNativeArgumentEdits,
+  resolveNativeHistoryCall,
+  type NativeArgumentEdit,
+} from "./native-tool-history";
 
 const clone = <T>(value: T): T => structuredClone(value);
 export function cleanMetadataForClone(
@@ -153,6 +162,55 @@ function invalidateReasoningReplay(
     return;
   delete node.metadata.reasoningArtifacts;
   node.metadata.reasoningStateStatus = "broken";
+}
+
+function updateNativeArguments(
+  node: ChatMessageNode,
+  source: ChatMessageNode,
+  nodes: Record<string, ChatMessageNode>,
+  edits?: NativeArgumentEdit[]
+) {
+  const requests = clone(nativeHistoryRequests(node));
+  const previous = new Map(nativeHistoryRequests(source).map((call) => [call.requestId, call]));
+  const replacements = new Map<string, string>();
+  if (edits !== undefined) {
+    if (!Array.isArray(edits)) treeFail("工具参数编辑格式无效");
+    for (const edit of edits) {
+      if (!edit || !requests.some((call) => call.requestId === edit.requestId) ||
+          replacements.has(edit.requestId) || !parseNativeArguments(edit.arguments))
+        treeFail("工具调用已变化或参数不是有效的 JSON 对象");
+      replacements.set(edit.requestId, edit.arguments);
+    }
+  }
+  for (const call of requests) {
+    const old = previous.get(call.requestId);
+    if (!old) continue;
+    let raw = replacements.get(call.requestId);
+    const fieldsChanged = !isEqual(call.args, old.args);
+    const rawChanged = call.nativeArguments !== old.nativeArguments;
+    if (raw === undefined && !fieldsChanged && !rawChanged) {
+      if (node.id !== source.id && !old.nativeFunctionName) {
+        const original = resolveNativeHistoryCall(old, source, nodes);
+        if (original.name) {
+          call.nativeFunctionName = original.name;
+          call.nativeArguments = original.arguments;
+        }
+      }
+      continue;
+    }
+    const original = resolveNativeHistoryCall(old, source, nodes);
+    if (raw === undefined && !rawChanged) {
+      const args = parseNativeArguments(original.arguments) ?? {};
+      raw = JSON.stringify(projectNativeArgumentEdits(call.args ?? {}, old.args ?? {}, args));
+    }
+    call.nativeArguments = raw ?? call.nativeArguments;
+    if (original.name) call.nativeFunctionName ??= original.name;
+    const parsed = parseNativeArguments(call.nativeArguments);
+    if (parsed) call.args = displayNativeArguments(parsed);
+    if (!parsed || !isEqual(parsed, parseNativeArguments(original.arguments)) || old.argumentsEdited)
+      call.argumentsEdited = true;
+  }
+  if (requests.length) node.metadata!.toolCallsRequested = requests;
 }
 function applyData(node: ChatMessageNode, updates: Partial<ChatMessageNode>) {
   if (!updates || typeof updates !== "object" || Array.isArray(updates))
@@ -293,6 +351,8 @@ export function applyTreeMutation(
       )
         treeFail("消息正文或附件格式无效");
       node.content = editedContent(node, mutation.content);
+      if (mutation.nativeArgumentEdits !== undefined)
+        updateNativeArguments(node, before[node.id], before, mutation.nativeArgumentEdits);
       invalidateReasoningReplay(node, before[node.id].content);
       if (mutation.attachments !== undefined) {
         if (mutation.attachments.length)
@@ -309,6 +369,8 @@ export function applyTreeMutation(
       break;
     case "update":
       applyData(node, mutation.updates);
+      if ("metadata" in mutation.updates)
+        updateNativeArguments(node, before[node.id], before);
       invalidateReasoningReplay(node, before[node.id].content);
       node.updatedAt = timestamp;
       clearNodeTokenCache(node);
@@ -383,6 +445,7 @@ export function applyTreeMutation(
         makeId(),
         timestamp
       );
+      updateNativeArguments(created, before[node.id], before, mutation.nativeArgumentEdits);
       targetNodeId = created.id;
       tag = "BRANCH_CREATE_FROM_EDIT";
       break;

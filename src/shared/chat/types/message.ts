@@ -53,8 +53,15 @@ export interface NativeToolReplayTarget {
 /** Stored on the completed tool node; its parent is the assistant call. */
 export interface NativeToolExchange {
   target: NativeToolReplayTarget;
-  display: { assistant: string; result: string };
+  display: { assistant: string; result: string; reasoning?: string };
   messages: LlmMessage[];
+}
+
+export interface NativeToolCallFields {
+  toolId?: string;
+  methodName?: string;
+  nativeFunctionName?: string;
+  nativeArguments?: string;
 }
 
 /**
@@ -429,7 +436,7 @@ export interface ChatMessageNode {
       displayMode?: TranslationDisplayMode;
     };
     /** 工具调用结果（用于 role: "tool" 的节点） */
-    toolCall?: {
+    toolCall?: NativeToolCallFields & {
       requestId: string;
       toolName: string;
       status:
@@ -450,7 +457,7 @@ export interface ChatMessageNode {
     /** Tool 节点所对应的显式 Knowledge 用户消息 ID。 */
     knowledgeReferenceUserMessageId?: string;
     /** 多个工具调用结果（用于 role: "tool" 的节点） */
-    toolCalls?: Array<{
+    toolCalls?: Array<NativeToolCallFields & {
       requestId: string;
       toolName: string;
       status:
@@ -469,7 +476,7 @@ export interface ChatMessageNode {
     /** AI 请求的工具调用列表（用于 role: "assistant" 的节点） */
     toolCallFormat?: "native";
     nativeToolExchange?: NativeToolExchange;
-    toolCallsRequested?: Array<{
+    toolCallsRequested?: Array<NativeToolCallFields & {
       requestId: string;
       toolName: string;
       args: Record<string, string>;
@@ -482,6 +489,7 @@ export interface ChatMessageNode {
         | "denied"
         | "error";
       error?: string;
+      argumentsEdited?: boolean;
     }>;
     /** 是否为续写的前缀消息 */
     isContinuationPrefix?: boolean;

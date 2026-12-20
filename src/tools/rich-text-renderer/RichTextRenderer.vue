@@ -40,6 +40,7 @@
         v-resource-media="resources"
         v-html="htmlContent"
       />
+      <slot name="after-content" />
     </template>
   </div>
 </template>

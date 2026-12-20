@@ -803,7 +803,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       sessionId?: string;
     }
   ): Promise<void> {
-    return sessionGeneration.continueGeneration(nodeId, options);
+    await sessionGeneration.continueGeneration(nodeId, options);
   }
 
   /**
@@ -829,7 +829,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       sessionId?: string;
     }
   ): Promise<void> {
-    return sessionGeneration.regenerateFromNode(nodeId, options);
+    await sessionGeneration.regenerateFromNode(nodeId, options);
   }
 
   /**

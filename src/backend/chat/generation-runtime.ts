@@ -3,6 +3,9 @@
 import { resolveToolReplySource } from "../../shared/chat/tool-reply-recovery";
 import { projectStreamingArtifacts } from "./preview-artifacts";
 import { getMessageText } from "../../shared/chat/content";
+import { nativeHistoryRequests, resolveNativeHistoryCall } from "../../shared/chat/native-tool-history";
+import { isCompactionRequest } from "./execution/agent-compaction";
+import type { OrchestrateParams } from "./execution/types";
 import { canvasBranchOwner, canDeliverPreviews } from "../visual-previews";
 import type { PreviewEnvironment } from "../../shared/chat/preview-artifacts";
 import type { PreviewDisplay } from "../visual-previews";
@@ -45,6 +48,7 @@ interface Job {
   pipeline: ChatPipelineScope;
   toolPlan: ChatToolPlan;
   display?: PreviewDisplay;
+  nativeReparse?: OrchestrateParams["nativeReparse"];
   running?: Promise<void>;
 }
 /** Accepted generation owner. Request/observer lifetimes never own an accepted run. */
@@ -94,6 +98,7 @@ export class ChatGenerationRuntime {
     let display: PreviewDisplay | undefined;
     let pipeline: ChatPipelineScope | undefined;
     let toolPlan: ChatToolPlan | undefined;
+    let nativeReparse: Job["nativeReparse"];
     const receipt = await this.backend.chatSessions.accept(
       command,
       async (session, context) => {
@@ -187,6 +192,39 @@ export class ChatGenerationRuntime {
         });
         if (toolPlan.delivery.conflict)
           fail("CHAT_TOOL_DELIVERY_CONFLICT", toolPlan.delivery.conflict);
+        if (command.mode === "reparse") {
+          const ids = command.nativeReparseRequestIds;
+          if (target.metadata?.toolCallFormat === "native") {
+            if (!ids?.length || !toolPlan.native)
+              fail("INVALID_CHAT_GENERATION_TARGET", "请选择要重跑的调用，并启用当前渠道的本地原生工具");
+            const history = nativeHistoryRequests(target).filter((call) => ids.includes(call.requestId));
+            if (history.length !== ids.length || new Set(history.map((call) => call.requestId)).size !== ids.length)
+              fail("INVALID_CHAT_GENERATION_TARGET", "历史调用已变化，请重新选择");
+            const calls = history.map((request) => {
+              const call = resolveNativeHistoryCall(request, target, session.nodes);
+              if (!call.name)
+                fail("INVALID_CHAT_GENERATION_TARGET", `${request.toolName} 缺少原生函数信息，无法重跑`);
+              return {
+                id: `call_${crypto.randomUUID().replace(/-/g, "")}`,
+                type: "function" as const,
+                function: { name: call.name, arguments: call.arguments },
+              };
+            });
+            const requests = await toolPlan.native.parseCalls(calls);
+            for (const [index, request] of requests.entries()) {
+              const previous = history[index];
+              if (request.validation?.isValid === false)
+                fail("INVALID_CHAT_GENERATION_TARGET", `${previous.toolName}：${request.validation.reason}`);
+              if (isCompactionRequest(request) ||
+                  (previous.toolId && previous.toolId !== request.toolId) ||
+                  (previous.methodName && previous.methodName !== request.methodName))
+                fail("INVALID_CHAT_GENERATION_TARGET", `${previous.toolName} 无法按当前工具目录重跑`);
+            }
+            nativeReparse = { calls, requests };
+          } else if (ids || target.metadata?.hostedVcpBatches?.length) {
+            fail("INVALID_CHAT_GENERATION_TARGET", "请选择由 AIO 本地执行的原生调用");
+          }
+        }
         const queueMode =
           command.mode === "send"
             ? (command.queueMode ??
@@ -230,15 +268,15 @@ export class ChatGenerationRuntime {
             : undefined;
         let assistant = target;
         const now = new Date().toISOString();
-        if (command.mode !== "reparse") {
+        if (command.mode !== "reparse" || nativeReparse) {
           assistant = executionNodes.createNode({
             role: "assistant",
             content:
-              command.mode === "continue"
+              command.mode === "continue" || nativeReparse
                 ? structuredClone(target.content)
                 : [],
             parentId:
-              command.mode === "continue"
+              command.mode === "continue" || nativeReparse
                 ? target.parentId
                 : (replySource?.nodeId ?? user?.id ?? target.id),
             metadata: {
@@ -344,6 +382,7 @@ export class ChatGenerationRuntime {
           pipeline,
           command,
           toolPlan,
+          nativeReparse,
           display,
         });
         this.wake();
@@ -428,7 +467,7 @@ export class ChatGenerationRuntime {
       void job.running.catch((error) => logger.error("生成收尾失败", error));
     }
   }
-  private async execute({ owner, pipeline, command, toolPlan, display }: Job) {
+  private async execute({ owner, pipeline, command, toolPlan, display, nativeReparse }: Job) {
     try {
       await owner.start();
       owner.signal.throwIfAborted();
@@ -448,7 +487,9 @@ export class ChatGenerationRuntime {
             ? (replySource?.nodeId ?? command.targetNodeId)
             : assistant.id
       );
-      if (command.mode === "reparse") {
+      if (nativeReparse) {
+        path = path.slice(0, -1);
+      } else if (command.mode === "reparse") {
         const index = path.map((node) => node.role).lastIndexOf("user");
         if (index >= 0) path = path.slice(0, index + 1);
       }
@@ -469,6 +510,7 @@ export class ChatGenerationRuntime {
         toolReplySource: replySource,
         isContinuation: command.mode === "continue",
         isReparse: command.mode === "reparse",
+        nativeReparse,
         executionAgent: pipeline.agent,
         effectiveUserProfile: pipeline.userProfile ?? null,
         agentConfig: {

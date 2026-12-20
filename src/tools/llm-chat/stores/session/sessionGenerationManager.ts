@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { Ref } from "vue";
+import { h, ref, type Ref } from "vue";
+import { ElMessageBox } from "element-plus";
+import { customMessage } from "@/utils/customMessage";
+import { nativeHistoryRequests, resolveNativeHistoryCall } from "@/shared/chat/native-tool-history";
+import NativeToolReparseSelection from "../../components/message/NativeToolReparseSelection.vue";
 import type {
   ChatSessionDetail,
   ChatSessionIndex,
@@ -263,6 +267,51 @@ export function createSessionGenerationManager(
     const { detail } = managers.access.resolveSessionContext(sessionId);
     const node = detail.nodes[nodeId];
     if (!node) throw new Error("消息已删除，请重新选择");
+    const readNativeSelection = (current: ChatSessionDetail) => {
+      const target = current.nodes[nodeId];
+      if (!target) return [];
+      return nativeHistoryRequests(target).map((request) => ({
+        id: request.requestId,
+        label: request.toolName,
+        ...resolveNativeHistoryCall(request, target, current.nodes),
+        toolId: request.toolId,
+        methodName: request.methodName,
+      }));
+    };
+    const selection = mode === "reparse" && node.metadata?.toolCallFormat === "native"
+      ? readNativeSelection(detail) : undefined;
+    let nativeReparseRequestIds: string[] | undefined;
+    if (selection) {
+      if (!selection.length) throw new Error("此消息没有可重新执行的原生调用");
+      const selected = ref<string[]>([]);
+      try {
+        await ElMessageBox({
+          title: "重新解析工具",
+          lockScroll: false,
+          showCancelButton: true,
+          confirmButtonText: "执行所选调用",
+          cancelButtonText: "取消",
+          message: () => h(NativeToolReparseSelection, {
+            calls: selection.map((call) => ({
+              id: call.id,
+              name: call.label,
+              arguments: call.arguments,
+            })),
+            modelValue: selected.value,
+            "onUpdate:modelValue": (ids) => { selected.value = ids; },
+          }),
+          beforeClose(action, _instance, close) {
+            if (action === "confirm" && !selected.value.length)
+              customMessage.warning("请选择至少一条工具调用");
+            else close();
+          },
+        });
+      } catch (error) {
+        if (error === "cancel" || error === "close") return false;
+        throw error;
+      }
+      nativeReparseRequestIds = selected.value;
+    }
     const selectedAgent = agent(
       options?.agentId ||
         (mode === "reparse"
@@ -285,10 +334,14 @@ export function createSessionGenerationManager(
     if (mode !== "reparse" && (await startQueued(sessionId, nodeId))) return;
     await submit(
       sessionId,
-      { mode, nodeId, options, agent: selectedAgent },
-      async () => ({
+      { mode, nodeId, options, agent: selectedAgent, nativeReparseRequestIds },
+      async () => {
+        if (selection && !deepEqual(selection, readNativeSelection(managers.access.resolveSessionContext(sessionId).detail)))
+          throw new Error("工具调用已变化，请重新选择");
+        return {
         sessionId,
         targetNodeId,
+        ...(nativeReparseRequestIds ? { nativeReparseRequestIds } : {}),
         ...(retryToolReply ? { retryToolReply: true } : {}),
         mode: mode === "continue" && node.role === "user" ? "reply" : mode,
         agent: selectedAgent,
@@ -301,8 +354,10 @@ export function createSessionGenerationManager(
               },
             }
           : {}),
-      })
+        };
+      }
     );
+    return true;
   }
   const continueGeneration = (nodeId: string, options?: GenerationOptions) =>
     managers.executeOrProxy("continue-generation", { nodeId, options }, () =>

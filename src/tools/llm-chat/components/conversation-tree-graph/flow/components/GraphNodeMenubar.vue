@@ -196,10 +196,15 @@ const handleRecalculateTokens = async () => {
 };
 
 // 重新解析工具
-const handleReparseTools = () => {
-  store.reparseNodeTools(props.messageId, {
-    temporaryModel: getTemporaryModelPayload(),
-  });
+const handleReparseTools = async () => {
+  try {
+    await store.reparseNodeTools(props.messageId, {
+      temporaryModel: getTemporaryModelPayload(),
+    });
+  } catch (error) {
+    logger.error("重新解析工具失败", error);
+    customMessage.error(error instanceof Error ? error.message : "重新解析工具失败");
+  }
 };
 
 // 获取当前预设消息列表

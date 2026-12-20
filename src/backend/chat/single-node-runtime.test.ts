@@ -4847,6 +4847,198 @@ it("keeps an unclosed upstream tool call for inspection without replaying it", a
     saved.nodes[saved.activeLeafId].metadata?.toolReplyRecovery?.source
   ).toBeUndefined();
 });
+it("keeps edited native arguments and old receipts distinct in preview and on the wire", async () => {
+  const backend = runtime.backend!;
+  const invoke = vi.fn((args) => `Fixture receipt for ${args.value}`);
+  const fixture = {
+    id: "history-fixture",
+    name: "History fixture",
+    methods: [{
+      metadata: {
+        name: "read",
+        returnType: "string",
+        agentCallable: true,
+        parameters: [{ name: "value", type: "string", required: true }],
+      },
+      invoke,
+    }],
+  } satisfies Parameters<typeof backend.registry.register>[0];
+  await backend.registry.register(fixture);
+  const config = await runtime.configuration!.load();
+  await runtime.configuration!.save(config.profiles.map((p) => ({
+    ...p,
+    toolHandling: { callConsumer: "aio", upstreamProtocol: "none" },
+    models: p.models.map((m) => ({ ...m, capabilities: { toolUse: true } })),
+  })), config.revision);
+  const agent = (await backend.agents.get("agent"))!;
+  await backend.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        enabled: true,
+        formatMode: "native",
+        defaultToolEnabled: false,
+        toolToggles: { "history-fixture": true },
+        defaultAutoApprove: true,
+      },
+    },
+  });
+  frames = async function* () {
+    if (requests.length === 1) {
+      const wire = requests[0].body;
+      if (wire?.kind !== "json") throw Error("expected json");
+      const name = (wire.value as any).tools[0].function.name;
+      yield frame("call", {
+        tool_calls: [{
+          index: 0,
+          id: "historical-call",
+          type: "function",
+          function: { name, arguments: '{"value":"A"}' },
+        }, {
+          index: 1,
+          id: "parallel-call",
+          type: "function",
+          function: { name, arguments: '{"value":"other"}' },
+        }],
+      }, "tool_calls");
+    } else yield frame("reply", { content: "Fixture answer" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const first = await generations.submit(await generationCommand());
+  await completed(first.id);
+  const saved = (await backend.sessions.get("session"))!;
+  const assistant = saved.detail.nodes[first.assistantNodeId];
+  const metadata = structuredClone(assistant.metadata!);
+  metadata.toolCallsRequested![0].args.value = "B";
+  const mutate = async (mutation: import("../../shared/chat/tree").SessionTreeMutation) => {
+    const sessions = runtime.backend!.sessions;
+    return sessions.mutateTree({
+      id: "session",
+      operationId: crypto.randomUUID(),
+      expectedRevision: (await sessions.get("session"))!.index.repositoryRevision!,
+      mutation,
+    });
+  };
+  await mutate({ kind: "update", nodeId: assistant.id, updates: { metadata } });
+  await runtime.shutdown();
+  runtime = createRuntime();
+  await runtime.backend!.registry.register(fixture);
+  const resultId = assistant.childrenIds[0];
+  const previewAt = (targetNodeId: string) => runtime.chatContexts!.preview({
+    requestId: crypto.randomUUID(),
+    sessionId: "session",
+    targetNodeId,
+    agent: { id: "agent" },
+  });
+  await mutate({ kind: "undo" });
+  expect(JSON.stringify((await previewAt(resultId))?.nativeRequestMessages)).toContain("historical-call");
+  await mutate({ kind: "redo" });
+  const preview = await previewAt(resultId);
+  const next = await generations.submit(await generationCommand({
+    targetNodeId: resultId,
+    mode: "send",
+    input: { text: "Next fixture question" },
+  }));
+  await completed(next.id);
+  const invoked = () => invoke.mock.calls.map(([args]) => args.value).sort();
+  expect(invoked()).toEqual(["A", "other"]);
+  expect([
+    JSON.stringify(preview?.nativeRequestMessages),
+    JSON.stringify(requests[2].body),
+  ].map((wire) => ({
+    oldCall: wire.includes("historical-call"),
+    editedArgument: wire.includes('\\"B\\"'),
+    oldReceipt: wire.includes("Fixture receipt for A"),
+  }))).toEqual([
+    { oldCall: false, editedArgument: true, oldReceipt: true },
+    { oldCall: false, editedArgument: true, oldReceipt: true },
+  ]);
+
+  const branch = await mutate({
+    kind: "branchFromEdit",
+    nodeId: assistant.id,
+    content: assistant.content,
+    nativeArgumentEdits: [{ requestId: "historical-call", arguments: '{"value":"C"}' }],
+  });
+  const reloaded = (await runtime.backend!.sessions.get("session"))!.detail;
+  const branchId = branch.receipt.targetNodeId!;
+  expect(reloaded.nodes[branchId].metadata?.toolCallsRequested?.[0].args).toEqual({ value: "C" });
+  expect(reloaded.nodes[assistant.id].metadata?.toolCallsRequested?.[0].args).toEqual({ value: "B" });
+  expect(reloaded.nodes[resultId].metadata?.toolCalls?.[0].rawArgs).toEqual({ value: "A" });
+  await mutate({
+    kind: "edit",
+    nodeId: branchId,
+    content: assistant.content,
+    nativeArgumentEdits: [{ requestId: "historical-call", arguments: '{"value":"B"}' }],
+  });
+  await expect(mutate({
+    kind: "edit",
+    nodeId: branchId,
+    content: assistant.content,
+    nativeArgumentEdits: [{ requestId: "historical-call", arguments: "[]{" }],
+  })).rejects.toThrow("JSON");
+  const current = runtime.backend!;
+  const updatedAgent = (await current.agents.get("agent"))!;
+  updatedAgent.toolCallConfig!.defaultAutoApprove = false;
+  await current.agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: updatedAgent.repositoryRevision!,
+    agent: updatedAgent,
+  });
+  await expect(generations.submit(await generationCommand({
+    mode: "reparse", targetNodeId: branchId,
+  }))).rejects.toThrow("请选择");
+  for (const decision of ["deny", "approve"] as const) {
+    const run = await generations.submit(await generationCommand({
+      mode: "reparse",
+      targetNodeId: branchId,
+      nativeReparseRequestIds: ["historical-call"],
+    }));
+    await expect.poll(async () => (await generations.read(run.id)).snapshot.status).toBe("waitingApproval");
+    const approvals = await current.tools.listApprovals();
+    expect(approvals).toHaveLength(1);
+    expect(invoked()).toEqual(["A", "other"]);
+    await current.tools.resolveApproval({
+      taskId: approvals[0].id,
+      approvalId: approvals[0].approval!.id,
+      decision,
+    });
+    const done = await completed(run.id);
+    const { nodes } = (await current.sessions.get("session"))!.detail;
+    const rerun = nodes[run.assistantNodeId];
+    const receipt = done.nodeIds.map((id) => nodes[id]).find((node) => node.role === "tool")!;
+    expect(rerun.parentId).toBe(assistant.parentId);
+    expect(rerun.id).not.toBe(branchId);
+    expect(rerun.metadata?.toolCallsRequested).toHaveLength(1);
+    expect(rerun.metadata?.toolCallsRequested?.[0].requestId).not.toBe("historical-call");
+    expect(receipt.metadata?.toolCalls?.[0]).toMatchObject({
+      rawArgs: { value: "B" },
+      status: decision === "deny" ? "denied" : "success",
+    });
+    if (decision === "approve") {
+      expect(invoked()).toEqual(["A", "B", "other"]);
+      const reply = done.nodeIds.map((id) => nodes[id]).find((node) => node.metadata?.toolReplySource?.nodeId === receipt.id)!;
+      const recovery = await generations.submit(await generationCommand({
+        targetNodeId: reply.id,
+        retryToolReply: true,
+      }));
+      await completed(recovery.id);
+      expect(invoked()).toEqual(["A", "B", "other"]);
+    }
+  }
+  await runtime.shutdown();
+  runtime = createRuntime();
+  await expect(generations.submit(await generationCommand({
+    mode: "reparse",
+    targetNodeId: branchId,
+    nativeReparseRequestIds: ["historical-call"],
+  }))).rejects.toThrow("未声明");
+  expect(invoked()).toEqual(["A", "B", "other"]);
+});
+
 it.each(["empty", "text", "network-empty", "length", "partial", "filtered", "notify", "cancel"])(
   "preserves local native results during reply recovery (%s)",
   async (outcome) => {

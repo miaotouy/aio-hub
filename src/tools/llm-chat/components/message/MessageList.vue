@@ -696,6 +696,7 @@ type GenerationOptions = {
   agentId?: string;
   sessionId?: string;
 };
+type NativeArgumentEdit = import("@/shared/chat/native-tool-history").NativeArgumentEdit;
 
 function withScopedSession(
   options?: GenerationOptions
@@ -712,26 +713,21 @@ const handleReparseTools = async (
   if (isSessionReadOnly.value) return;
   try {
     const { customMessage } = await import("@/utils/customMessage");
-    customMessage.info("正在重新解析工具...");
     const temporaryModel =
       options?.modelId && options?.profileId
         ? { modelId: options.modelId, profileId: options.profileId }
         : null;
     const sessionId = scopedSessionId.value;
-    if (sessionId) {
-      await store.reparseNodeToolsInSession(nodeId, sessionId, {
-        temporaryModel,
-      });
-    } else {
-      await store.reparseNodeTools(nodeId, { temporaryModel });
-    }
-    customMessage.success("工具重新解析完成");
+    const accepted = sessionId
+      ? await store.reparseNodeToolsInSession(nodeId, sessionId, { temporaryModel })
+      : await store.reparseNodeTools(nodeId, { temporaryModel });
+    if (accepted) customMessage.success("已提交工具重新解析");
   } catch (error) {
     const { createModuleLogger } = await import("@utils/logger");
     const logger = createModuleLogger("MessageList");
     logger.error("重新解析工具失败", error);
     const { customMessage } = await import("@/utils/customMessage");
-    customMessage.error("重新解析失败");
+    customMessage.error(error instanceof Error ? error.message : "重新解析失败");
   }
 };
 
@@ -822,19 +818,22 @@ function createMessageActions(msg: ChatMessageNode) {
     edit: (
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
-      virtualAttachments?: ChatMessageNode["virtualAttachments"]
+      virtualAttachments?: ChatMessageNode["virtualAttachments"],
+      nativeArgumentEdits?: NativeArgumentEdit[]
     ) =>
       guardedStore.editMessage(
         msg.id,
         content,
         attachments,
         scopedSessionId.value,
-        virtualAttachments
+        virtualAttachments,
+        ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
       ),
     "save-to-branch": (
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
-      virtualAttachments?: ChatMessageNode["virtualAttachments"]
+      virtualAttachments?: ChatMessageNode["virtualAttachments"],
+      nativeArgumentEdits?: NativeArgumentEdit[]
     ) =>
       changeBranch(msg, () =>
         guardedStore.createBranchFromEdit(
@@ -842,7 +841,8 @@ function createMessageActions(msg: ChatMessageNode) {
           content,
           attachments,
           scopedSessionId.value,
-          virtualAttachments ? { virtualAttachments } : undefined
+          virtualAttachments ? { virtualAttachments } : undefined,
+          ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
         )
       ),
     abort: () => guardedStore.abortNodeGeneration(msg.id),
@@ -942,11 +942,14 @@ function rowProps(
   last = false
 ) {
   const index = sourceIndices.value.get(message.id) ?? 0;
+  const next = props.messages[index + 1];
   const layout = getMessageLayout(index);
   return {
     sessionIndex: props.sessionIndex,
     sessionDetail: props.sessionDetail,
     message,
+    pairedToolResult: next?.role === "tool" && next.parentId === message.id &&
+      presentation.value.rows.has(next.id) ? next : undefined,
     preparation: preparationByNode.value?.get(message.id),
     messageDepth: props.messages.length - 1 - index,
     screenshotMode: screenshotMode.value,

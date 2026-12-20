@@ -3,6 +3,7 @@
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "./types/message";
 import type { Asset } from "../../types/asset-management";
+import type { NativeArgumentEdit } from "./native-tool-history";
 
 /** Reading selection is deliberately absent: it belongs to each window. */
 export type SessionTreeMutation =
@@ -12,6 +13,7 @@ export type SessionTreeMutation =
       content: string | MessagePart[];
       attachments?: Asset[];
       virtualAttachments?: ChatMessageNode["virtualAttachments"];
+      nativeArgumentEdits?: NativeArgumentEdit[];
     }
   | { kind: "update"; nodeId: string; updates: Partial<ChatMessageNode> }
   | { kind: "delete" | "toggle"; nodeId: string }
@@ -29,6 +31,7 @@ export type SessionTreeMutation =
       content: string | MessagePart[];
       attachments?: Asset[];
       nodeData?: Partial<ChatMessageNode>;
+      nativeArgumentEdits?: NativeArgumentEdit[];
     }
   | { kind: "graft" | "move"; nodeId: string; parentId: string }
   | { kind: "translation"; nodeId: string; translation: unknown }

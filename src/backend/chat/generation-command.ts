@@ -19,6 +19,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "targetNodeId",
           "mode",
           "retryToolReply",
+          "nativeReparseRequestIds",
           "input",
           "queueMode",
           "branchQueue",
@@ -55,6 +56,13 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
   )
     fail("INVALID_CHAT_GENERATION", "补答参数无效，请重新发起");
   identity(input.targetNodeId);
+  if (input.nativeReparseRequestIds !== undefined) {
+    const ids = input.nativeReparseRequestIds;
+    if (input.mode !== "reparse" || !Array.isArray(ids) || !ids.length ||
+        new Set(ids).size !== ids.length ||
+        ids.some((id) => typeof id !== "string" || !id.trim()))
+      fail("INVALID_CHAT_GENERATION", "请选择需要重新执行的工具调用");
+  }
   assertArguments(input.agent);
   identity(input.agent.id);
   if (

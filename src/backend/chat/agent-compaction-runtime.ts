@@ -6,6 +6,7 @@ import type { ChatPipelineScope } from "./pipeline-runtime";
 import type { PipelineContext } from "../../shared/chat/pipeline/types";
 import type { LlmRequestOptions, LlmResponse } from "../../llm-apis/types";
 import { getMessageText } from "../../shared/chat/content";
+import { describeNativeHistory, matchesNativeExchange } from "../../shared/chat/native-tool-history";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import {
   compressionCoveredIds,
@@ -150,14 +151,22 @@ export function createAgentCompactionRuntime({
     const [tokens, originalCounts] = await Promise.all([
       countTokens(content),
       Promise.all(
-        selected.map(async (node) => {
+        selected.map(async (node, index) => {
+          const previous = selected[index - 1];
+          const next = selected[index + 1];
+          const exchange = node.metadata?.nativeToolExchange;
+          const replay = exchange && previous?.id === node.parentId &&
+            matchesNativeExchange(previous, node);
+          const requestInReplay = next?.parentId === node.id &&
+            next.metadata?.nativeToolExchange && matchesNativeExchange(node, next);
           const prepared = await prepareTokenInput(
             {
-              text: node.metadata?.nativeToolExchange
-                ? nativeReplayTokenText(
-                    node.metadata.nativeToolExchange.messages
-                  )
-                : getMessageText(node),
+              text: replay
+                ? nativeReplayTokenText(exchange.messages)
+                : [
+                    getMessageText(node),
+                    requestInReplay ? "" : describeNativeHistory(node, owner.session.nodes, next),
+                  ].filter(Boolean).join("\n\n"),
               assets: node.attachments ?? [],
               virtualAttachments: node.virtualAttachments,
               modelId,

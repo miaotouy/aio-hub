@@ -20,7 +20,7 @@
 
 2026-12-10 补修：Tauri 宿主的后台 RPC 白名单漏了 `chat.setGenerationSilent`，切换时请求被宿主拒绝，提示“后台 Worker 方法不可用”。现已补齐；Electron 使用共享方法清单，已包含此方法。Tauri 需重新编译并重启应用加载修复。
 
-同日已在重新编译的 Windows Tauri 隔离实例验证按钮切换、刷新恢复及批准后的停止/继续行为；完整结果见[近期改动摸查](../../../../../docs/Plan/tauri-recent-changes-audit-20261210.md)。
+同日已在重新编译的 Windows Tauri 隔离实例验证按钮切换、刷新恢复及批准后的停止／继续行为。完整摸查可从 Git 历史中的 `docs/Plan/tauri-recent-changes-audit-20261210.md` 查阅。
 
 ## 2. 审批等待期间修改超时设置失去即时效果
 

@@ -239,6 +239,6 @@ Recall 前端单例 `Map<string, number[]>` 持续插入，后端配置的条数
 
 验证覆盖桌面存储/恢复、媒体与向量缓存、草图撤销/保存、移动签名差异与冷基线删除、共享 Recall Rust 状态聚合，以及类型检查、桌面/移动生产构建和平台隔离检查。最后一组会话、流式、请求快照、搜索及归档兼容测试 95 项通过，另以旧实现生成 schema 3 库和备份验证升级、延迟拆行、元信息指纹和旧归档恢复。独立 Electron 实测包含真实 Canvas、文件 IPC、14 会话切换回收、元信息与无变化保存、请求记录和热搜索。移动设备验收范围见 [设备待验证清单](device-validation-pending.md)。
 
-前一轮数据安全修复见 [data-io-audit-fixes.md](data-io-audit-fixes.md)，本轮继续按当前代码评估性能和数据结构。已有整应用内存往返工具见 [app-memory-workload-matrix.md](app-memory-workload-matrix.md)，后续针对会话缓存、草图像素和后台生成分别取样即可。
+前一轮数据安全修复可在 Git 历史中按 `docs/Plan/data-io-audit-fixes.md` 查阅。本轮继续按当前代码评估性能和数据结构，复用[整应用内存往返工具](app-memory-workload-matrix.md)对会话缓存、草图像素和后台生成分别取样。
 
 旧文件、迁移备份与资产原件沿现有维护方式管理。本轮容量与 IO 改善均按具体负载计量，整应用 Private Bytes 的长期往返对照继续使用现有内存工具；上述数字不能直接推算所有日用负载的进程内存降幅。

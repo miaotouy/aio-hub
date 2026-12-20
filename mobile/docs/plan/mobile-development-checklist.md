@@ -13,7 +13,7 @@
 | 事项 | 当前下一步与入口 |
 | --- | --- |
 | 附件处理 | ready 纯文本发送前文本化、私有音视频内联和 Agent 资产管理 UI 已有实现；PDF 转图、音频转写、图片压缩等按[附件计划](./mobile-attachment-support-plan.md)排期。 |
-| Agent 与角色卡 | 继续核对[Agent 计划](./mobile-agent-manager-plan.md)与[角色卡对齐](./mobile-character-card-parity-plan.md)中的高级能力、导入和参数待办。 |
+| Agent 与角色卡 | 会话切换、预设注入、宏和私有附件已接通。其余高级设置按[Agent 计划](./mobile-agent-manager-plan.md)排期，继续推进[角色卡对齐](./mobile-character-card-parity-plan.md)的世界书与导入待办。 |
 | 资产能力 | 剩余产品范围见[资产设计](./mobile-asset-manager-design.md)；分享进入 AIO、文件关联、批量转写、PDF／Office 深度提取与跨设备同步按需求安排。 |
 | 模型元数据 | 移动端目录管理 UI 仍待实施，见[跨端元数据计划](../../../docs/Plan/model-metadata-system-optimization-plan.md)。 |
 | 运行时差异 | 中文 whole-word 匹配、Pipeline 初始化屏障、图片来源治理和完整 VCP 图片 resolver 留待对应跨端任务；当前受管媒体继续限定为当前消息自有附件。 |

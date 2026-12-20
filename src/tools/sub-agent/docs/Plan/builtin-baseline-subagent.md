@@ -1,10 +1,10 @@
 # 释出型内置开箱即用 Subagent 架构方案
 
-> **状态**：基础三阶段已实施（2026-10-04）；模型绑定与渠道回退边界待迁移（2026-10-19 决策）  
+> **状态**：基础三阶段与模型绑定迁移均已实施。内置角色由共享后台按需释出，候选选择与渠道回退由渠道管理负责。现行契约见[子智能体架构](../../ARCHITECTURE.md)。
 > **关联模块**：`src/tools/sub-agent`、`src/tools/agent-manager`、`src/tools/llm-chat`、`src/composables/useLlmProfiles`  
 > **设计演进**：摒弃硬搬纯工程客户端（OpenCode / DSH）的无入口虚拟 Overlay 做法，回归 AIO Hub 本地资产优先（Local-First）与开箱即用的自洽化释出模式（Materialization Pattern）  
-> **最后更新**：2026-10-19
-> **后续实施**：[虚拟渠道组合与统一模型回退方案](../../../../../docs/Plan/llm-virtual-channel-investigation.md)，先落地渠道组合，再迁移本文模型绑定契约。
+> **最后更新**：2026-12-20
+> **模型回退**：迁移后的逻辑绑定沿用[虚拟渠道组合](../../../../../docs/Plan/llm-virtual-channel-investigation.md)。下文保留基线角色的设计及施工记录。
 
 ---
 
@@ -85,7 +85,7 @@ AIO Hub 现有的类似场景（如 [`agentStore.createDefaultAgents`](../../../
 
 ### 3.1. 子智能体配置契约扩展 (`SubAgentConfig`)
 
-> 配置字段已于 2026-10-04 实施。2026-10-19 修订模型绑定语义：保留存储枚举值，具体行为随虚拟渠道接入迁移，见第 4.2 节。
+> 配置字段已于 2026-10-04 实施。2026-10-19 决定保留存储枚举值，并将回退交给虚拟渠道。现行后台使用[共享模型解析](../../../../shared/agents/sub-agent-model.ts)。
 
 在 [`src/shared/agents/types.ts`](../../../../shared/agents/types.ts) 中扩展 `SubAgentConfig`：
 
@@ -314,7 +314,7 @@ export const subAgentBaselineService = new SubAgentBaselineService();
 
 父会话选择虚拟渠道时，子会话继承该逻辑绑定。候选映射、物理成员、主备顺序和统一重试预算由渠道管理解析，实际物理目标作为执行结果单独记录。
 
-迁移时移除 `source: "fallback"`、全局启用渠道遍历以及自身失效后隐式改用调用方的路径；同时移除由这些替代路径生成的 system 提示。Profile 加载等待、有效性校验和可操作错误继续保留。
+缺失、删除或禁用的绑定返回可操作的配置错误。虚拟渠道按自身配置解析候选；子会话在受理时固定目标 Agent 版本与逻辑模型绑定。
 
 当前代码仍包含旧的三级兜底链。迁移依赖 [虚拟渠道组合方案](../../../../../docs/Plan/llm-virtual-channel-investigation.md) 的共享执行入口，按该方案先建设渠道能力，再调整下游。
 

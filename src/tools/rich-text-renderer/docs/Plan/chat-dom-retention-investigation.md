@@ -1716,7 +1716,7 @@ Pending 顶层列表在原有精确 token 公共前缀与完整解析上下文�
 
 初测产物：`.tmp/app-memory/followup-height-native-20261028/report.json`。旧原生包的 Canvas 对照为 287 → 647 → 647px，见 `.tmp/app-memory/followup-height-before-20261028/direct-diagnosis.json`。旧包同时仍含暂停预览滞留，正式前后性能比较应使用相同构建口径。
 
-后续按 [当前实施清单](current-worklist.md) 推进等价源码导航和完整聊天过程场景。
+等价源码导航与完整聊天过程均已验证，见[性能调查](performance-optimization-investigation.md)的第 37 至 39 节。
 
 ## 48. 围栏闭合时保留等价的 HTML 文档（2026-10-28）
 

@@ -1,11 +1,13 @@
 # 运行环境与外部依赖配置中心设计方案 (Environment Settings Design)
 
-> 状态：全局运行环境设置已实施，文档转换和技能执行已有后台接线。
+> 状态：全局运行环境设置已实施。2026-12-20 补齐智能体 Shell 与技能脚本引擎的集中设置。
 > **作者**: 咕咕 (Gugu_Kilo)  
 > **日期**: 2026-06-15  
 > **定位**: 全局运行环境与外部依赖（如 FFmpeg、Python、Git 等）的统一管理中心，支持“全局默认 + 工具级自定义覆盖”模式。
 
-> [运行环境设置页](../../src/views/Settings/environment/EnvironmentSettings.vue)提供 FFmpeg、FFprobe 和 Git 的路径设置与检测。[`useFFmpeg`](../../src/composables/useFFmpeg.ts)为桌面媒体工具解析实际路径。工具级路径留空时继承全局设置。
+> 「设置 → 运行环境」下有[外部依赖设置](../../src/views/Settings/environment/EnvironmentSettings.vue)和[进程环境设置](../../src/views/Settings/environment/ProcessEnvironmentSettings.vue)。外部依赖页提供 FFmpeg、FFprobe 和 Git 的路径设置与检测。[`useFFmpeg`](../../src/composables/useFFmpeg.ts)为桌面媒体工具解析实际路径，工具级路径留空时继承全局设置。
+>
+> 进程环境设置集中管理智能体共用的 Shell、工作目录、追加 PATH 和技能脚本引擎。技能管理的扫描设置提供直达入口，可保存并测试环境。单个智能体的审批档位和命令规则仍在该智能体的「工具与方法 → 进程与脚本」配置。详见 [Agent Shell 方案](./agent-shell-environment-and-permissions.md#实际使用)。
 >
 > [文档转换器](../../src/background-runtime/documents/document-converter.ts)接入后台文档转换设置，[技能后台](../../src/background-runtime/skills/skill-manager.ts)接管技能配置与脚本执行。扩大全局设置页的卡片范围，以及剩余 Git 调用点是否统一，按具体需求处理。
 
@@ -284,7 +286,7 @@ export function useFFmpeg(
 
 - **FFprobe 接入增强**：计划中仅描述 `environment.ffprobePath` 字段。实际施工时同步扩展 `get_full_media_info`，新增可选 `ffprobePath` 参数；新调用优先使用全局 FFprobe 路径，旧调用保持兼容。
 - **检测状态实现**：计划中写作 `checkAvailability` 返回布尔值。设置页需要展示版本摘要，因此后端新增通用 `check_command_version` 返回 `{ available, version, error }`。
-- **后续接线**：文档转换和技能运行时已接入各自的后台入口。运行环境设置页继续集中展示 FFmpeg、FFprobe 与 Git。
+- **后续接线**：文档转换保留资产管理领域的设置。技能脚本引擎已迁入进程环境，旧路径随配置迁移，显式保存的全局配置优先。
 - **工具级覆盖策略**：`ffmpeg-tools` 默认 `ffmpegPath` 已改为空字符串，代表跟随全局；已有用户私有配置仍会保留并继续覆盖全局。
 - **进度事件修正**：转写压缩监听从旧的 `task_id` 读取改为 `taskId`，与 Rust `#[serde(rename_all = "camelCase")]` 事件载荷保持一致。
 

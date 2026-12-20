@@ -4,7 +4,7 @@
 >
 > 状态：规范差异、同输入对照、扩展契约、流式最终一致性、计算基准、六轮局部优化、Tauri 内存及真实界面性能采样完成；大列表局部补丁与子树渲染复用已实施，2026-10-27 补齐最初版本总对照、Electron 39/45 同产物复测及回收复查；2026-10-28 完成紧凑行号、稳定区依赖缓存、扫描优化和长消息块回收，当前完成状态见实施清单
 
-旧调查已汇总为[性能优化调查](performance-optimization-investigation.md)。最新六个方向的交付见[当前实施清单](current-worklist.md)，逐次处理时延和独立 release 资源观察见[聊天专项第 58—60 节](chat-dom-retention-investigation.md#58-剩余扫描的逐次处理时延2026-10-28)；以下历史轮次保留各自当时的测量口径与待办状态。
+六个方向的交付已汇总在[性能优化调查](performance-optimization-investigation.md)。逐次处理时延和独立 release 资源观察见[聊天专项第 58—60 节](chat-dom-retention-investigation.md#58-剩余扫描的逐次处理时延2026-10-28)。以下历史轮次保留各自当时的测量口径与待办状态。
 
 ## 目标与现状
 

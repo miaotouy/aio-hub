@@ -333,7 +333,7 @@ ConfigManager
 - 10 万条中英混合消息的索引构建、搜索、会话加载和数据库体积。
 - 同批在 `ui-tester` 交付只操作隔离测试库的 SQLite 验证面板，覆盖固定场景、结构化指标、人工判定、跨重启恢复和脱敏报告导出；不提供任意 SQL 入口。
 
-验证面板设计见 [`platform-validation-workbench-plan.md`](../../src/tools/ui-tester/docs/Plan/platform-validation-workbench-plan.md)。没有 Android/iOS 的面板运行报告，阶段 0 不视为完成。
+验证面板原设计可在 Git 历史中按 `mobile/src/tools/ui-tester/docs/Plan/platform-validation-workbench-plan.md` 查阅。现行 Android／iOS 验收见[设备待验证清单](../../../docs/Plan/device-validation-pending.md)。
 
 ### 阶段 1：Rust 存储骨架与 migrations
 

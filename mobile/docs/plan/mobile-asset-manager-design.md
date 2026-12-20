@@ -479,7 +479,7 @@ interface ManagedAssetRef {
 - 做原生照片选择、分享导入、分享导出的最小插件实验，确认首版范围。
 - 在 `ui-tester` 增加“平台文件”验证板块，所有自动场景返回结构化步骤与指标；后台、系统终止和云端文件等场景支持人工判定、跨重启续测和脱敏报告导出。
 
-交付物是固定验证命令、`ui-tester` 操作面板、按平台分别记录的运行报告和 API 决策；不接正式资产业务 UI。详细设计见 [`platform-validation-workbench-plan.md`](../../src/tools/ui-tester/docs/Plan/platform-validation-workbench-plan.md)。
+交付物是固定验证命令、`ui-tester` 操作面板、按平台分别记录的运行报告和 API 决策。固定场景可在[设备内验证台](../../src/tools/ui-tester/views/UiTesterView.vue)执行，平台剩余项见[设备待验证清单](../../../docs/Plan/device-validation-pending.md)。
 
 当前施工决议（2026-07-20）：
 

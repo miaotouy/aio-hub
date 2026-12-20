@@ -11,6 +11,7 @@
 | 场景 | 设备或环境 | 待执行操作与结果判据 | 实现与操作入口 |
 | --- | --- | --- | --- |
 | 外部智能体工作台 | Windows 商店版 Codex Desktop；已登录的 Antigravity IDE 和可用的 Gemini API | 商店版提供可连接的会话所有者后，复验未打开会话唤醒、新建会话可见性和工作台审批。以 `modelProvider: gemini` 和启动环境中的 `GEMINI_API_KEY` 从工作台完成云端首轮与同一会话续聊，再在已登录的 Antigravity IDE 打开相同项目，检查能否找到 CLI 和工作台已有的会话。 | [工作台实施计划](./external-agent-workbench.md#1-验证基线) |
+| JEV 审批 | 可用的真实 JEV 渠道与桌面宿主 | 用合成请求核对自动裁决及审计，再对照渠道网络故障下的转人工与后续结算。已有真实模型单次评分、模拟端点故障和部分宿主执行记录。 | [审批架构](../architecture/tool-approval-arbitration.md)、[后续事项](./tool-approval-followups.md) |
 | 安装与正式更新 | Windows／Linux／macOS；Tauri、Electron 对应候选包 | 安装、启动、覆盖升级、资源修复、卸载与协议关联；核对正式签名、更新渠道可达性、升级后配置与数据，以及页面存储 API 读回。 | [更新发布指南](../guide/release-updater.md)、[Electron 开发](../guide/electron-development.md) |
 | macOS 共享后台 | macOS x64／arm64；Tauri、Electron | Bun／Worker 就绪、ping、虚拟候选解析、模型／向量／决策／列表请求、刷新重连和退出回收；核对包内资源布局及升级覆盖。双架构资源准备已有记录，实机运行待验。 | [后台服务](../../src/backend/README.md)、[平台隔离层](../architecture/platform-bridge-architecture.md) |
 | macOS 网络 | 同上；可用测试渠道与代理环境 | 对照直连、系统代理／PAC、自定义 HTTP(S)／SOCKS、TLS 严格／放宽、上传、流式取消、虚拟回退与 Inspector 归因。 | [执行路由](../architecture/llm-execution-routing.md)、[Electron 网络](../guide/electron-development.md) |
@@ -25,6 +26,7 @@
 | 模型协议偏好 | 实际支持多协议的测试渠道 | 对照自动选择、固定协议与恢复自动；确认实际上游原生转发和字段保真。已有桌面界面与请求构造验证，真实上游对照待补。 | [执行路由](../architecture/llm-execution-routing.md) |
 | Embedding 测试场 | 真实桌面窗口与可用向量模型 | A/B 对比、1:N 排序、多模型结果和阈值校准；切换模型后的缓存隔离、检索阈值与错误恢复。 | [模块架构](../../src/tools/embedding-playground/ARCHITECTURE.md) |
 | 转写与 OCR | 可用 ASR／VLM／OCR；混合 DPI、缺少系统 OCR 的环境 | OCR／VLM 模式与插件选择、实际识别、取消及错误反馈；音视频和视频 VLM 链路。 | [转写架构](../../src/tools/transcription/ARCHITECTURE.md)、[OCR 接入剩余开发](../../src/tools/transcription/docs/Plan/introduce-ocr-engine.md) |
+| 媒体生成输入区 | 桌面窗口与可用的真实媒体生成渠道 | 收起侧栏，经底栏切换媒体类型与模型、设置规格和上下文后提交。核对请求使用界面所选参数，并显示实际生成结果。侧栏收起后的配置流程已在隔离实例走查。 | [输入区架构](../../src/tools/media-generator/ARCHITECTURE.md#输入工作区与功能面板) |
 | 文件与 Git 工作台 | 各平台真实文件、仓库和外部认证 | 文件读取／编辑／保存；目录搜索、清理、查重、符号链接移动；旧 Office 的可用转换引擎；Git 提交、改写、stash 往返和认证；画布差异／提交。 | [Electron 领域接线](../guide/electron-development.md)、[文件操作器](../../src/tools/aio-file-operator/ARCHITECTURE.md)、[画布](../../src/tools/web-canvas/ARCHITECTURE.md) |
 | 系统与受管网页 | macOS／Linux 对应桌面环境 | 系统指标、可选 GPU 降级、格式化引擎查找与退出；macOS 受管浏览能力、系统代理及凭据服务，Linux 按实际问题复验。macOS 受管页面能力当前保持关闭，开放前先确认实现范围。 | [系统脉搏](../../src/tools/system-pulse/ARCHITECTURE.md)、[网页蒸馏室](../../src/tools/web-distillery/ARCHITECTURE.md) |
 | 壁纸探测 | macOS、GNOME、KDE | 系统 API 返回路径、多屏结果、文件定位、预览失败；macOS 自动化权限拒绝；GNOME 明暗主题；KDE 配置与第三方壁纸差异。 | [壁纸探测架构](../../src/tools/wallpaper-detector/ARCHITECTURE.md) |
@@ -39,6 +41,7 @@ AVD 的日常回归继续使用[现有 runner](../../mobile/docs/architecture/mo
 | 场景 | 待执行操作与结果判据 | 实现入口 |
 | --- | --- | --- |
 | 主题文字与底部避让（2026-12-10） | 深浅主题下核对聊天元信息、富文本测试页和验证台文字；打开预设选择／模型获取弹层，核对底部安全区；日志页唤起和收起键盘，核对操作栏 padding。此次修复已补常用文字映射、修正安全区引用与键盘选择器，Android／iOS 实机结果待补。 | [主题样式](../../mobile/src/assets/styles/theme.css)、[移动 UI 规范](../guide/mobile-ui-design-spec.md) |
+| 验证台补充场景 | Android 首轮真机报告已通过。补真机大文件分块吞吐、中断后重开续读、云端离线与取消、预览自然失效，导出包含设备信息的报告。 | [设备内验证台](../../mobile/src/tools/ui-tester/views/UiTesterView.vue) |
 | 资产与系统文件 | 通过正式选择器导入，Rust 直读系统 URI 并流式入库；预览、导出、分享、删除影响及重启恢复；实际低存储、授权变化和相机 Activity 的成功／取消／失败。 | [资产管理器](../../mobile/src/tools/asset-manager/ARCHITECTURE.md) |
 | 聊天与 SQLite | 正式附件发送、流式回复、重启恢复；使用可用真实上游复验 `ManagedAssetRef` 附件请求；搜索及非当前分支定位；消息／会话删除后的 usage 投递；中断恢复与重复投递。 | [聊天架构](../../mobile/src/tools/llm-chat/ARCHITECTURE.md) |
 | 聊天基线内存 | 2026-12-09 签名基线优化：连续切换超过 8 个长会话，回到冷会话编辑、删除分支和附件，保存后重开核对；同时验证保存中切换及失败重试。单测与移动构建已通过，真机内存往返数据待补。 | [IO 与内存优化](data-io-storage-memory-investigation.md) |
@@ -52,7 +55,7 @@ AVD 的日常回归继续使用[现有 runner](../../mobile/docs/architecture/mo
 
 | 场景 | 待执行操作与结果判据 | 实现入口 |
 | --- | --- | --- |
-| 构建、安装与验证台 | 构建并安装设备包，应用内执行平台文件与 SQLite 固定场景，导出 schema `1.0` JSON 报告。 | [验证台方案](../../mobile/src/tools/ui-tester/docs/Plan/platform-validation-workbench-plan.md)、[移动构建](../guide/mobile-build.md) |
+| 构建、安装与验证台 | 构建并安装设备包，应用内执行平台文件与 SQLite 固定场景，包括大文件分块读取和中断后重开续读，导出 schema `1.0` JSON 报告。 | [设备内验证台](../../mobile/src/tools/ui-tester/views/UiTesterView.vue)、[移动构建](../guide/mobile-build.md) |
 | 文件与资产 | security-scoped URL、系统文件选择与取消、Rust 流式导入、应用沙箱、重启后授权及导出；核对分享／相机入口的平台支持状态。 | [资产管理器](../../mobile/src/tools/asset-manager/ARCHITECTURE.md) |
 | SQLite 与聊天 | 数据库重开、事务中断恢复、FTS5 trigram 与短查询回退、消息树和未知 metadata 往返、附件 usage outbox、迁移与重启幂等。 | [聊天存储](../../mobile/src/tools/llm-chat/ARCHITECTURE.md) |
 | 预览与媒体 | scheme、HEAD／Range／CORS、token 到期及撤销；图片手势、音视频解码／播放、全屏、系统返回、方向、安全区、设备音频和前后台切换。 | [资产预览](../../mobile/src/tools/asset-manager/ARCHITECTURE.md) |

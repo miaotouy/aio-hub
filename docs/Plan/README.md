@@ -12,7 +12,7 @@
 | --- | --- |
 | [虚拟渠道](./llm-virtual-channel-investigation.md) | 主备、模型绑定和媒体回退已接通。补组合探测、统一重试预算和异步任务归属。 |
 | [模型元数据](./model-metadata-system-optimization-plan.md) | 共享物化、内置目录更新及桌面来源管理已有实现，继续移动端目录管理。设备验收见集中清单。 |
-| [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 已有会话完成手工联调。首版交付后台派工、会话时间线与用户直接插话；随后验证 Claude Code 和 AGY。见[调度设计](../design/agent-orchestration-and-external-runtimes.md)。 |
+| [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 与 Claude Code 已验证 Chat 派工回传。Antigravity 已验证兼容端点首轮与续聊。剩余为商店版 Codex 会话接管、Antigravity 云端模型与 IDE 会话可见性，见[设备验收](./device-validation-pending.md#桌面端)。 |
 | [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 核对存量角色的退役工具绑定和媒体调用权限，继续处理长任务回执及 VCP 接续。 |
 | [真实渠道项目实测](./desktop-agent-live-projects.md) | 原生改图、后台失败回执和网页局部核读已复验，双来源报告仍需取得 PNG 正式原文并完成交付。 |
 
@@ -30,7 +30,8 @@
 ## 4. 候选与按需复查
 
 - **角色空间**：[随 Agent 切换窗口主题与壁纸](./agent-space-appearance.md)待排期，按窗口覆盖全局外观，支持角色素材与壁纸取色。
-- **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。先补 VCP 结构化参数、清理原生声明里的旧模板，再改进工具选择、回执和按需发现，试用文件方法合并与语义调用。
+- **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。桥接声明、文件方法合并、回执精简与原生合并搜索已实施。接下来核对 JevCall 的上游托管、分布式导出和普通渠道桥接，再试验专业工具按需发现。
+- **工具审批**：[自动审批后续事项](./tool-approval-followups.md)保留配置探测和任务中心提醒的候选范围。真实 JEV 渠道的故障转人工纳入[设备验收](./device-validation-pending.md#桌面端)。
 - **VCP 记忆**：[AIO 构造查询，VCP 执行记忆召回](./vcp-query-embeddings.md)。优先验证会话线索与多模态查询融合，按需回调保留给 VCP 动态产生的输入。
 - **渠道和模型**：[聚合渠道高级路由](./llm-aggregate-channel-routing-investigation.md)、[Embedding 空间兼容探针](./model-identity-and-embedding-space-design.md)、[决策模型与 Decisions API](./decision-model-and-decisions-api-coverage.md)。
 - **内容工具**：[小说工坊](../design/novel-studio-design.md)等待 Knowledge／Recall 主链稳定后做垂直切片。[Web Canvas 演示稿](./canvas-presentation-generation-plan.md)、[天气](../../src/tools/weather/docs/Plan/weather-feature-plan.md)待排期。
@@ -40,4 +41,4 @@
 
 ## 5. 维护约定
 
-先更新所属专项，再更新这里的状态和入口。工具专项放在 `src/tools/{toolId}/docs/Plan/`，跨模块计划放在本目录。交付后把稳定契约写入架构或指南，剩余设备验收并入集中清单；仍有开发待办的方案继续保留，已被实现取代的施工和审查记录从 Git 历史查阅。
+先更新所属专项，再更新这里的状态和入口。工具专项放在 `src/tools/{toolId}/docs/Plan/`，跨模块计划放在本目录。交付后把稳定契约写入架构或指南，剩余设备验收并入集中清单。完成或被替代的施工与审查记录从 Git 历史查阅。

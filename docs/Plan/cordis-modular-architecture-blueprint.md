@@ -2,7 +2,7 @@
 
 > 状态：正式总纲（已与 Electron 迁移规划对齐）
 > 日期：2026-10-02
-> 关联复盘文档：[`cordis-runtime-postmortem-and-lessons.md`](./cordis-runtime-postmortem-and-lessons.md)
+> 早期 Cordis 复盘可在 Git 历史中按 `docs/Plan/cordis-runtime-postmortem-and-lessons.md` 查阅。
 > 关联工程总纲：[平台隔离层架构](../architecture/platform-bridge-architecture.md)（阶段四：后台常驻 Agent 与 Cordis 插件底座落地）
 > 参考基准：`E:\git\deepseek-harness`（DSH）与 `E:\rc20\allinweb\aiohub-dev2`（实验分支验证经验）
 

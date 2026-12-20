@@ -4,7 +4,6 @@
 > **关联文档**：
 >
 > - [LLM Chat 当前架构](../../src/tools/llm-chat/ARCHITECTURE.md)
-> - [WebView2 瓶颈与引擎迁移调查](./webview2-migration-investigation.md)
 > - [移动端作为桌面 Companion 的连接构想](../design/mobile-desktop-companion-connection-concept.md)
 > - [移动端与桌面端互通方式调查](../design/mobile-desktop-interoperability-research.md)
 > - [虚拟渠道与模型执行边界](./llm-virtual-channel-investigation.md)
@@ -93,7 +92,7 @@ Windows Bun 1.4.4 的实际 CJS 子进程已加载现有 `knowledge-addon.node` 
 
 ### 1.3 窗口生命周期边界
 
-[WebView2 调查第 2.6 节](./webview2-migration-investigation.md#26-后台-js-运行时与渲染窗口生命周期耦合)已记录任务与渲染窗口绑定的问题。应分别处理：
+现行桌面后台的窗口和进程边界见[共享后台交付范围](./chat-agent-tool-runtime-backend-rebuild.md)。无头方案沿用以下生命周期语义。
 
 - **隐藏窗口**：WebView 仍存在；当前托盘代码有隐藏窗口的路径，隐藏本身无法保证释放渲染内存。
 - **销毁或刷新 WebView**：后台继续执行已受理任务，重开的客户端按快照和游标恢复观察。全窗口销毁后的实际重开体验见[桌面验收](device-validation-pending.md#桌面端)。

@@ -24,6 +24,7 @@ import { useAttachmentCharacterCount } from "../../composables/features/useAttac
 import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
 import { getBrowserClipboard } from "@/platform/browser";
 
+import StreamingIndicator from "./StreamingIndicator.vue";
 import NativeToolProgress from "./NativeToolProgress.vue";
 import NativeToolArgumentEditor from "./NativeToolArgumentEditor.vue";
 import NativeDailyNoteCard from "./NativeDailyNoteCard.vue";
@@ -165,6 +166,7 @@ const macroProcessor = new MacroProcessor();
 interface Props {
   hideStatistics?: boolean;
   hideDiagnostics?: boolean;
+  hideStreamingIndicator?: boolean;
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   pairedToolResult?: ChatMessageNode;
@@ -595,7 +597,7 @@ const isGenerating = computed(() => {
   );
 });
 
-// 三点流式指示器：仅依赖消息生命周期状态（等待中 / 生成中）与错误标记，
+// 节点生命周期也用于空白占位和作品状态。紧凑布局只接管三点的绘制。
 // 不依赖运行时 generatingNodes 注册集合，避免「等待中 → 生成中」状态切换瞬间
 // （运行时集合注册 / 跨窗口同步存在异步延迟）导致指示器闪断或丢失。
 const showStreamingIndicator = computed(() => {
@@ -1864,14 +1866,14 @@ reportMessageCharacterCount(() => props.message, charCount);
         <div v-else-if="emptyContentPlaceholder" class="empty-content-placeholder">
           {{ emptyContentPlaceholder }}
         </div>
-        <div
-          v-if="showStreamingIndicator && !props.screenshotMode && !nativePreview"
-          class="streaming-indicator"
-        >
-          <span class="dot"></span>
-          <span class="dot"></span>
-          <span class="dot"></span>
-        </div>
+        <StreamingIndicator
+          v-if="
+            showStreamingIndicator &&
+            !hideStreamingIndicator &&
+            !props.screenshotMode &&
+            !nativePreview
+          "
+        />
 
         <!-- 流式预览图（gpt-image-2 partial_images 特性） -->
         <div
@@ -1933,14 +1935,10 @@ reportMessageCharacterCount(() => props.message, charCount);
             :render-file-placeholder="renderFilePlaceholder"
             :should-freeze="shouldFreezeHtml"
           />
-          <div
+          <StreamingIndicator
             v-if="isTranslating && !props.screenshotMode"
-            class="streaming-indicator translation-loading"
-          >
-            <span class="dot"></span>
-            <span class="dot"></span>
-            <span class="dot"></span>
-          </div>
+            class="translation-loading"
+          />
         </div>
       </div>
     </div>
@@ -2136,28 +2134,6 @@ reportMessageCharacterCount(() => props.message, charCount);
   font-family: inherit;
 }
 
-.streaming-indicator {
-  display: flex;
-  gap: 4px;
-  padding: 8px 0;
-}
-
-.streaming-indicator .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background-color: var(--primary-color);
-  animation: pulse 1.4s infinite ease-in-out;
-}
-
-.streaming-indicator .dot:nth-child(1) {
-  animation-delay: -0.32s;
-}
-
-.streaming-indicator .dot:nth-child(2) {
-  animation-delay: -0.16s;
-}
-
 .animate-spin {
   animation: spin 1s linear infinite;
 }
@@ -2219,19 +2195,6 @@ reportMessageCharacterCount(() => props.message, charCount);
   justify-content: center;
   gap: 4px;
   border-top: var(--border-width) solid var(--border-color);
-}
-
-@keyframes pulse {
-  0%,
-  80%,
-  100% {
-    opacity: 0.3;
-    transform: scale(0.8);
-  }
-  40% {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 .message-meta {

@@ -27,8 +27,23 @@ function scroll() {
   following.value = el.scrollHeight - el.clientHeight - el.scrollTop < 12;
   measure();
 }
-function resize() {
+// Keep the live viewport from shrinking between the preview and its receipt.
+// Explicit disclosure clicks, closing the group and leaving the live tail release it.
+const liveHeight = ref(0);
+watch(
+  () => props.process.active && props.process.expanded,
+  () => {
+    liveHeight.value = 0;
+  }
+);
+function resize(entries: ResizeObserverEntry[]) {
   const el = viewport.value;
+  if (props.process.active && props.process.expanded) {
+    for (const entry of entries) {
+      if (entry.target === el)
+        liveHeight.value = Math.max(liveHeight.value, entry.contentRect.height);
+    }
+  }
   if (el && props.process.active && following.value)
     el.scrollTop = el.scrollHeight;
   measure();
@@ -105,7 +120,9 @@ onBeforeUnmount(() => observer?.disconnect());
         class="process-kind-icon"
         :size="13"
       />
-      <span class="process-title">{{ process.title }}</span>
+      <span class="process-title" :title="process.title">{{
+        process.title
+      }}</span>
       <ChevronRight class="process-chevron" :size="13" />
     </button>
     <div
@@ -114,6 +131,8 @@ onBeforeUnmount(() => observer?.disconnect());
       :id="contentId"
       ref="viewport"
       class="process-viewport"
+      :style="liveHeight ? { '--live-height': liveHeight + 'px' } : undefined"
+      @click.capture="liveHeight = 0"
       :class="{ 'has-above': top, 'has-below': bottom }"
       tabindex="0"
       role="region"
@@ -165,6 +184,11 @@ onBeforeUnmount(() => observer?.disconnect());
 .process-title {
   overflow-wrap: anywhere;
 }
+.is-active > .process-toggle .process-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .process-kind-icon,
 .process-chevron,
 .process-spinner {
@@ -182,7 +206,9 @@ onBeforeUnmount(() => observer?.disconnect());
   animation: process-spin 1s linear infinite;
 }
 .process-viewport {
-  max-height: min(400px, 50vh);
+  --process-limit: min(400px, 50vh);
+  max-height: var(--process-limit);
+  min-height: min(var(--live-height, 0px), var(--process-limit));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior-y: auto;

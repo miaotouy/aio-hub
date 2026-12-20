@@ -488,6 +488,116 @@ content:「始」${explanation.join("\n\n")}「末」
     }
   });
 
+  it.each(["", "先检查文件"])(
+    "keeps the loop indicator and physical row across a receipt, wait and native preview (%s)",
+    (intro) => {
+      const nodes = loop(intro);
+      const reply = nodes.pop()!;
+      const previews = new Map<string, unknown>();
+      const view = (status: ChatGenerationSnapshot["status"] = "running") => {
+        const p = projectMessageProcesses(
+          projectMessagePresentation(nodes, true),
+          [run(nodes, { status })],
+          new Map(),
+          true,
+          true,
+          undefined,
+          previews
+        );
+        topology(p);
+        expect(p.groups[1].loopActive).toBe(status === "running");
+        return p.slots;
+      };
+      nodes[2].status = "generating";
+      const ids = view().map((s) => s.id);
+      nodes[2].status = "complete";
+      expect(view().map((s) => s.id)).toEqual(ids);
+      reply.status = "waiting";
+      reply.content = [];
+      nodes.push(reply);
+      for (const phase of ["preparing", "requesting"] as const) {
+        reply.metadata!.waitingPhase = phase;
+        if (phase === "requesting") previews.set(reply.id, {});
+        const waiting = view();
+        expect(waiting.map((s) => s.id)).toEqual(ids);
+        expect(waiting.at(-1)).toMatchObject({ kind: "process", active: true });
+        expect(waiting.at(-1)?.members).toContain(reply);
+      }
+      reply.status = "generating";
+      expect(view().map((s) => s.id)).toEqual(ids);
+      reply.content = textMessageParts("查到了");
+      expect(view().at(-1)).toMatchObject({ kind: "message", message: reply });
+      previews.clear();
+      reply.status = "complete";
+      view("completed");
+    }
+  );
+
+  it.each(["", "先检查文件"])(
+    "keeps a live child in the same tool group when the tree arrives before the run (%s)",
+    (intro) => {
+      const nodes = loop(intro);
+      const reply = nodes.pop()!;
+      const snapshot = run(nodes, { status: "running" });
+      const before = project(nodes, [snapshot]).slots;
+      const id = before[before.length - 1].id;
+      reply.status = "waiting";
+      reply.content = [];
+      nodes.push(reply);
+      const choices = new Map([[id, false]]);
+      const pending = project(nodes, [snapshot], choices);
+      expect(pending.slots.map((s) => s.id)).toEqual(before.map((s) => s.id));
+      expect(pending.slots.at(-1)).toMatchObject({
+        active: true,
+        expanded: false,
+      });
+      expect(pending.groups[1].loopActive).toBe(true);
+      reply.metadata!.agentId = "other";
+      expect(project(nodes, [snapshot]).slots.at(-1)?.kind).toBe("message");
+    }
+  );
+
+  it("ends the compact indicator on a terminal snapshot even before node cleanup", () => {
+    const nodes = loop().slice(0, 3);
+    nodes[2].status = "generating";
+    for (const status of [
+      "cancelled",
+      "interrupted",
+      "error",
+      "completed",
+    ] as const) {
+      expect(
+        project(nodes, [run(nodes, { status })]).groups[1].loopActive
+      ).toBe(false);
+    }
+    expect(
+      project(nodes, [], new Map(), false).groups.some((g) => g.loopActive)
+    ).toBe(false);
+  });
+
+  it("recognizes a first native preview before the request is persisted, retaining diagnostics", () => {
+    const nodes = loop().slice(0, 2);
+    const request = nodes[1];
+    request.status = "waiting";
+    delete request.metadata!.toolCallsRequested;
+    const previews = new Set<string>();
+    const view = () =>
+      projectMessageProcesses(
+        projectMessagePresentation(nodes, true),
+        [run(nodes, { status: "running" })],
+        new Map(),
+        true,
+        true,
+        undefined,
+        previews
+      ).slots[1];
+    expect(view().kind).toBe("message");
+    previews.add(request.id);
+    expect(view()).toMatchObject({ kind: "process", active: true });
+    request.metadata!.error = "failed";
+    expect(view().kind).toBe("message");
+  });
+
   it("keeps one disclosure across silent requests, receipts and the streaming reply", () => {
     const nodes = loop().slice(0, 3);
     const view = (choices = new Map<string, boolean>()) => {
@@ -654,6 +764,9 @@ content:「始」${explanation.join("\n\n")}「末」
       members: nodes.slice(1, 3),
     });
     expect(p.slots[2].message).toBe(user);
+    expect(p.groups.filter((g) => g.loopActive).map((g) => g.id)).toEqual([
+      "f",
+    ]);
     topology(p);
   });
 

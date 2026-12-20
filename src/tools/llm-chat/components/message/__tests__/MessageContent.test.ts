@@ -394,6 +394,9 @@ it("binds only complete assistant markers to saved works and keeps surrounding p
   });
   wrapper = view;
   try {
+    expect(view.findAll(".streaming-indicator .dot")).toHaveLength(3);
+    await view.setProps({ hideStreamingIndicator: true });
+    expect(view.find(".streaming-indicator").exists()).toBe(false);
     expect(view.findAll(".chat-artifact, .embed-status")).toHaveLength(0);
     const parts = [
       ...message.content,

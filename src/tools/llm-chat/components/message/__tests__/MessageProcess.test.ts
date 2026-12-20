@@ -53,11 +53,11 @@ it("keeps the external stop action mounted when live steps are collapsed", async
 });
 
 it("follows a growing live group, pauses for reading and resumes when reopened; history reopens at the top", async () => {
-  const callbacks: Array<() => void> = [];
+  const callbacks: ResizeObserverCallback[] = [];
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(callback: () => void) {
+      constructor(callback: ResizeObserverCallback) {
         callbacks.push(callback);
       }
       observe() {}
@@ -94,9 +94,28 @@ it("follows a growing live group, pauses for reading and resumes when reopened; 
         },
       },
     });
-    const resize = () => callbacks[callbacks.length - 1]();
+    const resize = (size = 200) =>
+      callbacks[callbacks.length - 1](
+        [
+          {
+            target: viewport.element,
+            contentRect: new DOMRect(0, 0, 400, size),
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+          },
+        ],
+        {} as ResizeObserver
+      );
     resize();
     expect(top).toBe(800);
+    resize(150);
+    await nextTick();
+    const floor = () =>
+      viewport.element.style.getPropertyValue("--live-height");
+    expect(floor()).toBe("200px");
+    await viewport.trigger("click");
+    expect(floor()).toBe("");
     viewport.element.scrollTop = 300;
     await viewport.trigger("scroll");
     height = 1400;
@@ -121,6 +140,7 @@ it("follows a growing live group, pauses for reading and resumes when reopened; 
     viewport.element.scrollTop = 300;
     await viewport.trigger("scroll");
     await wrapper.setProps({ process: { ...process, expanded: false } });
+    expect(floor()).toBe("");
     height = 2200;
     await wrapper.setProps({ process });
     await flushPromises();

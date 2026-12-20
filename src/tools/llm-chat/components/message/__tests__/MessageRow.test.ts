@@ -3,6 +3,8 @@ import { mount } from "@vue/test-utils";
 import { defineComponent, h, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageRow from "../MessageRow.vue";
+import MessageHeader from "../MessageHeader.vue";
+import MessageExternalAvatar from "../MessageExternalAvatar.vue";
 import ChatMessage from "../ChatMessage.vue";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import type { BubbleLayoutConfig } from "../../../../../shared/chat/types/settings";
@@ -26,7 +28,7 @@ const layout: BubbleLayoutConfig = {
 
 vi.mock("../ChatMessage.vue", () => ({
   default: defineComponent({
-    props: ["hideHeader", "hideDiagnostics"],
+    props: ["hideHeader", "hideDiagnostics", "hideStreamingIndicator"],
     emits: ["edit"],
     setup(_, { emit }) {
       const draft = ref("");
@@ -46,9 +48,14 @@ vi.mock("../CompressionMessage.vue", () => ({
 }));
 vi.mock("../ToolCallMessage.vue", () => ({ default: { template: "<div />" } }));
 vi.mock("../MessageExternalAvatar.vue", () => ({
-  default: { template: "<div />" },
+  default: { props: ["message", "eagerAvatar"], template: "<div />" },
 }));
-vi.mock("../MessageHeader.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("../MessageHeader.vue", () => ({
+  default: {
+    props: ["message", "statusMessage", "eagerAvatar"],
+    template: "<div />",
+  },
+}));
 vi.mock("../MessageGroupFooter.vue", () => ({
   default: { template: "<div />" },
 }));
@@ -112,6 +119,95 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
     expect(wrapper.get("input").element).toBe(input.element);
     expect((input.element as HTMLInputElement).value).toBe("保留草稿");
     expect(edit).toHaveBeenLastCalledWith("保留草稿");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("切回工具运行中的消息组，卡片和外置气泡都立即加载组首助手头像", async () => {
+  const props = rowProps();
+  const actor = {
+    ...props.message,
+    metadata: { agentId: "a", agentIcon: "avatar.png" },
+  };
+  const tool = {
+    ...props.message,
+    id: "t",
+    parentId: "a",
+    role: "tool" as const,
+    status: "generating" as const,
+  };
+  const group = {
+    ...props.group,
+    actor,
+    members: [actor, tool],
+    activityNode: tool,
+    loopActive: true,
+  };
+  const wrapper = mount(MessageRow, {
+    props: {
+      ...props,
+      message: actor,
+      group,
+      bubbleLayout: { ...layout, continuous: true },
+      presentation: { ...props.presentation, grouped: true, last: false },
+    },
+  });
+  try {
+    expect(wrapper.getComponent(MessageHeader).props()).toMatchObject({
+      message: actor,
+      statusMessage: tool,
+      eagerAvatar: true,
+    });
+    await wrapper.setProps({
+      bubbleLayout: {
+        ...layout,
+        continuous: true,
+        mode: "bubble",
+        avatarPlacement: "outside",
+      },
+      outsideHeader: true,
+      hideHeaderAvatar: true,
+    });
+    expect(wrapper.getComponent(MessageExternalAvatar).props()).toMatchObject({
+      message: actor,
+      eagerAvatar: true,
+    });
+    await wrapper.setProps({
+      group: { ...group, activityNode: undefined, loopActive: false },
+    });
+    expect(
+      wrapper.getComponent(MessageExternalAvatar).props("eagerAvatar")
+    ).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("紧凑组仅在最外层末行保留一组三点，过程开合不重复绘制", async () => {
+  const props = rowProps();
+  const wrapper = mount(MessageRow, {
+    props: {
+      ...props,
+      bubbleLayout: { ...layout, continuous: true },
+      group: { ...props.group, loopActive: true },
+      presentation: { ...props.presentation, grouped: true },
+    },
+  });
+  try {
+    expect(
+      wrapper.getComponent(ChatMessage).props("hideStreamingIndicator")
+    ).toBe(true);
+    expect(wrapper.findAll(".streaming-indicator .dot")).toHaveLength(3);
+    await wrapper.setProps({ embedded: true });
+    expect(wrapper.find(".streaming-indicator").exists()).toBe(false);
+    await wrapper.setProps({ embedded: false, screenshotMode: true });
+    expect(wrapper.find(".streaming-indicator").exists()).toBe(false);
+    await wrapper.setProps({
+      screenshotMode: false,
+      presentation: { ...props.presentation, grouped: true, last: false },
+    });
+    expect(wrapper.find(".streaming-indicator").exists()).toBe(false);
   } finally {
     wrapper.unmount();
   }

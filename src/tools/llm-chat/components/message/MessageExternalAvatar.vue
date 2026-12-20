@@ -32,6 +32,7 @@ import Avatar from "@/components/common/Avatar.vue";
 
 interface Props {
   message: ChatMessageNode;
+  eagerAvatar?: boolean;
   /** 头像尺寸 (px) */
   size: number;
 }
@@ -151,6 +152,7 @@ const nameForAlt = computed(() => {
       v-if="isRenderableRole"
       :src="typeof resolvedAvatar === 'string' ? resolvedAvatar : ''"
       :alt="nameForAlt"
+      :lazy="!eagerAvatar"
       :size="size"
       shape="circle"
     />

@@ -19,6 +19,8 @@ export interface MessagePresentationGroup {
   members: ChatMessageNode[];
   actor: ChatMessageNode;
   activityNode?: ChatMessageNode;
+  /** The compact group tail owns one indicator, including gaps between calls. */
+  loopActive?: boolean;
   /** Physical list tracks after process folding; members retain source statistics. */
   slotIds?: string[];
 }

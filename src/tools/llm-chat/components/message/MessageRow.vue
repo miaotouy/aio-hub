@@ -18,6 +18,7 @@ import type {
   MessagePresentationGroup,
 } from "../../utils/messagePresentation";
 import { getMessageStatusPresentation } from "../../../../shared/chat/message-status";
+import StreamingIndicator from "./StreamingIndicator.vue";
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";
@@ -89,6 +90,10 @@ const hideSegmentDetails = computed(
 );
 const headerMessage = computed(() =>
   grouped.value && props.presentation.first ? props.group.actor : props.message
+);
+// The activity can be on a tool far below the header when restoring a session.
+const eagerAvatar = computed(
+  () => !!props.group.loopActive && headerMessage.value.role === "assistant"
 );
 const footerToolbar = shallowRef<HTMLElement | null>(null);
 const messageBody = shallowRef<HTMLElement | null>(null);
@@ -256,6 +261,7 @@ const common = computed(() => ({
         layout.align !== 'center'
       "
       :message="headerMessage"
+      :eager-avatar="eagerAvatar"
       :size="bubbleLayout.avatarSize"
     />
     <div
@@ -267,6 +273,7 @@ const common = computed(() => ({
         v-if="!embedded && outsideHeader && !sharedHeader"
         class="external-header"
         :message="headerMessage"
+        :eager-avatar="eagerAvatar"
         :status-message="groupStatusMessage"
         :preparation="preparation"
         :hide-avatar="hideHeaderAvatar"
@@ -291,6 +298,7 @@ const common = computed(() => ({
           v-if="compactHeader && !embedded"
           class="compact-header"
           :message="headerMessage"
+          :eager-avatar="eagerAvatar"
           :status-message="groupStatusMessage"
           :preparation="preparation"
           :hide-avatar="hideHeaderAvatar"
@@ -301,9 +309,7 @@ const common = computed(() => ({
         <div
           class="segment-content"
           :tabindex="interactive ? 0 : undefined"
-          @keydown.enter.self="
-            selectable && emit('select-segment', message.id)
-          "
+          @keydown.enter.self="selectable && emit('select-segment', message.id)"
           @keydown.space.self.prevent="
             selectable && emit('select-segment', message.id)
           "
@@ -348,6 +354,9 @@ const common = computed(() => ({
             :preparation="preparation"
             :hide-header="hideHeader"
             :hide-diagnostics="hideSegmentDetails && !embedded"
+            :hide-streaming-indicator="
+              bubbleLayout.continuous && group.actor.role === 'assistant'
+            "
             :hide-header-avatar="hideHeaderAvatar"
             :inline-status="bubbleLayout.mode === 'bubble'"
             :hide-statistics="grouped"
@@ -364,6 +373,14 @@ const common = computed(() => ({
             :message="message"
             :char-count="
               getPresentationCharacterCount(characterCounts, message)
+            "
+          />
+          <StreamingIndicator
+            v-if="
+              group.loopActive &&
+              presentation.last &&
+              !embedded &&
+              !screenshotMode
             "
           />
         </div>

@@ -163,6 +163,8 @@ const {
 
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
 const { openDetails } = provideMessageReadingState(viewSessionId);
+// Updating streamed argument text must not re-project the entire list.
+const previewIds = computed(() => new Set(store.nativeToolPreviews.keys()));
 const processChoices = reactive(new Map<string, boolean>());
 watch(viewSessionId, () => processChoices.clear());
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
@@ -176,6 +178,7 @@ const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
       ),
     choices: processChoices,
     openDetails,
+    nativePreviews: { has: (id) => previewIds.value.has(id) },
     enabled: () => !props.screenshotMode,
     autoCollapseTurnProcess: () =>
       settings.value.uiPreferences.autoCollapseTurnProcess,

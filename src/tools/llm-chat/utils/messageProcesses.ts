@@ -55,7 +55,8 @@ function collapsedActivity(members: ChatMessageNode[]) {
   let generating = false;
   for (const node of members) {
     if (!liveNode(node)) continue;
-    if (node.status === "generating") generating = true;
+    if (node.status === "generating" || node.status === "waiting")
+      generating = true;
     if (node.role !== "tool") continue;
     for (const call of toolCalls(node)) {
       if (call.status === "executing") executing.push(toolLabel(call.toolName));
@@ -137,7 +138,8 @@ export function projectMessageProcesses(
   choices: Pick<ReadonlyMap<string, boolean>, "get">,
   enabled: boolean,
   autoCollapseTurnProcess = true,
-  openDetails?: ReadonlySet<string>
+  openDetails?: ReadonlySet<string>,
+  nativePreviews?: Pick<ReadonlySet<string>, "has">
 ) {
   const slots: MessageProcessSlot[] = [];
   const rows = new Map<string, MessagePresentationRow>();
@@ -148,6 +150,41 @@ export function projectMessageProcesses(
   const reading = (node: ChatMessageNode) =>
     openDetails?.has(toolDetailId(node)) || openDetails?.has(`vcp:${node.id}`);
   const owners = enabled ? runChains(runs, path) : new Map<string, RunChain>();
+  // The session can publish a live child before the run snapshot mentions it.
+  // Bridge only the direct child of the running tip in this same identity group.
+  const parent = lastGroup?.members.at(-2);
+  if (
+    enabled &&
+    parent &&
+    visibleTail &&
+    !owners.has(visibleTail.id) &&
+    liveNode(visibleTail)
+  ) {
+    const chain = owners.get(parent.id);
+    const latest = chain?.runs.at(-1);
+    if (
+      chain &&
+      latest?.status === "running" &&
+      latest.nodeIds.at(-1) === parent.id
+    )
+      owners.set(visibleTail.id, chain);
+  }
+  const hasPreview = (node: ChatMessageNode) =>
+    node.role === "assistant" && !!nativePreviews?.has(node.id);
+  const isToolStep = (node: ChatMessageNode) =>
+    toolStep(node) || hasPreview(node);
+  function ownsTail(latest: ChatGenerationSnapshot, tail: ChatMessageNode) {
+    // A snapshot can announce the next ID before its session revision arrives.
+    // Only the visible tip can bridge that gap, never an earlier split fragment.
+    const runTail = latest.nodeIds[latest.nodeIds.length - 1];
+    return (
+      runTail === tail.id ||
+      (activeRun(latest) &&
+        tail === visibleTail &&
+        !path.has(runTail) &&
+        latest.nodeIds.includes(tail.id))
+    );
+  }
   const messageSlot = (
     node: ChatMessageNode,
     groupId: string
@@ -163,18 +200,17 @@ export function projectMessageProcesses(
     groupId: string,
     {
       activeTail,
-      focus = activeTail,
       betweenSteps = false,
       foldToolFailures = false,
     }: {
       activeTail?: ChatMessageNode;
-      focus?: ChatMessageNode;
       betweenSteps?: boolean;
       foldToolFailures?: boolean;
     } = {}
   ) {
     const result: MessageProcessSlot[] = [];
-    const isSilent = (node: ChatMessageNode) => silent(node, foldToolFailures);
+    const isSilent = (node: ChatMessageNode) =>
+      silent(node, foldToolFailures, node === activeTail);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
@@ -182,7 +218,7 @@ export function projectMessageProcesses(
       const members = nodes.slice(start, i);
       if (
         !isSilent(members[0]) ||
-        (members.length === 1 && !toolStep(members[0]))
+        (members.length === 1 && !isToolStep(members[0]))
       ) {
         result.push(messageSlot(members[0], groupId));
       } else {
@@ -193,11 +229,15 @@ export function projectMessageProcesses(
           choices.get(id) ??
           (live ||
             members.some(reading) ||
-            last === focus ||
+            last === activeTail ||
             (!!activeTail && !autoCollapseTurnProcess));
         const activity = !expanded && live ? collapsedActivity(members) : null;
         const pendingNext = betweenSteps && last === activeTail;
-        const title = activity?.title ?? stepsTitle(members);
+        const title =
+          activity?.title ??
+          (members.length === 1 && hasPreview(last) && !toolStep(last)
+            ? "工具调用"
+            : stepsTitle(members));
         result.push({
           id,
           kind: "process",
@@ -215,27 +255,20 @@ export function projectMessageProcesses(
     return result;
   }
   function turn(nodes: ChatMessageNode[], groupId: string, chain?: RunChain) {
-    if (!chain) return steps(nodes, groupId);
+    const tail = nodes[nodes.length - 1];
+    if (!chain)
+      return steps(nodes, groupId, {
+        activeTail: liveNode(tail) ? tail : undefined,
+      });
     const latest = chain.runs[chain.runs.length - 1];
     const live = nodes.some(liveNode);
-    const tail = nodes[nodes.length - 1];
-    // User interventions and actor changes can split one run into several fragments.
-    const runTail = latest.nodeIds[latest.nodeIds.length - 1];
-    // The owner announces the next ID before the window loads its session
-    // revision. Only the visible path tip can bridge this gap, never a split
-    // fragment above a user intervention or another actor.
-    const atRunTail =
-      runTail === tail.id ||
-      (activeRun(latest) &&
-        tail === visibleTail &&
-        !path.has(runTail) &&
-        latest.nodeIds.includes(tail.id));
+    const atRunTail = ownsTail(latest, tail);
     const active = live || (atRunTail && activeRun(latest));
     const activeTail = active ? tail : undefined;
     const final =
       tail?.role === "assistant" &&
       !!processContent(tail).body.trim() &&
-      !toolStep(tail)
+      !isToolStep(tail)
         ? tail
         : undefined;
     // A failed/stopped run keeps its terminal node and retry controls visible.
@@ -245,9 +278,9 @@ export function projectMessageProcesses(
       (node) =>
         node !== final &&
         node !== terminal &&
-        !exposed(node, node !== tail || active)
+        !exposed(node, node !== tail || active, node === activeTail)
     );
-    if (nodes.length < 2 || !process.length || !nodes.some(toolStep))
+    if (nodes.length < 2 || !process.length || !nodes.some(isToolStep))
       return steps(nodes, groupId, { activeTail });
     const processIds = new Set(process.map((node) => node.id));
     const outside = (node: ChatMessageNode) => !processIds.has(node.id);
@@ -263,15 +296,8 @@ export function projectMessageProcesses(
     const betweenSteps = !live && latest.status === "running" && atRunTail;
     if (active && separate) {
       // While prose separates the steps, only the individual groups can toggle.
-      // A waiting placeholder keeps its stop action outside the preceding group.
-      const preparing =
-        tail.role === "assistant" &&
-        tail.status === "waiting" &&
-        !final &&
-        !toolStep(tail);
       return steps(nodes, groupId, {
         activeTail,
-        focus: preparing ? nodes[nodes.length - 2] : activeTail,
         betweenSteps,
         foldToolFailures: true,
       });
@@ -352,7 +378,24 @@ export function projectMessageProcesses(
         projected.push(...turn(group.members.slice(start, i), group.id, chain));
       }
     }
-    const physical = { ...group, slotIds: projected.map((slot) => slot.id) };
+    const tail = group.members[group.members.length - 1];
+    const latest = owners.get(tail.id)?.runs.at(-1);
+    const loopActive =
+      enabled &&
+      (group.actor.role === "assistant" ||
+        (group.actor.role === "tool" && !!latest)) &&
+      !tail.metadata?.error &&
+      !tail.metadata?.isCancelled &&
+      tail.status !== "error" &&
+      (!latest || activeRun(latest)) &&
+      (group.activityNode?.status === "generating" ||
+        group.activityNode?.status === "waiting" ||
+        (!!latest && latest.status !== "queued" && ownsTail(latest, tail)));
+    const physical = {
+      ...group,
+      loopActive,
+      slotIds: projected.map((slot) => slot.id),
+    };
     groups.push(physical);
     for (const [i, slot] of projected.entries()) {
       const row: MessagePresentationRow = {
@@ -365,6 +408,7 @@ export function projectMessageProcesses(
           source.rows.get(slot.message.id)?.layoutKey,
           slot.kind,
           slot.expanded,
+          i === projected.length - 1 && loopActive,
           slot.members.map((node) => [node.id, node.status]),
           i,
           projected.length,

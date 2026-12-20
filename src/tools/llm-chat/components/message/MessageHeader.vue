@@ -41,6 +41,7 @@ import { getMessageStatusPresentation } from "../../../../shared/chat/message-st
 
 interface Props {
   message: ChatMessageNode;
+  eagerAvatar?: boolean;
   preparation?: string;
   /** 组头可展示活动成员的状态，null 表示只展示身份。 */
   statusMessage?: ChatMessageNode | null;
@@ -331,6 +332,7 @@ const formatLatency = (ms: number) => {
           v-else
           :src="typeof displayIcon === 'string' ? displayIcon : ''"
           :alt="nameForAlt"
+          :lazy="!eagerAvatar"
           :size="props.inlineStatus ? 48 : 40"
           shape="square"
           :radius="6"

@@ -55,6 +55,7 @@ interface Props {
   continuous?: boolean;
   hideStatistics?: boolean;
   hideDiagnostics?: boolean;
+  hideStreamingIndicator?: boolean;
   compactActions?: boolean;
   toolbarTarget?: HTMLElement | null;
   sessionIndex: ChatSessionIndex | null;
@@ -371,6 +372,7 @@ defineExpose({
           :message-depth="messageDepth"
           :hide-statistics="hideStatistics"
           :hide-diagnostics="hideDiagnostics"
+          :hide-streaming-indicator="hideStreamingIndicator"
           :screenshot-mode="props.screenshotMode"
           :readonly="isSessionReadOnly"
           @save-edit="saveEdit"

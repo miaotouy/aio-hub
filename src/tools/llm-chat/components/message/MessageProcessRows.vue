@@ -6,6 +6,7 @@ import type {
   MessagePresentationGroup,
   MessagePresentationRow,
 } from "../../utils/messagePresentation";
+import { useLlmChatStore } from "../../stores/llmChatStore";
 import MessageRow from "./MessageRow.vue";
 import MessageProcessStep from "./MessageProcessStep.vue";
 
@@ -24,6 +25,19 @@ const props = defineProps<{
     last: boolean
   ) => InstanceType<typeof MessageRow>["$props"];
 }>();
+// Keep the teleported stop action mounted without reserving a blank step.
+const store = useLlmChatStore();
+function waitingForContent(node: ChatMessageNode) {
+  return (
+    node.role === "assistant" &&
+    (node.status === "waiting" || node.status === "generating") &&
+    !node.content.some((part) => part.text.trim()) &&
+    !node.metadata?.toolCallsRequested?.length &&
+    !node.metadata?.hostedVcpBatches?.length &&
+    !node.metadata?.translation &&
+    !store.nativeToolPreviews?.has(node.id)
+  );
+}
 // The receipt already shows each request and its parameters. Keep any unpaired or substantive turn.
 const visibleMembers = computed(() =>
   props.process.members.filter((node, i, members) => {
@@ -56,6 +70,7 @@ defineEmits<{ "select-segment": [id: string] }>();
   <MessageProcessStep
     v-for="member in visibleMembers"
     :key="member.id"
+    v-show="!waitingForContent(member)"
     :data-message-id="member.id"
     :eager="
       screenshotMode ||

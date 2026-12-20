@@ -77,7 +77,12 @@ function hasSubstantiveBody(node: ChatMessageNode) {
       text.split(/\n+/).filter((block) => length(block) >= 32).length >= 2));
 }
 /** Keep the complete existing card outside folding when it carries a deliverable. */
-export function exposed(node: ChatMessageNode, foldToolFailures = false) {
+export function exposed(
+  node: ChatMessageNode,
+  foldToolFailures = false,
+  foldWaitingAssistant = false
+) {
+  const status = resolveMessageDisplayStatus(node);
   const m = node.metadata;
   return !!(
     node.isEnabled === false ||
@@ -91,9 +96,10 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
     m?.isCancelled ||
     m?.isTruncated ||
     m?.toolReplyRecovery ||
-    ["error", "abnormal", "waiting"].includes(
-      resolveMessageDisplayStatus(node) ?? ""
-    ) ||
+    status === "error" ||
+    status === "abnormal" ||
+    (status === "waiting" &&
+      !(foldWaitingAssistant && node.role === "assistant" && !processContent(node).body.trim())) ||
     toolCalls(node).some(
       (call) =>
         call.status === "awaiting_approval" ||
@@ -108,9 +114,13 @@ export function exposed(node: ChatMessageNode, foldToolFailures = false) {
       ))
   );
 }
-export function silent(node: ChatMessageNode, foldToolFailures = false) {
+export function silent(
+  node: ChatMessageNode,
+  foldToolFailures = false,
+  foldWaitingAssistant = false
+) {
   return (
-    !exposed(node, foldToolFailures) &&
+    !exposed(node, foldToolFailures, foldWaitingAssistant) &&
     (node.role === "tool" ||
       (node.role === "assistant" && !processContent(node).body.trim()))
   );

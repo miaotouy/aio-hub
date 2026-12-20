@@ -31,7 +31,7 @@ import type {
   LlmMessage,
   LlmReasoningArtifact,
   LlmRequestOptions,
-} from "@/llm-apis/common";
+} from "../../../llm-apis/types";
 
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { MessageOrigin } from "@/services/background-tasks";

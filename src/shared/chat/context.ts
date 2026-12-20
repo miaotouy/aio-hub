@@ -17,7 +17,7 @@ import type { PresetContribution } from "@aiohub/agent-preset-core";
 import type {
   LlmMessageContent,
   LlmReasoningArtifact,
-} from "@/llm-apis/common";
+} from "../../llm-apis/types";
 import type { LlmParameters } from "./llm";
 import type { ModelIdentifier } from "./llm";
 import type { Asset, AssetMetadata } from "@/types/asset-management";

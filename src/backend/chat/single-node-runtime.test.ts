@@ -4010,7 +4010,7 @@ it.each(["native", "text"] as const)(
     expect(JSON.stringify(requests[2].body)).not.toContain(image);
   }
 );
-it("refreshes an expired preview on manual tool reply without replaying the old screenshot", async () => {
+it("offers a source link for an expired preview on manual native tool reply", async () => {
   const { openWorkspaceDirectory } =
     await import("../../background-runtime/host/tool-work-directory");
   const file = path.join(
@@ -4024,15 +4024,11 @@ it("refreshes an expired preview on manual tool reply without replaying the old 
     1
   );
   const env = { previewEnvironment: { width: 550 } };
+  const sourceLink = "[打开原稿](workspace:card.md)";
   let round = 0;
   frames = async function* () {
-    if (++round <= 2) yield nativeCardPreview(`card-${round}`);
-    else
-      yield frame(
-        "answer",
-        { content: "【embed::workspace:card.md】" },
-        "stop"
-      );
+    if (++round === 1) yield nativeCardPreview("card");
+    else yield frame("answer", { content: sourceLink }, "stop");
     yield "data: [DONE]\n\n";
   };
   await completed(
@@ -4056,22 +4052,28 @@ it("refreshes an expired preview on manual tool reply without replaying the old 
     retryToolReply: true,
   });
   await completed((await generations.submit({ ...retry, ...env })).id);
-  const wire = (
+  expect(requests).toHaveLength(2);
+  const { messages, tools } = (
     requests[1].body as {
       kind: "json";
-      value: { messages: Array<{ role: string; content: unknown }> };
+      value: {
+        messages: Array<{ role: string; content: unknown }>;
+        tools?: unknown[];
+      };
     }
-  ).value.messages;
-  expect(wire[wire.length - 1]).toMatchObject({
+  ).value;
+  expect(tools).toBeUndefined();
+  const previewHint = messages.at(-1);
+  expect(previewHint).toMatchObject({
     role: "user",
-    content: expect.stringContaining("render_preview"),
+    content: expect.stringContaining("workspace:"),
   });
-  expect(JSON.stringify(wire)).not.toContain(image);
-  expect(JSON.stringify(requests[2].body)).toContain(image);
+  expect(previewHint?.content).not.toContain("render_preview");
+  expect(JSON.stringify(messages)).not.toContain(image);
   const saved = (await backend.sessions.get("session"))!.detail;
-  expect(saved.nodes[saved.activeLeafId].metadata?.previewArtifacts).toEqual([
-    { path: "card.md", source: "second", mode: "message" },
-  ]);
+  const answer = saved.nodes[saved.activeLeafId];
+  expect(getMessageText(answer)).toBe(sourceLink);
+  expect(answer.metadata?.previewArtifacts).toBeUndefined();
 });
 it("links the same review to two completed turns and previews the batch without changing disk", async () => {
   const { backend, image } = await visionFixture("text", "web-canvas");

@@ -547,7 +547,10 @@ export async function executeSingleNode(
         messagesForRequest.push({
           role: "user",
           content:
-            "本次补答只保留了历史预览的文字回执，旧 embed 已失效。要交付作品，请先重新调用 render_preview，再使用新回执的 embed。若工具不可用，请提供工作区原稿链接。",
+            "本次补答只保留了历史预览的文字回执，旧 embed 已失效。" +
+            (params.replyOnly
+              ? "交付作品时，请用回执里的相对路径提供工作区原稿链接，格式为 [打开原稿](workspace:相对路径)。"
+              : "要交付作品，请先重新调用 render_preview，再使用新回执的 embed。若工具不可用，请提供工作区原稿链接。"),
         });
         break;
       }

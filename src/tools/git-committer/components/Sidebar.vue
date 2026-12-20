@@ -75,14 +75,11 @@
       </div>
 
       <div class="commit-input-wrapper">
-        <el-input
+        <CommitMessageInput
           v-model="commitMessage"
           :readonly="isGenerating"
-          type="textarea"
           :autosize="{ minRows: 4, maxRows: 12 }"
-          placeholder="输入提交信息... (Ctrl+Enter 提交)"
-          class="commit-input"
-          @keydown.ctrl.enter="handleCommit"
+          @commit="handleCommit"
         />
       </div>
 
@@ -361,6 +358,7 @@ import {
   Maximize2,
 } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
+import CommitMessageInput from "./CommitMessageInput.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import FileIcon from "@/components/common/FileIcon.vue";
 import {
@@ -696,24 +694,6 @@ html.dark .git-committer-sidebar {
 
 .commit-input-wrapper {
   position: relative;
-}
-
-.commit-input :deep(.el-textarea__inner) {
-  background-color: var(--input-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
-  color: var(--el-text-color-primary);
-  font-family: monospace;
-  font-size: 12px;
-  resize: none;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.commit-input :deep(.el-textarea__inner:focus) {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 2px rgba(var(--el-color-primary-rgb), 0.2);
 }
 
 .commit-btn-row {

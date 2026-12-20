@@ -151,14 +151,11 @@
           </el-button>
         </div>
       </div>
-      <el-input
+      <CommitMessageInput
         v-model="draft"
         :readonly="isGenerating"
-        type="textarea"
         :autosize="{ minRows: 3, maxRows: 10 }"
-        placeholder="输入提交信息... (Ctrl+Enter 提交)"
-        class="commit-input"
-        @keydown.ctrl.enter="handleCommit"
+        @commit="handleCommit"
       />
       <div class="commit-btn-row">
         <el-button
@@ -188,6 +185,7 @@ import {
   Maximize2,
 } from "lucide-vue-next";
 import type { RepositoryConfig } from "../types";
+import CommitMessageInput from "./CommitMessageInput.vue";
 import RepoActionsMenu from "./RepoActionsMenu.vue";
 import {
   repoStatuses,
@@ -422,24 +420,6 @@ const handleCommit = async () => {
 
 .ai-icon {
   margin-right: 4px;
-}
-
-.commit-input :deep(.el-textarea__inner) {
-  background-color: var(--input-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
-  color: var(--el-text-color-primary);
-  font-family: monospace;
-  font-size: 12px;
-  resize: none;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.commit-input :deep(.el-textarea__inner:focus) {
-  border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 2px rgba(var(--el-color-primary-rgb), 0.2);
 }
 
 .commit-btn-row {

@@ -33,6 +33,8 @@
 | Anthropic Messages | 首轮只收到文字 | 87 / 368 |
 | Gemini GenerateContent | 首轮 HTTP 500 | 未返回 |
 
+另在独立 Electron 窗口的组合编辑器临时绑定两个 `deepseek-flash` 成员，只点击备用 New API 成员的「工具自检」。备用成员两次调用和回执匹配，主用保持未测，合计 1,246 Token。
+
 上表后两项用于定位该渠道和型号的协议差异。若要确认上游是否转发工具声明，需另核对转发记录。
 
 ## 实测记录

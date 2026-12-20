@@ -230,6 +230,15 @@ it("opens all saved endpoints once, serves inbound tools without a window and fl
   const registration = socket().frames.find(
     (frame) => frame.type === "register_tools"
   );
+  const node = () => services.vcpRuntime.distributedRegistration;
+  expect(node()).toMatchObject({
+    status: "connected",
+    apiBase: "http://fixture.invalid/base",
+    registration: "pending",
+  });
+  socket().receive({ type: "register_tools_ack", data: { success: true } });
+  await until(node, (n) => n.registration === "acknowledged");
+  expect(node().exposedTools).toEqual(registration.data.tools);
   expect(registration.data.nodeMetadata).toEqual({
     appVersion: "fixture-build",
     appMode: "development",
@@ -239,6 +248,7 @@ it("opens all saved endpoints once, serves inbound tools without a window and fl
     "approve_server_request"
   );
   await services.vcpRuntime.disconnect();
+  expect(node()).toMatchObject({ status: "disconnected", exposedTools: [] });
   expect(FixtureSocket.sockets.every((s) => s.readyState === 3)).toBe(true);
   await services.vcpRuntime.shutdown();
   expect(

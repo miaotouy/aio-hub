@@ -367,13 +367,12 @@ interface ToolFormatAdapter {
 
 渠道配置需要能够明确声明工具处理所有权和上游协议，例如：
 
-> **已决定（2026-08-09）：** 第一版将用户可编辑的静态声明保存到 `LlmProfile.toolHandling`。该声明优先于运行时推断；未设置的旧 Profile 继续使用“API 地址与 VCP WebSocket 同主机”的兼容期启发式。`aioDistributedExposure` 只表达已知的分布式执行路由状态，不能推断 VCP Agent 已经把 AIO 工具定义写入 Prompt。后续 VCP 握手与渠道探测可提供更高质量的动态证据，但不改变 Profile 显式声明优先的规则。
+> **更新（2026-12-20）：** `LlmProfile.toolHandling` 保存处理方和协议，显式选择优先。分布式注册状态由当前 VCP 连接提供，旧渠道中的手动确认已停用。预览和发送经 VCP 投递 AIO 文本工具时，按目标地址、工具 ID 和命令检查本轮方法。Prompt 注入仍由 Agent 配置决定。
 
 ```ts
 interface ChannelToolHandling {
   callConsumer: "aio" | "upstream";
   upstreamProtocol: "provider-native" | "vcp-text" | "transparent" | "none";
-  aioDistributedExposure?: "complete" | "partial" | "none" | "unknown";
   evidence?: "explicit" | "handshake" | "probe" | "heuristic";
 }
 ```

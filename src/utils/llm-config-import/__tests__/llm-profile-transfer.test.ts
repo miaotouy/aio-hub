@@ -22,7 +22,6 @@ function profile(): LlmProfile {
     toolHandling: {
       callConsumer: "upstream",
       upstreamProtocol: "vcp-text",
-      aioDistributedExposure: "complete",
       evidence: "explicit",
     },
     customHeaders: {

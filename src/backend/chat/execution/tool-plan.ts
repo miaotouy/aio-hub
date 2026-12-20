@@ -6,6 +6,9 @@ import type { ToolCallConfig } from "../../../shared/agents/types";
 import type { ContextCompressionConfig } from "../../../shared/chat/llm";
 import { COMPACTION_TOOL } from "./agent-compaction";
 import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
+import { vcpRegistrationIssue } from "../../../shared/chat/vcp-registration";
+import type { VcpRegistration } from "../../../shared/vcp/runtime";
+import { vcpCommandName } from "../../../shared/tool-calling/vcp-definitions";
 import type { ChatToolDelivery } from "../../../shared/chat/tool-delivery";
 import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
 import type { LlmProfile } from "../../../types/llm-profiles";
@@ -32,6 +35,7 @@ export function resolveChatToolPlan({
   modelId,
   config,
   vcpWsUrl,
+  registration,
   discover,
   searchContext,
   compression,
@@ -41,12 +45,13 @@ export function resolveChatToolPlan({
   modelId: string;
   config?: ToolCallConfig;
   vcpWsUrl?: string;
+  registration: VcpRegistration;
   discover: () => ToolDefinitionInput[];
   searchContext?: SearchContext;
   compression?: ContextCompressionConfig;
 }): ChatToolPlan {
   const channel = resolveChannelToolHandling(profile, vcpWsUrl);
-  const { isVcpTextChannel, handling, source } = channel;
+  const { isVcpTextChannel, handling } = channel;
   const reason = channel.evidence.join("；");
   const plan = (
     transport: ChatToolDelivery["transport"],
@@ -57,24 +62,25 @@ export function resolveChatToolPlan({
     methods: [],
   });
   const blocked = (conflict: string) => plan("disabled", { conflict });
-  const observeHostedCalls = (result: ChatToolPlan): ChatToolPlan => {
-    if (!isVcpTextChannel) return result;
-    const supported =
-      profile.type === "virtual"
-        ? resolveChannelCandidates({
-            profile,
-            modelId,
-            profiles,
-            operation: "chat",
-            allowDisabledProfile: true,
-          }).every(
-            (member) =>
-              member.adapterId === "openai-chat-completions" &&
-              resolveChannelToolHandling(member.profile, vcpWsUrl)
-                .isVcpTextChannel
-          )
-        : resolveNativeToolAdapter(profile, modelId) ===
-          "openai-chat-completions";
+  const vcpTargets = () =>
+    profile.type === "virtual"
+      ? resolveChannelCandidates({
+          profile,
+          profiles,
+          modelId,
+          operation: "chat",
+          allowDisabledProfile: true,
+        })
+      : [{ profile, adapterId: resolveNativeToolAdapter(profile, modelId) }];
+  const observeHostedCalls = (
+    result: ChatToolPlan,
+    targets = vcpTargets()
+  ): ChatToolPlan => {
+    const supported = targets.every(
+      (member) =>
+        member.adapterId === "openai-chat-completions" &&
+        resolveChannelToolHandling(member.profile, vcpWsUrl).isVcpTextChannel
+    );
     if (supported) result.delivery.hostedVcpCalls = true;
     return result;
   };
@@ -90,7 +96,8 @@ export function resolveChatToolPlan({
     (definitions && !definitions.some((tool) => tool.methods.length))
   ) {
     if (handling.callConsumer !== "upstream") return plan("disabled");
-    return observeHostedCalls(plan("upstream_managed"));
+    const result = plan("upstream_managed");
+    return isVcpTextChannel ? observeHostedCalls(result) : result;
   }
   const aioOwnsCalls = handling.callConsumer === "aio";
   const canForwardCalls =
@@ -100,26 +107,14 @@ export function resolveChatToolPlan({
     return blocked(
       "渠道的调用消费方与工具协议冲突，请重新选择模型渠道的「工具调用通道」。"
     );
-  const legacyVcp =
-    source !== "vcp-channel-type" &&
-    config.formatMode === undefined &&
-    (handling.aioDistributedExposure === undefined ||
-      handling.aioDistributedExposure === "unknown");
   if (profile.type === "virtual") {
     try {
-      validateVirtualChatTools(profile, modelId, profiles, (member) => {
-        const { handling } = resolveChannelToolHandling(member, vcpWsUrl);
-        if (
-          !legacyVcp &&
-          (mode === "text" || mode === "auto") &&
-          isVcpTextChannel &&
-          handling.aioDistributedExposure !== "complete"
-        )
-          throw new Error(
-            "请在虚拟渠道及其成员中确认本轮工具的 VCP 分布式注册。只用上游工具时可关闭 AIO 工具调用。"
-          );
-        return handling;
-      });
+      validateVirtualChatTools(
+        profile,
+        modelId,
+        profiles,
+        (member) => resolveChannelToolHandling(member, vcpWsUrl).handling
+      );
     } catch (error) {
       return blocked(
         error instanceof Error
@@ -130,10 +125,9 @@ export function resolveChatToolPlan({
   }
 
   const countedTextPlan = (
-    transport: "local_text" | "vcp_distributed_text",
-    warning?: string
+    transport: "local_text" | "vcp_distributed_text"
   ): ChatToolPlan => {
-    const result = plan(transport, warning ? { warning } : undefined);
+    const result = plan(transport);
     result.methods = definitions ?? discover();
     result.compaction =
       transport === "local_text" && compression?.enabled === true;
@@ -142,22 +136,56 @@ export function resolveChatToolPlan({
       0
     );
     if (result.compaction) result.delivery.textToolCount!++;
-    return transport === "vcp_distributed_text"
-      ? observeHostedCalls(result)
-      : result;
+    return result;
   };
   const textPlan = (): ChatToolPlan => {
     if (!isVcpTextChannel) return countedTextPlan("local_text");
-    if (handling.aioDistributedExposure === "complete")
-      return countedTextPlan("vcp_distributed_text");
-    if (legacyVcp)
-      return countedTextPlan(
-        "vcp_distributed_text",
-        "沿用旧配置的 VCP 文本路由。请确认当前工具已在该 VCP 节点注册。"
-      );
-    return blocked(
-      "通过 VCP 文本调用 AIO 方法时，请先在 VCP 注册这些方法，并在模型渠道确认分布式注册齐全。只用上游工具时可关闭 AIO 工具调用。"
+    const result = countedTextPlan("vcp_distributed_text");
+    // Bridged VCP plugins are already upstream; only AIO commands need a return route.
+    const local = result.methods.filter(
+      (tool) => !tool.toolId.startsWith("vcp:") && tool.methods.length
     );
+    if (!local.length) return observeHostedCalls(plan("upstream_managed"));
+    const targets = vcpTargets();
+    for (const target of targets) {
+      const issue = vcpRegistrationIssue(
+        registration,
+        target.profile,
+        target.adapterId === "openai-responses"
+      );
+      if (issue)
+        return blocked(
+          profile.type === "virtual"
+            ? `${target.profile.name}：${issue}`
+            : issue
+        );
+    }
+    const commands = new Map(
+      registration.exposedTools.map((tool) => [
+        tool.name,
+        new Set(
+          tool.capabilities?.invocationCommands?.map((entry) => entry.command)
+        ),
+      ])
+    );
+    const missing = local.flatMap((tool) =>
+      tool.methods
+        .filter(
+          (method) => !commands.get(tool.toolId)?.has(vcpCommandName(method))
+        )
+        .map(
+          (method) => `${tool.toolName} / ${method.displayName || method.name}`
+        )
+    );
+    if (missing.length) {
+      const names =
+        missing.slice(0, 3).join("、") +
+        (missing.length > 3 ? ` 等 ${missing.length} 项` : "");
+      return blocked(
+        `以下方法缺少 VCP 分布式注册：${names}。请在 VCP 连接器中启用这些方法，或在智能体中关闭它们。`
+      );
+    }
+    return observeHostedCalls(result, targets);
   };
   if (!aioOwnsCalls && !isVcpTextChannel)
     return blocked(

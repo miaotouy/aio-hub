@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 import { resolveChatToolPlan } from "../../../../../backend/chat/execution/tool-plan";
+import type { VcpRegistration } from "@/shared/vcp/runtime";
 import type { LlmProfile } from "../../../../../types/llm-profiles";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../../../shared/agents/types";
 import {
@@ -91,6 +92,7 @@ describe("channel tool handling", () => {
           profiles: [profile],
           modelId: "model",
           config: { ...DEFAULT_TOOL_CALL_CONFIG, enabled: true, formatMode },
+          registration: { status: "disconnected", exposedTools: [] },
           discover: () => [],
         });
         expect(plan.delivery.transport).toBe("local_native");
@@ -106,6 +108,79 @@ describe("channel tool handling", () => {
       );
     }
   );
+
+  it("checks the current peer and command even with a legacy complete declaration", () => {
+    const legacyHandling = {
+      callConsumer: "upstream",
+      upstreamProtocol: "vcp-text",
+      aioDistributedExposure: "complete",
+    } as const;
+    const profile: LlmProfile = {
+      id: "vcp",
+      name: "VCP",
+      type: "vcp",
+      baseUrl: "http://localhost:6505/team/v1",
+      apiKeys: [],
+      enabled: true,
+      models: [{ id: "model", name: "Model" }],
+      toolHandling: legacyHandling,
+    };
+    const node: VcpRegistration = {
+      status: "connected",
+      apiBase: "http://127.0.0.1:6505/team",
+      registration: "sent",
+      exposedTools: [
+        {
+          name: "files",
+          displayName: "Files",
+          description: "",
+          parameters: {},
+          pluginType: "tool",
+          entryPoint: {},
+          capabilities: {
+            invocationCommands: [
+              { command: "ReadFile", description: "", example: "" },
+            ],
+          },
+        },
+      ],
+    };
+    const delivery = (command = "ReadFile") =>
+      resolveChatToolPlan({
+        profile,
+        profiles: [profile],
+        modelId: "model",
+        registration: node,
+        config: { ...DEFAULT_TOOL_CALL_CONFIG, enabled: true },
+        discover: () => [
+          {
+            toolId: "files",
+            toolName: "Files",
+            methods: [
+              {
+                name: "read",
+                protocolConfig: { vcpCommand: command },
+                parameters: [],
+                returnType: "string",
+              },
+            ],
+          },
+        ],
+      }).delivery;
+    expect(delivery().transport).toBe("vcp_distributed_text");
+    expect(delivery("OtherCommand").conflict).toContain("Files / read");
+    profile.customEndpoints = {
+      chatCompletions: "http://localhost:6505/other/v1/chat/completions",
+    };
+    expect(delivery().transport).toBe("disabled");
+    delete profile.customEndpoints;
+    node.registration = "pending";
+    expect(delivery().transport).toBe("disabled");
+    node.registration = "acknowledged";
+    expect(delivery().transport).toBe("vcp_distributed_text");
+    node.status = "disconnected";
+    expect(delivery().transport).toBe("disabled");
+  });
 
   it("uses New API's transparent default before the legacy host heuristic", () => {
     expect(
@@ -138,7 +213,6 @@ describe("channel tool handling", () => {
         toolHandling: {
           callConsumer: "upstream",
           upstreamProtocol: "vcp-text",
-          aioDistributedExposure: "complete",
           evidence: "heuristic",
         },
       },
@@ -156,7 +230,6 @@ describe("channel tool handling", () => {
       baseUrl: "https://vcp.example/v1",
     });
     expect(resolved.isVcpTextChannel).toBe(true);
-    expect(resolved.handling.aioDistributedExposure).toBe("unknown");
   });
 
   it("lets explicit non-VCP handling override the legacy same-host heuristic", () => {
@@ -183,7 +256,6 @@ describe("channel tool handling", () => {
     );
 
     expect(resolved.source).toBe("same-host-heuristic");
-    expect(resolved.handling.aioDistributedExposure).toBe("unknown");
     expect(resolved.isVcpTextChannel).toBe(true);
   });
 
@@ -231,8 +303,7 @@ describe("channel tool handling", () => {
     expect(
       isChannelToolHandling({
         callConsumer: "upstream",
-        upstreamProtocol: "vcp-text",
-        aioDistributedExposure: "invalid",
+        upstreamProtocol: "invalid",
       })
     ).toBe(false);
   });

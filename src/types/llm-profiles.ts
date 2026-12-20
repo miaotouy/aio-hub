@@ -87,11 +87,6 @@ export interface ChannelToolHandling {
   callConsumer: "aio" | "upstream";
   /** 上游与模型交互时使用或透传的工具调用协议。 */
   upstreamProtocol: "provider-native" | "vcp-text" | "transparent" | "none";
-  /**
-   * AIO 分布式工具向当前渠道暴露的已知状态。
-   * 该字段仅作为路由可用性证据；不能据此推导 VCP Agent 已注入 AIO 工具提示。
-   */
-  aioDistributedExposure?: "complete" | "partial" | "none" | "unknown";
   /** 当前声明的证据来源；持久化 Profile 的用户设置固定为 explicit。 */
   evidence?: "explicit" | "handshake" | "probe" | "heuristic";
 }

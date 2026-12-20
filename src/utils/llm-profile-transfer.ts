@@ -240,15 +240,6 @@ function validateToolHandling(
     return `渠道 ${profileId} 的上游工具协议无效`;
   }
   if (
-    value.aioDistributedExposure !== undefined &&
-    value.aioDistributedExposure !== "complete" &&
-    value.aioDistributedExposure !== "partial" &&
-    value.aioDistributedExposure !== "none" &&
-    value.aioDistributedExposure !== "unknown"
-  ) {
-    return `渠道 ${profileId} 的 AIO 分布式工具暴露状态无效`;
-  }
-  if (
     value.evidence !== undefined &&
     value.evidence !== "explicit" &&
     value.evidence !== "handshake" &&

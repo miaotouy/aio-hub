@@ -58,6 +58,7 @@ it.each([
       modelId: "model",
       config: agent.toolCallConfig,
       compression: agent.parameters?.contextCompression,
+      registration: { status: "disconnected", exposedTools: [] },
       discover: () => definitions,
     });
     expect(

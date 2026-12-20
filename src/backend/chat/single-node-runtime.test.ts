@@ -42,6 +42,8 @@ import type {
 import { queryMediaTask } from "../media-generation/task-status";
 import { deferred } from "../tools/__tests__/fixture";
 import { storeVcpToolMedia } from "../vcp/tool-media";
+import { createVcpManifests } from "../vcp/manifests";
+import { defaultVcpDistributedConfig } from "../../shared/vcp/settings";
 import { localVcpConnection } from "../vcp/local-tool-media";
 import { executionNodes } from "./execution-nodes";
 import { effectiveChatHistory } from "../../shared/chat/effective-history";
@@ -416,6 +418,23 @@ afterEach(async () => {
   await cleanup(root);
 });
 
+async function registerFixtureTools(
+  apiBase = "https://fixture.invalid",
+  disabledToolIds: string[] = []
+) {
+  const backend = runtime.backend!;
+  const exposedTools = createVcpManifests(await backend.registry.describe(), {
+    ...defaultVcpDistributedConfig(),
+    disabledToolIds,
+  });
+  vi.spyOn(backend.vcpRuntime, "distributedRegistration", "get").mockReturnValue({
+    status: "connected",
+    apiBase,
+    registration: "sent",
+    exposedTools,
+  });
+}
+
 function createRuntime(
   ownedAssets = false,
   publishVisualPreviewChanged?: () => void
@@ -618,7 +637,6 @@ it.each(["native", "text", "mixed"] as const)(
           toolHandling: {
             callConsumer: "upstream",
             upstreamProtocol: "vcp-text",
-            aioDistributedExposure: "complete",
           },
         })),
         config.revision
@@ -813,6 +831,10 @@ it.each([
     );
     try {
       vcpHandoffHeader = true;
+      if (enabled && format === "text")
+        await registerFixtureTools(
+          `http://127.0.0.1:${(server.address() as { port: number }).port}`
+        );
       const config = await runtime.configuration!.load();
       await runtime.configuration!.save(
         config.profiles.map((profile) => ({
@@ -828,7 +850,6 @@ it.each([
           toolHandling: {
             callConsumer: "upstream",
             upstreamProtocol: "vcp-text",
-            aioDistributedExposure: "complete",
           },
         })),
         config.revision
@@ -1618,7 +1639,6 @@ it.each([false, true])(
           toolHandling: {
             callConsumer: "upstream" as const,
             upstreamProtocol: "vcp-text" as const,
-            aioDistributedExposure: "complete" as const,
           },
         })),
         config.revision
@@ -4329,6 +4349,7 @@ it.each([false, true])(
   "retains hosted calls and per-round usage with distributed text tools (split=%s)",
   async (split) => {
     await hostedRecoveryProfile(split);
+    await registerFixtureTools();
     const config = await runtime.configuration!.load();
     await runtime.configuration!.save(
       config.profiles.map((p) => ({
@@ -4336,7 +4357,6 @@ it.each([false, true])(
         toolHandling: {
           callConsumer: "upstream",
           upstreamProtocol: "vcp-text",
-          aioDistributedExposure: "complete",
         },
       })),
       config.revision
@@ -5249,6 +5269,11 @@ it.each([
         },
       ],
     });
+    if (channel === "complete" || channel === "text-only" || channel === "partial")
+      await registerFixtureTools(
+        undefined,
+        channel === "partial" ? ["delivery-fixture:read"] : []
+      );
     const config = await runtime.configuration!.load();
     await runtime.configuration!.save(
       config.profiles.map((profile) => ({
@@ -5262,8 +5287,6 @@ it.each([
               : {
                   callConsumer: "upstream",
                   upstreamProtocol: "vcp-text",
-                  aioDistributedExposure: channel === "complete" || channel === "text-only"
-                    ? "complete" : "partial",
                 },
         models: profile.models.map((model) => ({
           ...model,
@@ -5969,7 +5992,6 @@ it.each(["local_text", "vcp_distributed_text", "local_native"] as const)(
       config.profiles[0].toolHandling = {
         callConsumer: "upstream",
         upstreamProtocol: "vcp-text",
-        aioDistributedExposure: "complete",
       };
       frames = async function* () {
         yield frame(
@@ -6006,6 +6028,7 @@ it.each(["local_text", "vcp_distributed_text", "local_native"] as const)(
         },
       ],
     });
+    if (delivery === "vcp_distributed_text") await registerFixtureTools();
     await editSession((saved) => {
       saved.nodes.user.childrenIds.push("reparse");
       saved.nodes.reparse = {

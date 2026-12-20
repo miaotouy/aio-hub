@@ -3,6 +3,13 @@
 import type { VcpMessage, ConnectionState } from "./messages";
 import type { VcpBridgeManifest, VcpToolManifest } from "./distributed";
 export type VcpEndpoint = "observer" | "log" | "distributed";
+export interface VcpRegistration {
+  status: ConnectionState["status"];
+  /** HTTP peer derived from the live distributed socket, without its key. */
+  apiBase?: string;
+  registration?: "pending" | "sent" | "acknowledged" | "failed";
+  exposedTools: VcpToolManifest[];
+}
 export interface VcpRuntimeSnapshot {
   generation: string;
   revision: number;
@@ -13,11 +20,9 @@ export interface VcpRuntimeSnapshot {
   historyError: string;
   sequence: number;
   messages: VcpMessage[];
-  distributed: {
+  distributed: VcpRegistration & {
     nodeId: string | null;
-    status: ConnectionState["status"];
     lastHeartbeat: number | null;
-    exposedTools: VcpToolManifest[];
     pendingExposedTools: VcpToolManifest[];
     bridgeManifests: VcpBridgeManifest[];
     bridgeStatus: "idle" | "fetching" | "ready" | "error";

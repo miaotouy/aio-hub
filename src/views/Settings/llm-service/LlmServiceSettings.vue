@@ -71,6 +71,8 @@ import type { ParsedLlmProfileDraft } from "@/utils/llm-config-import";
 import { findPresetModel } from "./utils/model-preset-lookup";
 import { customMessage } from "@/utils/customMessage";
 import { resolveChannelToolHandling } from "@/shared/chat/channel-tool-handling";
+import { vcpRegistrationIssue } from "@/shared/chat/vcp-registration";
+import { useVcpRuntimeStore } from "@/tools/vcp-connector/stores/vcpRuntimeStore";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 
 // ─── Composables ───
@@ -212,7 +214,6 @@ const toolHandlingPresets: Record<
   "vcp-text": {
     callConsumer: "upstream",
     upstreamProtocol: "vcp-text",
-    aioDistributedExposure: "unknown",
   },
   "upstream-native": {
     callConsumer: "upstream",
@@ -263,17 +264,21 @@ const toolHandlingPreset = computed<ToolHandlingPreset>({
   },
 });
 
-const distributedExposure = computed({
-  get: () => editForm.value.toolHandling?.aioDistributedExposure ?? "unknown",
-  set: (
-    exposure: NonNullable<ChannelToolHandling["aioDistributedExposure"]>
-  ) => {
-    if (toolHandlingPreset.value === "vcp-text" && editForm.value.toolHandling)
-      editForm.value.toolHandling = {
-        ...editForm.value.toolHandling,
-        aioDistributedExposure: exposure,
-      };
-  },
+const vcpRuntime = useVcpRuntimeStore();
+const registrationStatus = computed(() => {
+  const node = vcpRuntime.snapshot?.distributed;
+  if (!node) return vcpRuntime.error || "正在读取分布式节点状态…";
+  const issue = vcpRegistrationIssue(node, editForm.value);
+  if (issue) return issue;
+  const tools = node.exposedTools.filter((tool) => !tool.isInternal);
+  const count = tools.reduce(
+    (sum, tool) => sum + (tool.capabilities?.invocationCommands?.length ?? 0),
+    0
+  );
+  if (!count) return "尚未注册 AIO 工具。可在 VCP 连接器中选择要开放的方法。";
+  const status =
+    node.registration === "acknowledged" ? "服务端已确认" : "注册清单已发送";
+  return `${tools.length} 个工具，${count} 个方法（${status}）。`;
 });
 
 const selectPresetIcon = (icon: any) => {
@@ -957,30 +962,21 @@ const networkSettingSummary = computed(() => {
                   />
                 </el-select>
                 <div class="form-hint">
-                  当前处理方式：{{
+                  {{
                     resolvedToolHandling.handling.callConsumer === "aio"
-                      ? "AIO 执行工具"
-                      : "上游执行工具"
-                  }}。 {{ resolvedToolHandling.evidence.join("；") }}。
+                      ? "由 AIO 执行工具"
+                      : "由上游执行工具"
+                  }}<template v-if="toolHandlingPreset === 'auto'"
+                    >（{{
+                      resolvedToolHandling.evidence.join("；")
+                    }}）</template
+                  >。
                 </div>
-              </el-form-item>
-
-              <el-form-item
-                v-if="toolHandlingPreset === 'vcp-text'"
-                label="AIO 工具分布式注册"
-              >
-                <el-select v-model="distributedExposure" style="width: 100%">
-                  <el-option label="尚未确认" value="unknown" />
-                  <el-option
-                    label="已确认所用工具与方法全部注册"
-                    value="complete"
-                  />
-                  <el-option label="仅部分注册" value="partial" />
-                  <el-option label="未注册" value="none" />
-                </el-select>
-                <div class="form-hint">
-                  请在 VCP 分布式节点确认智能体要用的工具与方法。只使用 VCP
-                  自有工具时，关闭智能体的 AIO 工具调用。
+                <div
+                  v-if="resolvedToolHandling.isVcpTextChannel"
+                  class="form-hint"
+                >
+                  AIO 工具分布式注册：{{ registrationStatus }}
                 </div>
               </el-form-item>
 

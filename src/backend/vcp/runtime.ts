@@ -8,7 +8,11 @@ import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
 import { canonicalVcpBridgeId } from "../../shared/vcp/agent-contribution";
 import { VCP_MESSAGE_TYPES, type VcpMessage } from "../../shared/vcp/messages";
 import type { VcpConfig } from "../../shared/vcp/settings";
-import type { VcpEndpoint, VcpRuntimeSnapshot } from "../../shared/vcp/runtime";
+import type {
+  VcpEndpoint,
+  VcpRegistration,
+  VcpRuntimeSnapshot,
+} from "../../shared/vcp/runtime";
 import type { VcpToolCommand } from "../../shared/vcp/tools";
 import type { VcpLocalMediaBinding } from "../../types/local-media";
 import type { AgentFileSecurity } from "../../background-runtime/host/file-security";
@@ -156,7 +160,6 @@ export class VcpRuntime {
   private registerTimer?: ReturnType<typeof setTimeout>;
   private acknowledgeTimer?: ReturnType<typeof setTimeout>;
   private catalog = "";
-  private registrationPending = false;
   private initial?: Promise<void>;
   private archive = new RepositoryOwnerScope(
     () =>
@@ -384,6 +387,9 @@ export class VcpRuntime {
     this.state.error = message;
     this.changed();
     logger.warn(message);
+  }
+  get distributedRegistration(): VcpRegistration {
+    return this.state.distributed;
   }
   async read(): Promise<VcpRuntimeSnapshot> {
     await this.start();
@@ -724,6 +730,7 @@ export class VcpRuntime {
       this.state.error = "";
       this.updateStatus();
       if (endpoint === "distributed") {
+        this.state.distributed.apiBase = slot.callbackBase;
         this.registerTools();
         void this.track(this.bridge.refresh()).catch((e) => {
           if (current() && (e as Error).message !== "请先启用 VCP 工具桥接")
@@ -845,7 +852,10 @@ export class VcpRuntime {
             : undefined;
         this.callbackPeer = slot.callbackNodeId ? slot.callbackBase : undefined;
       }
-      if (value.type === "register_tools_ack") this.confirmTools();
+      if (value.type === "register_tools_ack")
+        this.finishRegistration(
+          data.success === false ? "failed" : "acknowledged"
+        );
       this.changed();
     } else if (value.type === "execute_tool") {
       void this.track(slot.protocol.handleExecuteTool(data)).catch((e) =>
@@ -936,7 +946,8 @@ export class VcpRuntime {
     }
   }
   private resetDistributed() {
-    this.registrationPending = false;
+    delete this.state.distributed.apiBase;
+    delete this.state.distributed.registration;
     if (this.registerTimer) clearTimeout(this.registerTimer);
     if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
     this.registerTimer = undefined;
@@ -951,10 +962,19 @@ export class VcpRuntime {
   }
   registerTools() {
     if (this.closing) return;
+    // A changed selection invalidates the old list even during the debounce.
+    delete this.state.distributed.registration;
+    this.changed();
     if (this.registerTimer) clearTimeout(this.registerTimer);
     this.registerTimer = setTimeout(() => {
       this.registerTimer = undefined;
-      void this.track(this.registerNow()).catch((e) => this.fail(e));
+      void this.track(this.registerNow()).catch((e) => {
+        if (this.state.distributed.status === "connected") {
+          this.state.distributed.registration = "failed";
+          this.changed();
+        }
+        this.fail(e);
+      });
     }, 100);
   }
   private async registerNow() {
@@ -967,28 +987,30 @@ export class VcpRuntime {
     if (this.sockets.get("distributed") !== slot || !slot.live) return;
     const tools = createVcpManifests(catalog, saved.config);
     this.catalog = JSON.stringify(catalog);
-    this.state.distributed.pendingExposedTools = tools;
-    this.registrationPending = true;
     slot.protocol.sendRegisterTools(saved.config.serverName, tools, {
       appVersion: this.ports.appVersion ?? version,
       appMode: this.ports.appMode,
     });
+    this.state.distributed.pendingExposedTools = tools;
+    this.state.distributed.registration = "pending";
     this.changed();
     if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
     this.acknowledgeTimer = setTimeout(() => {
       this.acknowledgeTimer = undefined;
       if (this.sockets.get("distributed") === slot && slot.live)
-        this.confirmTools();
+        this.finishRegistration("sent");
     }, 1500);
   }
-  private confirmTools() {
-    if (!this.registrationPending) return;
-    this.registrationPending = false;
+  private finishRegistration(result: "sent" | "acknowledged" | "failed") {
+    const node = this.state.distributed;
+    if (node.registration !== "pending" && node.registration !== "sent") return;
+    if (node.registration === "pending")
+      node.exposedTools = node.pendingExposedTools;
+    node.registration = result;
+    if (result === "failed") node.exposedTools = [];
     if (this.acknowledgeTimer) clearTimeout(this.acknowledgeTimer);
     this.acknowledgeTimer = undefined;
-    this.state.distributed.exposedTools =
-      this.state.distributed.pendingExposedTools;
-    this.state.distributed.pendingExposedTools = [];
+    node.pendingExposedTools = [];
     this.changed();
   }
   private async heartbeat(slot: Slot) {

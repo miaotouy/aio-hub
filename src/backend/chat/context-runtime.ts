@@ -248,6 +248,7 @@ export class ChatContextRuntime {
         config: executionAgent.toolCallConfig,
         compression: executionAgent.parameters?.contextCompression,
         vcpWsUrl: scope.vcpWsUrl,
+        registration: this.backend.vcpRuntime.distributedRegistration,
         discover: macros.getToolDefinitions,
         searchContext: macros.searchContext,
       });

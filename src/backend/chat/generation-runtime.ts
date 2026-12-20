@@ -187,6 +187,7 @@ export class ChatGenerationRuntime {
           config: pipeline.agent.toolCallConfig,
           compression: pipeline.agent.parameters?.contextCompression,
           vcpWsUrl: pipeline.vcpWsUrl,
+          registration: this.backend.vcpRuntime.distributedRegistration,
           discover: pipeline.macros.getToolDefinitions,
           searchContext: pipeline.macros.searchContext,
         });

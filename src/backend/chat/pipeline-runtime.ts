@@ -338,6 +338,7 @@ export class ChatPipelineRuntime {
                 config: agentConfig.toolCallConfig,
                 compression: agentConfig.parameters?.contextCompression,
                 vcpWsUrl: summary.vcpWsUrl,
+                registration: this.backend.vcpRuntime.distributedRegistration,
                 discover: summary.macros.getToolDefinitions,
                 searchContext: summary.macros.searchContext,
               });

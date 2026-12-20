@@ -38,7 +38,7 @@ export function buildArgBlock(key: string, value: string): string {
   return `${key}:「始」${sanitizeValue(value)}「末」`;
 }
 
-function pickCommandName(method: MethodMetadata): string {
+export function vcpCommandName(method: MethodMetadata): string {
   return method.protocolConfig?.vcpCommand?.trim() || method.name;
 }
 
@@ -63,7 +63,7 @@ export function buildMethodDescription(
   method: MethodMetadata,
   toolId: string
 ): string {
-  const command = pickCommandName(method);
+  const command = vcpCommandName(method);
 
   const lines: string[] = [];
 

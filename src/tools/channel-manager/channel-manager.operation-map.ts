@@ -629,8 +629,8 @@ const operationMap: ManualOperationMap = {
             action(
               "llm.physical.tool-handling",
               "设置工具调用通道",
-              "选择「工具调用通道」；VCP 文本模式下填写分布式注册确认。",
-              "记录工具调用消费方式及分布式注册状态。",
+              "选择「工具调用通道」。使用 VCP 文本协议时可查看当前节点的注册状态。",
+              "保存工具调用的处理方式。",
               {
                 inputs: [
                   field("工具调用通道", undefined, {
@@ -640,15 +640,6 @@ const operationMap: ManualOperationMap = {
                       "透明代理，AIO 消费原生调用",
                       "VCP 文本协议后端消费",
                       "上游消费原生工具调用",
-                    ],
-                  }),
-                  field("AIO 工具分布式注册", undefined, {
-                    condition: "工具调用通道为 VCP 文本协议。",
-                    options: [
-                      "尚未确认",
-                      "已确认所用工具与方法全部注册",
-                      "仅部分注册",
-                      "未注册",
                     ],
                   }),
                 ],

@@ -39,6 +39,12 @@ export function normalizeLlmProfile(
         ? [apiKey]
         : [];
 
+  // 分布式注册随节点连接变化，清理旧渠道中的手动确认。
+  if (rest.toolHandling?.aioDistributedExposure !== undefined) {
+    rest.toolHandling = { ...rest.toolHandling };
+    delete rest.toolHandling.aioDistributedExposure;
+  }
+
   // 2. 深度合并与规范化
   const normalized: LlmProfile = {
     ...DEFAULT_LLM_PROFILE,

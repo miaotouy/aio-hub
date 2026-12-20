@@ -5,6 +5,7 @@ import type { VcpDistributedConfig } from "../../shared/vcp/settings";
 import type { VcpToolManifest } from "../../shared/vcp/distributed";
 import {
   buildMethodDescription,
+  vcpCommandName,
   TOOL_DEFINITION_START,
   TOOL_DEFINITION_END,
 } from "../../shared/tool-calling/vcp-definitions";
@@ -47,8 +48,7 @@ export function createVcpManifests(
       parameters: { type: "object", properties, required: [...required] },
       capabilities: {
         invocationCommands: methods.map((method) => {
-          const command =
-            method.protocolConfig?.vcpCommand?.trim() || method.name;
+          const command = vcpCommandName(method);
           return {
             command,
             description: [

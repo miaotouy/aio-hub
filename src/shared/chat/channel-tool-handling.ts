@@ -44,14 +44,11 @@ const UPSTREAM_PROTOCOLS = new Set<ChannelToolHandling["upstreamProtocol"]>([
   "transparent",
   "none",
 ]);
-const DISTRIBUTED_EXPOSURES = new Set<
-  NonNullable<ChannelToolHandling["aioDistributedExposure"]>
->(["complete", "partial", "none", "unknown"]);
 
 /** 将本地回环地址规范化为统一形式，避免 localhost 与 127.0.0.1 不匹配。 */
 function normalizeHostname(hostname: string): string {
   const lower = hostname.toLowerCase();
-  if (lower === "localhost" || lower === "127.0.0.1" || lower === "::1") {
+  if (lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]") {
     return "localhost";
   }
   return lower;
@@ -90,10 +87,7 @@ export function isChannelToolHandling(
     return false;
   }
 
-  return (
-    handling.aioDistributedExposure === undefined ||
-    DISTRIBUTED_EXPOSURES.has(handling.aioDistributedExposure)
-  );
+  return true;
 }
 
 type ToolChannelProfile = Pick<LlmProfile, "baseUrl" | "toolHandling"> &
@@ -158,13 +152,14 @@ export function resolveChannelToolHandling(
 ): ResolvedChannelToolHandling {
   if (profile && isChannelToolHandling(profile.toolHandling)) {
     const handling: ChannelToolHandling = {
-      ...profile.toolHandling,
+      callConsumer: profile.toolHandling.callConsumer,
+      upstreamProtocol: profile.toolHandling.upstreamProtocol,
       evidence: "explicit",
     };
     return {
       handling,
       source: "explicit",
-      evidence: ["LLM Profile 中的显式工具处理声明"],
+      evidence: ["按渠道设置"],
       isVcpTextChannel:
         handling.callConsumer === "upstream" &&
         handling.upstreamProtocol === "vcp-text",
@@ -199,13 +194,12 @@ export function resolveChannelToolHandling(
       handling: {
         callConsumer: "upstream",
         upstreamProtocol: "vcp-text",
-        aioDistributedExposure: "unknown",
         evidence: "heuristic",
       },
       source: sameHost ? "same-host-heuristic" : "vcp-channel-type",
       evidence: [
         sameHost
-          ? "LLM Profile API 地址与 VCP WebSocket 同主机"
+          ? "API 地址与 VCP 同主机"
           : "渠道类型为 VCP",
       ],
       isVcpTextChannel: true,

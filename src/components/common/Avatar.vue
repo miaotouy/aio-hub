@@ -15,7 +15,7 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   acquireBlobUrl,
   releaseBlobUrl,
@@ -63,12 +63,17 @@ const shouldLoad = ref(false);
 
 // 如果启用了懒加载，使用 IntersectionObserver
 if (props.lazy) {
+  // 会话树可能先于运行快照挂载。组头随后切为立即加载时，别再等下一次相交。
+  watch(
+    () => props.lazy,
+    (lazy) => {
+      if (!lazy) shouldLoad.value = true;
+    }
+  );
   useIntersectionObserver(
     containerRef,
-    ([{ isIntersecting }]) => {
-      if (isIntersecting) {
-        shouldLoad.value = true;
-      }
+    (entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) shouldLoad.value = true;
     },
     {
       rootMargin: props.rootMargin,
@@ -113,8 +118,9 @@ const isImagePath = computed(() => {
 });
 
 // 异步处理路径转换
-const processSrc = async () => {
+const processSrc = async (isCurrent: () => boolean) => {
   const currentSrc = sanitizedSrc.value;
+  isSrcReady.value = false;
 
   if (!currentSrc) {
     isSrcReady.value = true;
@@ -169,13 +175,15 @@ const processSrc = async () => {
     /^[a-zA-Z]:[\\/]/.test(currentSrc) || currentSrc.startsWith("\\\\");
   if (currentSrc.startsWith("appdata://") || isLocalPath) {
     // 如果启用了懒加载且尚未进入视口，则暂停加载
-    if (props.lazy && !shouldLoad.value) {
+    if (!shouldLoad.value) {
       return;
     }
 
     // 3.1 尝试同步获取缓存（避免闪烁）
     const cachedUrl = acquireBlobUrlSync(currentSrc);
     if (cachedUrl) {
+      isSvg.value = false;
+      svgContent.value = "";
       processedSrc.value = cachedUrl;
       managedSrc.value = currentSrc;
       isSrcReady.value = true;
@@ -192,16 +200,20 @@ const processSrc = async () => {
     managedSrc.value = null; // 重置管理状态
 
     const blobUrl = await acquireBlobUrl(currentSrc);
-    // 再次检查 src 是否在等待期间发生了变化
-    if (sanitizedSrc.value !== _currentProcessingSrc) return;
+    if (!isCurrent()) {
+      if (blobUrl) releaseBlobUrl(currentSrc);
+      return;
+    }
 
     if (blobUrl) {
+      managedSrc.value = currentSrc;
       // 如果是 SVG 文件，尝试以内联模式渲染以支持主题适配
       if (currentSrc.toLowerCase().endsWith(".svg")) {
         try {
           // fetch blob url 获取原始内容
           const resp = await fetch(blobUrl);
           const text = await resp.text();
+          if (!isCurrent()) return;
           if (text.includes("<svg")) {
             svgContent.value = processSvgContent(text);
             isSvg.value = true;
@@ -211,6 +223,7 @@ const processSrc = async () => {
             isSvg.value = false;
           }
         } catch (e) {
+          if (!isCurrent()) return;
           processedSrc.value = blobUrl;
           isSvg.value = false;
         }
@@ -218,7 +231,6 @@ const processSrc = async () => {
         processedSrc.value = blobUrl;
         isSvg.value = false;
       }
-      managedSrc.value = currentSrc; // 标记为已管理
     } else {
       console.error(
         `[Avatar Debug] FAILED: Could not acquire blob url for src: ${currentSrc}`
@@ -233,42 +245,22 @@ const processSrc = async () => {
   isSrcReady.value = true;
 };
 
-let _currentProcessingSrc = "";
-
-// 监听器现在会处理旧值的清理
+// 合并同一帧的路径和加载时机变化。只释放实际取得的缓存引用。
 watch(
-  sanitizedSrc,
-  (_newSrc, oldSrc) => {
-    _currentProcessingSrc = _newSrc;
-    // 如果旧的 src 是我们管理的路径，则释放它
-    if (
-      oldSrc &&
-      (oldSrc.startsWith("appdata://") ||
-        /^[a-zA-Z]:[\\/]/.test(oldSrc) ||
-        oldSrc.startsWith("\\\\"))
-    ) {
-      releaseBlobUrl(oldSrc);
-    }
-    processSrc();
+  [sanitizedSrc, shouldLoad],
+  (_, __, onCleanup) => {
+    let active = true;
+    onCleanup(() => {
+      active = false;
+      if (managedSrc.value) {
+        releaseBlobUrl(managedSrc.value);
+        managedSrc.value = null;
+      }
+    });
+    processSrc(() => active);
   },
   { immediate: true }
 );
-
-// 监听 shouldLoad 变化，触发加载
-watch(shouldLoad, (val) => {
-  if (val) {
-    _currentProcessingSrc = sanitizedSrc.value;
-    processSrc();
-  }
-});
-
-// onBeforeUnmount 进行最终清理
-onBeforeUnmount(() => {
-  if (managedSrc.value) {
-    releaseBlobUrl(managedSrc.value);
-    managedSrc.value = null;
-  }
-});
 
 // 判断是否为 emoji（简单判断：单个字符或包含 emoji Unicode 范围）
 const isEmoji = computed(() => {

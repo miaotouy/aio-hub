@@ -33,8 +33,8 @@ const labels: Record<InputCategory, string> = {
   summary: "压缩摘要",
   user: "用户消息",
   assistant: "助手历史",
-  tools: "工具声明与说明",
-  exchange: "工具调用与回执",
+  tools: "工具说明",
+  exchange: "工具结果",
   media: "媒体附件",
   other: "其他注入",
 };

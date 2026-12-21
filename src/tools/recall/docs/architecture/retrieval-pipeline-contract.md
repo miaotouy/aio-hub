@@ -7,7 +7,7 @@
 - 内置产品预设只有 `algorithmic`（算法召回）和 `comprehensive`（综合召回），均为 `product/stable`。普通产品界面不得展示 legacy engine 或模块图。
 - `custom` 是 Playground 专用的执行身份，不是第三个产品预设，不能写入 Agent、Chat、常规 service 或 preset summary。custom trace 的 requested/actual execution ID 均为 `custom`。
 - 结构化接口使用 `presetId`，新文本占位符使用 `preset`。`profile` 和 `engineId` 只允许版本化 legacy parser 读取。
-- pipeline schema 使用 v1；trace 使用 `recall-pipeline-trace-v1`；legacy 配置迁移使用 `recall-retrieval-migration-v1`。不同预设、算法版本和 Embedding 身份必须使用隔离的缓存空间。
+- pipeline schema 使用 v1，trace 使用 `recall-pipeline-trace-v1`。不同预设、算法版本和 Embedding 身份必须使用隔离的缓存空间。
 - 每次编译分配 `runId`。compile、prepare、run response 和 trace 必须共同携带 `runId + configHash`；不匹配的晚响应只能标记为 stale，不能覆盖当前结果。需要查询向量的 bundle 还必须携带当前活动 Embedding 模型身份与资产代际。
 
 ## 执行与评分边界
@@ -33,7 +33,7 @@
 - Recall service、Chat 被动召回、Agent tool 与 Agent 配置通过 pipeline service 调用；该 service 先编译，再按 external requirements 准备产物，最后执行 Runner。
 - 常规产品路径仅使用 Recall 全局活动 Embedding 模型。Chat、Agent、占位符和普通 service 不得逐查询切换模型；切换全局模型时必须轮换版本化活动资产代际，并让 query bundle 与缓存同时按完整模型身份和资产代际隔离。
 - 自定义管线仅属于 Playground。`recall_list_retrieval_modules` 只返回后端已注册模块；custom compile/run 会强制固定 Playground ID 与算法版本、限制节点数，并继续由 compiler 校验参数、依赖、artifact、预算和唯一 finalizer。custom 不支持 fallback，常规产品只允许 preset summary 声明的 overrides；Playground 不保存自定义配置、运行结果或 trace，也不输出自动质量评分。查询残差标签扩展如后续立项，只能先作为独立实验模块进入自定义管线；实验存在不意味着稳定预设获得该能力。
-- legacy parser 独立于运行时保留。未知 legacy ID 返回 `legacy-id-unknown`，不得静默选择默认预设；workspace、Agent、preset message 和 Agent tool 参数中的旧 ID 必须只经过版本化迁移入口。
+- Playground 恢复时优先使用已保存的有效 `presetId`，再读取旧 `engineId`。跳过无法识别的槽位，只有一个可用槽位时用另一预设补齐，没有可用槽位时恢复两个默认槽位。
 
 ## Legacy 能力盘点与拆分边界
 
@@ -56,15 +56,15 @@
 - 内容向量、标签向量和原子标签扩展模块可以共享同一 query embedding bundle，但必须保留可区分的信号与 trace。
 - 查询残差标签扩展若进入后续实验，必须消费同一 query embedding 和基础标签种子，只输出可区分的补充标签种子；它不得修改原始 query embedding、直接产生候选或复用 legacy Blender 的非正交投影累加实现。基础、残差和合并种子必须使用显式 artifact 契约。
 - `bounded-tag-propagation` 使用 `maxHops <= 3`、每节点邻居数、整次查询总状态数和总出流约束；邻居按共现权重和标签名稳定截取。`query-energy-field` 记录模型签名、配置哈希、截断及回流抑制；图代际由确定性序列化后的 `cooccurrence-v1` 图内容计算，外部 artifact generation 仅作为来源代际另行记录。
-- 新管线不得将多项原子能力重新包装成 Lens、Blender 或等价 facade；旧名称只允许 legacy parser、迁移报告和删除前诊断读取。
+- 新管线以独立模块提供原子能力。旧名称供配置兼容和历史诊断读取。
 
 ## Legacy 调用与删除门槛
 
 - 产品、Agent 与 Chat 已不调用 `recall_search` 或 `recall_list_engines`。管理页局部搜索和 Agent 条目定位固定使用 `algorithmic` preset；legacy registry、commands 与引擎实现已经删除。
-- Playground workspace 只保留集合、查询和 `presetId / limit`；legacy migration 将 `engineId` 转换为 `presetId`，并使旧 config、results、trace 和运行状态失效。
+- Playground 保存集合、查询、槽位 ID 和 `presetId / limit`。读入旧槽位时将 `engineId` 映射为 `presetId`，可从旧 `config.limit` 恢复结果上限。
 - service、管理页搜索、Chat processor 和 Agent tool 必须统一经过 pipeline service；后台 Chat 路径不得弹出交互式模型或覆盖率对话框。
 - Agent settings、binding、占位符和工具参数只保留版本化 legacy read；新写入只能使用 `defaultPresetId`、`presetId` 和 `preset`。
-- legacy 检索缓存不转换到新缓存空间。旧 ID 仅保留在版本化迁移器、迁移夹具、历史 monitor payload 与 legacy trace 类型中，不得重新接入运行时。
+- 新预设使用独立的检索缓存空间。历史 Monitor payload 和 legacy trace 保留原有 ID。
 
 ## 可观测性
 

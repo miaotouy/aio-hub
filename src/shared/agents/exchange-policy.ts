@@ -21,7 +21,6 @@ export const agentFields = {
   assetCollection: "local",
   createdAt: "local",
   lastUsedAt: "local",
-  recallMigrationIssues: "local",
   profileId: "local",
   userProfileId: "local",
   quickActionSetIds: "local",

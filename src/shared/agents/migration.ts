@@ -87,6 +87,7 @@ export function createAgentMigrator(
     knowledgeBaseConfig?: LegacyRecallConfig;
     knowledgeSettings?: LegacyRecallSettings;
     knowledgeConfig?: Record<string, unknown>;
+    recallMigrationIssues?: unknown;
   };
 
   /**
@@ -244,44 +245,21 @@ export function createAgentMigrator(
       : legacyAgent.knowledgeSettings;
     const toolConfig = agent.toolCallConfig;
     let changed = false;
-    const addMigrationIssue = (
-      code: "unsupported-legacy-engine" | "unsupported-legacy-profile",
-      field: string,
-      legacyValue: string
-    ) => {
-      const issues = (agent.recallMigrationIssues ??= []);
-      if (
-        issues.some(
-          (issue) =>
-            issue.code === code &&
-            issue.field === field &&
-            issue.legacyValue === legacyValue
-        )
-      ) {
-        return;
-      }
-      issues.push({
-        code,
-        field,
-        legacyValue,
-        message: `无法自动迁移旧 Recall ${field}=${legacyValue}；请在 Agent 编辑器中选择算法召回或综合召回。`,
-      });
+    if ("recallMigrationIssues" in legacyAgent) {
+      delete legacyAgent.recallMigrationIssues;
       changed = true;
-    };
-    const profileToPreset = (profile: unknown, field: string) => {
+    }
+    const profileToPreset = (profile: unknown): RecallPresetId | undefined => {
       if (profile === "semantic" || profile === "associative") {
-        return "comprehensive" as RecallPresetId;
-      }
-      if (typeof profile === "string" && profile) {
-        addMigrationIssue("unsupported-legacy-profile", field, profile);
+        return "comprehensive";
       }
       return undefined;
     };
-    const engineToPreset = (engineId: unknown, field: string) => {
+    const engineToPreset = (engineId: unknown): RecallPresetId | undefined => {
       if (engineId === undefined || engineId === null || engineId === "") {
-        return "comprehensive" as RecallPresetId;
+        return "comprehensive";
       }
-      if (engineId === "keyword") return "algorithmic" as RecallPresetId;
+      if (engineId === "keyword") return "algorithmic";
       if (
         engineId === "vector" ||
         engineId === "lens" ||
@@ -289,10 +267,7 @@ export function createAgentMigrator(
         engineId === "semantic" ||
         engineId === "associative"
       ) {
-        return "comprehensive" as RecallPresetId;
-      }
-      if (typeof engineId === "string") {
-        addMigrationIssue("unsupported-legacy-engine", field, engineId);
+        return "comprehensive";
       }
       return undefined;
     };
@@ -327,10 +302,7 @@ export function createAgentMigrator(
     if (!legacyConfig && !legacySettings) {
       for (const binding of agent.recallConfig?.bindings ?? []) {
         if (!binding.presetId) {
-          const presetId = profileToPreset(
-            binding.profile,
-            `recallConfig.bindings[${binding.recallId}].profile`
-          );
+          const presetId = profileToPreset(binding.profile);
           if (presetId) {
             binding.presetId = presetId;
             delete binding.profile;
@@ -339,10 +311,7 @@ export function createAgentMigrator(
         }
       }
       if (agent.recallSettings && !agent.recallSettings.defaultPresetId) {
-        const presetId = profileToPreset(
-          agent.recallSettings.defaultProfile,
-          "recallSettings.defaultProfile"
-        );
+        const presetId = profileToPreset(agent.recallSettings.defaultProfile);
         if (presetId) {
           agent.recallSettings.defaultPresetId = presetId;
           delete agent.recallSettings.defaultProfile;
@@ -350,14 +319,9 @@ export function createAgentMigrator(
         }
       }
       if (changed)
-        logger.info("迁移 Agent Recall 工具权限", { agentId: agent.id });
+        logger.info("迁移 Agent Recall 配置", { agentId: agent.id });
       return changed;
     }
-
-    const defaultPresetId = engineToPreset(
-      legacySettings?.defaultEngineId,
-      "knowledgeSettings.defaultEngineId"
-    );
 
     if (!agent.recallConfig) {
       agent.recallConfig = {
@@ -379,6 +343,7 @@ export function createAgentMigrator(
       changed = true;
     }
     if (!agent.recallSettings) {
+      const defaultPresetId = engineToPreset(legacySettings?.defaultEngineId);
       agent.recallSettings = {
         ...(defaultPresetId ? { defaultPresetId } : {}),
         defaultLimit: legacySettings?.defaultLimit,
@@ -392,10 +357,7 @@ export function createAgentMigrator(
       changed = true;
     }
     if (agent.recallSettings && !agent.recallSettings.defaultPresetId) {
-      const presetId = profileToPreset(
-        agent.recallSettings.defaultProfile,
-        "recallSettings.defaultProfile"
-      );
+      const presetId = profileToPreset(agent.recallSettings.defaultProfile);
       if (presetId) {
         agent.recallSettings.defaultPresetId = presetId;
         delete agent.recallSettings.defaultProfile;

@@ -62,8 +62,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 
 检索管线模块化已冻结 `recall-retrieval-pipeline-v1` 契约和
 `algorithmic / comprehensive` 两个预设 ID。Rust 与 TypeScript 通过
-`recall-pipeline-contract-v1.json` 共享序列化夹具；旧 ID 迁移规则使用
-`recall-retrieval-migration-v1`。后端已有生产 module registry、compiler、串行 Runner、
+`recall-pipeline-contract-v1.json` 对照内置预设。后端已有生产 module registry、compiler、串行 Runner、
 公共过滤/finalizer 和两个内置预设，并通过独立 IPC 提供 preset 列表、编译与运行。
 `algorithmic` 不声明外部产物依赖，不读取查询向量，也不会触发 Embedding 请求。
 
@@ -72,7 +71,7 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 Recall service、Chat 被动召回、Agent tool、Agent 配置、管理页局部搜索和 Playground 已通过 pipeline service 使用预设；
 该 service 先编译配置，再按编译结果准备外部产物并执行 Runner。legacy `RetrievalEngine`
 registry、`recall_search` / `recall_list_engines` commands 及 Keyword、Vector、Lens、Blender
-实现已经删除；旧 ID 只由版本化迁移器、夹具和历史 trace 读取。`comprehensive` 已包含
+实现已经删除。旧选择由 Playground 和 Agent 的配置加载路径转换，历史 trace 仍可读取旧 ID。`comprehensive` 已包含
 关键词、内容向量与原子标签图模块，并复用同一请求的查询向量 bundle：`tag-vector-recall`
 输出标签种子，`bounded-tag-propagation` 生成受限的查询能量场，`tag-to-entry-expansion`
 输出 `tag-graph` 候选。当前稳定预设不包含查询残差标签扩展，也不以标签上下文改写
@@ -128,7 +127,7 @@ running -> outcome` 状态机。controller 只接受与当前 `runId + configHas
 
 ### 4.3 搜索与 Chat 召回
 
-1. 调用方通过 `services/api.ts` 构造预设查询；旧 `engineId` 只由版本化迁移器读取，旧 `profile` 由占位符或 Agent migration 转换为预设。
+1. 调用方通过 `services/api.ts` 构造预设查询。Playground 恢复旧槽位时读取 `engineId`，旧 `profile` 由占位符或 Agent migration 转换为预设。
 2. service 编译管线，以 `presetId`、配置哈希、算法版本和 Embedding 身份查询缓存。
 3. 缓存未命中时，Runner 仅在编译结果声明 `query-embedding` 时准备主/次查询的融合向量，并将 bundle 交给各检索模块复用。
 4. Runner 执行候选、归一化、融合、过滤和 finalizer；前端按需格式化结果并执行字符上限截断。
@@ -197,10 +196,10 @@ Windows 生产资源已通过真实系统选择器验证多文件导入、损坏
 
 ## 7. 兼容与后续迁移
 
-- `knowledgeBaseConfig`、`knowledgeSettings`、`kbId`、`kbName` 与 `kb-*` 权限 key 只由版本化 Agent migration 读取，迁移后立即删除。
+- Agent 加载或导入时转换 `knowledgeBaseConfig`、`knowledgeSettings`、`kbId`、`kbName` 和 `kb-*` 权限 key，已有 Recall 配置和新权限 key 优先。
 - `{{kb}}` / `{{kb_list}}` 与旧 Knowledge processor 已删除；旧 `【kb】` / 历史位置参数 `【knowledge】` 仅生成可定位告警，不触发检索。
 - 工作台路径为 `/recall`，集合与条目分别使用 `RecallCollection` 和 `RecallEntry`。旧 Agent 工具绑定保留 `recall-basic` 和 `recall-admin` 标识。
-- 兼容配置必须在版本化迁移中统一转换，不能在各组件挂载时继续扩散临时修补。
+- Playground 加载保存的槽位时将 `keyword` 映射为 `algorithmic`，将 `vector`、`lens`、`blender`、`semantic`、`associative` 映射为 `comprehensive`。没有可恢复的槽位时使用算法召回和综合召回两个默认槽位。
 - 新代码不得向 Knowledge 域导入 Recall 业务类型，也不得新增 `Thought` 作为第三套领域名。
 
 检索管线的实施顺序与阶段完成门槛见

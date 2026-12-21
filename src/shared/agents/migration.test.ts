@@ -212,8 +212,10 @@ describe("agent recall migration", () => {
     expect(agent).not.toHaveProperty("knowledgeSettings");
   });
 
-  it("keeps an unknown legacy profile and records a recoverable migration issue", () => {
-    const agent = legacyAgent();
+  it("drops obsolete diagnostics while keeping an unknown legacy profile", () => {
+    const agent = Object.assign(legacyAgent(), {
+      recallMigrationIssues: [{ legacyValue: "experimental" }],
+    });
     delete (agent as any).knowledgeBaseConfig;
     delete (agent as any).knowledgeSettings;
     agent.recallConfig = { enabled: true, bindings: [] };
@@ -222,13 +224,7 @@ describe("agent recall migration", () => {
     expect(migrateAgent(agent)).toBe(true);
     expect(agent.recallSettings?.defaultPresetId).toBeUndefined();
     expect(agent.recallSettings?.defaultProfile).toBe("experimental");
-    expect(agent.recallMigrationIssues).toEqual([
-      expect.objectContaining({
-        code: "unsupported-legacy-profile",
-        field: "recallSettings.defaultProfile",
-        legacyValue: "experimental",
-      }),
-    ]);
+    expect(agent).not.toHaveProperty("recallMigrationIssues");
     expect(migrateAgent(agent)).toBe(false);
   });
 });

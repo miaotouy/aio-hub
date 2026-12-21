@@ -73,7 +73,7 @@ type ImportDecision = {
 
 | 分组 | 字段 | 交换规则 |
 | --- | --- | --- |
-| 身份与诊断 | `id`、`repositoryRevision`、`createdAt`、`lastUsedAt`、`recallMigrationIssues` | 留在本机。导入目标从决策取得。 |
+| 身份与时间 | `id`、`repositoryRevision`、`createdAt`、`lastUsedAt` | 留在本机。导入目标从决策取得。 |
 | 角色说明 | `agentSchemaVersion`、`agentVersion`、`name`、`displayName`、`description`、`tags`、`category` | 携带作者内容，按现有迁移规则解析。 |
 | 预设 | `presetMessages`、`presetGroups`、`presetSources`、`displayPresetCount` | 一起处理。保留组合正文全部备选、消息顺序、组状态和显式接管的来源。清除计算缓存。 |
 | 开局 | `greetings`、`defaultGreetingId` | 一起处理。默认项须属于新列表。逐项区分私有附件和本机全局附件。 |

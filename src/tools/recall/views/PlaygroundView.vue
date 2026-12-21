@@ -12,7 +12,6 @@ import { customMessage } from "@/utils/customMessage";
 import SearchSlot from "../components/SearchSlot.vue";
 import RecallResultDetailDialog from "../components/RecallResultDetailDialog.vue";
 import type { RetrievalPipelineRunSnapshot } from "../composables/useRetrievalPipelineRun";
-import { LEGACY_RETRIEVAL_PRESET_MAP } from "../core/retrievalPipelineMigration";
 import {
   listRetrievalModules,
   listRetrievalPresets,
@@ -24,6 +23,15 @@ import type {
   RecallRetrievalModuleInfo,
 } from "../../../shared/recall/types/pipeline";
 import type { RecallResult } from "../../../shared/recall/types/search";
+
+const LEGACY_PRESETS = new Map<string, RecallPresetId>([
+  ["keyword", "algorithmic"],
+  ["vector", "comprehensive"],
+  ["lens", "comprehensive"],
+  ["blender", "comprehensive"],
+  ["semantic", "comprehensive"],
+  ["associative", "comprehensive"],
+]);
 
 interface SlotData {
   id: string;
@@ -100,7 +108,7 @@ function restoreSlots(saved: unknown): SlotData[] {
       record.presetId === "algorithmic" || record.presetId === "comprehensive"
         ? record.presetId
         : typeof record.engineId === "string"
-          ? LEGACY_RETRIEVAL_PRESET_MAP[record.engineId]
+          ? LEGACY_PRESETS.get(record.engineId)
           : undefined;
     if (!presetId) return [];
     const legacyConfig =

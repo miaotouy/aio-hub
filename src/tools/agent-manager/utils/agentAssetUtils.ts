@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  AGENT_ASSET_PROTOCOL,
-  resolveAgentAssetRef,
-} from "@/shared/agents/asset-refs";
+import { AGENT_ASSET_PROTOCOL } from "@/shared/agents/asset-refs";
 import {
   messageAssetPattern,
   resolveMessageAsset,
@@ -23,7 +20,6 @@ import {
 } from "@/shared/agents/asset-bindings";
 import { computed, type Ref } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
-import { getAgentPrivateAssetPath } from "../services/agentPrivateAssetClient";
 import { getAppConfigDir } from "@/utils/appPath";
 import type { ChatAgent, AgentAsset } from "../../../shared/agents/types";
 import { createModuleLogger } from "@/utils/logger";
@@ -229,24 +225,6 @@ export function resolveAgentAssetUrlSync(
   return (asset && buildAgentAssetUrlSync(asset, agent)) ?? assetUrl;
 }
 
-/** @deprecated 优先使用 resolveAgentAssetUrlSync。 */
-export async function resolveAgentAssetUrl(
-  assetUrl: string,
-  agent: ChatAgent
-): Promise<string> {
-  const asset = resolveAgentAssetRef(assetUrl, agent);
-  if (!asset) return assetUrl;
-  const url = buildAgentAssetUrlSync(asset, agent);
-  if (url) return url;
-  try {
-    const fullPath = await getAgentPrivateAssetPath(agent.id, asset.path);
-    return convertFileSrc(fullPath);
-  } catch (error) {
-    logger.error("Failed to resolve asset path", error as Error);
-    return assetUrl;
-  }
-}
-
 /**
  * 同步版本：处理消息内容中的所有资产引用
  * 支持 HTML src 属性和 Markdown 语法
@@ -340,99 +318,6 @@ export function processMessageAssetsSync(
     result = result.replace(filePattern, (url) => {
       try {
         // 提取路径部分：支持 file:// 和 file:///
-        let path = url.replace(/^file:\/{2,3}/, "");
-        path = decodeURIComponent(path).replace(/\\/g, "/");
-        return convertFileSrc(path);
-      } catch (e) {
-        return url;
-      }
-    });
-  }
-
-  return result;
-}
-
-/**
- * 异步版本：处理消息内容中的所有资产引用
- * 支持 HTML src 属性和 Markdown 语法
- *
- * @param content 消息内容
- * @param agent 当前智能体对象
- * @returns 替换后的内容
- * @deprecated 推荐使用 processMessageAssetsSync
- */
-export async function processMessageAssets(
-  content: string,
-  agent?: ChatAgent
-): Promise<string> {
-  const hasAgentAsset = content.includes("agent-asset://");
-  const hasFileAsset = content.includes("file://");
-
-  if (!hasAgentAsset && !hasFileAsset) return content;
-
-  // 优先尝试同步处理
-  if (_cachedAppDataDir) {
-    return processMessageAssetsSync(content, agent);
-  }
-
-  if (hasAgentAsset && !agent) return content;
-
-  // 回退到异步处理
-  let result = content;
-
-  // 1. 处理 HTML src 属性: src="agent-asset://..." 或 src='agent-asset://...'
-  if (hasAgentAsset && agent) {
-    const htmlPattern = /src=["'](agent-asset:\/\/[^"']+)["']/g;
-    const htmlMatches = Array.from(content.matchAll(htmlPattern));
-
-    for (const match of htmlMatches) {
-      const fullMatch = match[0];
-      const assetUrl = match[1];
-      const resolvedUrl = await resolveAgentAssetUrl(assetUrl, agent);
-
-      if (resolvedUrl !== assetUrl) {
-        const quote = fullMatch.includes('"') ? '"' : "'";
-        result = result.replace(
-          fullMatch,
-          `src=${quote}${resolvedUrl}${quote}`
-        );
-      }
-    }
-
-    // 2. 处理 Markdown 语法: ![alt](agent-asset://...) 或 [link](agent-asset://...)
-    const mdPattern = /\((agent-asset:\/\/[^)]+)\)/g;
-    const mdMatches = Array.from(result.matchAll(mdPattern));
-
-    for (const match of mdMatches) {
-      const fullMatch = match[0];
-      const assetUrl = match[1];
-      const resolvedUrl = await resolveAgentAssetUrl(assetUrl, agent);
-
-      if (resolvedUrl !== assetUrl) {
-        result = result.replace(fullMatch, `(${resolvedUrl})`);
-      }
-    }
-  }
-
-  // 3. 处理本地文件链接 file://
-  if (hasFileAsset) {
-    // 逻辑与同步版本保持一致
-    const htmlFilePattern = /src=["'](file:\/\/[^"']+)["']/g;
-    result = result.replace(htmlFilePattern, (match, url) => {
-      try {
-        let path = url.replace(/^file:\/{2,3}/, "");
-        path = decodeURIComponent(path).replace(/\\/g, "/");
-        const resolved = convertFileSrc(path);
-        const quote = match.includes('"') ? '"' : "'";
-        return `src=${quote}${resolved}${quote}`;
-      } catch (e) {
-        return match;
-      }
-    });
-
-    const filePattern = /file:\/\/[^"'\s<>\)]+?(?=[)\]"'\s<>]|$)/g;
-    result = result.replace(filePattern, (url) => {
-      try {
         let path = url.replace(/^file:\/{2,3}/, "");
         path = decodeURIComponent(path).replace(/\\/g, "/");
         return convertFileSrc(path);

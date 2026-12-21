@@ -68,7 +68,11 @@ const images = (count = 3) =>
     width: 10,
     height: 10,
   }));
-async function fixture(job = true, patch: Record<string, unknown> = {}) {
+async function fixture(
+  job = true,
+  patch: Record<string, unknown> = {},
+  resident = true
+) {
   const directory = path.join(root, "plugins/ocr");
   await fs.mkdir(path.join(directory, "bin"), { recursive: true });
   const executable = path.join(
@@ -107,7 +111,7 @@ async function fixture(job = true, patch: Record<string, unknown> = {}) {
       type: "sidecar",
       host: { appVersion: "*", apiVersion: 3 },
       sidecar: {
-        resident: true,
+        resident,
         startupMethod: "health",
         executable: {
           [process.platform + "-" + process.arch]:
@@ -223,6 +227,39 @@ afterEach(async () => {
     retryDelay: 100,
   });
 });
+it.each([
+  {
+    label: "streaming disabled",
+    capabilities: { streamingResults: false },
+    resident: true,
+  },
+  {
+    label: "missing completion event",
+    capabilities: { completionEvent: undefined },
+    resident: true,
+  },
+  {
+    label: "undeclared cancel method",
+    capabilities: { cancelMethod: "unknown" },
+    resident: true,
+  },
+  { label: "one-shot process", capabilities: {}, resident: false },
+])(
+  "rejects an OCR job manifest with $label before exposing its methods",
+  async ({ capabilities, resident }) => {
+    await fixture(true, capabilities, resident);
+    expect(runtime.snapshot().entries).toMatchObject([
+      {
+        id: "ocr",
+        status: "failed",
+        error: expect.stringContaining("OCR 作业能力"),
+      },
+    ]);
+    expect(registry.list().map((entry) => entry.id)).toEqual([
+      PLUGIN_OCR_TOOL_ID,
+    ]);
+  }
+);
 it("owns job acknowledgements, correlated progress and final results across detached observers", async () => {
   await fixture();
   const receipt = await submit("hold");

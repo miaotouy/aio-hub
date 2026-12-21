@@ -34,6 +34,17 @@ function work(p) {
  if(p.method==='silent') { process.exit(0); }
  if(p.method==='fail') {out(p,'error','private-error-detail'); if(!p.id)process.exit(0);return;}
  if(p.method==='crash') {process.stderr.write('private-error-detail');process.exit(9);}
+ if(p.method==='finish') {
+   const key=p.params.key;
+   const frame=JSON.stringify({type:'result',data:key==='success'?false:'discard-me'});
+   process.stdout.write(frame+'\\n',()=>fs.writeFileSync('sent-'+key,''));
+   const timer=setInterval(()=>{
+     if(!fs.existsSync('exit-'+key))return;
+     clearInterval(timer);
+     process.exit(key==='success'?0:9);
+   },10);
+   return;
+ }
  if(p.method==='hang') {
    const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',windowsHide:true});
    fs.writeFileSync('running-'+p.params.key+'.json',JSON.stringify({pid:process.pid,child:child.pid}));return;
@@ -46,14 +57,20 @@ function work(p) {
 if(process.argv[2]==='oneshot') {let v='';process.stdin.on('data',c=>v+=c);process.stdin.on('end',()=>work(JSON.parse(v)));}
 else rl.createInterface({input:process.stdin}).on('line',v=>work(JSON.parse(v)));
 `;
-const methods = ["echo", "hang", "fail", "crash", "silent", "forward"].map(
-  (name) => ({
-    name,
-    agentCallable: true,
-    parameters: [{ name: "key", type: "string", required: false }],
-    returnType: "object",
-  })
-);
+const methods = [
+  "echo",
+  "hang",
+  "fail",
+  "crash",
+  "silent",
+  "forward",
+  "finish",
+].map((name) => ({
+  name,
+  agentCallable: true,
+  parameters: [{ name: "key", type: "string", required: false }],
+  returnType: "object",
+}));
 async function fixture(
   id: string,
   resident = false,
@@ -119,14 +136,18 @@ async function wait<T>(
 }
 const terminal = (s: ToolTaskSnapshot) =>
   ["completed", "failed", "cancelled", "interrupted"].includes(s.status);
-async function call(id: string, method = "echo", args: ToolArguments = {}) {
-  const receipt = await tools.submitUser({
+function submitCall(id: string, method: string, args: ToolArguments) {
+  return tools.submitUser({
     operationId: crypto.randomUUID(),
     toolId: id,
     method,
     args,
   });
-  return wait(async () => (await tools.read(receipt.id)).snapshot, terminal);
+}
+const readTask = async (id: string) => (await tools.read(id)).snapshot;
+async function call(id: string, method = "echo", args: ToolArguments = {}) {
+  const receipt = await submitCall(id, method, args);
+  return wait(() => readTask(receipt.id), terminal);
 }
 async function policy(states: Record<string, boolean>) {
   await management.saveStates({
@@ -229,6 +250,52 @@ it("admits declared sidecar methods through durable user tasks and supplies only
       args: {},
     })
   ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+});
+it("settles concurrent one-shot calls independently after exit and discards output from a failed process", async () => {
+  const folder = await fixture("one");
+  await runtime.refresh();
+  const [success, failure] = await Promise.all([
+    submitCall("one", "finish", { key: "success" }),
+    submitCall("one", "finish", { key: "failure" }),
+  ]);
+  const sent = (key: string) =>
+    wait(
+      () =>
+        fs.access(path.join(folder, "sent-" + key)).then(
+          () => true,
+          () => false
+        ),
+      Boolean
+    );
+  await Promise.all([sent("success"), sent("failure")]);
+
+  await fs.writeFile(path.join(folder, "exit-failure"), "");
+  const failed = await wait(() => readTask(failure.id), terminal);
+  expect(failed).toMatchObject({
+    status: "failed",
+    error: { code: "PLUGIN_EXECUTION_FAILED" },
+  });
+  expect(failed.result ?? null).toBeNull();
+  expect(terminal(await readTask(success.id))).toBe(false);
+
+  await fs.writeFile(path.join(folder, "exit-success"), "");
+  expect(await wait(() => readTask(success.id), terminal)).toMatchObject({
+    status: "completed",
+    result: false,
+  });
+});
+it("continues serving API v2 one-shot calls with their original request shape", async () => {
+  await fixture("legacy", false, false, {
+    host: { appVersion: ">=999.0.0", apiVersion: 2 },
+  });
+  await runtime.refresh();
+
+  const task = await call("legacy", "echo", { key: "legacy" });
+  expect(task).toMatchObject({
+    status: "completed",
+    result: { params: { key: "legacy" }, settings: { flag: true } },
+  });
+  expect(task.result).not.toHaveProperty("hostContext");
 });
 it("initializes resident code once per backend lifetime, isolates dev identity and recovers after crash without replaying a failed call", async () => {
   await fixture("resident", true);
@@ -420,30 +487,28 @@ it("restarts settings-dependent residents, preserves failed configuration bytes 
   await runtime.refresh();
   expect((await call("resident")).status).toBe("completed");
 });
-it("diagnoses incompatible sidecars and incomplete job protocols", async () => {
+it("reports incompatible API, app and platform requirements before exposing Sidecar methods", async () => {
   await fixture("future", true, false, {
     host: { appVersion: "*", apiVersion: 999 },
   });
-  await fixture("job", true, false, {
-    contributions: [
-      {
-        type: "ocr-engine",
-        id: "job",
-        name: "Job",
-        method: "echo",
-        capabilities: { executionMode: "job" },
-      },
-    ],
+  await fixture("future-app", true, false, {
+    host: { appVersion: ">=999.0.0", apiVersion: 3 },
+  });
+  await fixture("missing-binary", true, false, {
+    sidecar: { executable: {} },
   });
   await runtime.refresh();
-  expect(runtime.snapshot().entries).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: "future", status: "failed" }),
-    ])
-  );
-  expect(runtime.snapshot().entries.find((p) => p.id === "job")?.status).toBe(
-    "failed"
-  );
+  const { entries } = runtime.snapshot();
+  for (const [id, reason] of [
+    ["future", "宿主 API"],
+    ["future-app", "应用版本"],
+    ["missing-binary", "当前系统"],
+  ]) {
+    expect(entries.find((entry) => entry.id === id)).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining(reason),
+    });
+  }
   expect(registry.list()).toEqual([]);
 });
 it("shuts down backend-owned residents and pending one-shot descendants before returning", async () => {

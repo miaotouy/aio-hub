@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { useRouter } from "vue-router";
-import { llmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
+import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { useTranscriptionStore } from "@/tools/transcription/stores/transcriptionStore";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { customMessage } from "@/utils/customMessage";
@@ -44,7 +44,7 @@ export function useFFmpegIntegration() {
   const sendToChat = async (path: string) => {
     try {
       if (!(await checkFileExists(path, "LLM Chat"))) return;
-      await llmChatRegistry.addAttachmentsFromPaths([path]);
+      await llmChatService.addAttachmentsFromPaths([path]);
       router.push("/llm-chat");
       customMessage.success("已发送至 LLM Chat");
     } catch (error) {

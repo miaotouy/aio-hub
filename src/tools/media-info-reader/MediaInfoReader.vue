@@ -180,7 +180,7 @@ import { createModuleErrorHandler } from "@utils/errorHandler";
 import { useMediaInfoParser } from "./composables/useMediaInfoParser";
 import { useAssetManager, type Asset } from "@/composables/useAssetManager";
 import { useMediaInfoState } from "./composables/useMediaInfoState";
-import { llmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
+import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { customMessage } from "@/utils/customMessage";
 
 const logger = createModuleLogger("MediaInfoReader");
@@ -363,7 +363,7 @@ const sendToChat = async () => {
   try {
     // 1. 准备附件
     if (state.value.currentAsset) {
-      llmChatRegistry.addAssets([state.value.currentAsset]);
+      llmChatService.addAssets([state.value.currentAsset]);
     }
 
     // 2. 准备文本内容与语言标识
@@ -407,7 +407,7 @@ const sendToChat = async () => {
         ? `\`\`\`${language}\n${content}\n\`\`\``
         : content;
 
-      llmChatRegistry.addContentToInput(header + wrappedContent);
+      llmChatService.addContentToInput(header + wrappedContent);
     }
 
     customMessage.success("已发送到聊天");

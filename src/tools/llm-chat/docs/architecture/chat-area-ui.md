@@ -158,7 +158,7 @@
 - **持久化**：[useChatInputDraftStorage](../../composables/storage/useChatInputDraftStorage.ts) 通过配置管理器保存 `{appConfigDir}/llm-chat/input-drafts.json`。草稿包含正文、真实附件、文本材料、Knowledge 引用、临时模型、续写模型和时间；剪贴板随同保存。读取 localStorage 草稿时，先保存到配置文件，再清理来源数据。
 - **发送清理**：发送携带当前草稿快照，后台受理后仅清理已提交且随后未继续编辑的内容；保存失败时输入区显示重试入口。
 - **工具栏与面板**：[MessageInputToolbar.vue](../../components/message-input/MessageInputToolbar.vue) 提供输入设置、宏变量、会话、工具、Knowledge 和画布等操作，复用公共输入面板容器。快捷操作按 Agent、用户档案与全局绑定合并显示；管理入口打开快捷操作管理器。
-- **跨工具调用**：[llm-chat.registry.ts](../../llm-chat.registry.ts) 通过 [llmChatService](../../services/llmChatService.ts) 提供读写输入、附件与草稿的接口。
+- **跨工具调用**：[llmChatService](../../services/llmChatService.ts) 提供读写输入、附件与草稿的接口。
 - **编辑器生命周期**：CodeMirror 卸载时销毁实例并清理引用，后续 watch 跳过已销毁的编辑器。
 
 ## 6. 窗口分离与同步 (Detached Window & Sync)

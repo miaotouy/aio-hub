@@ -12,13 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/**
- * LLM Chat 核心业务服务
- *
- * 包含输入框管理、消息发送、会话管理等核心业务逻辑。
- * 从 llm-chat.registry.ts 中抽离，以便于维护和复用。
- */
-
 import {
   addContentToInput,
   type AddContentOptions,
@@ -26,36 +19,18 @@ import {
 } from "./addContentToInput";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useLlmChatStore } from "../stores/llmChatStore";
-import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { useUserProfileStore } from "../stores/userProfileStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
 import type { Asset } from "@/types/asset-management";
-import type {
-  ChatSessionIndex,
-  ChatSessionDetail,
-} from "../../../shared/chat/session";
-import type { ChatAgent } from "../../../shared/agents/types";
 import type { ModelIdentifier } from "../../../shared/chat/llm";
-import type { UserProfile } from "../../../shared/user-profiles/types";
 
 const logger = createModuleLogger("services/llm-chat-service");
 const errorHandler = createModuleErrorHandler("services/llm-chat-service");
 
-export type {
-  AddContentOptions,
-  InputOperationResult,
-} from "./addContentToInput";
-
-// ==================== 服务类 ====================
-
 export class LlmChatService {
   private _inputManager: ReturnType<typeof useChatInputManager> | null = null;
   private _chatStore: ReturnType<typeof useLlmChatStore> | null = null;
-  private _agentStore: ReturnType<typeof useAgentStore> | null = null;
-  private _userProfileStore: ReturnType<typeof useUserProfileStore> | null =
-    null;
 
   /**
    * 获取输入管理器实例（惰性初始化）
@@ -78,28 +53,6 @@ export class LlmChatService {
   }
 
   /**
-   * 获取智能体 Store（惰性初始化）
-   */
-  private get agentStore() {
-    if (!this._agentStore) {
-      this._agentStore = useAgentStore();
-    }
-    return this._agentStore;
-  }
-
-  /**
-   * 获取用户档案 Store（惰性初始化）
-   */
-  private get userProfileStore() {
-    if (!this._userProfileStore) {
-      this._userProfileStore = useUserProfileStore();
-    }
-    return this._userProfileStore;
-  }
-
-  // ==================== 核心业务方法 ====================
-
-  /**
    * 向输入框添加内容
    * @param content 要添加的内容
    * @param options 添加选项
@@ -109,65 +62,6 @@ export class LlmChatService {
     options: AddContentOptions = {}
   ): InputOperationResult | null {
     return addContentToInput(content, options);
-  }
-
-  /**
-   * 获取当前输入框内容
-   */
-  public getInputContent(): string {
-    return errorHandler.wrapSync(
-      () => {
-        const content = this.inputManager.getContent();
-        logger.debug("获取输入框内容", { contentLength: content.length });
-        return content;
-      },
-      {
-        level: ErrorLevel.WARNING,
-        userMessage: "获取输入框内容失败",
-      }
-    )!;
-  }
-
-  /**
-   * 设置输入框内容（完全覆盖）
-   * @param content 新内容
-   */
-  public setInputContent(content: string): InputOperationResult {
-    return errorHandler.wrapSync(
-      () => {
-        logger.info("设置输入框内容", { contentLength: content.length });
-
-        this.inputManager.setContent(content);
-
-        return {
-          success: true,
-          currentContent: this.inputManager.getContent(),
-          currentAttachmentCount: this.inputManager.attachmentCount.value,
-        };
-      },
-      {
-        level: ErrorLevel.ERROR,
-        userMessage: "设置输入框内容失败",
-        context: { content },
-      }
-    )!;
-  }
-
-  /**
-   * 获取当前附件列表
-   */
-  public getAttachments(): readonly Asset[] {
-    return errorHandler.wrapSync(
-      () => {
-        const attachments = this.inputManager.getAttachments();
-        logger.debug("获取附件列表", { count: attachments.length });
-        return attachments;
-      },
-      {
-        level: ErrorLevel.WARNING,
-        userMessage: "获取附件列表失败",
-      }
-    )!;
   }
 
   /**
@@ -215,72 +109,6 @@ export class LlmChatService {
     );
   }
 
-  /**
-   * 移除单个附件
-   * @param assetId 要移除的附件 ID
-   * @returns 是否成功移除（附件不存在返回 false）
-   */
-  public removeAttachment(assetId: string): boolean {
-    return errorHandler.wrapSync(
-      () => {
-        logger.info("移除附件", { assetId });
-        const removed = this.inputManager.removeAttachment(assetId);
-        if (!removed) {
-          logger.warn("附件不存在", { assetId });
-        }
-        return removed;
-      },
-      {
-        level: ErrorLevel.WARNING,
-        userMessage: "移除附件失败",
-        context: { assetId },
-      }
-    )!;
-  }
-
-  /**
-   * 清空所有附件
-   */
-  public clearAttachments(): void {
-    errorHandler.wrapSync(
-      () => {
-        logger.info("清空附件");
-        this.inputManager.clearAttachments();
-      },
-      {
-        level: ErrorLevel.WARNING,
-        userMessage: "清空附件失败",
-      }
-    );
-  }
-
-  /**
-   * 清空输入框和附件
-   */
-  public clearInput(): InputOperationResult {
-    return errorHandler.wrapSync(
-      () => {
-        logger.info("清空输入框和附件");
-        this.inputManager.clear();
-
-        return {
-          success: true,
-          currentContent: "",
-          currentAttachmentCount: 0,
-        };
-      },
-      {
-        level: ErrorLevel.WARNING,
-        userMessage: "清空输入框失败",
-      }
-    )!;
-  }
-
-  // ==================== 高级封装方法（Agent 调用接口）====================
-
-  /**
-   * 获取输入框的完整状态（推荐 Agent 使用）
-   */
   public getInputState(sessionId?: string): {
     content: string;
     contentLength: number;
@@ -293,8 +121,10 @@ export class LlmChatService {
     const draft = sessionId
       ? this.inputManager.getDraftSnapshot(sessionId)
       : undefined;
-    const content = draft ? draft.text : this.getInputContent();
-    const attachments = draft ? draft.attachments : this.getAttachments();
+    const content = draft ? draft.text : this.inputManager.getContent();
+    const attachments = draft
+      ? draft.attachments
+      : this.inputManager.getAttachments();
 
     return {
       content,
@@ -307,141 +137,6 @@ export class LlmChatService {
         ? (draft.temporaryModel ?? null)
         : this.inputManager.temporaryModel.value,
     };
-  }
-
-  /**
-   * 预处理工作流：获取内容 -> 处理 -> 写回
-   * 这是一个便捷方法，用于实现"从输入框取内容 -> 处理 -> 写回"的工作流
-   *
-   * @param processor 处理函数，接收当前内容，返回处理后的内容
-   */
-  public async processContent(
-    processor: (content: string) => string | Promise<string>
-  ): Promise<InputOperationResult> {
-    const result = await errorHandler.wrapAsync(
-      async () => {
-        const originalContent = this.getInputContent();
-        logger.info("开始处理输入框内容", {
-          originalLength: originalContent.length,
-        });
-
-        const processedContent = await processor(originalContent);
-
-        logger.info("内容处理完成", {
-          originalLength: originalContent.length,
-          processedLength: processedContent.length,
-        });
-
-        return this.setInputContent(processedContent);
-      },
-      {
-        level: ErrorLevel.ERROR,
-        userMessage: "处理输入框内容失败",
-      }
-    );
-
-    // 如果发生错误，返回当前状态
-    return (
-      result || {
-        success: false,
-        currentContent: this.getInputContent(),
-        currentAttachmentCount: this.inputManager.attachmentCount.value,
-      }
-    );
-  }
-
-  /**
-   * 确保所有相关的 Store 已初始化并加载数据
-   */
-  public async ensureInitialized(): Promise<void> {
-    const tasks = [];
-
-    if (this.agentStore.agents.length === 0) {
-      tasks.push(this.agentStore.loadAgents());
-    }
-
-    if (this.userProfileStore.profiles.length === 0) {
-      tasks.push(this.userProfileStore.loadProfiles());
-    }
-
-    if (this.chatStore.sessions.length === 0) {
-      tasks.push(this.chatStore.loadSessions());
-    }
-
-    if (tasks.length > 0) {
-      logger.info("正在惰性初始化 LlmChat 数据...");
-      await Promise.all(tasks);
-    }
-  }
-
-  /**
-   * 获取所有会话
-   */
-  public getSessions(): ChatSessionIndex[] {
-    if (this.chatStore.sessions.length === 0) {
-      this.chatStore.loadSessions();
-    }
-    return this.chatStore.sessions;
-  }
-
-  /**
-   * 获取当前活跃会话
-   */
-  public getCurrentSession(): ChatSessionIndex | null {
-    return this.chatStore.currentSession;
-  }
-
-  /**
-   * 获取当前活跃会话详情
-   */
-  public getCurrentSessionDetail(): ChatSessionDetail | null {
-    return this.chatStore.currentSessionDetail;
-  }
-
-  /**
-   * 获取所有智能体
-   */
-  public getAgents(): ChatAgent[] {
-    if (this.agentStore.agents.length === 0) {
-      this.agentStore.loadAgents();
-    }
-    return this.agentStore.agents;
-  }
-
-  /**
-   * 获取当前选中的智能体
-   */
-  public getCurrentAgent(): ChatAgent | null {
-    const { currentAgentId } = useLlmChatUiState();
-    const agentId = currentAgentId.value;
-    return agentId ? this.agentStore.getAgentById(agentId) || null : null;
-  }
-
-  /**
-   * 获取所有用户档案
-   */
-  public getUserProfiles(): UserProfile[] {
-    if (this.userProfileStore.profiles.length === 0) {
-      this.userProfileStore.loadProfiles();
-    }
-    return this.userProfileStore.profiles;
-  }
-
-  /**
-   * 获取当前生效的用户档案（优先使用智能体绑定的档案）
-   * @param agentUserProfileId 智能体绑定的档案 ID
-   */
-  public getEffectiveUserProfile(
-    agentUserProfileId?: string | null
-  ): UserProfile | null {
-    return this.userProfileStore.getEffectiveProfile(agentUserProfileId);
-  }
-
-  /**
-   * 获取全局选中的用户档案
-   */
-  public getGlobalUserProfile(): UserProfile | null {
-    return this.userProfileStore.globalProfile;
   }
 
   /**

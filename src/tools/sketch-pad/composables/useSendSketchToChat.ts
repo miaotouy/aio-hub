@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { assetManagerEngine } from "@/composables/useAssetManager";
-import { llmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
+import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { useRouter } from "vue-router";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
@@ -75,7 +75,7 @@ export function useSendSketchToChat() {
 
       if (asset) {
         // 3. 添加到 Chat 附件
-        llmChatRegistry.addAssets([asset]);
+        llmChatService.addAssets([asset]);
         customMessage.success("已成功发送到对话附件");
 
         logger.info("草图已发送到对话附件", {

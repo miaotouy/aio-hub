@@ -128,7 +128,7 @@ import {
 } from "@element-plus/icons-vue";
 import type { Asset } from "@/types/asset-management";
 import { useRouter } from "vue-router";
-import { llmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
+import { llmChatService } from "@/tools/llm-chat/services/llmChatService";
 import { customMessage } from "@/utils/customMessage";
 import {
   useAssetManager,
@@ -168,7 +168,7 @@ const handleSelect = (asset: Asset) => {
 
 const handleSendToChat = (asset: Asset) => {
   try {
-    llmChatRegistry.addAssets([asset]);
+    llmChatService.addAssets([asset]);
     router.push("/llm-chat");
     customMessage.success("已发送至 LLM 聊天");
   } catch (err) {

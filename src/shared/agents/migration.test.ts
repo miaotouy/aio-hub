@@ -13,8 +13,8 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
-import { migrateAgent } from "../agentMigrationService";
-import type { ChatAgent } from "../../../../shared/agents/types";
+import { migrateAgent } from "./migration";
+import type { ChatAgent } from "./types";
 
 function legacyAgent(): ChatAgent {
   return {

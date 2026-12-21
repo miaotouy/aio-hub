@@ -600,10 +600,29 @@ it("exports ordered preset content losslessly and projects it only for legacy fi
   ).toEqual(parts);
 });
 
-it("projects saved fields and keeps unshared legacy worldbook content out of a configuration export", async () => {
+it("exports the knowledge macro without local grants or unshared worldbooks", async () => {
   const data = {
     ...fixture(),
     agentVersion: "7.5",
+    knowledgeAccess: {
+      enabled: true,
+      allowedLibraryIds: ["local-library"],
+      allowSearchAll: true,
+      allowDocumentRead: true,
+      allowResearch: false,
+    },
+    presetMessages: [
+      {
+        id: "directory",
+        role: "system" as const,
+        status: "complete" as const,
+        parentId: null,
+        childrenIds: [],
+        content: [
+          { id: "text", type: "text" as const, text: "{{knowledge_list}}" },
+        ],
+      },
+    ],
     moduleConfig: { future: { enabled: false } },
     modelCombo: "local:model",
     bundledWorldbooks: [
@@ -620,6 +639,12 @@ it("projects saved fields and keeps unshared legacy worldbook content out of a c
   expect(saved).toMatchObject({
     agentVersion: "7.5",
     moduleConfig: data.moduleConfig,
+    knowledgeAccess: {
+      enabled: false,
+      allowedLibraryIds: [],
+      allowSearchAll: false,
+    },
+    presetMessages: [{ content: [{ text: "{{knowledge_list}}" }] }],
   });
   expect(saved.bundledWorldbooks).toBeUndefined();
   expect(saved.worldbookIds).toBeUndefined();

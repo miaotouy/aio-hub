@@ -37,12 +37,6 @@ vi.mock("../../composables/ui/useLlmChatUiState", () => ({
 vi.mock("../../composables/input/useChatInputManager", () => ({
   useChatInputManager: () => input,
 }));
-vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
-  useAgentStore: vi.fn(),
-}));
-vi.mock("../../stores/userProfileStore", () => ({
-  useUserProfileStore: vi.fn(),
-}));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ info: vi.fn() }),
 }));

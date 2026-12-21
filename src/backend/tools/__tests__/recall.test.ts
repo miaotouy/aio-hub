@@ -34,6 +34,13 @@ function fixture(options: Partial<BackendRecallPorts> = {}) {
     updatedAt: 2,
   };
   const entries = new Map([[saved.id, saved]]);
+  const otherCollections = [
+    { id: "disabled", name: "Disabled" },
+    { id: "private", name: "Unbound" },
+  ].map((base) => ({
+    ...base,
+    entries: [{ ...saved, id: base.id + "-entry" }],
+  }));
   const meta = () =>
     ({
       id: "bound",
@@ -44,7 +51,10 @@ function fixture(options: Partial<BackendRecallPorts> = {}) {
   const native = vi.fn(
     async (command: string, args: Record<string, unknown> = {}) => {
       if (command === "recall_load_base_meta")
-        return args.recallId === "bound" ? meta() : null;
+        return args.recallId === "bound"
+          ? meta()
+          : (otherCollections.find((base) => base.id === args.recallId) ??
+              null);
       if (command === "recall_load_entry")
         return structuredClone(entries.get(args.entryId as string) ?? null);
       if (command === "recall_upsert_entry") {
@@ -66,12 +76,14 @@ function fixture(options: Partial<BackendRecallPorts> = {}) {
         return {
           outcome: "success",
           configHash: "hash",
-          results: [...entries.values()].map((entry) => ({
-            entry,
-            recallId: "bound",
-            recallName: "Renamed",
-            score: 5,
-          })),
+          results: [meta(), ...otherCollections].flatMap((base) =>
+            base.entries.map((entry) => ({
+              entry,
+              recallId: base.id,
+              recallName: base.name,
+              score: 5,
+            }))
+          ),
         };
       if (command === "recall_get_embedding_cache") return null;
       if (
@@ -135,6 +147,33 @@ function fixture(options: Partial<BackendRecallPorts> = {}) {
     readConfig,
   };
 }
+it("defaults search to enabled role bindings and excludes out-of-scope hits", async () => {
+  const owner = fixture();
+  const task = await owner.execute("searchEntries", { query: "unique" });
+  expect(task).toMatchObject({
+    status: "completed",
+    result: {
+      count: 1,
+      presetId: "algorithmic",
+      results: [
+        { id: "entry", recallId: "bound", content: "before unique after" },
+      ],
+    },
+  });
+  expect(owner.native).toHaveBeenCalledWith(
+    "recall_run_retrieval_pipeline",
+    expect.objectContaining({
+      request: expect.objectContaining({
+        query: "unique",
+        filters: expect.objectContaining({
+          recallIds: ["bound"],
+          enabledOnly: true,
+        }),
+      }),
+    }),
+    expect.any(AbortSignal)
+  );
+});
 it("uses saved enabled bindings, current names and bounded pipeline results", async () => {
   const owner = fixture();
   expect(await owner.execute("listRecallCollections")).toMatchObject({

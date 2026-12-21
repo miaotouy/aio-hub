@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RecallEntryLookup } from "../../services/api";
+import type { RecallEntryLookup } from "../../../../backend/recall/api-runtime";
+import { createPlaceholderRetrieval } from "../../../../backend/recall/placeholder-runtime";
 import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
-import { resolvePlaceholderRetrieval } from "../placeholderRetrieval";
-
-const mocks = vi.hoisted(() => ({
+const mocks = {
   getEntries: vi.fn(),
   loadBaseMeta: vi.fn(),
   searchWithCache: vi.fn(),
-}));
+};
 
-vi.mock("../../services/api", () => mocks);
+const { resolvePlaceholderRetrieval } = createPlaceholderRetrieval({
+  ...mocks,
+  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+});
 
 function entry(
   id: string,

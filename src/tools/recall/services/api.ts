@@ -6,20 +6,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useRecallCollectionStore } from "../stores/recallCollectionStore";
 import * as pipeline from "./retrievalPipeline";
 import { createRecallApi } from "../../../backend/recall/api-runtime";
-export type {
-  SearchParams,
-  SearchWithCacheParams,
-  SearchWithCacheResult,
-  RecallEntryLookup,
-} from "../../../backend/recall/api-runtime";
-export const {
-  search,
-  searchWithCache,
-  getEntries,
-  loadBaseMeta,
-  clearRetrievalCache,
-  resolvePlaceholderRetrieval,
-} = createRecallApi({
+export const { search, loadBaseMeta, clearRetrievalCache } = createRecallApi({
   invoke,
   logger: createModuleLogger("recall/api"),
   errorHandler: createModuleErrorHandler("recall/api"),

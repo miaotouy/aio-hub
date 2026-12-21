@@ -27,15 +27,14 @@ Recall 条目不自动切片，也不保存文档 manifest、文件监听状态�
 
 ### 2.1 前端 `src/tools/recall/`
 
-- `recall.presentation.ts` 注册 `/recall` 工作台。当前 Agent 日常记忆能力由 `src/backend/tools/recall.ts` 注册为 `recall-basic`，支持列出绑定集合、主动搜索、读取、创建及更新条目。`recall.registry.ts` 仅供查阅旧契约；`recall-admin` 的整库管理仍待接入，升级保留其配置。
+- `recall.presentation.ts` 注册 `/recall` 工作台。[后台工具](../../backend/tools/recall.ts)将 Agent 日常记忆能力注册为 `recall-basic`，支持列出绑定集合、主动搜索、读取、创建及更新条目。`recall-basic.searchEntries` 默认查当前角色启用的绑定集合。`recall-admin` 的整库管理仍待接入，升级保留其配置。
 - `Recall.vue`、`views/`、`components/`：工作区、统计、监控、实验室与设置界面。
 - `stores/recallCollectionStore.ts`：Pinia 运行态，管理工作区、当前集合、条目缓存、向量状态和监控缓冲区。
-- `services/api.ts`：供 llm-chat 等外部模块使用的 Recall 门面；外部消费方不应直接导入内部 store 或 orchestrator。
+- `services/api.ts`：供工作台的集合和条目搜索，以及前端聊天和占位符编辑器使用。实验室走 `services/retrievalPipeline.ts`，[聊天后台](../../backend/chat/recall.ts)通过共享检索工厂解析被动召回。
 - `logic/orchestrator.ts`：索引与向量同步的业务编排；产品检索统一由 pipeline service 执行。
-- `logic/placeholderRetrieval.ts`：被动召回请求的前端适配入口。
 - `composables/`：集合、条目、索引、搜索、向量同步、监控及备份交互。
 - `core/`：Embedding、检索策略、查询准备与标签生成等纯逻辑。`pipeline-runtime.ts`、`api-runtime.ts`、`placeholder-runtime.ts` 和 `query-preprocessor.ts` 提供共享工厂及查询算法，依赖由使用方注入；前端 service 保留原有 API 和 Store／IPC 适配。
-- [`shared/recall/types/`](../../shared/recall/types/)：集合、条目、检索、备份与管线 v1 契约，供后台和工作台直接引用。页面的监控投影、Agent 操作表单及 [`types/pipeline-ui.ts`](./types/pipeline-ui.ts) 继续归工作台。
+- [`shared/recall/types/`](../../shared/recall/types/)：集合、条目、检索、备份与管线 v1 契约，供后台和工作台直接引用。页面的监控投影及 [`types/pipeline-ui.ts`](./types/pipeline-ui.ts) 继续归工作台。
 - `utils/recallStorage.ts`：原生 Recall repository 与 Bun 工作区配置的薄客户端，保存操作携带固定编辑版本及可重试身份。`src/backend/recall/workspace.ts` 是工作区配置文件的唯一持久化所有者；集合、向量和原生检索仍沿用原领域边界。
 - `utils/recallTime.ts`：将旧/native 秒时间戳与浏览器毫秒时间戳统一用于日期展示和更新时间排序，保持原始持久化数据。
 

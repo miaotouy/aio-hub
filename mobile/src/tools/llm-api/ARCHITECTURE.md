@@ -16,3 +16,7 @@
 - 共享协议层处理已知推理模型的冲突参数，覆盖 OpenAI Chat Completions、Responses 以及 Anthropic 原生请求。
 
 桌面与共享核心的完整说明见 [LLM API 架构](../../../../docs/architecture/llm-apis-architecture.md)。
+
+## 模型探测
+
+渠道编辑器通过 `ModelProbeTaskPage` 打开模型探测。页面通过 `useModelProbe` 调用 `channel-probe-service`，按批次结果更新模型行状态。停止批次时，服务为尚未开始的模型返回取消结果。

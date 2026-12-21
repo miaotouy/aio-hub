@@ -33,7 +33,6 @@ llm-chat/
 │   ├── MessageNavigator.vue   # 可选的浮层消息导航器
 │   └── MessageMenubar.vue     # 消息操作菜单栏（续写、重新生成、编辑、删除等）
 ├── composables/               # 可复用的组合式逻辑
-│   ├── useBranchManager.ts    # 分支管理（切换、编辑、重试）
 │   ├── useChatExecutor.ts     # 对话执行器（构建上下文、发起 LLM 请求）
 │   ├── useChatResponseHandler.ts # 流式响应、usage 和消息状态收口
 │   ├── useChatSettings.ts     # 聊天设置管理（持久化）
@@ -220,10 +219,13 @@ Actions:
 ├── deleteSession()        # 删除会话（文件 + 索引）
 ├── persistCurrentSession() # 持久化
 ├── syncSelectedModel()    # 同步并校验选中模型
-└── switchSibling()        # 切换兄弟分支
+├── switchSibling()        # 切换兄弟分支
+└── switchBranch()         # 切换到指定分支
 ```
 
 **数据流**: `init()` 只在应用启动时调用一次，通过 `sessionManager.loadSessions()` 加载索引，如果上次有活跃会话则自动恢复。
+
+聊天页通过 `llmChatStore` 切换分支，由 `BranchNavigator` 定位叶节点，并保存当前会话。删除消息时，聊天页调用 `useNodeManager` 的 `hardDeleteNode()`，再保存会话。
 
 ### 4.2. 上下文管道: `contextPipelineStore`
 

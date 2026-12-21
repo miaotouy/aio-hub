@@ -262,10 +262,7 @@ model-unavailable
 
 ### 8.3. Key 健康
 
-- 模型检查不得直接写 `isBroken`。
-- 不通过普通 `useLlmRequest.sendRequest()` 发起检查，因为它会重新读取已保存 Store，并自动写入 Key 健康状态。
-- 如需上报 Key 健康，只允许由独立策略根据结构化结果执行一次动作。
-- 用户取消、配置错误、模型不可用和能力不支持不污染 Key 健康状态。
+模型检查使用编辑中的渠道快照，结果用于本次检查页的诊断和重试。`isBroken` 等 Key 健康状态由普通请求链维护。
 
 ## 9. 组件与状态边界
 
@@ -285,7 +282,6 @@ mobile/src/tools/llm-api/
 │   └── useModelProbe.ts
 └── probe/
     ├── types.ts
-    ├── key-health-policy.ts
     └── channel-probe-service.ts
 ```
 
@@ -297,7 +293,6 @@ mobile/src/tools/llm-api/
 | `useModelProbe`          | 结果字典、运行状态、进度、快照、取消和重试         |
 | `channel-probe-service`  | Adapter、Executor、移动 Transport、TTFB 和批量并发 |
 | `@aiohub/llm-core/probe` | 计划解析、语义校验、错误分类和共享结果契约         |
-| `key-health-policy`      | 将结构化结果映射成一次 Key 健康动作                |
 
 移动端服务应复用 `mobileLlmTransport` 的 observer 和 `AbortSignal`，不要复制 URL、Header、请求体或流式解析逻辑。
 

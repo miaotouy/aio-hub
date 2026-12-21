@@ -633,7 +633,7 @@ Capability Cloud 不应使用“平均用户不会用很多”的无限套餐模
 - 通用 `ConfigManager` 写的是普通 JSON/YAML/JSONL 文件，不是安全凭据库；
 - `web_distillery` 加密只服务于 Cookie，且不可用时允许明文 fallback，不能原样扩展为 Account refresh token 或设备私钥存储；
 - 桌面端的 [`apiRequest.ts`](../../../src/utils/apiRequest.ts) 是 API Tester 的模板工具，不是带鉴权、重试和版本协商的 Cloud SDK；
-- 移动端 [`user.ts`](../../../mobile/src/stores/user.ts) 只是把用户资料写入 `localStorage` 的占位状态，不构成真实登录会话；
+- 调研时，移动端曾有一个把用户资料写入 `localStorage` 的登录占位 Store，现已移除；
 - 移动端当前依赖中没有与桌面等价的 deep-link、updater、push 和安全凭据基础。
 
 ### 10.2 缺口矩阵

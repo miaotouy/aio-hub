@@ -384,7 +384,15 @@ export function presetMessageRevision<
     presetContributingParts: _parts,
     ...value
   } = message as T & { metadata?: unknown };
-  return JSON.stringify(value);
+  // Tauri can reorder object keys on an IPC round trip. Array order remains meaningful.
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(
+      Object.keys(item)
+        .sort()
+        .map((key) => [key, Reflect.get(item, key)])
+    );
+  });
 }
 export function importPresetMessage<T extends ComposablePreset>(
   message: T,

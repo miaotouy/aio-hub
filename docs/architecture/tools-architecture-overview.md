@@ -1,6 +1,6 @@
 # AIO Hub 工具架构总集篇
 
-> 本文汇总下列 **46 个工具与基础模块**的架构。
+> 本文汇总下列 **45 个工具与基础模块**的架构。
 > 每个条目只保留定位、架构主线和近期需要关注的边界；完整设计、数据流和实现约束请参阅对应模块的 `ARCHITECTURE.md`。
 
 ---
@@ -363,17 +363,9 @@ VCP 运行时桌面连接工具，分别管理 Observer 消息监控和分布式
 
 ---
 
-### 43. [retrieval](../../src/tools/retrieval/ARCHITECTURE.md) — 统一检索门面
-
-纯服务注册模块，不含 UI、store 或领域实现，把 Recall（思绪）与 Knowledge（知识资料库）两个独立检索域封装为面向 Agent 的统一 `search` 工具入口。支持 `recall` / `knowledge` / `mixed` 三种模式，mixed 按域配额并行检索后以 RRF 融合排序；Knowledge 侧完整复用其授权解析链路。
-
-**亮点**：零 UI 服务门面、三模式参数归一化与 VCP 输入容错、RRF 融合与溯源元数据、授权边界复用。
-
----
-
 ## 六、系统与渲染引擎
 
-### 44. [system-pulse](../../src/tools/system-pulse/ARCHITECTURE.md) — 系统硬件监控仪表盘
+### 43. [system-pulse](../../src/tools/system-pulse/ARCHITECTURE.md) — 系统硬件监控仪表盘
 
 推送驱动的实时硬件监控，覆盖 CPU、内存、磁盘、网络和 GPU。Rust 采集循环按采样层级推送，前端使用 RingBuffer 保存时间序列。
 
@@ -381,7 +373,7 @@ VCP 运行时桌面连接工具，分别管理 Observer 消息监控和分布式
 
 ---
 
-### 45. [rich-text-renderer](../../src/tools/rich-text-renderer/ARCHITECTURE.md) — 富文本渲染引擎
+### 44. [rich-text-renderer](../../src/tools/rich-text-renderer/ARCHITECTURE.md) — 富文本渲染引擎
 
 面向 LLM 内容的交互式渲染引擎，以自研 V2 解析器融合 Markdown/HTML，提供稳定区/待定区流式更新、Patch 节流、样式隔离、Agent 资产解析、CDN 本地化和 VCP 可视化。
 
@@ -389,7 +381,7 @@ VCP 运行时桌面连接工具，分别管理 Observer 消息监控和分布式
 
 ---
 
-### 46. [wallpaper-detector](../../src/tools/wallpaper-detector/ARCHITECTURE.md) — 壁纸探测器
+### 45. [wallpaper-detector](../../src/tools/wallpaper-detector/ARCHITECTURE.md) — 壁纸探测器
 
 轻量系统工具，解决「系统当前壁纸是哪张图、存在哪里」的问题。按显示器探测壁纸绝对路径，支持卡片内预览、全局图片查看器、一键定位并高亮文件与复制路径；Windows 走 `IDesktopWallpaper` COM 接口返回幻灯片当前实际显示的图，macOS/Linux 按桌面环境能力返回。纯 UI 工具，无持久化状态。
 
@@ -443,10 +435,9 @@ VCP 运行时桌面连接工具，分别管理 Observer 消息监控和分布式
 |  40 | web-distillery        | [`src/tools/web-distillery/ARCHITECTURE.md`](../../src/tools/web-distillery/ARCHITECTURE.md) | 网页内容提取与蒸馏 |
 |  41 | vcp-connector         | [`src/tools/vcp-connector/ARCHITECTURE.md`](../../src/tools/vcp-connector/ARCHITECTURE.md) | VCP 连接器 |
 |  42 | color-picker          | [`src/tools/color-picker/ARCHITECTURE.md`](../../src/tools/color-picker/ARCHITECTURE.md) | 三算法并行取色与批量色彩整理 |
-|  43 | retrieval             | [`src/tools/retrieval/ARCHITECTURE.md`](../../src/tools/retrieval/ARCHITECTURE.md) | Recall/Knowledge 统一检索门面 |
-|  44 | system-pulse          | [`src/tools/system-pulse/ARCHITECTURE.md`](../../src/tools/system-pulse/ARCHITECTURE.md) | 推送式系统硬件监控 |
-|  45 | rich-text-renderer    | [`src/tools/rich-text-renderer/ARCHITECTURE.md`](../../src/tools/rich-text-renderer/ARCHITECTURE.md) | 流式富文本渲染 |
-|  46 | wallpaper-detector    | [`src/tools/wallpaper-detector/ARCHITECTURE.md`](../../src/tools/wallpaper-detector/ARCHITECTURE.md) | 多屏壁纸探测与定位 |
+|  43 | system-pulse          | [`src/tools/system-pulse/ARCHITECTURE.md`](../../src/tools/system-pulse/ARCHITECTURE.md) | 推送式系统硬件监控 |
+|  44 | rich-text-renderer    | [`src/tools/rich-text-renderer/ARCHITECTURE.md`](../../src/tools/rich-text-renderer/ARCHITECTURE.md) | 流式富文本渲染 |
+|  45 | wallpaper-detector    | [`src/tools/wallpaper-detector/ARCHITECTURE.md`](../../src/tools/wallpaper-detector/ARCHITECTURE.md) | 多屏壁纸探测与定位 |
 
 ---
 

@@ -1064,11 +1064,11 @@ flowchart TD
 
 - **历史与预设**：从当前分支选取有效消息，将角色预设、用户档案、历史和动态注入内容放到指定位置。同一棵树选了不同分支，模型看到的历史也随之变化。
 - **世界书、变量与正则**：世界书按扫描条件激活设定；宏和会话变量补入本轮值；正则可介入请求或显示。修改屏幕上的呈现与修改发给模型的文本是两种用途。
-- **Recall 与 Knowledge**：Recall 从绑定的思绪集中找相关记忆；Knowledge 面向资料库里的文档，支持从输入区明确引用。Agent 还可走统一检索入口，只搜记忆、只搜资料或混合搜索，资料库查询按 Agent 授权执行。
+- **Recall 与 Knowledge**：Recall 从绑定的思绪集中找相关记忆；Knowledge 面向资料库里的文档，支持从输入区明确引用。Agent 分别使用 `recall-basic.searchEntries` 和 `knowledge.search`，按角色绑定与资料库授权检索。
 - **附件进入上下文**：依据附件类型和模型能力，解析私有资产或全局资产，提取文本、压缩图片、取转写或 OCR 结果，再组织请求。比如从聊天软件粘贴带图片路径的记录，可先转附件，再把识别内容带进提问。
 - **长对话与诊断**：Token 估算、上下文窗口截断、摘要压缩、请求前角色格式整理。上下文分析器用于看组装结果；开启请求记录后，上下文轨迹还能沿分支对照每次实发与重试，查清哪一轮换了模型、增删了哪些内容。
 
-入口：[后台管道处理器](../../src/backend/chat/pipeline/processors) · [统一检索](../../src/tools/retrieval/ARCHITECTURE.md) · [上下文轨迹](../../src/tools/llm-chat/docs/architecture/context-trajectory.md)。
+入口：[后台管道处理器](../../src/backend/chat/pipeline/processors) · [思绪](../../src/tools/recall/ARCHITECTURE.md) · [资料库](../../src/tools/knowledge-base/ARCHITECTURE.md) · [上下文轨迹](../../src/tools/llm-chat/docs/architecture/context-trajectory.md)。
 
 ### 三种会改变下一轮回答的操作
 

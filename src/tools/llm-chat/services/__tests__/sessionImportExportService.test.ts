@@ -14,15 +14,14 @@
 
 import { textMessageParts } from "../../../../shared/chat/content";
 import { describe, expect, it } from "vitest";
-import type { ExportableChatSession } from "../sessionImportExportService";
+import type { ExportableChatSession } from "../../../../shared/chat/session-backup";
 import {
   SINGLE_SESSION_BACKUP_FORMAT,
   SINGLE_SESSION_BACKUP_VERSION,
   exportSessionAsBackupJson,
   exportSessionsAsZip,
   parseImportFile,
-  resolveConflicts,
-} from "../sessionImportExportService";
+} from "../../../../shared/chat/session-backup";
 
 const encoder = new TextEncoder();
 
@@ -74,7 +73,7 @@ const session: ExportableChatSession = {
   },
 };
 
-describe("sessionImportExportService", () => {
+describe("session backup codec", () => {
   it("restores persisted VCP tool identity while keeping assistant marker examples unchanged", async () => {
     const legacy = structuredClone(session);
     const nodes = legacy.detail.nodes;
@@ -200,23 +199,6 @@ describe("sessionImportExportService", () => {
     await expect(
       parseImportFile(encoder.encode("not a backup"))
     ).rejects.toThrow("不是受支持的 ZIP 备份或 JSON 会话");
-  });
-
-  it("reports every conflict strategy", () => {
-    const existing = new Set(["session-a"]);
-
-    const kept = resolveConflicts([session], "keep", existing);
-    expect(kept).toMatchObject({ importedCount: 1, renamedCount: 1 });
-    expect(kept.sessions[0].index.id).not.toBe("session-a");
-
-    expect(resolveConflicts([session], "skip", existing)).toMatchObject({
-      importedCount: 0,
-      skippedCount: 1,
-    });
-    expect(resolveConflicts([session], "overwrite", existing)).toMatchObject({
-      importedCount: 1,
-      overwrittenCount: 1,
-    });
   });
 });
 

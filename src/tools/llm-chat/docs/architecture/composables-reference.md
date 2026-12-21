@@ -30,7 +30,6 @@
 - **工具函数 ([`utils/chatRegexUtils.ts`](../../utils/chatRegexUtils.ts))**: 为渲染阶段和正则管理 UI 提供规则解析、应用与导入能力，主要导出包括：
   - `resolveRawRules` / `collectRulesForPipeline`: 从多个 `ChatRegexConfig` 中按阶段收集已启用规则并完成排序。
   - `filterRulesByRole` / `filterRulesByDepth`: 按消息角色与深度过滤规则。
-  - `resolveRulesForMessage`: 一次性完成「收集 + 角色过滤 + 深度过滤」的复合解析。
   - `processRulesWithMacros`: 在规则副本上按替换模式处理 `regex` 和 `trimStrings` 中的宏。
   - `applyRegexRules`: 将一组规则按顺序应用到文本内容上，返回替换后的结果。
   - `parseRegexString`: 解析形如 `/pattern/flags` 的字符串，统一前端正则语法。
@@ -47,7 +46,7 @@
   - **自动触发**: 监听附件导入事件，根据策略自动发起转写任务。
   - **等待机制**: 实现 `ensureTranscriptions`，在发送消息前确保所有必要的转写任务已完成。
   - **预览边界**: 上下文统计和分析沿用标准管线读取现有转写结果，预览阶段只观察当前状态。任务补建与等待由发送和显式转写操作负责；转写完成后的发送内容与 Token 统计可能更新。 自动统计按下一次发送所用的模型计算（临时选择优先，其次为当前智能体模型），消息分析器沿用目标节点的历史模型。生成期间保留上次完成的统计，后台任务状态覆盖 Loop 交接与节点同步；压缩完成触发的刷新同样等待整次生成结束，结束后合并刷新。自动统计通过 `purpose: "statistics"` 传递至管线，资产解析器延后媒体二进制物化，沿用最终媒体类型的空消息占位文字并保留附件元数据；有延后媒体的结果标记为估算。分析器默认构建完整请求。
-- **[`shared/chat/transcription-retry-policy.ts`](../../../../shared/chat/transcription-retry-policy.ts)**: **转写重试与降级策略**。提供 `shouldAutoCreateTranscriptionTask`（仅 `none` 状态允许自动补建任务）与 `shouldUseFailedTranscriptionFallback`（模型依赖转写而任务已失败时降级为文本占位），由 `useTranscriptionManager` 与 `attachment-resolver` 共享。
+- **[`shared/chat/transcription-retry-policy.ts`](../../../../shared/chat/transcription-retry-policy.ts)**：后台附件解析器使用 `shouldUseFailedTranscriptionFallback`，在模型依赖转写且任务失败时返回文本占位。
 
 ## 6. 会话、工具与同步
 
@@ -86,7 +85,7 @@
 - **`branchExportClient`**：分支导出的预览、释放与持久保存客户端。预览只提交保存态会话／Agent 引用及选项，后台取得预设与上下文处理结果，并读取附件；窗口切换选项或关闭时释放旧预览。`shared/chat/branch-reading.ts` 保存三格式排版、范围与角色筛选契约。后台预览缓存最多 8 项／128 MiB，单项上限 64 MiB，保留 10 分钟；正式受理时按任务身份持有缓存，受理失败、调用前取消及执行排空均释放占用，发布结果只含路径与字节数。预览过期时重新生成，已接受任务跨窗口刷新继续。
 - **`sessionExportClient`**：完整会话导出窗口的后台客户端。四格式预览读取保存态版本，固定时区、时间与阅读位置；最终保存提交预览身份、摘要和目标路径，经持久任务直接原子发布冻结正文；来源内容及渠道／模型显示名变化保持已有预览有效。预览正文由窗口展示，后台任务结果只保存路径与字节数。完整树排版位于 `shared/chat/session-reading.ts`，旧窗口完整树适配器已撤下。
 - **`sessionTransferClient`**：批量备份窗口的持久任务客户端。提交路径、冲突策略或保存态会话引用，复用后台任务接受回执恢复、观察与取消排空；后台负责有界解析、事务导入、ZIP 压缩和原子文件发布。原生导入失效通知通过会话基线读取器刷新各窗口，保留本地编辑稿。
-- **`sessionImportExportService`** ([`services/sessionImportExportService.ts`](../../services/sessionImportExportService.ts)): 共享编解码器 `shared/chat/session-backup.ts` 的兼容导出入口，供后台备份任务及相邻调用复用。
+- **[`shared/chat/session-backup.ts`](../../../../shared/chat/session-backup.ts)**：后台传输任务使用的会话备份编解码器。
   - `exportSessionAsBackupJson`: 生成单会话备份 JSON（`format: "aiohub-chat-session"`、`version`、`exportedAt` 与完整的 `session.index` + `session.detail`），与只含当前路径的阅读型 JSON 区分。
   - JSON 与 ZIP 保留未知字段及撤销／重做历史。批量导入导出限制为 4096 个会话，输入、输出和 ZIP 展开总量各限 64 MiB。
   - 导入时会识别该信封并校验版本；对普通 Raw JSON 则要求能解析出完整的 `id` / `nodes` / `rootNodeId` / `activeLeafId`，否则给出"请使用 Raw JSON 或 AIO Hub 备份 JSON"的提示。

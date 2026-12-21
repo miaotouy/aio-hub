@@ -129,32 +129,6 @@ export function filterRulesByDepth(
   });
 }
 
-/**
- * @deprecated 已被 useChatRegexResolver 取代，保留用于向后兼容
- * 获取消息节点最终应用的规则列表
- *
- * @param stage - 当前处理阶段 (render/request)
- * @param role - 消息角色 (system/user/assistant)
- * @param messageDepth - 消息深度 (0=最新)
- * @param configs - 配置列表 (Global, Agent, User)
- * @returns 过滤后的规则列表
- */
-export function resolveRulesForMessage(
-  stage: "render" | "request",
-  role: MessageRole,
-  messageDepth: number,
-  ...configs: (ChatRegexConfig | undefined)[]
-): ChatRegexRule[] {
-  // 1. 收集所有适用于该阶段的规则
-  const pipelineRules = collectRulesForPipeline(stage, ...configs);
-
-  // 2. 根据 role 过滤
-  const roleFiltered = filterRulesByRole(pipelineRules, role);
-
-  // 3. 根据 depth 过滤
-  return filterRulesByDepth(roleFiltered, messageDepth);
-}
-
 // =====================
 // 宏处理
 // =====================

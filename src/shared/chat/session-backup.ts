@@ -72,14 +72,6 @@ export interface ParsedSessionImport {
   sessions: ExportableChatSession[];
 }
 
-export interface ResolvedSessionImport {
-  sessions: ExportableChatSession[];
-  importedCount: number;
-  skippedCount: number;
-  renamedCount: number;
-  overwrittenCount: number;
-}
-
 type RawSessionFile = Partial<ChatSessionIndex & ChatSessionDetail> & {
   index?: Partial<ChatSessionIndex>;
   detail?: Partial<ChatSessionDetail>;
@@ -87,13 +79,6 @@ type RawSessionFile = Partial<ChatSessionIndex & ChatSessionDetail> & {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function createSessionId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `session-${crypto.randomUUID()}`;
-  }
-  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function normalizeSessionFile(
@@ -422,61 +407,4 @@ export async function parseImportFile(
     work.progress?.((index + 1) / sessionFiles.length);
   }
   return { metadata, sessions };
-}
-
-export function resolveConflicts(
-  imported: ExportableChatSession[],
-  strategy: SessionImportConflictStrategy,
-  existingIds: Set<string>
-): ResolvedSessionImport {
-  const usedIds = new Set(existingIds);
-  const sessions: ExportableChatSession[] = [];
-  let skippedCount = 0;
-  let renamedCount = 0;
-  let overwrittenCount = 0;
-
-  for (const session of imported) {
-    const hasConflict = existingIds.has(session.index.id);
-
-    if (hasConflict && strategy === "skip") {
-      skippedCount++;
-      continue;
-    }
-
-    if (hasConflict && strategy === "keep") {
-      let newId = createSessionId();
-      while (usedIds.has(newId)) {
-        newId = createSessionId();
-      }
-      usedIds.add(newId);
-      sessions.push({
-        index: {
-          ...session.index,
-          id: newId,
-          name: `${session.index.name} (导入副本)`,
-        },
-        detail: {
-          ...session.detail,
-          id: newId,
-        },
-      });
-      renamedCount++;
-      continue;
-    }
-
-    if (hasConflict && strategy === "overwrite") {
-      overwrittenCount++;
-    }
-
-    usedIds.add(session.index.id);
-    sessions.push(session);
-  }
-
-  return {
-    sessions,
-    importedCount: sessions.length,
-    skippedCount,
-    renamedCount,
-    overwrittenCount,
-  };
 }

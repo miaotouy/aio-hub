@@ -341,7 +341,7 @@ graph TD
 - **对话正文导出**: 会话和分支共用 `ExportOptionsPanel` 与 `shared/chat/reading-content.ts`。阅读导出用 `shared/chat/reading-steps.ts` 在原始范围内分组，与消息列表、树图共用 `message-steps.ts` 的静默判定、产物保护和工具摘要。会话以先序遍历分组，跨分叉、隐藏段、正文和异常切断，过滤后重接后继。`stepMode` 可逐条、折叠、仅摘要、整组省略；Markdown 窗口默认折叠，TXT 将折叠映射为摘要，未传参数仍逐条。折叠按原选项写入明细，摘要不序列化明细；上下文管道与结构化格式不应用分组。「仅对话正文」直接读取保存态的用户与助手发言，按需标注说话人，跳过预设、上下文管道、工具回执与附件转写。VCP 请求沿用 `scanVcpToolRequests` 识别完整调用，保留前后正文和代码示例。分支先选范围再筛选，会话重接保留节点后给分叉编号。
 - **共享阅读转换**: `shared/content-transform` 复用富文本同步解析器，供阅读导出、导航与节点卡片摘要、上下文及蒸馏序列化使用。Markdown 导出默认启用 `convertHtmlToMarkdown`；TXT 将混合内容提取为有段落、列表、表格和链接的文字。`shared/chat/reading-content.ts` 保持 reasoning 与正文顺序，附件说明在转换后加入。转换后的管道结果标为“处理后内容的阅读版”。导航及节点摘要先提取文字再截断，并复用各自的内容缓存。
 - **会话批量备份任务**: `BatchManagerDialog` 只选择文件／路径、提交保存态会话引用与冲突策略并刷新投影，`session-transfers` 私有持久任务负责路径读取、解析、压缩和文件发布。导出固定全部所选会话的预期版本；导入整批校验后同事务保存，覆盖要求与窗口观察版本一致，保留／跳过策略由仓储处理。原生失效通知刷新其他窗口，已加载会话通过基线读取器保留本地编辑稿；接受后的工作跨窗口刷新继续，可在工具任务查看进度与取消。
-- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。`sessionImportExportService` 保留共享编解码入口；完整单会话及分支预览和保存已交后台，活动路径导出的其余入口继续迁移。
+- **共享备份编解码**: `shared/chat/session-backup.ts` 支持完整单会话信封、旧平铺 JSON 及带元数据 ZIP，保留未知字段、附件引用和撤销／重做历史。输入、输出与 ZIP 展开总量上限 64 MiB，最多 4096 个会话；ZIP 成员名按大小写不敏感规则避让。后台传输任务直接使用共享编解码器，负责预览、冲突处理和保存。
 - **智能迁移**: [共享迁移逻辑](../../shared/agents/migration.ts) 负责处理不同版本间的配置结构差异，确保旧版 Agent 能够平滑升级到新架构。
 - **资产打包**: 导出智能体时，会自动扫描并包含其引用的所有私有资产。
 
@@ -468,7 +468,7 @@ graph TD
 - **强制转写阈值**: 支持配置 `forceTranscriptionAfter`，在长对话中强制对旧消息的附件进行转写。
 - **多模态转写模式**: 支持在 LLM 智能解析与 OCR 纯文字提取之间切换（如 PDF 转图片后调用 Smart OCR），并支持图片转写切换为本地 OCR 引擎模式（如 Tesseract/Native/Cloud/Plugin）作为视觉大模型（VLM）的平替方案。
 - **附件卡片操作**: `AttachmentCard` 支持查看/编辑、重新生成、删除、取消转写，并根据"将作为文本发送 / 当前模型可直接处理"区分视觉状态；输入区附件列表提供一键转写未转写、智能转写未转写、强制重新转写所有（无视当前转写状态重新发起任务）和停止所有任务。
-- **总开关与重试边界**: 转写总开关 `transcription.enabled` 为最高优先级，关闭时处理器短路，既不创建/等待任务，也不注入既有转写文本，并在消息侧统一按"不需要转写"呈现。自动重试与降级策略集中在 [`utils/transcriptionRetryPolicy.ts`](../../shared/chat/transcription-retry-policy.ts)：发送前的自动补建任务只针对 `none` 状态，`error` 视为终态；当模型本就依赖转写时，失败附件降级为文本占位。
+- **总开关与重试边界**: 转写总开关 `transcription.enabled` 为最高优先级，关闭时处理器短路，既不创建/等待任务，也不注入既有转写文本，并在消息侧统一按"不需要转写"呈现。[后台发送准备器](../../backend/chat/transcription-preparation.ts)仅为 `none` 状态自动补建任务，`error` 视为终态。模型依赖转写时，[后台附件解析器](../../backend/chat/context-utils/attachment-resolution.ts)将失败附件降级为文本占位。
 
 详见 [`attachment-system.md`](./docs/architecture/attachment-system.md) 第 3、5 节。
 

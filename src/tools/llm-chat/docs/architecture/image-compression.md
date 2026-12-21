@@ -26,7 +26,7 @@ Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控
 
 选择 WebP 时，后台按文件内容识别 GIF、动态 WebP 和 APNG。整图直接按模型与 Agent 两者中较小的尺寸上限逐帧编码，保留帧时长和循环信息。长图切片和 JPEG 输出仍为静态图片。
 
-图片尺寸读取和编码通过注入端口调用 [`NodeContextImages`](../../../../background-runtime/context/images.ts)，由后台原生编解码服务执行。窗口的 [`core/context-processors/asset-resolver.ts`](../../core/context-processors/asset-resolver.ts) 保留适配与测试入口。取消和依赖失效沿任务作用域传播；普通缩放或用户压缩失败时记录日志并保留最近一次可用的图片缓冲区。
+图片尺寸读取和编码通过注入端口调用 [`NodeContextImages`](../../../../background-runtime/context/images.ts)，由后台原生编解码服务执行。取消和依赖失效沿任务作用域传播；普通缩放或用户压缩失败时记录日志并保留最近一次可用的图片缓冲区。
 
 `original` 的含义是让缩放服务选择编码格式。当前后台在需要重采样且未显式指定格式时使用 PNG；无需缩小时可返回原始字节。因此，缩放后的文件格式和字节体积仍应以实际编码结果为准。
 
@@ -38,7 +38,7 @@ Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控
 
 切点算法与 OCR 共享，聊天发送配置独立。Token 预算和完整预览按各切片处理后的尺寸累计；被动统计可复用已准备结果，未准备时显示估算。切图可能增加图片数量与 Token 用量。
 
-相关入口：后台 [images.ts](../../../../background-runtime/context/images.ts)、共享[切片规划](../../../../shared/ocr/image-slice-plan.ts)、窗口[切片适配](../../core/context-utils/image-slicing.ts)。
+相关入口：后台 [images.ts](../../../../background-runtime/context/images.ts)、共享[切片规划](../../../../shared/ocr/image-slice-plan.ts)。
 
 ## 相关说明
 

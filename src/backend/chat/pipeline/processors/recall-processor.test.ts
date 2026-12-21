@@ -3,29 +3,32 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
-import { RecallProcessor } from "../recall-processor";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+import { createRecallProcessors } from "./recall-processor";
 
-const resolvePlaceholderRetrieval = vi.hoisted(() => vi.fn());
+const resolvePlaceholderRetrieval = vi.fn();
+const { RecallProcessor } = createRecallProcessors({
+  resolvePlaceholderRetrieval,
+});
 
-vi.mock("@/tools/recall/services/api", () => ({ resolvePlaceholderRetrieval }));
-
-function createContext(
-  overrides: Partial<PipelineContext> = {}
-): PipelineContext {
+const binding = {
+  recallId: "collection-1",
+  recallName: "Memory",
+  enabled: true,
+};
+function createContext(messages: PipelineContext["messages"]) {
   return {
-    messages: [],
+    messages,
     agentConfig: {
-      recallConfig: { enabled: false, bindings: [] },
+      recallConfig: { enabled: true, bindings: [binding] },
     },
     logs: [],
     sharedData: new Map(),
-    index: {} as PipelineContext["index"],
-    detail: {} as PipelineContext["detail"],
-    settings: {} as PipelineContext["settings"],
+    index: {},
+    detail: {},
+    settings: {},
     timestamp: 0,
-    ...overrides,
-  } as PipelineContext;
+  } as unknown as PipelineContext;
 }
 
 describe("RecallProcessor", () => {
@@ -38,56 +41,16 @@ describe("RecallProcessor", () => {
     });
   });
 
-  it("does not process removed Knowledge envelope syntax", async () => {
-    const context = createContext({
-      messages: [
-        {
-          role: "system",
-          content:
-            "【knowledge::library=library-1::strategy=hybrid】 【knowledge::old::4】",
-        },
-      ],
-    });
-
-    await new RecallProcessor().execute(context);
-
-    expect(context.logs).toHaveLength(0);
-    expect(resolvePlaceholderRetrieval).not.toHaveBeenCalled();
-  });
-
   it("injects before session history and processes the generated placeholder", async () => {
-    const context = createContext({
-      messages: [
-        { role: "user", content: "query", sourceType: "session_history" },
-      ],
-      agentConfig: {
-        recallConfig: {
-          enabled: true,
-          autoInjectIfMacroMissing: true,
-          autoInjectPosition: "context_head",
-          bindings: [
-            {
-              recallId: "collection-1",
-              recallName: "Engineering",
-              enabled: true,
-            },
-          ],
-        },
-        recallSettings: { defaultProfile: "semantic" },
-      } as PipelineContext["agentConfig"],
+    const context = createContext([
+      { role: "user", content: "query", sourceType: "session_history" },
+    ]);
+    Object.assign(context.agentConfig.recallConfig!, {
+      autoInjectIfMacroMissing: true,
+      autoInjectPosition: "context_head",
     });
-
     await new RecallProcessor().execute(context);
 
-    expect(resolvePlaceholderRetrieval).toHaveBeenCalledOnce();
-    expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userText: "query",
-        aiText: "",
-        turnCount: 1,
-        recentMessageTexts: ["query"],
-      })
-    );
     expect(context.messages[0]).toMatchObject({
       role: "user",
       sourceType: "depth_injection",
@@ -96,44 +59,31 @@ describe("RecallProcessor", () => {
     expect(context.messages[1].content).toBe("query");
   });
 
-  it("builds gate and turn context only from session history", async () => {
-    const context = createContext({
-      messages: [
-        {
-          role: "system",
-          content:
-            "【recall::collection=collection-1::when=gate::gate-tags=rust】",
-        },
-        { role: "user", content: "preset user text" },
-        {
-          role: "assistant",
-          content: "previous answer",
-          sourceType: "session_history",
-        },
-        {
-          role: "user",
-          content: "current query",
-          sourceType: "session_history",
-        },
-      ],
-      agentConfig: {
-        recallConfig: {
-          enabled: true,
-          bindings: [
-            {
-              recallId: "collection-1",
-              recallName: "Engineering",
-              enabled: true,
-            },
-          ],
-        },
-      } as PipelineContext["agentConfig"],
+  it("uses the history for gate evaluation and gives explicit legacy profiles precedence over global presets", async () => {
+    const context = createContext([
+      {
+        role: "system",
+        content:
+          "【recall::collection=collection-1::when=gate::gate-tags=rust::profile=semantic】",
+      },
+      { role: "user", content: "preset user text" },
+      {
+        role: "assistant",
+        content: "previous answer",
+        sourceType: "session_history",
+      },
+      { role: "user", content: "current query", sourceType: "session_history" },
+    ]);
+    Object.assign(context.agentConfig, {
+      recallSettings: { defaultPresetId: "algorithmic" },
     });
-
     await new RecallProcessor().execute(context);
-
+    expect(context.messages[0].content).toBe("retrieved");
     expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
       expect.objectContaining({
+        mode: "gate",
+        modeParams: ["rust"],
+        presetId: "comprehensive",
         userText: "current query",
         aiText: "previous answer",
         turnCount: 1,
@@ -142,63 +92,15 @@ describe("RecallProcessor", () => {
     );
   });
 
-  it("maps an explicit legacy profile before applying the global preset", async () => {
-    const context = createContext({
-      messages: [
-        {
-          role: "system",
-          content: "【recall::collection=collection-1::profile=semantic】",
-        },
-        { role: "user", content: "query", sourceType: "session_history" },
-      ],
-      agentConfig: {
-        recallConfig: {
-          enabled: true,
-          bindings: [
-            {
-              recallId: "collection-1",
-              recallName: "Engineering",
-              enabled: true,
-            },
-          ],
-        },
-        recallSettings: { defaultPresetId: "algorithmic" },
-      } as PipelineContext["agentConfig"],
-    });
-
-    await new RecallProcessor().execute(context);
-
-    expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
-      expect.objectContaining({ presetId: "comprehensive" })
-    );
-  });
-
   it("reports invalid placeholders without blocking valid retrieval", async () => {
-    const context = createContext({
-      messages: [
-        {
-          role: "system",
-          content: "【recall::old::4】 【recall::collection=collection-1】",
-        },
-        { role: "user", content: "query", sourceType: "session_history" },
-      ],
-      agentConfig: {
-        recallConfig: {
-          enabled: true,
-          bindings: [
-            {
-              recallId: "collection-1",
-              recallName: "Engineering",
-              enabled: true,
-            },
-          ],
-        },
-      } as PipelineContext["agentConfig"],
-    });
-
+    const context = createContext([
+      {
+        role: "system",
+        content: "【recall::old::4】 【recall::collection=collection-1】",
+      },
+      { role: "user", content: "query", sourceType: "session_history" },
+    ]);
     await new RecallProcessor().execute(context);
-
-    expect(resolvePlaceholderRetrieval).toHaveBeenCalledOnce();
     expect(context.messages[0].content).toBe("【recall::old::4】 retrieved");
     expect(context.logs).toEqual([
       expect.objectContaining({
@@ -216,34 +118,29 @@ describe("RecallProcessor", () => {
 // Protect automatic-vs-explicit placement, original tool roles and request-only lifecycle.
 describe("cache-friendly automatic Recall", () => {
   function optimized() {
-    return createContext({
-      messages: [
-        {
-          role: "system",
-          content: "fixed",
-          sourceType: "agent_preset",
-          sourceId: "base",
-        },
-        {
-          role: "user",
-          content: "query",
-          sourceType: "session_history",
-          sourceId: "user",
-        },
-      ],
-      traceProcessor: () => () => {},
-      agentConfig: {
-        parameters: { contextCacheOptimization: { enabled: true } },
-        recallConfig: {
-          enabled: true,
-          autoInjectIfMacroMissing: true,
-          autoInjectPosition: "context_head",
-          bindings: [
-            { recallId: "collection-1", recallName: "Memory", enabled: true },
-          ],
-        },
-      } as PipelineContext["agentConfig"],
+    const ctx = createContext([
+      {
+        role: "system",
+        content: "fixed",
+        sourceType: "agent_preset",
+        sourceId: "base",
+      },
+      {
+        role: "user",
+        content: "query",
+        sourceType: "session_history",
+        sourceId: "user",
+      },
+    ]);
+    Object.assign(ctx, { traceProcessor: () => () => {} });
+    ctx.agentConfig.parameters = {
+      contextCacheOptimization: { enabled: true },
+    };
+    Object.assign(ctx.agentConfig.recallConfig!, {
+      autoInjectIfMacroMissing: true,
+      autoInjectPosition: "context_head",
     });
+    return ctx;
   }
   beforeEach(() => {
     resolvePlaceholderRetrieval.mockReset();

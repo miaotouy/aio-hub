@@ -1,18 +1,18 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it, vi } from "vitest";
-import { WorldbookProcessor } from "../worldbook-processor";
-import { PRESET_SOURCE_ANCHORS } from "@/shared/chat/anchors";
-import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
+import { describe, expect, it } from "vitest";
+import { createWorldbookProcessors } from "./worldbook-processor";
+import { logger } from "../__tests__/ports";
+import { PRESET_SOURCE_ANCHORS } from "../../../../shared/chat/anchors";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
 import {
   STWorldbookLogic,
   STWorldbookPosition,
   type STWorldbookEntry,
   type MatchedWorldbookEntry,
-} from "@/shared/worldbook/types";
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ debug() {} }),
-}));
+} from "../../../../shared/worldbook/types";
+
+const { WorldbookProcessor } = createWorldbookProcessors({ logger });
 const entry = (
   uid: number,
   overrides: Partial<STWorldbookEntry> = {}
@@ -144,7 +144,9 @@ describe("worldbook scan behavior", () => {
     expect(await match([tool, legacy])).toEqual([1]);
     expect(await match([tool, legacy, description])).toEqual([2]);
     expect(await match([description, tool, legacy])).toEqual([2]);
-    expect(await match([legacy, { ...description, isEnabled: false }])).toEqual([]);
+    expect(await match([legacy, { ...description, isEnabled: false }])).toEqual(
+      []
+    );
     expect(await match([legacy], [description.type])).toEqual([]);
   });
   it("递归激活内容立即参与后续扫描", async () => {

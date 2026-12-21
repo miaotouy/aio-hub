@@ -84,7 +84,7 @@ AttachmentCard 通过计算属性 `isBarLayout = computed(() => !isImage)` 决�
 - **自动重试策略**: 发送时的自动补建任务（`shouldAutoCreateTranscriptionTask`）只针对 `none` 状态，`error` 视为终态，历史上下文重建时不会对失败附件重复发起任务；手动重试与强制重转仍直接调用 `addTask`。
 - **失败降级**: 当模型本身依赖转写时（`shouldUseFailedTranscriptionFallback`），终态失败的附件降级为文本占位（`[附件未发送给模型: name（转写失败）]`）。
 
-以上策略集中在 [`utils/transcriptionRetryPolicy.ts`](../../../../shared/chat/transcription-retry-policy.ts)，供 `useTranscriptionManager` 与 [`attachment-resolver.ts`](../../core/context-utils/attachment-resolver.ts) 共享。
+以上策略集中在 [`utils/transcriptionRetryPolicy.ts`](../../../../shared/chat/transcription-retry-policy.ts)，供 `useTranscriptionManager` 与 [后台附件解析器](../../../../backend/chat/context-utils/attachment-resolution.ts) 共享。
 
 ## 4. 附件容器的响应式布局
 

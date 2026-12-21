@@ -68,11 +68,6 @@ vi.mock("@/composables/useStateSyncEngine", () => ({
   registerSyncSource: vi.fn(() => vi.fn()),
 }));
 
-vi.mock("../../../core/context-processors/transcription-processor", () => ({
-  generateAssetPlaceholder: (id: string) => `【file::${id}】`,
-  generateUploadingPlaceholder: (id: string) => `【file::uploading:${id}】`,
-}));
-
 vi.mock("../../features/useAttachmentManager", () => ({
   useAttachmentManager: () => ({
     attachments,

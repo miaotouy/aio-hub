@@ -1,73 +1,74 @@
-import { textMessageParts } from "../../../../../shared/chat/content";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-vi.mock("@/tools/llm-chat/macro-engine", () => ({ MacroProcessor: class {} }));
-const macroState = vi.hoisted(() => ({ toolContext: "environment" }));
-vi.mock("../../context-utils/macro", () => ({
-  buildMacroContext: (data: unknown) => ({ ...(data as object) }),
-  processMacros: async (
-    _: unknown,
-    text: string,
-    context: { suppressTools?: string },
-    options?: {
-      onExecution?: (result: {
-        name: string;
-        args: string[];
-        output: string;
-      }) => void;
-    }
-  ) => {
-    const output: Record<string, string> = {
-      user: "Alice",
-      tools: context.suppressTools ? "" : "definitions",
-      tool_usage: context.suppressTools ? "" : "usage",
-      tool_prompt: context.suppressTools ? "" : "definitions\nusage",
-      tool_context:
-        context.suppressTools === "all" ? "" : macroState.toolContext,
-    };
-    return text.replace(/\{\{(\w+)\}\}/g, (macro, name: string) => {
-      if (!(name in output)) return macro;
-      options?.onExecution?.({ name, args: [], output: output[name] });
-      return output[name];
-    });
-  },
-}));
-vi.mock("../../context-utils/token-calculator", () => ({
-  getContextTokenCalculator: vi.fn(),
-}));
+import { textMessageParts } from "../../../../shared/chat/content";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   buildOpenAiCompatibleRequest,
   buildAnthropicMessagesRequest,
   buildGoogleGenerateContentRequest,
 } from "@aiohub/llm-core";
+import { projectSnapshot } from "../../execution/request-snapshot-projection";
+import { createInjectionAssembler } from "./injection-assembler";
+import { createWorldbookProcessors } from "./worldbook-processor";
+import { STWorldbookPosition } from "../../../../shared/worldbook/types";
 import {
-  handleMergeSystemToHead,
-  handleMergeConsecutiveRoles,
-  DEFAULT_SEPARATOR,
-} from "../message-format-processors";
-import { projectSnapshot } from "../../../../../backend/chat/execution/request-snapshot-projection";
-import { injectionAssembler } from "../injection-assembler";
-import { worldbookProcessor } from "../worldbook-processor";
-import { STWorldbookPosition } from "../../../../../shared/worldbook/types";
-import {
+  CONTEXT_ANCHORS,
   hasToolSourceSlot,
   presetSourceTemplateError,
   PRESET_SOURCE_ANCHORS,
-} from "../../../../../shared/chat/anchors";
-import { sessionLoader } from "../session-loader";
-import { SYSTEM_ANCHORS } from "../../../composables/ui/useAnchorRegistry";
-import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
+} from "../../../../shared/chat/anchors";
+import { createSessionLoader } from "./session-loader";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
 import type {
   ChatMessageNode,
   InjectionStrategy,
-} from "../../../../../shared/chat/types/message";
+} from "../../../../shared/chat/types/message";
+import { createMessageFormatters } from "./message-format-processors";
+import { createPresetAttachmentResolver } from "../../../../shared/chat/pipeline/preset-attachments";
+import { createMacroRegistryRuntime } from "../../macro-engine/runtime/registry";
+import { createMacroProcessorClass } from "../../macro-engine/runtime/processor";
+import { createMacroProcessingFunctions } from "../../macro-engine/runtime/processing";
+import { registerCoreMacros } from "../../macro-engine/macros/core";
+import { registerToolMacros } from "../../macro-engine/macros/tools";
+import { freezeDatetimeDisplay } from "../../macro-engine/macros/datetime";
+import { suggestPresetComposition } from "@aiohub/agent-preset-core";
+import { logger, tokenPorts } from "../__tests__/ports";
+
+const { getMacroRegistry } = createMacroRegistryRuntime({
+  logger,
+  wrapRegistryMap: (map) => map,
+});
+const diagnostics = {
+  logger,
+  errorHandler: {
+    handle(error: unknown) {
+      throw error;
+    },
+  },
+};
+const Processor = createMacroProcessorClass({
+  ...diagnostics,
+  getRegistry: getMacroRegistry,
+});
+let toolContext = "environment";
+registerCoreMacros(getMacroRegistry());
+registerToolMacros(getMacroRegistry(), {
+  generatePrompt: () => "definitions",
+  getInstructions: () => "usage",
+  getAgentContexts: async () => toolContext,
+});
+const injectionAssembler = createInjectionAssembler({
+  ...createMacroProcessingFunctions(diagnostics),
+  logger,
+  createMacroProcessor: () => new Processor(),
+  freezeDatetimeDisplay,
+  resolvePresetAttachments: createPresetAttachmentResolver({ logger }),
+});
+const { worldbookProcessor } = createWorldbookProcessors({ logger });
+const sessionLoader = createSessionLoader(tokenPorts);
+const {
+  handleMergeSystemToHead,
+  handleMergeConsecutiveRoles,
+  DEFAULT_SEPARATOR,
+} = createMessageFormatters(tokenPorts);
 
 function preset(id: string, strategy?: InjectionStrategy): ChatMessageNode {
   return {
@@ -88,7 +89,7 @@ function context(
   return {
     messages,
     agentConfig: { id: "agent", presetMessages: presets },
-    sharedData: new Map([["anchorDefinitions", SYSTEM_ANCHORS]]),
+    sharedData: new Map([["anchorDefinitions", CONTEXT_ANCHORS]]),
     logs: [],
     timestamp: 0,
     index: {},
@@ -245,7 +246,7 @@ describe("conditional preset messages and source anchors", () => {
   });
 
   it("keeps tool environment near history and respects an explicitly removed or disabled source", async () => {
-    macroState.toolContext = "environment";
+    toolContext = "environment";
     const anchor = {
       ...preset("tools"),
       type: PRESET_SOURCE_ANCHORS.TOOL,
@@ -392,7 +393,7 @@ describe("conditional preset messages and source anchors", () => {
         ...preset("book", strategy),
         type: PRESET_SOURCE_ANCHORS.WORLDBOOK,
         content: textMessageParts(
-          "Before {{user}}\n{{worldbook_entries}}\nAfter"
+          "Before {{user::Alice}}\n{{worldbook_entries}}\nAfter"
         ),
       };
       const active = makeContext(anchor);
@@ -467,7 +468,7 @@ describe("desktop dynamic message injections", () => {
   it("retains expanded macros, attachment references and original preset source positions", async () => {
     const message = {
       ...preset("reminder", dynamic("last_user")),
-      content: textMessageParts("Hi {{user}}"),
+      content: textMessageParts("Hi {{user::Alice}}"),
       presetAttachments: [{ assetId: "asset" }],
     } as ChatMessageNode;
     const ctx = context(
@@ -492,7 +493,7 @@ describe("desktop dynamic message injections", () => {
     ]);
     expect(ctx.messages[1]).toMatchObject({
       content: "Hi Alice",
-      _originalContent: "Hi {{user}}",
+      _originalContent: "Hi {{user::Alice}}",
       sourceType: "anchor_injection",
       sourceIndex: 1,
     });
@@ -568,7 +569,7 @@ describe("desktop dynamic message injections", () => {
 // Protect request output and tool-chain boundaries, independent of preset internals.
 describe("automatic cache-friendly context", () => {
   beforeEach(() => {
-    macroState.toolContext = "environment";
+    toolContext = "environment";
   });
   function automatic(messages: PipelineContext["messages"], enabled = true) {
     const ctx = context(messages, [preset("base")]);
@@ -610,7 +611,10 @@ describe("automatic cache-friendly context", () => {
       role: "user",
       content: "<runtime-context>\nenvironment\n</runtime-context>",
     });
-    expect(ctx.messages[runtimeIndex + 1]).toBe(original);
+    expect(ctx.messages[runtimeIndex + 1]).toMatchObject({
+      role: "user",
+      content: "query",
+    });
     expect(original.content).toBe("query");
   });
   it("places data after the entire result group, including results presented as User", async () => {
@@ -706,7 +710,7 @@ describe("automatic cache-friendly context", () => {
   });
   it("keeps dynamic changes in message bodies after role merges and all three provider projections", async () => {
     const make = async (value: string) => {
-      macroState.toolContext = value;
+      toolContext = value;
       const ctx = automatic([
         user(),
         { role: "assistant", content: "answer", sourceType: "session_history" },
@@ -748,13 +752,13 @@ describe("automatic cache-friendly context", () => {
     }
   });
   it("omits empty runtime data and respects explicit preset tool macros", async () => {
-    macroState.toolContext = " ";
+    toolContext = " ";
     const ctx = automatic([user()]);
     await injectionAssembler.execute(ctx);
     expect(
       ctx.messages.filter((m) => m.role === "user").map((m) => m.content)
     ).toEqual(["query"]);
-    macroState.toolContext = "environment";
+    toolContext = "environment";
     const explicit = automatic([user()]);
     explicit.agentConfig.presetMessages = [
       {
@@ -773,4 +777,120 @@ describe("automatic cache-friendly context", () => {
       "query"
     );
   });
+});
+
+it("compiles the selected template before macro detection and retains host source positions", async () => {
+  const composition = suggestPresetComposition([
+    "before {{user::expanded}} after",
+    "before {{tools}} after",
+  ]);
+  const context = {
+    messages: [{ role: "user", content: "history" }],
+    agentConfig: {
+      id: "agent",
+      modelId: "model",
+      presetMessages: [
+        { id: "disabled", isEnabled: false, content: "off", role: "system" },
+        {
+          id: "host",
+          content: "",
+          role: "system",
+          presetComposition: composition,
+        },
+        { id: "anchor", type: "chat_history", content: "", role: "system" },
+      ],
+      toolCallConfig: { enabled: true, autoInjectIfMacroMissing: true },
+    },
+    sharedData: new Map([["anchorDefinitions", []]]),
+    logs: [],
+    timestamp: Date.now(),
+  } as unknown as PipelineContext;
+  await injectionAssembler.execute(context);
+  const host = context.messages.find((message) => message.sourceId === "host");
+  expect(host).toMatchObject({
+    content: "before expanded after",
+    sourceIndex: 1,
+    sourceType: "agent_preset",
+  });
+  expect(host?.presetContributingParts?.length).toBe(3);
+  expect(
+    context.messages.filter((message) => message.sourceId === "auto-tool-macro")
+  ).toHaveLength(1);
+  expect(context.agentConfig.presetMessages?.[1].content).toBe("");
+});
+
+it("assembles multiple choices inside one host while retaining adjacent same-role messages", async () => {
+  const presets = [
+    { id: "before", role: "system", content: "before" },
+    {
+      id: "host",
+      role: "system",
+      content: "",
+      presetComposition: {
+        version: 1,
+        separator: "|",
+        parts: [
+          {
+            id: "a",
+            kind: "choice",
+            selectedOptionId: "a1",
+            options: [
+              { id: "a1", content: "identity" },
+              { id: "a2", content: "unused" },
+            ],
+          },
+          {
+            id: "brief",
+            kind: "choice",
+            selectedOptionId: "brief-version",
+            options: [{ id: "brief-version", content: "brief" }],
+          },
+          {
+            id: "examples",
+            kind: "choice",
+            selectedOptionId: "examples-version",
+            options: [{ id: "examples-version", content: "examples" }],
+          },
+          {
+            id: "off",
+            enabled: false,
+            kind: "choice",
+            selectedOptionId: "off-version",
+            options: [{ id: "off-version", content: "unused" }],
+          },
+          {
+            id: "c",
+            kind: "choice",
+            selectedOptionId: "c1",
+            options: [{ id: "c1", content: "format" }],
+          },
+        ],
+      },
+    },
+    { id: "after", role: "system", content: "after" },
+    { id: "history", role: "system", content: "", type: "chat_history" },
+  ];
+  const before = JSON.stringify(presets);
+  const context = {
+    messages: [{ role: "user", content: "history" }],
+    agentConfig: { id: "agent", modelId: "model", presetMessages: presets },
+    sharedData: new Map([["anchorDefinitions", []]]),
+    logs: [],
+    timestamp: Date.now(),
+  } as unknown as PipelineContext;
+  await injectionAssembler.execute(context);
+  expect(
+    context.messages
+      .filter((item) => item.role === "system")
+      .map((item) => [item.sourceId, item.content])
+  ).toEqual([
+    ["before", "before"],
+    ["host", "identity|brief|examples|format"],
+    ["after", "after"],
+  ]);
+  expect(
+    context.messages.find((item) => item.sourceId === "host")
+      ?.presetContributingParts
+  ).toHaveLength(4);
+  expect(JSON.stringify(presets)).toBe(before);
 });

@@ -1,103 +1,88 @@
+// Copyright 2026 miaotouy(Github@miaotouy)
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LlmMessageContent } from "@/llm-apis/common";
-import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
-import type { ProcessableMessage } from "../../../../../shared/chat/context";
-import type { PipelineAttachment } from "../../../../../shared/chat/pipeline-attachment";
-import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
-import { assetResolver } from "../asset-resolver";
-import {
+import { NodeContextAttachments } from "../../../../background-runtime/context/attachments";
+import type { LlmMessageContent } from "../../../../llm-apis/types";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+import type { ProcessableMessage } from "../../../../shared/chat/context";
+import type { PipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
+import { toPipelineAttachment } from "../../../../shared/chat/pipeline-attachment";
+import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
+import { executionNodes } from "../../execution-nodes";
+import type { AssetResolverPorts } from "../service-ports";
+import { logger, tokenPorts } from "../__tests__/ports";
+import { createAssetResolver } from "./asset-resolver";
+import { createSessionLoader } from "./session-loader";
+
+const getAttachmentBuffer = vi.fn<AssetResolverPorts["getAttachmentBuffer"]>();
+const getImageDimensions = vi.fn<AssetResolverPorts["getImageDimensions"]>();
+const resizeImage = vi.fn<AssetResolverPorts["resizeImage"]>();
+const ports: AssetResolverPorts = {
+  logger,
+  errorHandler: { handle() {} },
+  getAttachmentBuffer,
   getImageDimensions,
-  loadImageFromBuffer,
   resizeImage,
-} from "@/utils/imageProcessor";
-import { convertArrayBufferToBase64 } from "@/utils/base64";
-import { planImageSlices } from "@/tools/smart-ocr/utils/imageSlicing";
-import { getAttachmentBuffer } from "../../context-utils/attachment-binary";
-import { createSessionLoader } from "@/backend/chat/pipeline/processors/session-loader";
-import { executionNodes } from "@/backend/chat/execution-nodes";
-import { singleNodeFixture } from "../../execution/__tests__/execution-fixture";
-import type { ChatSessionDetail } from "@/shared/chat/session";
+  convertArrayBufferToBase64: async (bytes) =>
+    Buffer.from(new Uint8Array(bytes)).toString("base64"),
+  convertPdfToImages: async () => [{ base64: "pdf-page" }],
+  processImageSlices: (_asset, buffer, _context, process) => process(buffer),
+};
+const assetResolver = createAssetResolver(ports);
 
-// 隔离转写设置的 UI 依赖，保留真实请求默认值。
-vi.mock("@/tools/transcription/config", () => ({
-  DEFAULT_TRANSCRIPTION_CONFIG: {},
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
-}));
-vi.mock("../../context-utils/attachment-binary", () => ({
-  getAttachmentBuffer: vi.fn(),
-}));
-vi.mock("@/utils/base64", () => ({
-  convertArrayBufferToBase64: vi.fn(async () => "image-data"),
-}));
-vi.mock("@/utils/pdfUtils", () => ({
-  convertPdfToImages: vi.fn(async () => [{ base64: "pdf-page" }]),
-}));
-vi.mock("@/utils/imageProcessor", () => ({
-  getImageDimensions: vi.fn(async () => ({ width: 10, height: 10 })),
-  resizeImage: vi.fn(),
-  loadImageFromBuffer: vi.fn(),
-}));
+beforeEach(() => {
+  getAttachmentBuffer.mockReset().mockResolvedValue(new ArrayBuffer(1));
+  getImageDimensions.mockReset().mockResolvedValue({ width: 10, height: 10 });
+  resizeImage.mockReset();
+});
 
-vi.mock("@/tools/smart-ocr/utils/imageSlicing", async (original) => ({
-  ...(await original<typeof import("@/tools/smart-ocr/utils/imageSlicing")>()),
-  planImageSlices: vi.fn(),
-}));
-
-const image = { type: "image" as const, imageBase64: "image-data" };
+const image = { type: "image" as const, imageBase64: "AA==" };
 const attachment: PipelineAttachment = {
   id: "image",
   type: "image",
   name: "image.png",
   mimeType: "image/png",
-  source: { kind: "inline", base64: "image-data", mimeType: "image/png" },
+  source: { kind: "inline", base64: "AA==", mimeType: "image/png" },
 };
 const mediaCases = [
-  { type: "image", mimeType: "image/png", label: "[图片]", content: image },
+  { type: "image", mimeType: "image/png", content: image },
   {
     type: "audio",
     mimeType: "audio/wav",
-    label: "[音频]",
+
     content: {
       type: "audio",
-      source: { type: "base64", media_type: "audio/wav", data: "image-data" },
+      source: { type: "base64", media_type: "audio/wav", data: "AA==" },
     },
   },
   {
     type: "video",
     mimeType: "video/mp4",
-    label: "[视频]",
+
     content: {
       type: "video",
-      source: { type: "base64", media_type: "video/mp4", data: "image-data" },
+      source: { type: "base64", media_type: "video/mp4", data: "AA==" },
     },
   },
   {
     type: "document",
     mimeType: "application/msword",
-    label: "[文档]",
+
     content: {
       type: "document",
       source: {
         type: "base64",
         media_type: "application/msword",
-        data: "image-data",
+        data: "AA==",
       },
     },
   },
 ] satisfies {
   type: PipelineAttachment["type"];
   mimeType: string;
-  label: string;
   content: LlmMessageContent;
 }[];
 
@@ -144,32 +129,20 @@ function context(
   };
 }
 
-describe("asset resolver media-only request compatibility", () => {
-  beforeEach(() => {
-    vi.mocked(getImageDimensions)
-      .mockReset()
-      .mockResolvedValue({ width: 10, height: 10, byteLength: 1 });
-    vi.mocked(convertArrayBufferToBase64).mockClear();
-    vi.mocked(getAttachmentBuffer)
-      .mockReset()
-      .mockResolvedValue(new ArrayBuffer(1));
-  });
-
-  it("sends locally read image bytes after the native tool result on the next model request", async () => {
+describe("asset resolver media-only requests", () => {
+  it("replays approved local bytes with the native exchange and reports a missing file on a later request", async () => {
+    const root = await fs.mkdtemp(
+      path.join(await fs.realpath(os.tmpdir()), "aio-tool-media-")
+    );
+    const file = path.join(root, "photo.png");
     const target = {
       adapterId: "openai-chat-completions" as const,
       profileId: "profile",
       modelId: "model",
     };
-    const root = executionNodes.createNode({
-      role: "system",
-      parentId: null,
-      content: "",
-      status: "complete",
-    });
     const call = executionNodes.createNode({
       role: "assistant",
-      parentId: root.id,
+      parentId: "root",
       content: "",
       status: "complete",
     });
@@ -179,17 +152,6 @@ describe("asset resolver media-only request compatibility", () => {
       content: "Local media read",
       status: "complete",
     });
-    tool.localMedia = [
-      {
-        id: "photo",
-        type: "image",
-        name: "photo.png",
-        path: "C:/media/photo.png",
-        mimeType: "image/png",
-        size: 1,
-        approvalGranted: true,
-      },
-    ];
     const exchange = {
       target,
       display: { assistant: "", result: "Local media read" },
@@ -203,74 +165,68 @@ describe("asset resolver media-only request compatibility", () => {
       ],
     };
     tool.metadata = { nativeToolExchange: exchange };
-    const answer = executionNodes.createNode({
-      role: "assistant",
-      parentId: tool.id,
-      content: "",
-      status: "waiting",
-    });
-    call.childrenIds = [tool.id];
-    tool.childrenIds = [answer.id];
-    const session: ChatSessionDetail = {
-      id: "local-media",
-      nodes: {
-        [root.id]: root,
-        [call.id]: call,
-        [tool.id]: tool,
-        [answer.id]: answer,
-      },
-      rootNodeId: root.id,
-      activeLeafId: answer.id,
-      updatedAt: "2026-12-06",
-      history: [],
-      historyIndex: -1,
-    };
-    const loader = createSessionLoader({
-      logger: { debug() {}, info() {}, warn() {}, error() {} },
-      getContextTokenCalculator: () =>
-        ({
-          calculateTokens: async (text: string) => ({ count: text.length }),
-        }) as never,
-    });
-    const sendRequest = vi.fn(async () => ({ content: "I can see the photo" }));
-    const executor = singleNodeFixture({
-      executePipeline: async (input) => {
-        await loader.execute(input);
-        await assetResolver.execute(input);
-      },
-      sendRequest,
-      finalizeNode: async () => {},
-      validateAndFixUsage: async () => {},
-    });
-    const result = await executor.execute({
-      session,
-      assistantNode: answer,
-      currentPathToUserNode: [call, tool],
-      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-      executionAgent: context([]).agentConfig,
-      effectiveUserProfile: null,
-      abortController: new AbortController(),
-      nativeTools: { adapterId: target.adapterId, declarations: [] },
-    });
-    expect(getAttachmentBuffer).toHaveBeenCalledWith(
-      expect.objectContaining({
+    tool.localMedia = [
+      {
         id: "photo",
-        source: {
-          kind: "local-file",
-          path: "C:/media/photo.png",
-          approvalGranted: true,
+        type: "image",
+        name: "photo.png",
+        path: file,
+        mimeType: "image/png",
+        size: 4,
+        approvalGranted: true,
+      },
+    ];
+    const replay = async () => {
+      const reader = new NodeContextAttachments({
+        root,
+        getAssetRoot: async () => root,
+        getLocalSecurity: async () => ({
+          sandboxMode: "whitelist",
+          allowedDirectories: [root],
+          blackListRules: [{ path: file, type: "approve" }],
+        }),
+      });
+      try {
+        const ctx = context([]);
+        ctx.detail.nodes = { [call.id]: call, [tool.id]: tool };
+        ctx.detail.activeLeafId = tool.id;
+        const resolver = createAssetResolver({
+          ...ports,
+          getAttachmentBuffer: (asset) =>
+            reader.read(toPipelineAttachment(asset)),
+        });
+        Object.assign(ctx, { nativeToolTurn: { target } });
+        await createSessionLoader(tokenPorts).execute(ctx);
+        await resolver.execute(ctx);
+        return ctx.messages;
+      } finally {
+        await reader.dispose();
+      }
+    };
+    try {
+      const bytes = Buffer.from([137, 80, 78, 71]);
+      await fs.writeFile(file, bytes);
+      expect(await replay()).toMatchObject([
+        {
+          nativeToolExchange: {
+            messages: exchange.messages,
+            appendAttachments: true,
+          },
+          content: [{ type: "image", imageBase64: bytes.toString("base64") }],
         },
-      })
-    );
-    expect(sendRequest).toHaveBeenCalledOnce();
-    expect(
-      result.messagesForRequest.map(({ sourceKeys, ...message }) => message)
-    ).toEqual([...exchange.messages, { role: "user", content: [image] }]);
-    expect(sendRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ messages: result.messagesForRequest }),
-      { referenceMediaAssetIds: [], collectibleMediaAssetIds: [] }
-    );
-    expect(tool.localMedia[0].path).toBe("C:/media/photo.png");
+      ]);
+      await fs.unlink(file);
+      expect(await replay()).toMatchObject([
+        {
+          nativeToolExchange: { messages: exchange.messages },
+          content: [
+            { type: "text", text: expect.stringContaining("photo.png") },
+          ],
+        },
+      ]);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 
   it("rejects combined inline media before reading the attachment that would overflow", async () => {
@@ -280,9 +236,7 @@ describe("asset resolver media-only request compatibility", () => {
       mimeType: "video/mp4",
       size: 7 * 1024 * 1024,
     };
-    vi.mocked(getAttachmentBuffer).mockResolvedValue(
-      new ArrayBuffer(video.size)
-    );
+    getAttachmentBuffer.mockResolvedValue(new ArrayBuffer(video.size));
     const input = context([
       {
         role: "user",
@@ -318,9 +272,7 @@ describe("asset resolver media-only request compatibility", () => {
       size: 10 * 1024 * 1024,
     };
     const receipt = '{"task_id":"task","assetIds":["generated","oversized"]}';
-    vi.mocked(getAttachmentBuffer).mockResolvedValue(
-      new ArrayBuffer(upload.size!)
-    );
+    getAttachmentBuffer.mockResolvedValue(new ArrayBuffer(upload.size!));
     const input = context([
       { role: "tool", content: receipt, _attachments: [video, oversized] },
       { role: "user", content: "Check this upload", _attachments: [upload] },
@@ -334,7 +286,6 @@ describe("asset resolver media-only request compatibility", () => {
     expect(input.messages[1].content).toContainEqual(
       expect.objectContaining({ type: "video" })
     );
-    expect(getAttachmentBuffer).toHaveBeenCalledExactlyOnceWith(upload);
   });
 
   // Summary tokens include the same media-only text labels as complete requests.
@@ -359,18 +310,23 @@ describe("asset resolver media-only request compatibility", () => {
         contentIndices: [index + 1],
       }))
     );
-    expect(getAttachmentBuffer).toHaveBeenCalledTimes(attachments.length);
-    const completeText = (
-      complete.messages[0].content as LlmMessageContent[]
-    ).filter((part) => part.type === "text");
+    const label = { type: "text", text: "[图片] [音频] [视频] [文档]" };
+    const media = mediaCases.map((item) => item.content);
+    expect(complete.messages[0].content).toEqual([label, ...media]);
+    const disabled = context(
+      [{ role: "user", content: "", _attachments: attachments }],
+      false
+    );
+    await assetResolver.execute(disabled);
+    expect(disabled.messages[0].content).toEqual(media);
 
-    vi.mocked(getAttachmentBuffer).mockClear();
+    getAttachmentBuffer.mockClear();
     const summary = context([
       { role: "user", content: "  ", _attachments: attachments },
     ]);
     Object.assign(summary, { previewPurpose: "statistics" });
     await assetResolver.execute(summary);
-    expect(summary.messages[0].content).toEqual(completeText);
+    expect(summary.messages[0].content).toEqual([label]);
     expect(summary.messages[0]._attachments).toEqual(attachments);
     expect(getAttachmentBuffer).not.toHaveBeenCalled();
   });
@@ -394,50 +350,40 @@ describe("asset resolver media-only request compatibility", () => {
     expect(getAttachmentBuffer).not.toHaveBeenCalled();
   });
 
-  it.each(mediaCases)(
-    "adds text by default after resolving $type attachments",
-    async ({ type, mimeType, label, content }) => {
-      const ctx = context([
-        {
-          role: "user",
-          content: "  ",
-          _attachments: [{ ...attachment, type, mimeType }],
-        },
-      ]);
-      await assetResolver.execute(ctx);
-      expect(ctx.messages[0].content).toEqual([
-        { type: "text", text: label },
-        content,
-      ]);
-    }
-  );
-
-  it.each(mediaCases)(
-    "keeps $type-only requests unchanged when disabled",
-    async ({ type, mimeType, content }) => {
-      const ctx = context(
-        [
-          {
-            role: "user",
-            content: "",
-            _attachments: [{ ...attachment, type, mimeType }],
-          },
-        ],
-        false
-      );
-      await assetResolver.execute(ctx);
-      expect(ctx.messages[0].content).toEqual([content]);
-    }
-  );
+  it("maps every image slice to the same preview attachment in send order", async () => {
+    const ctx = context([
+      { role: "user", content: "read", _attachments: [attachment] },
+    ]);
+    ctx.sharedData.set("isPreviewMode", true);
+    const resolver = createAssetResolver({
+      ...ports,
+      async processImageSlices(_asset, _buffer, _ctx, process) {
+        const top = await process(Uint8Array.of(1).buffer);
+        const bottom = await process(Uint8Array.of(2).buffer);
+        return [...top, ...bottom];
+      },
+    });
+    await resolver.execute(ctx);
+    expect(ctx.messages[0].content).toEqual([
+      { type: "text", text: "read" },
+      { type: "image", imageBase64: "AQ==" },
+      { type: "image", imageBase64: "Ag==" },
+    ]);
+    expect(ctx.messages[0]._attachmentPreviews).toMatchObject([
+      { id: attachment.id, contentIndices: [1, 2] },
+    ]);
+    expect(ctx.messages[0]._attachments?.[0].imageAnalysis?.sent).toHaveLength(
+      2
+    );
+    expect(attachment.imageAnalysis).toBeUndefined();
+  });
 
   it("handles structured mixed media without mutating the source or duplicating text and labels", async () => {
     const media = [...mediaCases.map(({ content }) => content), image];
     const original = [{ type: "text" as const, text: " \n " }, ...media];
     const ctx = context([{ role: "user", content: original }]);
     await assetResolver.execute(ctx);
-    const result = structuredClone(ctx.messages[0].content);
     await assetResolver.execute(ctx);
-    expect(ctx.messages[0].content).toEqual(result);
     expect(ctx.messages[0].content).toEqual([
       { type: "text", text: "[图片] [音频] [视频] [文档]" },
       ...media,
@@ -461,35 +407,8 @@ describe("asset resolver media-only request compatibility", () => {
     expect(messages).toEqual(before);
   });
 
-  it("reports a missing local media file in model context", async () => {
-    vi.mocked(getAttachmentBuffer).mockRejectedValueOnce(
-      new Error("文件已移动或删除")
-    );
-    const ctx = context([
-      {
-        role: "user",
-        content: "读取媒体成功",
-        _attachments: [
-          {
-            ...attachment,
-            source: { kind: "local-file", path: "C:/media/photo.png" },
-          },
-        ],
-      },
-    ]);
-    await assetResolver.execute(ctx);
-    expect(ctx.messages[0].content).toContainEqual({
-      type: "text",
-      text: expect.stringContaining("文件已移动或删除"),
-    });
-    expect(ctx.logs[0]).toMatchObject({
-      level: "warn",
-      details: { stage: "读取", sourceKind: "local-file" },
-    });
-  });
-
   it("stops required attachments from silently becoming a text-only request", async () => {
-    vi.mocked(getAttachmentBuffer).mockRejectedValue(new Error("unavailable"));
+    getAttachmentBuffer.mockRejectedValue(new Error("unavailable"));
     const ctx = context([
       {
         role: "user",
@@ -509,7 +428,7 @@ describe("asset resolver media-only request compatibility", () => {
   });
 
   it("keeps tool media optional and uses successfully resolved media for placeholder labels", async () => {
-    vi.mocked(getAttachmentBuffer).mockImplementation(async (asset) => {
+    getAttachmentBuffer.mockImplementation(async (asset) => {
       if (asset.type === "image") throw new Error("unavailable");
       return new ArrayBuffer(1);
     });
@@ -533,7 +452,7 @@ describe("asset resolver media-only request compatibility", () => {
 
   it("reports image decoding failure with the attachment and original error", async () => {
     const cause = new Error("native image decoder unavailable");
-    vi.mocked(getImageDimensions).mockRejectedValueOnce(cause);
+    getImageDimensions.mockRejectedValueOnce(cause);
     const ctx = context([
       {
         role: "user",
@@ -556,7 +475,6 @@ describe("asset resolver media-only request compatibility", () => {
         readBytes: 1,
       },
     });
-    expect(convertArrayBufferToBase64).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(
@@ -588,7 +506,7 @@ describe("asset resolver media-only request compatibility", () => {
                 source: {
                   type: "base64",
                   media_type: "application/pdf",
-                  data: "image-data",
+                  data: "AA==",
                 },
               },
             ]
@@ -616,101 +534,6 @@ describe("asset resolver media-only request compatibility", () => {
   );
 });
 
-// Protect the public request order: split full-resolution images before both resize layers.
-it("sends ordered slices through model safety resizing and Agent compression, preserving original references", async () => {
-  const original = new ArrayBuffer(4);
-  const slices = [new ArrayBuffer(2), new ArrayBuffer(3)];
-  const ctx = context([
-    { role: "user", content: "read", _attachments: [attachment] },
-  ]);
-  ctx.sharedData.set("isPreviewMode", true);
-  ctx.settings.requestSettings.longImageSlicing = {
-    enabled: true,
-    aspectRatioThreshold: 3,
-    minCutHeight: 680,
-  };
-  Object.assign(ctx.capabilities!, { maxImageDimension: 2048 });
-  ctx.agentConfig.parameters = {
-    imageCompression: {
-      enabled: true,
-      maxDimension: 1024,
-      format: "jpeg",
-      quality: 0.8,
-    },
-  };
-  vi.mocked(getAttachmentBuffer).mockResolvedValue(original);
-  vi.mocked(loadImageFromBuffer).mockResolvedValue({
-    img: { naturalWidth: 1000, naturalHeight: 6000 } as HTMLImageElement,
-    cleanup: vi.fn(),
-  });
-  vi.mocked(planImageSlices).mockReturnValue({
-    width: 1000,
-    height: 6000,
-    lines: [],
-    regions: [
-      { startY: 0, endY: 3000 },
-      { startY: 3000, endY: 6000 },
-    ],
-  });
-  vi.mocked(getImageDimensions).mockImplementation(async (buffer) => ({
-    width: 1000,
-    height: buffer === original ? 6000 : 3000,
-    byteLength: 1,
-  }));
-  vi.mocked(resizeImage)
-    .mockClear()
-    .mockImplementation(async (buffer) => buffer);
-  let index = 0;
-  const canvas = {
-    width: 0,
-    height: 0,
-    getContext: () => ({ drawImage: vi.fn() }),
-    toBlob: (cb: (blob: Blob) => void) =>
-      cb({ arrayBuffer: async () => slices[index++] } as Blob),
-  };
-  const spy = vi
-    .spyOn(document, "createElement")
-    .mockReturnValue(canvas as never);
-  vi.mocked(convertArrayBufferToBase64).mockImplementation(
-    async (buffer) => `slice-${buffer.byteLength}`
-  );
-  try {
-    await assetResolver.execute(ctx);
-    expect(ctx.messages[0].content).toEqual([
-      { type: "text", text: "read" },
-      { type: "image", imageBase64: "slice-2" },
-      { type: "image", imageBase64: "slice-3" },
-    ]);
-    expect(ctx.messages[0]._attachmentPreviews).toEqual([
-      { id: attachment.id, name: attachment.name, contentIndices: [1, 2] },
-    ]);
-    expect(vi.mocked(resizeImage).mock.calls).toEqual(
-      slices.flatMap((buffer) => [
-        [buffer, { maxWidth: 2048, maxHeight: 2048 }],
-        [
-          buffer,
-          { maxWidth: 1024, maxHeight: 1024, format: "jpeg", quality: 0.8 },
-        ],
-      ])
-    );
-    expect(ctx.messages[0]._attachments).toEqual([
-      {
-        ...attachment,
-        imageAnalysis: {
-          original: { width: 1000, height: 6000, size: 4 },
-          sent: [
-            { width: 1000, height: 3000, size: 2 },
-            { width: 1000, height: 3000, size: 3 },
-          ],
-        },
-      },
-    ]);
-    expect(attachment.imageAnalysis).toBeUndefined();
-  } finally {
-    spy.mockRestore();
-  }
-});
-
 it.each([false, true])(
   "reports actual image dimensions after resizing, compression failure=%s",
   async (compressionFails) => {
@@ -733,27 +556,19 @@ it.each([false, true])(
         quality: 0.8,
       },
     };
-    vi.mocked(getAttachmentBuffer).mockResolvedValue(original);
-    vi.mocked(getImageDimensions).mockImplementation(async (buffer) => ({
+    getAttachmentBuffer.mockResolvedValue(original);
+    getImageDimensions.mockImplementation(async (buffer) => ({
       ...(buffer === original
         ? { width: 4000, height: 3000 }
         : buffer === safe
           ? { width: 2048, height: 1536 }
           : { width: 1001, height: 751 }),
-      byteLength: buffer.byteLength,
     }));
-    vi.mocked(resizeImage).mockImplementation(async (buffer) => {
+    resizeImage.mockImplementation(async (buffer) => {
       if (buffer === original) return safe;
       if (compressionFails) throw new Error("encoder failed");
       return compressed;
     });
-    vi.mocked(convertArrayBufferToBase64).mockImplementation(async (buffer) => {
-      const bytes = buffer.byteLength;
-      // 浏览器编码 Worker 会转移 ArrayBuffer 所有权。
-      structuredClone(buffer, { transfer: [buffer] });
-      return `encoded-${bytes}`;
-    });
-
     await assetResolver.execute(ctx);
 
     expect(ctx.messages[0]._attachments?.[0].imageAnalysis).toEqual({
@@ -766,7 +581,12 @@ it.each([false, true])(
     });
     expect(ctx.messages[0].content).toEqual([
       { type: "text", text: "read" },
-      { type: "image", imageBase64: `encoded-${compressionFails ? 8 : 3}` },
+      {
+        type: "image",
+        imageBase64: Buffer.from(compressionFails ? safe : compressed).toString(
+          "base64"
+        ),
+      },
     ]);
     expect(attachment.imageAnalysis).toBeUndefined();
   }

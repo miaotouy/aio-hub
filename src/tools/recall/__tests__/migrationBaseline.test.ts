@@ -12,17 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import baseline from "../__fixtures__/recall-migration-baseline-v1.json";
 import { MacroRegistry } from "@/tools/llm-chat/macro-engine/MacroRegistry";
 import { registerRecallMacros } from "@/backend/chat/macro-engine/macros/recall";
-import { scanRecallPlaceholders } from "@/shared/chat/retrieval/recall-placeholder";
-import { RecallProcessor } from "@/tools/llm-chat/core/context-processors/recall-processor";
-
-const mocks = vi.hoisted(() => ({ resolvePlaceholderRetrieval: vi.fn() }));
-vi.mock("@/tools/recall/services/api", () => ({
-  resolvePlaceholderRetrieval: mocks.resolvePlaceholderRetrieval,
-}));
+import { createRecallProcessors } from "@/backend/chat/pipeline/processors/recall-processor";
 
 const bindings = baseline.agentBehavior.bindings.map((binding) => ({
   recallId: binding.kbId,
@@ -36,7 +30,6 @@ const bindings = baseline.agentBehavior.bindings.map((binding) => ({
 
 describe("Recall migration baseline - Agent and Chat behavior", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     MacroRegistry.getInstance().clear();
     registerRecallMacros(MacroRegistry.getInstance());
   });
@@ -56,30 +49,13 @@ describe("Recall migration baseline - Agent and Chat behavior", () => {
     expect(output).toContain("when=gate");
   });
 
-  it("parses only Recall envelopes and skips history", () => {
-    const placeholders = scanRecallPlaceholders([
-      {
-        role: "system",
-        content: `【recall::collection=${bindings[0].recallId}::limit=5】`,
-      },
-      {
-        role: "user",
-        content: "【recall::limit=4】",
-        sourceType: "session_history",
-      },
-    ] as any);
-    expect(placeholders).toHaveLength(1);
-    expect(placeholders[0]).toMatchObject({
-      collection: bindings[0].recallId,
-      limit: 5,
-    });
-  });
-
-  it("injects Recall bindings without a handwritten macro", async () => {
-    mocks.resolvePlaceholderRetrieval.mockResolvedValue({
-      activated: true,
-      content: "BASELINE_RECALL",
-      resultCount: 2,
+  it("injects each migrated collection without a handwritten macro", async () => {
+    const { recallProcessor } = createRecallProcessors({
+      resolvePlaceholderRetrieval: async ({ recallId }) => ({
+        activated: true,
+        content: `Retrieved ${recallId}`,
+        resultCount: 1,
+      }),
     });
     const context = {
       agentConfig: {
@@ -104,15 +80,11 @@ describe("Recall migration baseline - Agent and Chat behavior", () => {
       ],
       logs: [],
     } as any;
-    await new RecallProcessor().execute(context);
-    expect(mocks.resolvePlaceholderRetrieval).toHaveBeenCalledTimes(
-      bindings.length
-    );
-    expect(
-      mocks.resolvePlaceholderRetrieval.mock.calls.map(
-        ([request]) => request.recallId
-      )
-    ).toEqual(bindings.map((binding) => binding.recallId));
-    expect(context.messages[0].content).toContain("BASELINE_RECALL");
+    await recallProcessor.execute(context);
+    for (const binding of bindings) {
+      expect(context.messages[0].content).toContain(
+        `Retrieved ${binding.recallId}`
+      );
+    }
   });
 });

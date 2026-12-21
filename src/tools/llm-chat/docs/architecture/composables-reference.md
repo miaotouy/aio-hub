@@ -20,7 +20,7 @@
 
 - **`useContextPipelineStore`** ([`stores/contextPipelineStore.ts`](../../stores/contextPipelineStore.ts)): **后台管道配置的窗口投影**（Pinia Store）。读取可序列化目录，提交开关、顺序和重置命令；后台通知触发重读，失败保留草稿及原保存身份，支持重试和显式重新加载。
 - **`useContextCompressor`** ([`composables/features/useContextCompressor.ts`](../../composables/features/useContextCompressor.ts)): **手动压缩界面入口**。调用聊天 Store 的后台压缩命令与观察管理器；共享压缩核心及后台维护作用域负责摘要生成、统计和树变换。详见 [`context-compression.md`](./context-compression.md)。
-- **`buildPreviewDataFromContext`** ([`core/context-utils/preview-builder.ts`](../../core/context-utils/preview-builder.ts)): **上下文预览构建器**。在管道执行完毕后，基于 `PipelineContext` 构建用于 UI 展示的 `ContextPreviewData`，包括分段消息列表（预设 / 历史）、Token 统计、世界书激活条目、附件 Token 计算与截断统计等，供上下文分析器等 UI 消费。模型名称、图标与视觉 token 成本只从 Profile 的持久化模型快照读取，不回并可变的全局模型元数据目录。
+- **`buildPreviewDataFromContext`** ([后台预览构建器](../../../../backend/chat/context-utils/preview-runtime.ts)): **上下文预览构建器**。在管道执行完毕后，基于 `PipelineContext` 构建用于 UI 展示的 `ContextPreviewData`，包括分段消息列表（预设 / 历史）、Token 统计、世界书激活条目、附件 Token 计算与截断统计等，供上下文分析器等 UI 消费。模型名称、图标与视觉 token 成本只从 Profile 的持久化模型快照读取，不回并可变的全局模型元数据目录。
 
 ## 4. 正则管道处理
 

@@ -15,32 +15,19 @@
 import {
   getMessageText,
   textMessageParts,
-} from "../../../../../shared/chat/content";
-import { describe, expect, it, vi } from "vitest";
-import { sessionLoader } from "../session-loader";
-import { createSessionLoader } from "@/backend/chat/pipeline/processors/session-loader";
-import { createMessageFormatters } from "@/backend/chat/pipeline/processors/message-format-processors";
-import { VcpStreamSegmenter } from "../../../../../shared/chat/tool-calling/vcp-stream-segmenter";
-import { wrapToolResultBatch } from "@/utils/vcpToolBatch";
+} from "../../../../shared/chat/content";
+import { describe, expect, it } from "vitest";
+import { calculator, logger, tokenPorts } from "../__tests__/ports";
+import { createSessionLoader } from "./session-loader";
+import { createMessageFormatters } from "./message-format-processors";
+import { VcpStreamSegmenter } from "../../../../shared/chat/tool-calling/vcp-stream-segmenter";
+import { wrapToolResultBatch } from "../../../../utils/vcpToolBatch";
 import type { LlmResponseChunk } from "@aiohub/llm-core";
-import type { ChatMessageNode } from "@/shared/chat/types/message";
-import type { ChatSessionDetail } from "@/shared/chat/session";
-import type { PipelineContext } from "@/shared/chat/pipeline/types";
+import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatSessionDetail } from "../../../../shared/chat/session";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
 
-vi.mock("../../context-utils/token-calculator", () => ({
-  getContextTokenCalculator: () => ({
-    calculateTokens: async (text: string) => ({ count: text.length }),
-  }),
-}));
-
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
+const sessionLoader = createSessionLoader(tokenPorts);
 
 const node = (
   id: string,
@@ -79,30 +66,6 @@ const createContext = (
   }) as unknown as PipelineContext;
 
 describe("sessionLoader", () => {
-  it("preserves nested configured thinking verbatim when compressing HTML history", async () => {
-    const thought = '<analysis mode="raw">secret <b>raw</b>\nline</analysis>';
-    const original = `<div style="padding:12px">${thought}<p>body</p></div>`;
-    const context = createContext({
-      id: "nested-think",
-      rootNodeId: "root",
-      activeLeafId: "old",
-      nodes: {
-        root: node("root", null, "system", ""),
-        old: node("old", "root", "assistant", original),
-      },
-    } as unknown as ChatSessionDetail);
-    context.agentConfig.llmThinkRules = [
-      { kind: "xml_tag", tagName: "analysis" },
-    ] as never;
-    context.settings.contextOptimization = {
-      convertHtmlToMd: true,
-      htmlToMdLastMessages: 0,
-    };
-    await sessionLoader.execute(context);
-    expect(context.messages[0].content).toContain(thought);
-    expect(context.messages[0].content).toContain("body");
-    expect(context.messages[0].content).not.toBe(original);
-  });
   it("rechecks target model token cost before adopting a cached conversion", async () => {
     const original = '<div style="padding:12px">正文</div>';
     const session = {
@@ -115,20 +78,22 @@ describe("sessionLoader", () => {
       },
     } as unknown as ChatSessionDetail;
     const loader = createSessionLoader({
-      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      getContextTokenCalculator: () =>
-        ({
-          calculateTokens: async (text: string, modelId: string) => ({
-            count:
-              modelId === "cheaper"
-                ? text === original
-                  ? 20
-                  : 2
-                : text === original
-                  ? 2
-                  : 20,
-          }),
-        }) as never,
+      logger,
+      getContextTokenCalculator: () => ({
+        ...calculator,
+        calculateTokens: async (text, modelId) => ({
+          isEstimated: false,
+          tokenizerName: "fixture",
+          count:
+            modelId === "cheaper"
+              ? text === original
+                ? 20
+                : 2
+              : text === original
+                ? 2
+                : 20,
+        }),
+      }),
     });
     const context = createContext(session);
     context.settings.contextOptimization = {
@@ -308,7 +273,8 @@ describe("sessionLoader", () => {
   });
 
   it("HTML reuse respects think configuration, conversion eligibility and current metadata", async () => {
-    const source = "<analysis>keep <b>raw</b></analysis><p>body</p>";
+    const thought = '<analysis mode="raw">keep <b>raw</b>\nline</analysis>';
+    const source = `${thought}<p>body</p>`;
     const nodes = {
       root: node("root", null, "system", "root"),
       old: node("old", "root", "assistant", source),
@@ -345,9 +311,7 @@ describe("sessionLoader", () => {
     const plain = await build(false);
     expect(plain.messages[0].content).toContain("**raw**");
     const protectedResult = await build(true);
-    expect(protectedResult.messages[0].content).toContain(
-      "<analysis>keep <b>raw</b></analysis>"
-    );
+    expect(protectedResult.messages[0].content).toContain(thought);
     nodes.old.metadata = { modelId: "updated" };
     const repeated = await build(true);
     expect(repeated.messages[0].metadata).toEqual({ modelId: "updated" });
@@ -429,15 +393,7 @@ describe("sessionLoader", () => {
         historyIndex: -1,
       });
       const { handleConvertSystemToUser, handleMergeConsecutiveRoles } =
-        createMessageFormatters({
-          logger: {
-            debug: vi.fn(),
-            info: vi.fn(),
-            warn: vi.fn(),
-            error: vi.fn(),
-          },
-          getContextTokenCalculator: vi.fn(),
-        });
+        createMessageFormatters(tokenPorts);
 
       await sessionLoader.execute(context);
 

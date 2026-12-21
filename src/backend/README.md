@@ -142,7 +142,7 @@ Recall 宏复用共享定义，按已保存 Agent 的启用绑定生成占位符
 ## 上下文资源与预览算法
 
 - `../background-runtime/context/services.ts`：应用级资源所有者，按组装创建模型／分词器快照、附件、图片和资产元数据作用域，释放或退出会取消等待。
-- `../tools/llm-chat/core/context-utils/attachment-resolution.ts` / `preview-runtime.ts`：原有附件选择和预览统计的可注入工厂，端口使用领域契约。前端薄适配器继续供发送侧迁移使用；现有预览入口已改接后台命令。
+- `chat/context-utils/attachment-resolution.ts` 和 `preview-runtime.ts` 负责附件选择和预览统计，窗口通过后台命令读取结果。
 - `../shared/chat/anchors.ts`、转写默认值与文本解码核心：可直接由 Bun 加载的共享定义。
 - Tauri 私有宿主通道提供资产根、资产元数据及系统标准目录；文件策略由 Bun 读取现有配置。Electron 提供相同资源能力。
 - 两种宿主复用 `scripts/prepare-context-runtime.ts` 部署原生图片运行库与独立 PDF 渲染目录；Tauri 另将内置分词器资产部署到 Worker 资源根，随现有资源映射进入安装包。

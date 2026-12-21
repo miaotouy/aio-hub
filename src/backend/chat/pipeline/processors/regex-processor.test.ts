@@ -1,19 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it, vi } from "vitest";
-import type { PipelineContext } from "../../../../../shared/chat/pipeline/types";
-import type { ProcessableMessage } from "../../../../../shared/chat/context";
+import { describe, expect, it } from "vitest";
+import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type {
   ChatRegexConfig,
   ChatRegexRule,
-} from "../../../../../shared/chat/chat-regex";
-const state = vi.hoisted(() => ({
-  global: undefined as ChatRegexConfig | undefined,
-}));
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ info() {}, error() {} }),
-}));
-import { regexProcessor } from "../regex-processor";
+} from "../../../../shared/chat/chat-regex";
+import { createRegexProcessor } from "./regex-processor";
+import { logger } from "../__tests__/ports";
+
+const regexProcessor = createRegexProcessor({ logger });
 const rule = (
   id: string,
   regex: string,
@@ -37,13 +34,14 @@ const config = (
   ],
 });
 const context = (
+  global: ChatRegexConfig,
   messages: ProcessableMessage[],
   agent?: ChatRegexConfig,
   user?: ChatRegexConfig
 ): PipelineContext =>
   ({
     messages,
-    settings: { regexConfig: state.global },
+    settings: { regexConfig: global },
     agentConfig: { regexConfig: agent },
     userProfile: { regexConfig: user },
     sharedData: new Map(),
@@ -51,12 +49,13 @@ const context = (
   }) as unknown as PipelineContext;
 describe("request regex rules", () => {
   it("按全局/智能体/用户优先级串联替换，并按角色和深度过滤，保留多模态其余部分", async () => {
-    state.global = config(
+    const global = config(
       30,
       rule("global", "A", "B", { flags: "g" }),
       rule("latest", "B", "new", { depthRange: { max: 0 }, order: 1 })
     );
     const ctx = context(
+      global,
       [
         { role: "system", content: "seed" },
         { role: "user", content: "seed seed" },
@@ -84,8 +83,8 @@ describe("request regex rules", () => {
     ]);
   });
   it("maps request matches across text parts and invalidates stale native state", async () => {
-    state.global = config(10, rule("cross", "(b)(c)", "$2$1"));
-    const ctx = context([
+    const global = config(10, rule("cross", "(b)(c)", "$2$1"));
+    const ctx = context(global, [
       {
         role: "assistant",
         content: [
@@ -113,12 +112,12 @@ describe("request regex rules", () => {
     expect(ctx.messages[0].reasoningArtifacts).toBeUndefined();
   });
   it("每条消息重置有状态表达式，错误规则仍允许其余替换，下一次构建使用新配置", async () => {
-    state.global = config(
+    const global = config(
       10,
       rule("bad", "[", "bad"),
       rule("sticky", "/seed/y", "hit")
     );
-    const ctx = context([
+    const ctx = context(global, [
       { role: "user", content: "seed tail" },
       { role: "user", content: "seed tail" },
     ]);
@@ -128,8 +127,8 @@ describe("request regex rules", () => {
       "hit tail",
     ]);
     expect(ctx.logs.filter((l) => l.level === "error")).toHaveLength(1);
-    state.global.presets[0].rules[1].replacement = "changed";
-    const next = context([{ role: "user", content: "seed tail" }]);
+    global.presets[0].rules[1].replacement = "changed";
+    const next = context(global, [{ role: "user", content: "seed tail" }]);
     await regexProcessor.execute(next);
     expect(next.messages[0].content).toBe("changed tail");
   });

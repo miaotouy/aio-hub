@@ -149,7 +149,7 @@ graph TD
 为保持管道内部逻辑的清晰与独立，系统使用**管道附件抽象层**：
 
 - **`PipelineAttachment` 类型**: 管道内部使用轻量级 `PipelineAttachment` 类型表示附件，独立于全局 `Asset` 类型，管道逻辑不直接依赖资产管理系统。
-- **统一二进制读取**: 生产后台上下文、Token 统计、消息字数和 Markdown 导出的附件读取使用 `NodeContextAttachments`，按作用域保存字节快照并复检路径规则。字数／导出通过 `chat.readAttachmentText` 提交资产 ID，后台查询元数据并读取文本、Office 与已保存转写；字数只返回 Unicode 字符数，正文及虚拟材料在窗口即时计数。前端 [`getAttachmentBuffer()`](./core/context-utils/attachment-binary.ts) 保留于旧处理器适配与合成性能对比。
+- **统一二进制读取**: 生产后台上下文、Token 统计、消息字数和 Markdown 导出的附件读取使用 `NodeContextAttachments`，按作用域保存字节快照并复检路径规则。字数／导出通过 `chat.readAttachmentText` 提交资产 ID，后台查询元数据并读取文本、Office 与已保存转写；字数只返回 Unicode 字符数，正文及虚拟材料在窗口即时计数。
 - **多源转换**: 提供 `fromAsset` / `toPipelineAttachment` 转换函数，实现 Asset 与 PipelineAttachment 之间的双向转换。
 
 详见 [`attachment-system.md`](./docs/architecture/attachment-system.md)

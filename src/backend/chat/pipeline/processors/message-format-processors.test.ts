@@ -12,36 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, expect, it, vi } from "vitest";
-import type { ProcessableMessage } from "@/shared/chat/context";
-import type { LlmReasoningArtifact } from "@/llm-apis/common";
-import {
+import { describe, expect, it } from "vitest";
+import type { ProcessableMessage } from "../../../../shared/chat/context";
+import type { LlmReasoningArtifact } from "../../../../llm-apis/types";
+import { createMessageFormatters } from "./message-format-processors";
+import { tokenPorts } from "../__tests__/ports";
+
+const {
   handleConvertSystemToUser,
   handleEnsureAlternatingRoles,
   handleMergeConsecutiveRoles,
   handleMergeSystemToHead,
   messageFormatter,
-} from "../message-format-processors";
-
-vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
-}));
-
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: {
-    createScope: () => ({
-      calculateTokens: async (content: string) => ({ count: content.length }),
-    }),
-    calculateTokens: vi.fn(async (content: string) => ({
-      count: content.length,
-    })),
-  },
-}));
+} = createMessageFormatters(tokenPorts);
 
 const replayArtifact: LlmReasoningArtifact = {
   provider: "openai",
@@ -175,7 +158,7 @@ it("counts merged text and separators when reporting formatter token differences
     messages: [msg("system", "a"), msg("system", "b"), msg("user", "hello")],
     agentConfig: { modelId: "model", parameters: {} },
     sharedData: new Map([["isPreviewMode", true]]),
-  } as unknown as import("../../../../../shared/chat/pipeline/types").PipelineContext;
+  } as unknown as import("../../../../shared/chat/pipeline/types").PipelineContext;
   await messageFormatter.execute(context);
   expect(context.messages[0].content).toBe("a\n\n---\n\nb");
   expect(context.sharedData.get("postProcessingTokenDelta")).toBe(7);

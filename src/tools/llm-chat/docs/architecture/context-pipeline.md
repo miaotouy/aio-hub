@@ -67,7 +67,7 @@ graph TD
 - `createVariableProcessor`：变量定义、最近快照恢复、运算边界、消息快照和内置替换。
 - `createTokenLimiter`：预设优先、历史预算与部分保留、附件尺寸约束及回放状态丢弃记录。
 - `createMessageFormatters`：Agent/模型规则合并、消息及附件来源保留和推理回放保护，并返回原公开格式化函数。
-- `createAsyncTaskProcessor`：从执行所有者注入的任务读取器投影最新结果、进度、失败与资产 ID；Renderer 适配器保留 Store 可用性检查。
+- `createAsyncTaskProcessor`：从执行所有者注入的任务读取器投影最新结果、进度、失败与资产 ID。
 - `createInjectionAssembler`：预设组合、分组、模型匹配、宏、私有附件、锚点/深度注入及缓存稳定的运行时上下文布局。
 - `createRecallProcessors`：原 Recall 信封解析、授权绑定、自动补位、检索请求与快照片段；检索服务通过端口提供。
 - `createTranscriptionProcessor`：原虚拟文本、文件占位符、转写优先级、Office 文本/图片拆分及未转写附件保留。
@@ -76,7 +76,7 @@ graph TD
 
 `createContextProcessors` 要求显式提供全部处理器服务，通过 [执行列表](../../../../backend/chat/pipeline/processor-list.ts) 装配内置执行器；可序列化元数据统一位于 [处理器元数据](../../../../shared/chat/pipeline/processor-catalogue.ts)，处理器工厂复用同一份 ID、名称和默认值。后台按保存的开关与顺序生成本次执行列表。`service-ports.ts` 描述外部检索、任务、转写、媒体与宏服务契约。`model-match.ts`、`preset-attachments.ts` 分别保留原模型匹配和 Agent 私有附件映射，日志通过工厂注入。
 
-Renderer 原 `core/context-processors/` 模块作为适配器，注入现有模块日志；Token 限制与格式化继续注入 `getContextTokenCalculator`，保持作用域缓存和长图分片计费。纯正则解析与有效图片尺寸计算位于 [共享正则规则](../../../../shared/chat/pipeline/regex.ts)、[图片尺寸计算](../../../../shared/chat/image-dimensions.ts)，旧工具函数入口保留重导出。
+后台为 Token 限制和格式化处理器注入本次构建的计数服务，复用文本缓存和长图分片计费。纯正则解析与有效图片尺寸计算位于 [共享正则规则](../../../../shared/chat/pipeline/regex.ts)、[图片尺寸计算](../../../../shared/chat/image-dimensions.ts)。
 
 `PipelineContext.signal` 绑定执行所有者的生命周期。`executeSingleNode` 透传模型请求使用的同一信号，管道在处理器启动前、异步返回后和异常路径检查取消。停止后的运行随即退出后续管道阶段；预览调用可省略信号。
 
@@ -441,7 +441,7 @@ export interface ProcessorConfigField {
 
 ## 性能与统计调度
 
-性能复查使用 `bun run perf:context:tauri`，分词器冷加载使用 `bun run perf:context:cold`。按统计、发送组装及具体处理器分别采样；新结果记录当前版本与样本条件。
+分词器冷加载使用 `bun run perf:context:cold`。
 
 ### 性能复用与统计调度约定
 

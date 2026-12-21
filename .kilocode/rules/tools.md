@@ -26,7 +26,6 @@ src\tools\media-generator
 src\tools\media-info-reader
 src\tools\regex-applier
 src\tools\rich-text-renderer
-src\tools\service-monitor
 src\tools\skill-manager
 src\tools\smart-ocr
 src\tools\st-worldbook-editor

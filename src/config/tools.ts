@@ -74,7 +74,6 @@ export const DEFAULT_TOOLS_ORDER = [
   "/token-calculator",
   "/embedding-playground",
   "/vcp-connector",
-  "/service-monitor",
   "/rich-text-renderer-tester",
   "/component-tester",
   "/tool-calling-tester",

@@ -234,7 +234,6 @@ _双引擎正则处理工具_
   - **动态资源发现**: LLM 可主动探索技能目录、读取参考文档并执行内部脚本，实现从“对话”到“行动”的闭环。
 - **VCP 连接器 (VCP Connector)**: 面向 [**VCP (Variable & Command Protocol)**](https://github.com/lioensky/VCPToolBox) 的双向协作入口：监控 RAG、元思考链、Agent 消息与插件步骤；将 AIO Hub 注册为可审批的分布式节点；并把远端插件动态桥接为本地工具。
 - **ST 世界书编辑器**: 专为 SillyTavern 格式设计的独立编辑器，支持大规模设定集的快速构建与维护。
-- **服务注册表浏览器**: 可视化查看应用内所有已注册的工具服务及其元数据，方便开发者调试与集成。
 
 ### 📝 富文本渲染引擎 (Rich Text Renderer)
 

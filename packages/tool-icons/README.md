@@ -61,7 +61,6 @@ export const toolConfig: ToolConfig = {
 | `WebCanvasIcon`           | Web Canvas                    | 画布窗口标题栏、聊天输入区画布面板与状态胶囊                             |
 | `WebDistilleryIcon`       | 网页蒸馏室                    | 预览区空状态                                                             |
 | `LlmInspectorIcon`        | LLM 检查器                    |                                                                          |
-| `ServiceMonitorIcon`      | 服务注册表浏览器              |                                                                          |
 | `ApiTesterIcon`           | API 测试工具                  |                                                                          |
 | `ContentDeduplicatorIcon` | 内容查重                      | 结果区空状态                                                             |
 | `DirectoryTreeIcon`       | 目录结构浏览器                |                                                                          |

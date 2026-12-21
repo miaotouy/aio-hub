@@ -80,7 +80,6 @@ AIO Hub 的工具覆盖 AI 对话、资料检索、媒体创作、文件处理�
 | [Embedding 测试](./embedding-playground.md) | 对比向量相似度、模拟检索并调试 Embedding 模型         |
 | [VCP 连接器](./vcp-connector.md)            | 连接 VCP 运行时，查看事件并进行工具桥接               |
 | [系统脉搏](./system-pulse.md)               | 查看 CPU、内存、磁盘、网络和 GPU 的实时指标及历史走势 |
-| [服务注册表浏览器](./service-monitor.md)    | 查看已注册服务、方法与元数据                          |
 | [工具调用测试](./tool-calling.md)           | 调试工具声明、协议解析和执行结果                      |
 | [富文本渲染测试](./rich-text-renderer.md)   | 预览 Markdown、HTML、公式、图表和流式渲染效果         |
 | [组件测试器](./component-tester.md)         | 查看并调试组件在不同主题和状态下的表现                |

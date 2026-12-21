@@ -68,7 +68,6 @@ flowchart LR
         LlmInspector["🔍 LLM 检查器<br/>/llm-inspector"]
         GitAnalyzer["🔀 Git 分析器<br/>/git-analyzer"]
         RichTextTester["📃 富文本渲染<br/>/rich-text-renderer"]
-        ServiceMonitor["📋 服务注册表浏览器<br/>/service-monitor"]
         TokenCalculator["🔢 Token 计算器<br/>/token-calculator"]
         ComponentTester["🧪 组件测试器<br/>/component-tester"]
         VcpConnector["🔌 VCP 连接器<br/>/vcp-connector"]
@@ -228,7 +227,6 @@ flowchart TB
 | `/llm-inspector`        | LLM 检查器       | `LlmInspector.vue`        |
 | `/git-analyzer`         | Git 分析器       | `GitAnalyzer.vue`         |
 | `/rich-text-renderer`   | 富文本渲染       | `RichTextRenderer.vue`    |
-| `/service-monitor`      | 服务注册表浏览器 | `ServiceMonitor.vue`      |
 | `/token-calculator`     | Token 计算器     | `TokenCalculator.vue`     |
 | `/component-tester`     | 组件测试器       | `ComponentTester.vue`     |
 | `/vcp-connector`        | VCP 连接器       | `VcpConnector.vue`        |

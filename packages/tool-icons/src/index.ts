@@ -40,7 +40,6 @@ export { TokenCalculatorIcon } from "./icons/token-calculator";
 export { WebCanvasIcon } from "./icons/web-canvas";
 export { WebDistilleryIcon } from "./icons/web-distillery";
 export { LlmInspectorIcon } from "./icons/llm-inspector";
-export { ServiceMonitorIcon } from "./icons/service-monitor";
 export { ApiTesterIcon } from "./icons/api-tester";
 
 // 文件管理

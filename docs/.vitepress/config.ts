@@ -551,10 +551,6 @@ export default withMermaid({
             { text: "工具调用测试", link: "/user-guide/tools/tool-calling" },
             { text: "API 测试工具", link: "/user-guide/tools/api-tester" },
             { text: "Git 分析器", link: "/user-guide/tools/git-analyzer" },
-            {
-              text: "服务注册表浏览器",
-              link: "/user-guide/tools/service-monitor",
-            },
             { text: "VCP 连接器", link: "/user-guide/tools/vcp-connector" },
             { text: "网页蒸馏室", link: "/user-guide/tools/web-distillery" },
             {

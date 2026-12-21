@@ -18,8 +18,6 @@ use tauri::Manager;
 
 pub mod mime;
 
-pub(crate) const AIOHUB_PLUGIN_DATA_DIR_ENV: &str = "AIOHUB_PLUGIN_DATA_DIR";
-
 #[cfg(windows)]
 const AIOHUB_DATA_DIR_REGISTRY_KEY: &str = r"Software\com.mty.aiohub";
 #[cfg(windows)]
@@ -44,14 +42,6 @@ fn installer_selected_data_dir() -> Option<PathBuf> {
 fn installer_selected_data_dir() -> Option<PathBuf> {
     None
 }
-#[cfg(windows)]
-pub(crate) fn hide_child_process_window(command: &mut tokio::process::Command) {
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-    command.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-pub(crate) fn hide_child_process_window(_command: &mut tokio::process::Command) {}
 
 /// 获取应用数据目录，支持便携模式
 pub fn get_app_data_dir(config: &tauri::Config) -> PathBuf {
@@ -99,26 +89,6 @@ fn resolve_app_data_dir(config: &tauri::Config) -> PathBuf {
     data_dir()
         .map(|p| p.join(&config.identifier))
         .expect("Failed to get app data dir")
-}
-
-/// 确保插件专属持久化数据目录存在。
-pub(crate) fn ensure_plugin_data_dir(
-    config: &tauri::Config,
-    plugin_id: &str,
-) -> Result<PathBuf, String> {
-    let plugin_data_dir = get_app_data_dir(config)
-        .join("plugins-data")
-        .join(plugin_id);
-
-    std::fs::create_dir_all(&plugin_data_dir).map_err(|e| {
-        format!(
-            "创建插件数据目录失败: {} ({})",
-            plugin_data_dir.display(),
-            e
-        )
-    })?;
-
-    Ok(plugin_data_dir)
 }
 
 // 打印当前窗口列表

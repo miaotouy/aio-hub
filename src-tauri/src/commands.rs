@@ -40,11 +40,10 @@ pub mod media_generator_search;
 #[cfg(target_os = "linux")]
 pub mod media_stream;
 pub mod ocr;
-pub mod sidecar_plugin;
-pub mod sidecar_plugin_manager;
 pub mod symlink_mover;
 pub mod system;
 pub mod system_pulse;
+pub mod temp_files;
 pub mod vcp_admin_panel;
 pub(crate) mod visual_preview;
 mod web_panel;
@@ -80,10 +79,9 @@ pub use git_committer::*;
 pub use llm_inspector::*;
 pub use media_generator_search::*;
 pub use ocr::*;
-pub use sidecar_plugin::*;
-pub use sidecar_plugin_manager::*;
 pub use system::*;
 pub use system_pulse::*;
+pub use temp_files::*;
 pub use window_config::*;
 pub use window_effects::*;
 pub use window_manager::*;
@@ -320,12 +318,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         update_asset_derived_data,
         get_asset_by_id,
         update_audio_waveform,
-        // Sidecar 插件命令
-        execute_sidecar,
-        // 常驻 Sidecar 进程命令
-        sidecar_spawn_resident,
-        sidecar_send_command,
-        sidecar_kill_resident,
         // 临时文件管理命令
         write_temp_files,
         cleanup_temp_files,

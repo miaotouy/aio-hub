@@ -46,9 +46,7 @@ use tokio_util::sync::CancellationToken;
 pub use utils::get_app_data_dir;
 
 // 导入命令模块
-use commands::{
-    apply_window_effect, AppState, ClipboardMonitorState, SidecarPluginManager,
-};
+use commands::{apply_window_effect, AppState, ClipboardMonitorState};
 // 导入全局鼠标监听器
 // 条件导入：仅在非 macOS 上导入
 #[cfg(not(target_os = "macos"))]
@@ -252,7 +250,6 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .manage(recall::RecallState::new())
         .manage(knowledge::KnowledgeState::new())
         .manage(commands::system_pulse::PulseState::default())
-        .manage(SidecarPluginManager::default())
         .manage(frontend_monitor::FrontendMonitorState::default())
         .on_page_load(|webview, payload| {
             if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -514,7 +511,7 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
             init_global_mouse_listener();
 
             // 启动时清理过期临时文件（超过 24 小时）
-            commands::sidecar_plugin_manager::cleanup_expired_temp_files(app.app_handle());
+            commands::temp_files::cleanup_expired_temp_files(app.app_handle());
 
             Ok(())
         })

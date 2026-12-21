@@ -135,7 +135,6 @@ import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
 import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
 
 import { PluginResources } from "./plugin-resources";
-import { Sidecars } from "./sidecars";
 import { Knowledge } from "./knowledge";
 import { Recall } from "./recall";
 import { RecallBackupClient } from "./recall-backup-client";
@@ -236,11 +235,6 @@ const httpRequests = new HttpRequests((url, init, options) =>
     ? nativeHttpFetch(url, init, options.native, address => session.defaultSession.resolveProxy(address))
     : chromiumFetch(url, init)
 );
-const sidecars = new Sidecars({
-  root: app.getPath("userData"),
-  workspaceRoot: devOrigin ? process.cwd() : undefined,
-  emit: publishOwned,
-});
 const knowledge = new Knowledge(app.getPath("userData"), hostRoot);
 const recall = new Recall(app.getPath("userData"), hostRoot, undefined, (event, payload) => publish(event, payload), action => knowledge.withAccess(action));
 const assetManager = new AssetRuntimeClient((method, payload) => backgroundRuntime.callPrivate(method, payload));
@@ -564,7 +558,6 @@ function disposeDocument(contentsId: number) {
   appUpdates.disposeOwner(contentsId);
   codeFormatter.disposeOwner(contentsId);
   backgroundRuntime.disposeOwner(contentsId);
-  sidecars.disposeOwner(contentsId);
   disposeSearchOwner(contentsId);
   cancelWindowResize(contentsId);
   dragSessions.disposeOwner(contentsId);
@@ -1156,7 +1149,6 @@ const hostShutdown = new HostShutdown({
         finally { try { await backgroundRuntime.shutdown(); } finally { await recall.shutdown(); } }
       },
       () => knowledge.shutdown(),
-      () => sidecars.shutdown(),
     ];
   },
   report: (error) => console.error("应用退出收尾失败", error),
@@ -1581,11 +1573,6 @@ async function command(
       return workspaceWindows.closeCanvas(args.canvasId, args.project === true);
     case "close_all_canvas_windows":
       return workspaceWindows.closeAllCanvases();
-    case "execute_sidecar":
-    case "sidecar_spawn_resident":
-    case "sidecar_send_command":
-    case "sidecar_kill_resident":
-      return sidecars.run(contents.id, name, args);
     case "detect_libreoffice_path":
     case "detect_asset_manager_document_converters":
     case "check_asset_manager_document_converter":

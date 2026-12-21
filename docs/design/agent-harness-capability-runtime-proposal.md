@@ -20,9 +20,9 @@ AIO Hub 当前已经具备 JS、Native、Sidecar 三类插件适配能力，以�
 
 - `src/services/plugin-types.ts`：插件清单、插件上下文和 `PluginProxy` 类型。
 - `src/services/plugin-sdk.ts`：插件 SDK 与宿主能力封装。
-- `src/services/plugin-loader.ts`：插件发现与加载。
-- `src/services/plugin-manager.ts`：插件启用、禁用、UI 注册和运行时管理。
-- `src/services/js-plugin-adapter.ts`：JS 插件适配。
+- `src/backend/plugins/catalog.ts`、`src/backend/plugins/runtime.ts`：插件发现、加载与生命周期管理。
+- `src/services/plugin-manager.ts`：插件启停请求、UI 注册与运行状态展示。
+- `src/background-runtime/javascript-plugin-worker.ts`：JS 插件执行入口。
 - `src/services/registry.ts`：`ToolRegistryManager` 工具注册表。
 - `src/services/executor.ts`：统一工具执行入口。
 - `src/tools/llm-chat/`：聊天上下文、工具调用、会话和 Agent 执行链。
@@ -404,7 +404,7 @@ command:quick-action
 范围：
 
 - `plugin-types.ts`、`plugin-sdk.ts`。
-- `plugin-manager.ts`、`js-plugin-adapter.ts`。
+- `src/services/plugin-manager.ts`、`src/backend/plugins/runtime.ts`。
 - `registry.ts`、`executor.ts`。
 - 自动注册与启动项管理。
 

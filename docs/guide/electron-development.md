@@ -432,25 +432,25 @@ Windows 生产资源已用 Chromium CDP 的本地文件拖放验证原生路径�
 
 ## 插件包与 JS/Web 加载
 
-现有插件管理页已接通 ZIP 预检、安装进度与回收站卸载。发布包可将 manifest.json 放在根目录或一个包装目录内；包装目录在安装时移除，插件最终保存到应用数据目录的 `plugins/<id>/`。主进程校验插件 ID、清单、当前平台入口和包内路径，安装完整解压后再发布目录，失败或退出取消时清理暂存数据。Native/Sidecar 包会检查 manifest 当前平台键声明的文件，执行与跨平台验证范围见[补齐待办](../Plan/device-validation-pending.md#桌面端)。
+现有插件管理页已接通 ZIP 预检、安装进度与回收站卸载。发布包可将 manifest.json 放在根目录或一个包装目录内；包装目录在安装时移除，插件最终保存到应用数据目录的 `plugins/<id>/`。共享 Bun 后台校验插件 ID、清单、当前平台入口和包内路径，安装完整解压后再发布目录，失败或退出取消时清理暂存数据。Native/Sidecar 包会检查 manifest 当前平台键声明的文件，执行与跨平台验证范围见[补齐待办](../Plan/device-validation-pending.md#桌面端)。
 
 插件 ZIP 最大 512 MiB、展开总量最大 2 GiB、单文件最大 1 GiB、最多 20,000 个条目；manifest.json 最大 1 MiB。预检与安装均按流核对实际大小和 CRC32，并校验大小写重名、文件/目录冲突、链接及路径重定向。当前平台 Sidecar 入口安装时保留执行权限，其余权限按安全默认值写入。
 
 业务通过 `src/platform/modules/plugin-resources.ts` 获取已安装插件的资源 URL。Electron 将窗口授权和安装代次放在 `aiohub://app/__plugins/` 的路径中，使 JS 相对导入、UI 分块、CSS 及配套资源保留同一目录范围；插件代码在可信应用来源执行，普通本地文件继续沿用 asset 授权。卸载、更新及窗口销毁会撤销旧地址；开发前端的跨来源读取仅授权当前 loopback 来源。Tauri 沿用既有本地资源转换。
 
-实现入口：`electron/plugin-packages.ts`、`electron/plugin-resources.ts` 与现有插件加载器。2026-11-04 Windows 生产资源已验证真实 ZIP 拖放/确认、JS 激活与相对模块、插件 UI/CSS、重复安装保护、刷新恢复及停用/回收站卸载。
+实现入口：`src/backend/plugins/packages.ts`、`electron/plugin-resources.ts` 与 `src/services/plugin-manager.ts`。2026-11-04 Windows 生产资源已验证真实 ZIP 拖放/确认、JS 激活与相对模块、插件 UI/CSS、重复安装保护、刷新恢复及停用/回收站卸载。
 
 ## 插件 Sidecar 执行
 
-插件专用的单次/常驻 Sidecar 命令已接通，使用 manifest 当前平台入口与声明参数，并校验插件类型、常驻模式和真实路径。安装目录为应用数据目录下的 `plugins/<id>/`；开发前端可显式使用工作区 `plugins/<repository-folder>/`，插件 ID 仍须匹配清单。`AIOHUB_PLUGIN_DATA_DIR` 指向应用拥有的 `plugins-data/<id>/`。
+Electron 和 Tauri 共用 [Bun 插件运行时](../../src/backend/plugins/runtime.ts) 和 [SidecarEngine](../../src/background-runtime/host/sidecars.ts)。窗口通过插件 SDK 或工具任务调用清单声明的方法。后台核对插件来源、清单修订和当前平台的可执行文件，按清单参数启动进程。`AIOHUB_PLUGIN_DATA_DIR` 指向应用数据目录下的 `plugins-data/<id>/`。
 
-单次调用从独立命令回复取结果，进程退出成功后完成；常驻调用按 ID 匹配响应，业务事件、进度和日志定向投递给持有租约的窗口。监听先于启动注册，早到事件在 generation 确认后回放。崩溃/超时恢复会重新执行 startup，调用方自行决定业务操作的重试。
+单次调用等待进程成功退出后返回结果。常驻进程按请求 ID 匹配回复，后台按进程代次接收事件，并把任务进度和结果交给观察窗口。Broker 通过后台查找常驻目标，开发版调用会解析到对应的开发版插件。
 
-同插件常驻进程由多个窗口共享。页面导航、刷新、渲染进程退出和关窗释放所属租约，最后一个租约释放时停止进程；插件卸载等待运行态停止后再移入回收站。应用退出等待进程及排队操作收尾。Broker 转发要求调用方与目标进程有共同窗口归属。
+窗口刷新和关闭只结束观察。停用、卸载和应用退出由后台回收进程。崩溃或超时后，下一次调用会启动新进程并重新握手。单条输入和输出各限 16 MiB，每个常驻进程最多挂起 256 个请求。命令和 Broker 转发的默认超时分别为 300 秒和 120 秒。
 
-每条输入/输出 JSON 行上限 16 MiB，每个常驻进程上限 256 个待处理请求；调用默认 300 秒超时，Broker 默认 120 秒超时，优雅停止等待 5 秒。Windows 强制停止使用进程树回收；优雅退出后自行脱离的后代进程需按插件行为另外评估。通用平台 Shell API 的 Sidecar 路径继续见补齐待办。
+回归入口为 `bun run test:run src/background-runtime/host/sidecars.test.ts` 和 `bun run test:backend-runtime -- src/backend/plugins/runtime.test.ts`。通用 Shell 的 `Command.sidecar` 使用 `electron/sdk-sidecars.ts` 解析应用随包程序。
 
-2026-11-04 Windows 生产资源已验证 AHK v2 脚本、Paddle ONNX CPU 识别与任务取消、重启恢复、多窗口共享/刷新/关闭和应用退出清理；运行证据见缺口补齐待办。
+旧窗口宿主于 2026-11-04 在 Windows 生产资源上验证了 AHK v2 脚本、Paddle ONNX CPU 识别与任务取消、重启恢复、多窗口共享/刷新/关闭和应用退出清理；运行证据见缺口补齐待办。
 
 ## Native 插件执行
 

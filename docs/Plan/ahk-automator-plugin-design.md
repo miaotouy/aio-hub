@@ -24,7 +24,7 @@
 
 以下是立项时评估的宿主能力。当前插件入口与交付范围见第 9 节。
 
-- **插件侧独立 Sidecar**：AHK Automator 作为独立插件拥有自己的 Rust Sidecar 进程，由主应用通过 [`sidecar_plugin_manager.rs`](../../src-tauri/src/commands/sidecar_plugin_manager.rs) 的 `sidecar_spawn_resident` spawn。该 Sidecar 负责与 Windows API 交互、OCR 调用中转、全局输入 hook、AHK 进程管理。前端通过 JSON-RPC 与 Sidecar 通信。
+- **插件侧独立 Sidecar**：AHK Automator 作为独立插件拥有自己的 Rust Sidecar 进程，由[共享后台插件运行时](../../src/backend/plugins/runtime.ts)通过 [SidecarEngine](../../src/background-runtime/host/sidecars.ts) 启动。该 Sidecar 负责与 Windows API 交互、OCR 调用中转、全局输入 hook、AHK 进程管理。前端通过插件 SDK 提交调用，后台通过标准输入输出与 Sidecar 通信。
 - **OCR 多引擎能力**：集成 Windows OCR（系统级，代码在 [`ocr.rs`](../../src-tauri/src/commands/ocr.rs) 可直接搬入插件侧）和 PaddleOCR（已是完整独立 Sidecar 插件，见 [`plugins/aiohub-paddle-ocr/`](../../plugins/aiohub-paddle-ocr/manifest.json)，通过 Broker 转发协议调用），供运行时脚本或截图拾取器调用。
 - **原子操作层**：插件 Sidecar 暴露一组底层 Windows 操作。现有 7 个命令（`get_windows` / `get_pixel` / `capture_window` / `send_click` / `send_key` 等）已在 [`window_automator.rs`](https://github.com/miaotouy/aio-hub/blob/023bc63ac10201bf0f663bf49d642fd55c29a3d0/src-tauri/src/commands/window_automator.rs) 实现，将整体搬入插件侧，不再走 Tauri invoke，改为 Sidecar 内部直接调用。
 - **插件化发布路径**：遵循 [`paddle-ocr`](../../plugins/aiohub-paddle-ocr/manifest.json) 已踩通的完整模式——`manifest.json` + `sidecar.resident` + `methods` + `contributions` + `ui.component`。AHK Automator 的 manifest 对外暴露管家式方法（第 7.2 节），贡献点注册为自动化引擎。

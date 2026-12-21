@@ -25,19 +25,7 @@ describe("PluginCard diagnostics", () => {
         host: { appVersion: ">=0.0.0", apiVersion: 3 },
         settingsSchema: { version: "1", properties: {} },
       },
-      diagnostics: [
-        {
-          code: "PLUGIN_PROTOCOL_METHOD_UNSUPPORTED",
-          severity: "error",
-          title: "插件协议方法不匹配",
-          message: "未知方法: submitOcrJob",
-          details: [
-            { label: "阶段", value: "启动" },
-            { label: "安装目录", value: "plugins/test-sidecar" },
-          ],
-          resolution: "确认 manifest 与 Sidecar 来自同一次构建",
-        },
-      ],
+      runtimeMessage: "请更新插件后重新加载",
     } as PluginProxy;
 
     const wrapper = mount(PluginCard, {
@@ -70,6 +58,6 @@ describe("PluginCard diagnostics", () => {
     expect(wrapper.emitted("settings")).toHaveLength(1);
     const disclosure = wrapper.get("details");
     expect(disclosure.attributes("open")).toBeUndefined();
-    expect(disclosure.text()).toContain("PLUGIN_PROTOCOL_METHOD_UNSUPPORTED");
+    expect(disclosure.text()).toContain(plugin.installPath);
   });
 });

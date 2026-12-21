@@ -25,9 +25,7 @@ import type { ToolConfig } from "@/presentation/tools";
 import { markRaw, h, ref, readonly, type Component } from "vue";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { pluginConfigService } from "./plugin-config.service";
-import { pluginEnvironmentService } from "./plugin-environment.service";
-import type { PluginContext, PluginStorageAPI } from "./plugin-types";
+import type { PluginStorageAPI } from "./plugin-types";
 import { getAppConfigDir } from "@/utils/appPath";
 import { listen } from "@/platform/native/events";
 
@@ -237,115 +235,39 @@ function createPluginComponentLoader(
 
   return async () => {
     try {
-      const { join } = await import("@/platform/native/path");
-
+      let module: { default: Component };
       if (isDevMode) {
-        // 开发模式只加载已扫描的展示组件。
         const componentPath = `/${pluginPath.replace(/^\/+|\/+$/g, "")}/${componentFile}`;
-
-        logger.info("加载开发模式插件组件", {
-          pluginPath,
-          componentFile,
-          componentPath,
-        });
-
-        // 检查组件是否已被 glob 扫描
-        const componentLoader = componentModules[componentPath];
-        if (!componentLoader) {
-          throw new Error(
-            `未找到插件组件: ${componentPath}\n可用组件: ${Object.keys(componentModules).join(", ")}`
-          );
-        }
-
-        // 使用 Vite 的动态导入（享受 HMR）
-        const module = await componentLoader();
-
-        if (!module.default) {
-          throw new Error(`插件组件 ${componentFile} 必须有默认导出`);
-        }
-
-        logger.info("插件组件加载成功（开发模式，支持 HMR）", {
-          componentFile,
-        });
-
-        return module.default;
+        const load = componentModules[componentPath];
+        if (!load) throw new Error(`未找到插件组件: ${componentPath}`);
+        module = await load();
       } else {
-        // 生产模式：使用宿主插件资源入口。
+        const { join } = await import("@/platform/native/path");
         const { getPluginResourceUrl } =
           await import("@/platform/modules/plugin-resources");
-
-        // 自动修正：如果组件文件名以 .vue 结尾，尝试寻找同名的 .js
-        let finalComponentFile = componentFile;
-        if (componentFile.endsWith(".vue")) {
-          finalComponentFile = componentFile.replace(/\.vue$/, ".js");
-        }
-
-        // 调试：扫描并打印插件目录下的所有文件，帮助诊断分块丢失问题
         try {
           const { readDir } = await import("@/platform/native/fs");
-          const files = await readDir(pluginPath);
-          logger.info("【调试】扫描插件安装目录文件列表", {
-            pluginId: pluginPath.split(/[/\\]/).pop(),
-            files: files.map((f) => ({
-              name: f.name,
-              isFile: f.isFile,
-              isDirectory: f.isDirectory,
-            })),
-          });
-
-          // 自动寻找并加载配套的 CSS（不再硬编码 style.css）
-          const cssFiles = files.filter((f) => f.name.endsWith(".css"));
-          for (const cssFile of cssFiles) {
-            const stylePath = await join(pluginPath, cssFile.name);
+          for (const file of await readDir(pluginPath)) {
+            if (!file.isFile || !file.name.endsWith(".css")) continue;
+            const stylePath = await join(pluginPath, file.name);
             const styleUrl = await getPluginResourceUrl(pluginPath, stylePath);
-
-            if (!document.querySelector(`link[href="${styleUrl}"]`)) {
-              const link = document.createElement("link");
-              link.rel = "stylesheet";
-              link.href = styleUrl;
-              document.head.appendChild(link);
-              logger.info("【调试】已自动加载插件样式表", {
-                cssFile: cssFile.name,
-                styleUrl,
-              });
-            }
+            if (document.querySelector(`link[href="${styleUrl}"]`)) continue;
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = styleUrl;
+            document.head.appendChild(link);
           }
-        } catch (e) {
-          logger.warn("【调试】扫描插件目录或加载样式表失败", e);
+        } catch (error) {
+          logger.warn("加载插件样式表失败", error);
         }
-
-        // 直接使用插件根目录下的组件文件
-        const componentPath = await join(pluginPath, finalComponentFile);
-
-        logger.info("加载生产模式插件组件", {
-          pluginPath,
-          componentFile: finalComponentFile,
-          fullPath: componentPath,
-        });
-
-        const componentUrl = await getPluginResourceUrl(
-          pluginPath,
-          componentPath
-        );
-
-        logger.info("插件组件 URL 已生成", { componentUrl });
-
-        // 动态导入 ESM 模块
-        const module = await import(/* @vite-ignore */ componentUrl);
-
-        logger.info("插件模块导入结果", {
-          componentFile,
-          hasDefault: !!module.default,
-          keys: Object.keys(module),
-          moduleType: typeof module.default,
-        });
-
-        if (!module.default) {
-          throw new Error(`插件组件 ${componentFile} 必须有默认导出`);
-        }
-
-        return module.default;
+        const componentPath = await join(pluginPath, componentFile);
+        const componentUrl = await getPluginResourceUrl(pluginPath, componentPath);
+        module = await import(/* @vite-ignore */ componentUrl);
       }
+      if (!module.default) {
+        throw new Error(`插件组件 ${componentFile} 必须有默认导出`);
+      }
+      return module.default;
     } catch (error) {
       errorHandler.error(error, "插件组件加载失败", {
         context: {
@@ -420,24 +342,6 @@ class PluginManager {
   private projection = createPluginProjection({
     ...backendPluginClient,
     observe: (changed) => listen("plugins://changed", changed),
-    async invoke(id, method, args) {
-      const receipt = await backendToolsClient.submit({
-        operationId: crypto.randomUUID(),
-        toolId: id,
-        method,
-        args,
-      });
-      const task = await backendToolsClient.waitForTask(receipt.id);
-      if (task.status !== "completed")
-        throw Object.assign(
-          new Error(task.error?.message ?? "插件调用未完成"),
-          { code: task.error?.code }
-        );
-      return task.result;
-    },
-    restart: async (id, expectedRevision) => {
-      await userTask("restart_plugin", { id, expectedRevision });
-    },
   });
   public pluginStates = this.projection.states;
   public chatSettings = readonly(this.projection.chatSettings);
@@ -616,20 +520,11 @@ class PluginManager {
     };
   }
 
-  /**
-   * 创建注入给插件的上下文对象
-   * @param pluginId 插件 ID
-   */
-  public createPluginContext(pluginId: string): PluginContext {
-    // 预创建 storage（由于 context 接口不能是 Promise，我们通过 Proxy 或延迟加载来处理，
-    // 或者直接在这里使用已经初始化的 storage，但 createPluginContext 往往是同步调用的。
-    // 为了保持兼容性，我们返回一个包含异步方法的 storage 对象）
+  /** 窗口仅访问插件存储，JS 的 activate 上下文由后台创建。 */
+  createPluginContext(pluginId: string): { storage: PluginStorageAPI } {
     const storagePromise = this.createPluginStorageAPI(pluginId);
 
     return {
-      pluginId,
-      settings: pluginConfigService.createPluginSettingsAPI(pluginId),
-      environment: pluginEnvironmentService,
       storage: {
         getDataDir: async () => (await storagePromise).getDataDir(),
         readText: async (path) => (await storagePromise).readText(path),
@@ -642,45 +537,13 @@ class PluginManager {
         remove: async (path) => (await storagePromise).remove(path),
         readDir: async (path) => (await storagePromise).readDir(path),
       },
-      chat: {
-        registerProcessor: (processor: any) => {
-          logger.info(
-            `插件正在注册上下文处理器: ${processor.id} (Plugin: ${pluginId})`
-          );
-          throw new Error(
-            "请在后台 JavaScript 插件的 activate 中注册上下文处理器"
-          );
-        },
-        unregisterProcessor: (processorId: string) => {
-          logger.info(
-            `插件正在注销上下文处理器: ${processorId} (Plugin: ${pluginId})`
-          );
-          // Executable registrations are owned by the backend plugin host.
-        },
-        registerSettingsSection: () => {
-          throw new Error("请在后台 JavaScript 插件的 activate 中注册聊天设置");
-        },
-        registerSettingItem: () => {
-          throw new Error("请在后台 JavaScript 插件的 activate 中注册聊天设置");
-        },
-        unregisterSettingsSection: () => {},
-        unregisterSettingItem: () => {},
-      },
     };
-  }
-
-  /** Compatibility notification; executable adapters cannot mutate the projection. */
-  async updateRuntimeState(_id: string, _enabled: boolean, _remote = false) {
-    await this.refresh();
   }
   getInstalledPlugins(): PluginProxy[] {
     return this.projection.list.value;
   }
   getPlugin(id: string) {
     return this.getInstalledPlugins().find((p) => p.id === id);
-  }
-  isPluginInstalled(id: string) {
-    return !!this.getPlugin(id);
   }
   getActivePlugin(id: string) {
     const base = id.endsWith("-dev") ? id.slice(0, -4) : id;
@@ -690,7 +553,7 @@ class PluginManager {
       [dev, prod].find((p) => p?.enabled) ?? this.getPlugin(id) ?? prod ?? dev
     );
   }
-  async uninstallPlugin(id: string, _silent = false) {
+  async uninstallPlugin(id: string) {
     const plugin = this.getPlugin(id);
     if (!plugin?.manifestRevision) throw Error("插件已变化，请刷新后重试");
     await userTask("uninstall_plugin", {

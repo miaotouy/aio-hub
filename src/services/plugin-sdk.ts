@@ -12,91 +12,50 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/**
- * AIO Hub Plugin SDK
- *
- * 这个文件汇总并导出了所有插件可以使用的公共服务和工具。
- * 它是主应用与插件之间的正式契约。
- */
-
-// 导出核心类型定义
+// 插件后台与窗口共用的声明。运行时导出与 aiohub-sdk-shim.js 保持一致。
 export type {
   ServiceMetadata,
   MethodMetadata,
   MethodParameter,
-  ToolRegistry,
   ToolContext,
-  StartupConfig,
 } from "./types";
-export type { ToolConfig } from "@/presentation/tools";
-
 export type {
+  JsPluginExport,
   PluginContext,
-  PluginProxy,
   PluginManifest,
   PluginSettingsAPI,
   PluginEnvironmentAPI,
+  PluginStorageAPI,
 } from "./plugin-types";
+import { pluginManager as manager } from "./plugin-manager";
+import { backendToolsClient } from "./backend-tools-client";
+import type { ToolArguments } from "../shared/runtime/tools";
+import type { ToolCall } from "./executor";
 
-// 导出配置服务
-export { pluginConfigService } from "./plugin-config.service";
-export { pluginStateService } from "./plugin-state.service";
-export { pluginEnvironmentService } from "./plugin-environment.service";
-export { startupManager } from "./startup-manager";
-export { pluginManager } from "./plugin-manager";
+/** 只读查询直接返回结果，避免轮询产生任务记录。 */
+export function query<T = unknown>({
+  service,
+  method,
+  params,
+}: ToolCall): Promise<T> {
+  return backendToolsClient.query<T>(service, method, params as ToolArguments);
+}
 
-// 导出执行器服务
-import { execute, executeMany } from "./executor";
-export { execute, executeMany };
-
-// 导出 Tauri 插件 API
+export const pluginManager = {
+  getPlugin: (id: string) => manager.getPlugin(id),
+  createPluginContext: (id: string) => manager.createPluginContext(id),
+};
+export { execute, executeMany } from "./executor";
 export {
   open as openDialog,
   save as saveDialog,
 } from "@/platform/native/dialog";
-
-// 导出常用工具 (Utils)
-export * from "@/utils/customMessage";
-export * from "@/utils/errorHandler";
-export * from "@/utils/logger";
-export * from "@/utils/time";
-export * from "@/utils/fileUtils";
-export * from "@/utils/fileTypeDetector";
-export * from "@/utils/base64";
-export * from "@/utils/hash";
-export * from "@/utils/encoding";
-export * from "@/utils/serialization";
-export * from "@/utils/apiRequest";
-export * from "@/utils/appPath";
-export * from "@/utils/appSettings";
-export * from "@/utils/themeColors";
-export * from "@/utils/modelIdUtils";
-export * from "@/utils/configManager";
-export * from "@/utils/singleton";
-export * from "@/utils/sse-parser";
-
-// 导出常用 Composables
-export * from "@/composables/useTheme";
-export * from "@/composables/useAssetManager";
-export * from "@/composables/useNotification";
-export * from "@/composables/useImageViewer";
-export * from "@/composables/useModelMetadata";
-export * from "@/composables/useLlmProfiles";
-export * from "@/composables/useLlmRequest";
-export * from "@/composables/useFileInteraction";
-export * from "@/composables/useSendToChat";
-
-// 导出核心 Store (按需)
-export { useAppSettingsStore } from "@/stores/appSettingsStore";
-
-// 导出类型定义
-export * from "./plugin-types";
-export * from "./types";
-
-// 导出 UI 组件
-export * as ui from "./plugin-ui";
-
-// 导出 OCR 平台服务
-export * from "@/tools/smart-ocr/platform";
-
-// 你可以在这里添加更多想要暴露给插件的内部服务
+export { customMessage } from "@/utils/customMessage";
+export { createModuleErrorHandler, ErrorLevel } from "@/utils/errorHandler";
+export { createModuleLogger } from "@/utils/logger";
+export { useTheme } from "@/composables/useTheme";
+export { useLlmProfiles } from "@/composables/useLlmProfiles";
+export { useLlmRequest } from "@/composables/useLlmRequest";
+export { useImageFileInteraction } from "@/composables/useFileInteraction";
+export { useSendToChat } from "@/composables/useSendToChat";
+export { useOcrRunner, useOcrExtensions } from "@/tools/smart-ocr/platform";

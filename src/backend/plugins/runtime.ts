@@ -773,6 +773,9 @@ export class BackendPluginRuntime {
       current.entry.manifest.type === "javascript"
     ).map((metadata) => ({
       metadata,
+      kind: current.entry.manifest.methods?.find(
+        (m) => m.name === metadata.name
+      )?.kind,
       completionBound: true,
       ...(jobDefinition(current.entry.manifest, metadata.name)
         ? { timeoutPolicy: "domain" as const }

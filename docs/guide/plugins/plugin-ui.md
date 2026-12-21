@@ -50,8 +50,7 @@
 ### 开发模式支持
 
 - **Vue 插件（一等支持）**：当主应用以开发模式运行（`bun run dev`）时，Vite 开发服务器会自动接管 `/plugins/` 目录。Vue 插件可以直接使用 `.vue` 单文件组件，无需手动编译，并享受 HMR（热模块替换）和完整的 SFC 特性（`<template>`、`<script setup>`、`<style scoped>`）。
-- **纯 JS 插件**：直接在插件目录放一个 `.js` 或 `.mjs` 文件，导出 Vue 组件对象即可。Vite 同样会自动发现并加载。
-- **非 Vue 技术栈/独立开发服务器**：如果插件使用非 Vue 技术栈（如 React、Preact、纯 HTML 等），开发者可以在插件目录内自行开启独立的开发服务器。在开发时，可以通过配置将主应用指向该本地开发服务器的 URL（例如 `http://localhost:6173/`），从而实现跨框架的开发与调试。
+- 开发态扫描 `/plugins/*/*.vue`，子组件由入口文件直接导入。
 
 ### 生产模式约束
 
@@ -89,7 +88,8 @@
   "description": "Plugin description",
   "author": "Your Name",
   "host": {
-    "appVersion": ">=0.1.0"
+    "appVersion": ">=0.8.0",
+    "apiVersion": 3
   },
   "type": "javascript",
   "main": "index.js",
@@ -318,25 +318,13 @@ async function doGreet() {
 
 ### 发布生产包：编译 UI
 
-虽然开发时可以直接使用 `.vue` 文件，但在 **发布插件** 时，必须将 UI 编译成 `.js` 文件。
-
-- **原因**：生产环境下的插件位于用户数据目录，无法依赖主应用的 Vite 开发服务器进行实时编译。
-- **工具**：使用 Vite 进行库模式 (`lib mode`) 构建。
+发布包的 `manifest.json` 中，`ui.component` 要写入实际生成的 `.js` 或 `.mjs` 相对路径。宿主按该路径加载默认导出，并加载插件根目录里的 CSS。JavaScript 后台和 Vue 页面分别构建为单入口，示例见 `plugins/example-hello-world/` 的 `vite.config.js` 和 `build.js`。
 
 #### 独立构建流程
 
 对于具有 UI 的插件，推荐在插件目录内建立独立的构建流程。
 
-1. **添加 `package.json`**：
-   ```json
-   {
-     "devDependencies": {
-       "@vitejs/plugin-vue": "^5.x",
-       "vite": "^5.x",
-       "vue": "^3.x"
-     }
-   }
-   ```
+1. 在插件目录添加 `vite`、`@vitejs/plugin-vue` 和 `vue` 开发依赖。
 2. **创建 `vite.config.ts`**：
    配置的核心是 **外部化 (externalize)** 所有由主应用通过 `importmap` 提供的依赖。
 
@@ -349,13 +337,10 @@ async function doGreet() {
      plugins: [vue()],
      build: {
        lib: {
-         // 入口文件可以是一个或多个
-         entry: {
-           index: resolve(__dirname, "index.ts"),
-           VcpForum: resolve(__dirname, "VcpForum.vue"),
-         },
+         entry: resolve(__dirname, "VcpForum.vue"),
+         fileName: "VcpForum",
+         cssFileName: "VcpForum",
          formats: ["es"],
-         fileName: (format, entryName) => `${entryName}.js`,
        },
        rollupOptions: {
          // 必须排除这些由主应用共享的核心模块
@@ -399,7 +384,7 @@ const result = await execute({
 
 #### 使用主应用的 Composables 和工具
 
-插件 UI 可以通过 `aiohub-sdk` 无缝接入主应用提供的所有前端能力。
+`aiohub-sdk` 提供工具调用、主题、消息提示、文件对话框、插件存储、模型请求和 OCR 等能力。`execute` 返回 `ServiceResult`，页面先检查 `success` 再读取 `data`。在清单中声明为 `kind: "query"` 的只读方法用 `query` 调用，直接返回结果，适合轮询任务状态。
 
 ```typescript
 // 从 SDK 导入 Composables 和工具 (主应用共享)
@@ -590,14 +575,7 @@ AIO Hub 会自动检测并加载 `/plugins/` 目录下的所有插件，并提�
 
 ### 日志调试
 
-插件加载过程会在控制台输出详细日志：
-
-```
-[services/plugin-manager] 加载插件组件 { pluginPath: '...', componentFile: '...' }
-[services/plugin-manager] 插件组件 URL 已生成 { componentUrl: '...' }
-[services/plugin-manager] 插件组件加载成功 { componentFile: '...' }
-[services/plugin-manager] 插件UI已注册: hello-world
-```
+在控制台筛选 `services/plugin-manager`，可查看插件注册和组件加载失败的原因。
 
 ### 常见错误
 
@@ -624,7 +602,7 @@ AIO Hub 会自动检测并加载 `/plugins/` 目录下的所有插件，并提�
 ### 2. 样式处理
 
 - 推荐使用 `<style scoped>` 进行样式隔离，避免全局样式污染。
-- 生产环境下，Vite 构建时会将样式提取到独立的 `style.css` 文件中，主应用会自动加载同目录下的 `style.css`，无需手动在 JS 中引入样式。
+- 将 Vite 提取的 CSS 和插件清单放在同一目录，宿主会自动加载这些样式表。
 - 使用 CSS 变量适配主题（如 `var(--card-bg)`、`var(--text-color)` 等）。
 
 ### 3. 错误处理

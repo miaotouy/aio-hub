@@ -19,7 +19,6 @@
  */
 
 // 导出类型定义
-export type { ToolRegistry } from "./types";
 export type { ToolCall, ServiceResult } from "./executor";
 
 // 导出自动注册函数

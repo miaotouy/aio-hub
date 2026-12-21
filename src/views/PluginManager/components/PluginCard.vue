@@ -18,7 +18,6 @@
 import { computed } from "vue";
 import { Delete, Setting, WarningFilled } from "@element-plus/icons-vue";
 import type { PluginProxy } from "@/services/plugin-types";
-import { getPrimaryPluginDiagnostic } from "@/services/plugin-diagnostics";
 import { pluginStatus } from "../plugin-status";
 import Avatar from "@/components/common/Avatar.vue";
 
@@ -35,28 +34,6 @@ const desiredEnabled = computed(
   () => props.plugin.desiredEnabled ?? props.plugin.enabled
 );
 const isBroken = computed(() => props.plugin.isBroken === true);
-const errorDiagnostics = computed(() => {
-  const diagnostics = (props.plugin.diagnostics ?? []).filter(
-    (item) => item.severity === "error"
-  );
-  if (diagnostics.length > 0) return diagnostics;
-
-  const fallback = getPrimaryPluginDiagnostic(props.plugin);
-  return [
-    fallback ?? {
-      code: "PLUGIN_UNKNOWN_FAILURE",
-      severity: "error" as const,
-      title: "插件不可用",
-      message:
-        props.plugin.error?.message || "未记录具体故障原因，请查看应用日志",
-      details: [
-        { label: "插件 ID", value: props.plugin.manifest.id },
-        { label: "安装目录", value: props.plugin.installPath },
-      ],
-    },
-  ];
-});
-
 // Emits
 const emit = defineEmits<{
   select: [];
@@ -207,30 +184,26 @@ const pluginTypeInfo = computed(() => {
         class="plugin-diagnostics aio-callout aio-callout--danger aio-callout--nested"
         @click.stop
       >
-        <section
-          v-for="diagnostic in errorDiagnostics"
-          :key="`${diagnostic.code}-${diagnostic.message}`"
-          class="diagnostic-item"
-        >
-          <div class="diagnostic-heading">
-            <el-icon :size="15"><WarningFilled /></el-icon>
-            <strong>{{ diagnostic.title }}</strong>
-          </div>
-          <p class="diagnostic-message">{{ diagnostic.message }}</p>
-          <details v-if="diagnostic.details?.length">
-            <summary>开发诊断</summary>
-            <code>{{ diagnostic.code }}</code>
-            <dl class="diagnostic-details">
-              <div v-for="detail in diagnostic.details" :key="detail.label">
-                <dt>{{ detail.label }}</dt>
-                <dd>{{ detail.value }}</dd>
-              </div>
-            </dl>
-          </details>
-          <p v-if="diagnostic.resolution" class="diagnostic-resolution">
-            处理建议：{{ diagnostic.resolution }}
-          </p>
-        </section>
+        <div class="diagnostic-heading">
+          <el-icon :size="15"><WarningFilled /></el-icon>
+          <strong>插件不可用</strong>
+        </div>
+        <p class="diagnostic-message">
+          {{ plugin.runtimeMessage || "请检查插件文件后刷新" }}
+        </p>
+        <details>
+          <summary>开发诊断</summary>
+          <dl class="diagnostic-details">
+            <div>
+              <dt>插件 ID</dt>
+              <dd>{{ plugin.id }}</dd>
+            </div>
+            <div>
+              <dt>安装目录</dt>
+              <dd>{{ plugin.installPath }}</dd>
+            </div>
+          </dl>
+        </details>
       </div>
     </div>
   </div>
@@ -372,10 +345,6 @@ const pluginTypeInfo = computed(() => {
   gap: 10px;
 }
 
-.diagnostic-item {
-  min-width: 0;
-}
-
 .diagnostic-heading {
   display: flex;
   align-items: center;
@@ -385,15 +354,7 @@ const pluginTypeInfo = computed(() => {
   font-size: 13px;
 }
 
-.diagnostic-heading code {
-  color: var(--text-color-secondary);
-  font-size: 11px;
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-.diagnostic-message,
-.diagnostic-resolution {
+.diagnostic-message {
   margin: 4px 0 0;
   color: var(--text-color);
   font-size: 12px;
@@ -423,10 +384,6 @@ const pluginTypeInfo = computed(() => {
   color: var(--text-color);
   font-family: monospace;
   overflow-wrap: anywhere;
-}
-
-.diagnostic-resolution {
-  color: var(--el-color-warning-dark-2);
 }
 
 :deep(.el-button) {

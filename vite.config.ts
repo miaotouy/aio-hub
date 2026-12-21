@@ -62,7 +62,7 @@ const viteConfig = defineConfig({
       ),
       // 插件 SDK 别名 - 用于开发模式下 Vite 解析插件源码
       "aiohub-sdk": fileURLToPath(
-        new URL("./public/plugins/shims/aiohub-sdk-shim.js", import.meta.url)
+        new URL("./src/services/plugin-sdk-dev.ts", import.meta.url)
       ),
       "aiohub-ui": fileURLToPath(
         new URL("./public/plugins/shims/aiohub-ui-shim.js", import.meta.url)

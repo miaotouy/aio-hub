@@ -20,7 +20,6 @@ import type {
   PluginProxy,
 } from "@/services/plugin-types";
 import type { OcrExtension } from "../../../shared/ocr/platform";
-import { getPluginFailureSummary } from "@/services/plugin-diagnostics";
 
 function isOcrEngineContribution(
   contribution: PluginContribution
@@ -64,7 +63,7 @@ function mapPluginContribution(
     broken: state?.isBroken ?? false,
     failureReason:
       state?.isBroken || plugin.isBroken
-        ? getPluginFailureSummary(plugin)
+        ? (plugin.runtimeMessage ?? "请检查插件文件后刷新")
         : undefined,
     devMode: plugin.devMode,
   };

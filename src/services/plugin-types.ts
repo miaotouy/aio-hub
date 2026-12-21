@@ -18,11 +18,16 @@
  * 定义了插件清单、插件接口和相关的管理类型
  */
 
-import type { ToolRegistry, MethodMetadata, ServiceMetadata } from "./types";
+import type { MethodMetadata, ServiceMetadata } from "./types";
 import type { SettingItem } from "@/types/settings-renderer";
-import type { PluginEnvironmentAPI } from "./plugin-environment.service";
+import type { EnvironmentSettings } from "../shared/runtime/environment";
 
-export type { PluginEnvironmentAPI } from "./plugin-environment.service";
+export interface PluginEnvironmentAPI {
+  get(): EnvironmentSettings;
+  getPath(key: "ffmpeg" | "ffprobe" | "git"): string;
+  getRuntimeCommand(key: "javascript" | "python" | "shell" | "powershell"): string;
+  getDocumentConverterPath(key: "libreOffice" | "abiWord"): string;
+}
 
 // ==================== 插件清单类型 ====================
 
@@ -87,20 +92,6 @@ export type PlatformKey =
   | "darwin-arm64"
   | "linux-x64"
   | "linux-arm64";
-
-export interface PluginDiagnosticDetail {
-  label: string;
-  value: string;
-}
-
-export interface PluginDiagnostic {
-  code: string;
-  severity: "error" | "warning";
-  title: string;
-  message: string;
-  details?: PluginDiagnosticDetail[];
-  resolution?: string;
-}
 
 /**
  * Sidecar 插件配置
@@ -243,7 +234,7 @@ export interface PluginManifest {
   host: {
     /** 应用版本要求 (semver) */
     appVersion: string;
-    /** 插件 API 版本要求 (整数) */
+    /** 当前插件必填；旧清单可省略，管理页仍需列出。 */
     apiVersion?: number;
     /** 支持的系统类型/平台列表 (可选，若不提供则默认支持所有平台) */
     platforms?: PlatformKey[];
@@ -267,7 +258,7 @@ export interface PluginManifest {
    * 对于 Native 和 Sidecar 插件，这是声明可用方法的唯一方式。
    * 对于 JS 插件，如果 index.ts 没有导出 getMetadata()，则以此处声明为准。
    */
-  methods?: MethodMetadata[];
+  methods?: (MethodMetadata & { kind?: "query" })[];
 
   /** 配置模式 (可选) */
   settingsSchema?: SettingsSchema;
@@ -284,16 +275,6 @@ export interface PluginManifest {
 
 // ==================== 插件接口 ====================
 
-/**
- * JavaScript 插件导出对象
- *
- * JS 插件必须 export default 一个实现此接口的对象
- */
-/**
- * 插件上下文对象
- *
- * 该对象作为 activate 钩子的参数被注入，为插件提供与宿主应用交互的核心 API
- */
 /**
  * 插件配置 API 接口
  */
@@ -452,12 +433,9 @@ export interface JsPluginExport {
   [methodName: string]: ((...args: any[]) => any) | undefined;
 }
 
-/**
- * 插件代理接口
- *
- * 将插件包装成符合 ToolRegistry 接口的代理对象
- */
-export interface PluginProxy extends ToolRegistry {
+/** 窗口中的插件状态，由后台快照更新。 */
+export interface PluginProxy {
+  readonly id: string;
   name?: string;
   description?: string;
   manifestRevision?: string;
@@ -477,105 +455,4 @@ export interface PluginProxy extends ToolRegistry {
   devMode: boolean;
   /** 插件因加载或兼容性错误而不可启用 */
   isBroken?: boolean;
-  /** 插件加载或兼容性错误 */
-  error?: Error;
-  /** 可展示、可操作的插件诊断信息 */
-  diagnostics?: PluginDiagnostic[];
-  /** 展示给插件管理界面的兼容性说明 */
-  compatibilityWarning?: string;
-  /** 不可通过手动启用清除的协议或版本不兼容错误 */
-  compatibilityError?: Error;
-  /** 启用插件 */
-  enable(context: PluginContext): Promise<void>;
-  /** 禁用插件 */
-  disable(): Promise<void>;
-  /** 常驻 Sidecar 可选的自定义事件订阅能力 */
-  onSidecarEvent?: (
-    eventName: string,
-    callback: (data: unknown) => void
-  ) => () => void;
-  /** 强制重启当前常驻 Sidecar，并重新执行启动握手 */
-  restartSidecar?: () => Promise<void>;
-}
-
-// ==================== 插件加载与管理 ====================
-
-/**
- * 插件安装信息
- */
-export interface InstalledPlugin {
-  /** 插件清单 */
-  manifest: PluginManifest;
-  /** 安装路径 (绝对路径) */
-  installPath: string;
-  /** 是否已启用 */
-  enabled: boolean;
-  /** 安装时间 */
-  installedAt: number;
-}
-
-/**
- * 插件市场索引项
- */
-export interface MarketPluginEntry {
-  /** 插件 ID */
-  id: string;
-  /** 插件名称 */
-  name: string;
-  /** 版本 */
-  version: string;
-  /** 描述 */
-  description: string;
-  /** 作者 */
-  author: string;
-  /** 插件类型 */
-  type: PluginType;
-  /** 下载 URL (按平台) */
-  downloadUrls: Partial<Record<PlatformKey, string>>;
-  /** 支持的平台 */
-  supportedPlatforms: PlatformKey[];
-  /** 主机要求 */
-  host: {
-    appVersion: string;
-    /** 插件 API 版本要求 (整数) */
-    apiVersion?: number;
-  };
-}
-
-/**
- * 插件市场索引
- */
-export interface PluginMarketIndex {
-  /** 索引版本 */
-  version: string;
-  /** 最后更新时间 */
-  updatedAt: number;
-  /** 插件列表 */
-  plugins: MarketPluginEntry[];
-}
-
-/**
- * 插件加载选项
- */
-export interface PluginLoadOptions {
-  /** 是否为开发模式 */
-  devMode: boolean;
-  /** 开发模式下的插件源码目录 (相对于项目根目录) */
-  devPluginsDir?: string;
-  /** 生产模式下的插件安装目录 (绝对路径) */
-  prodPluginsDir?: string;
-}
-
-/**
- * 插件加载结果
- */
-export interface PluginLoadResult {
-  /** 成功加载的插件代理列表 */
-  plugins: PluginProxy[];
-  /** 加载失败的插件列表 */
-  failed: Array<{
-    id: string;
-    path: string;
-    error: Error;
-  }>;
 }

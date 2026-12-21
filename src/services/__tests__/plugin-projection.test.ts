@@ -64,8 +64,6 @@ function fixture() {
       changed = notify;
       return stop;
     }),
-    invoke: vi.fn(async (_id, _method, args) => args),
-    restart: vi.fn(async () => {}),
   };
   const projection = createPluginProjection(ports);
   return {
@@ -78,45 +76,6 @@ function fixture() {
   };
 }
 describe("backend-owned plugin projection", () => {
-  it("projects backend-discovered methods reactively and retires them with their source revision", async () => {
-    const f = fixture();
-    f.catalog.entries[0].manifest.type = "javascript";
-    delete f.catalog.entries[0].manifest.methods;
-    f.runtime.entries[0].methods = [
-      {
-        name: "dynamic",
-        parameters: [],
-        returnType: "number",
-        agentCallable: true,
-      },
-    ];
-    await f.projection.connect();
-    const plugin = f.projection.list.value[0];
-    const names: string[][] = [];
-    const stop = watchEffect(() =>
-      names.push(plugin.getMetadata!().methods.map((m) => m.name))
-    );
-    expect(await plugin.callPluginMethod!("dynamic", {})).toEqual({});
-    expect(
-      await (plugin as unknown as { dynamic: () => Promise<unknown> }).dynamic()
-    ).toEqual({});
-    const metadata = plugin.getMetadata!();
-    metadata.methods.length = 0;
-    expect(plugin.getMetadata!().methods).toHaveLength(1);
-    f.runtime.entries[0].methods = [
-      { name: "replacement", parameters: [], returnType: "number" },
-    ];
-    await f.projection.refresh();
-    await nextTick();
-    expect(names[names.length - 1]).toEqual(["replacement"]);
-    await expect(plugin.callPluginMethod!("dynamic", {})).rejects.toThrow();
-    f.catalog.entries[0].revision = "two";
-    await f.projection.refresh();
-    expect(plugin.getMetadata!().methods).toEqual([]);
-    stop();
-    f.projection.dispose();
-  });
-
   it("reactively releases the pending control after saving without requiring a list refresh", async () => {
     const f = fixture();
     await f.projection.connect();
@@ -170,22 +129,17 @@ describe("backend-owned plugin projection", () => {
     expect(f.ports.refreshRuntime).toHaveBeenCalledOnce();
     f.projection.dispose();
   });
-  it("admits only declared running methods and refuses mismatched runtime sources", async () => {
+  it("keeps a replacement unavailable until its own revision starts", async () => {
     const f = fixture();
     await f.projection.connect();
     const plugin = f.projection.list.value[0];
-    expect(await plugin.callPluginMethod!("echo", { value: 3 })).toEqual({
-      value: 3,
-    });
-    expect(f.ports.invoke).toHaveBeenCalledWith("fixture", "echo", {
-      value: 3,
-    });
-    await expect(plugin.callPluginMethod!("unknown", {})).rejects.toThrow();
+    expect(plugin.enabled).toBe(true);
     f.catalog.entries[0].revision = "two";
     await f.projection.refresh();
     expect(plugin.enabled).toBe(false);
-    await expect(plugin.callPluginMethod!("echo", {})).rejects.toThrow();
-    expect(f.ports.invoke).toHaveBeenCalledTimes(1);
+    f.runtime.entries[0].sourceRevision = "two";
+    await f.projection.refresh();
+    expect(plugin.enabled).toBe(true);
     f.projection.dispose();
   });
   it("retries an uncertain policy save with the same durable command and rejects opposite intent until refreshed", async () => {

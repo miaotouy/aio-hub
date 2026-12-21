@@ -199,6 +199,22 @@ afterEach(async () => {
     retryDelay: 100,
   });
 });
+it("reads declared resident status without accumulating task history", async () => {
+  await fixture("monitor", true, false, {
+    methods: [
+      { name: "status", kind: "query", parameters: [], returnType: "object" },
+      { name: "start", parameters: [], returnType: "object" },
+    ],
+  });
+  await runtime.refresh();
+  expect(await tools.query("monitor", "status", {})).toMatchObject({
+    pid: expect.any(Number),
+  });
+  await expect(tools.query("monitor", "start", {})).rejects.toMatchObject({
+    code: "METHOD_NOT_ALLOWED",
+  });
+  expect((await tools.history({})).tasks).toHaveLength(0);
+});
 it("admits declared sidecar methods through durable user tasks and supplies only saved plugin/environment inputs", async () => {
   const folder = await fixture("one");
   await fs.mkdir(path.join(root, "app-settings"), { recursive: true });

@@ -60,26 +60,8 @@ export async function getAppConfigDir(): Promise<string> {
   return pendingPromise;
 }
 
-let pendingWorkDir: Promise<string> | null = null;
-
 export async function getDefaultAppWorkDir(): Promise<string> {
   const root = await getAppConfigDir();
   if (!root) throw new Error("无法获取应用数据目录");
   return join(root, "workspace");
-}
-
-/** 按需创建应用数据目录内的默认任务工作目录。 */
-export async function getAppWorkDir(): Promise<string> {
-  if (pendingWorkDir) return pendingWorkDir;
-  pendingWorkDir = (async () => {
-    const path = await getDefaultAppWorkDir();
-    await invoke("create_dir_force", { path });
-    return path;
-  })();
-  try {
-    return await pendingWorkDir;
-  } finally {
-    // 后续任务可重新创建被用户清理的工作目录；并发创建复用同一次请求。
-    pendingWorkDir = null;
-  }
 }

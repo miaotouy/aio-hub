@@ -177,7 +177,7 @@ it("retains modern accepted receipts when historical tasks are added and resumed
   expect((await next.read(accepted.id)).snapshot.result).toBe("modern-result");
   expect((await next.read("task_123_old")).snapshot.result).toBe("旧结果你好");
 });
-it("rejects a corrupt source without partial records or source rewrites, then accepts a repaired source", async () => {
+it("skips a corrupt source without partial records or source rewrites, then accepts a repaired source", async () => {
   await source();
   const filename = path.join(root, LEGACY_ASYNC_FILE);
   const bad = Buffer.from(
@@ -185,11 +185,14 @@ it("rejects a corrupt source without partial records or source rewrites, then ac
   );
   await fs.writeFile(filename, bad);
   const s = storage();
-  await expect(runtime(s).initialize()).rejects.toMatchObject({
-    code: "INVALID_LEGACY_TASKS",
+  const first = runtime(s);
+  expect(await first.history({})).toMatchObject({
+    tasks: [],
+    importWarning: expect.any(String),
   });
   expect(await fs.readFile(filename)).toEqual(bad);
   expect(await s.findTask({ id: "task_123_old" })).toBeUndefined();
+  await first.shutdown();
   const bytes = await source();
   const repaired = runtime();
   await repaired.initialize();
@@ -207,9 +210,14 @@ it("backs up before publishing and retries a failed backup without dropping eith
     return original(from, to);
   });
   const s = storage();
-  await expect(runtime(s).initialize()).rejects.toThrow();
+  const first = runtime(s);
+  expect(await first.history({})).toMatchObject({
+    tasks: [],
+    importWarning: expect.any(String),
+  });
   expect(await s.findTask({ id: "task_123_old" })).toBeUndefined();
   expect(await fs.readFile(path.join(root, LEGACY_ASYNC_FILE))).toEqual(bytes);
+  await first.shutdown();
   spy.mockRestore();
   const next = runtime();
   await next.initialize();
@@ -229,11 +237,11 @@ it("imports an older archive source additively and refuses a conflicting identit
   await next.shutdown();
   const changed = task();
   changed.result = "different source";
-  await source([changed]);
+  await source([task("new_before_conflict"), changed]);
   const s = storage();
-  await expect(runtime(s).initialize()).rejects.toMatchObject({
-    code: "LEGACY_TASK_CONFLICT",
-  });
+  const history = await runtime(s).history({});
+  expect(history.importWarning).toBeTruthy();
+  expect(history.tasks).toHaveLength(2);
   expect((await s.findTask({ id: "task_123_old" }))?.snapshot.result).toBe(
     "旧结果你好"
   );

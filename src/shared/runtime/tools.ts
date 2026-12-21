@@ -163,6 +163,7 @@ export interface ToolTaskHistoryQuery {
   toolId?: string;
 }
 export interface ToolTaskHistoryPage {
+  importWarning?: string;
   /** Summaries intentionally exclude result bodies; getTask reads one complete record. */
   tasks: Omit<ToolTaskSnapshot, "result">[];
   next?: ToolTaskHistoryCursor;

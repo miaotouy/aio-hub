@@ -33,6 +33,7 @@ let pages = 1;
 let detailVersion = 0;
 const error = ref("");
 const actionError = ref("");
+const importWarning = ref("");
 const loading = ref(false);
 const acting = ref(false);
 let disposed = false;
@@ -201,6 +202,7 @@ async function refresh() {
         ...(before ? { before } : {}),
       });
       if (disposed) return;
+      if (page === 0) importWarning.value = result.importWarning ?? "";
       value.push(...result.tasks);
       before = result.next;
       if (!before) break;
@@ -388,6 +390,9 @@ onUnmounted(() => {
     </header>
     <div v-if="error || actionError" class="task-error" role="alert">
       {{ error || actionError }}
+    </div>
+    <div v-if="importWarning" class="task-error" role="status">
+      {{ importWarning }}
     </div>
     <div class="task-columns">
       <nav class="task-list" aria-label="任务列表">

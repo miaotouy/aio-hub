@@ -340,7 +340,7 @@ Agent 规则（随角色分享、优先）
 - Agent 模型参数规则描述某个角色希望如何使用不同模型；
 - Agent 规则随角色分享，模型元数据不应被角色卡修改；
 - 运行时不得从全局模型元数据规则动态回退并覆盖 Agent 请求参数；
-- 最终参数仍必须经过 Provider 支持表、模型能力和 `filterParametersForModel()` 清洗。
+- 最终请求参数由请求构建器按 Provider 支持表和模型能力过滤。
 
 若未来抽取通用匹配核心，应复用确定性排序、正则校验和合并诊断，不复制第二套略有差异的算法。
 
@@ -392,7 +392,7 @@ Agent 规则（随角色分享、优先）
 - `src/tools/agent-manager/components/management/EditAgentDialog.vue`
 - `src/tools/llm-chat/components/sidebar/ParametersSidebar.vue`
 - `src/tools/llm-chat/components/message-input/toolbar/ToolbarStatusCapsules.vue`
-- `src/tools/llm-chat/config/parameter-config.ts`
+- `src/shared/chat/parameter-config.ts`
 - `src/tools/llm-chat/composables/chat/useChatHandler.ts`
 - `src/tools/llm-chat/composables/chat/useChatExecutor.ts`
 - `src/tools/llm-chat/composables/input/useChatInputManager.ts`

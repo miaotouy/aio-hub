@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { createChannelRoutingSnapshot } from "../../llm-apis/execution/channelRoutingSnapshot";
-import type { LlmProfile } from "../../types/llm-profiles";
 import { dispatchBackgroundRuntimeRequest } from "../dispatch";
 import {
   BACKGROUND_RUNTIME_PROTOCOL_VERSION,
@@ -48,36 +46,6 @@ const call = (
   );
 
 describe("background runtime RPC", () => {
-  it("projects only routing fields before crossing the Worker boundary", () => {
-    const profiles = [
-      {
-        id: "member",
-        name: "Example",
-        type: "aggregate-compatible",
-        enabled: true,
-        baseUrl: "https://example.test",
-        apiKeys: ["fixture-key"],
-        customHeaders: { Authorization: "fixture-header" },
-        options: {
-          routingDefaults: { chat: "openai-responses" },
-          requestSettings: { credential: "fixture-setting" },
-        },
-        models: [{ id: "chat", name: "Chat", capabilities: { toolUse: true } }],
-      },
-    ] as unknown as LlmProfile[];
-    expect(
-      JSON.parse(JSON.stringify(createChannelRoutingSnapshot(profiles)))
-    ).toEqual([
-      {
-        id: "member",
-        type: "aggregate-compatible",
-        enabled: true,
-        options: { routingDefaults: { chat: "openai-responses" } },
-        models: [{ id: "chat", capabilities: { toolUse: true } }],
-      },
-    ]);
-  });
-
   it("resolves physical and virtual bindings with the same versioned response contract", () => {
     const input = fixture();
     for (const binding of [

@@ -155,7 +155,7 @@ export type EffectiveThinkingSource =
 - `src/views/Settings/llm-service/components/ModelEditDialog.vue`：开启思考且 `thinkingConfigType !== "none"` 时渲染可选「默认思考状态」配置项。
 - `packages/llm-core/src/types/request.ts` & `packages/llm-core/src/providers/anthropic-messages.ts`：请求结构补充模型思考能力标志（如 `thinkingConfigType` / `adaptiveThinking`），`usesAdaptiveThinking()` 优先依据模型能力判定（保留模型名正则兼容），确保 Claude 自定义别名省略 `reasoningEffort` 时仍发送 `thinking: { type: "adaptive" }`。
 - `src/shared/chat/llm.ts`：定义 `ThinkingOverride`（含 `maxTokens` / `maxCompletionTokens`）。
-- `src/shared/chat/parameter-config.ts`：补齐 `filterParametersForModel()` 的 `reasoningEffortOptions` 越界校验；新增 `resolveEffectiveThinking()`、`applyThinkingOverride()`、`buildThinkingBudgetPatch()`（统一对象入参，感知 `custom.params` 覆盖与 `maxCompletionTokens` 联动）。
+- `src/shared/chat/parameter-config.ts`：由生效思考配置解析处理 `reasoningEffortOptions` 越界；新增 `resolveEffectiveThinking()`、`applyThinkingOverride()`、`buildThinkingBudgetPatch()`（统一对象入参，感知 `custom.params` 覆盖与 `maxCompletionTokens` 联动）。
 - `src/shared/runtime/chat-generation.ts`：生成命令类型补充可选 `thinkingOverride?: ThinkingOverride`。
 - `src/shared/chat/context.ts`：`PendingInputData` 补充可选 `thinkingOverride?: ThinkingOverride | null`。
 - `src/shared/chat/types/input-toolbar.ts` & `src/shared/chat/input-toolbar.ts`：`InputToolbarStatusId` 新增 `"thinking-control"`，`INPUT_TOOLBAR_LAYOUT_VERSION` 升至 `3`，补充 `v2 → v3` 迁移逻辑。

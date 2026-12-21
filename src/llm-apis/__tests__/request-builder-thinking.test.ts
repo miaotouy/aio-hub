@@ -100,6 +100,22 @@ describe("filterParametersByCapabilities thinking parameters", () => {
     expect(result.includeThoughts).toBe(true);
   });
 
+  it.each([
+    ["gateway-alias", "gemini", true],
+    ["gemini-named-proxy", "openai", undefined],
+  ] as const)(
+    "uses the saved model family to filter summaries for %s",
+    (modelId, apiFamily, includeThoughts) => {
+      const result = filterParametersByCapabilities(
+        createOptions(modelId, { includeThoughts: true }),
+        createProfile("openai-compatible"),
+        { ...createThinkingModel(modelId, "effort"), apiFamily }
+      );
+
+      expect(result.includeThoughts).toBe(includeThoughts);
+    }
+  );
+
   it("preserves Gemini 2.5 budgets and summaries behind OpenAI profiles", () => {
     const modelId = "gemini-2.5-pro";
     const result = filterParametersByCapabilities(

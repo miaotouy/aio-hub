@@ -207,20 +207,6 @@ export function useSessionManager() {
   };
 
   /**
-   * 加载所有会话（全量加载）
-   */
-  const loadSessions = async () => {
-    try {
-      const result = await storage.loadSessionsAll();
-      logger.info("加载全量会话成功", { sessionCount: result.sessions.length });
-      return result;
-    } catch (error) {
-      errorHandler.handle(error as Error, { userMessage: "加载全量会话失败" });
-      return { sessions: [], currentSessionId: null };
-    }
-  };
-
-  /**
    * 持久化会话
    */
   const persistSession = async (session: GenerationSession) => {
@@ -257,7 +243,6 @@ export function useSessionManager() {
     createDefaultTypeConfig,
     normalizeGenerationConfig,
     loadSessionsIndex,
-    loadSessions,
     persistSession,
     deleteSession,
     updateTaskCount,

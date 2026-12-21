@@ -381,49 +381,6 @@ export function useMediaStorage() {
   }
 
   /**
-   * 加载所有会话（全量加载，标记为重型操作）
-   * @deprecated 请优先使用 loadSessionsIndex + loadSessionDetail 组合
-   */
-  async function loadSessionsAll(): Promise<{
-    sessions: GenerationSession[];
-    currentSessionId: string | null;
-  }> {
-    try {
-      const { sessions: indexItems, currentSessionId } =
-        await loadSessionsIndex();
-
-      // 并行加载所有会话完整数据
-      const sessionResults = await Promise.all(
-        indexItems.map((item) => loadSession(item.id))
-      );
-      const sessions = sessionResults.filter(
-        (s): s is GenerationSession => s !== null
-      );
-
-      return {
-        sessions,
-        currentSessionId,
-      };
-    } catch (error) {
-      errorHandler.handle(error as Error, {
-        userMessage: "全量加载生成会话失败",
-        showToUser: false,
-      });
-      return { sessions: [], currentSessionId: null };
-    }
-  }
-
-  /**
-   * 加载所有会话（兼容旧接口）
-   */
-  async function loadSessions(): Promise<{
-    sessions: GenerationSession[];
-    currentSessionId: string | null;
-  }> {
-    return await loadSessionsAll();
-  }
-
-  /**
    * 持久化单个会话并更新索引
    */
   async function persistSession(
@@ -564,12 +521,9 @@ export function useMediaStorage() {
   }
 
   return {
-    loadSessions,
     loadSessionsIndex,
-    loadSessionsAll,
     persistSession,
     persistSessionDebounced: debouncedPersist,
-    saveSessionDebounced: indexManager.saveDebounced.bind(indexManager),
     deleteSession,
     loadSession,
     loadSessionDetail,

@@ -42,7 +42,7 @@ import { useMediaGenerationManager } from "../composables/useMediaGenerationMana
 import { useMediaTaskManager } from "../composables/useMediaTaskManager";
 import { customMessage } from "@/utils/customMessage";
 import { ref, computed, nextTick } from "vue";
-import { Check, X, Download } from "lucide-vue-next";
+import { Check, X } from "lucide-vue-next";
 import { ElMessageBox as elMessageBox } from "element-plus";
 
 const store = useMediaGenStore();
@@ -164,11 +164,6 @@ const handleBatchDelete = async () => {
   } catch {
     // 用户取消
   }
-};
-
-const handleBatchDownload = async () => {
-  // TODO: 实现批量下载逻辑
-  customMessage.info("批量下载功能开发中...");
 };
 
 // 使用 localStorage 快速同步 UI 状态，避免异步初始化导致的闪烁
@@ -356,19 +351,6 @@ watch(
           <!-- 会话模式操作 -->
           <template v-if="workbenchMode === 'session'">
             <div v-if="store.isBatchMode" class="batch-actions">
-              <el-button
-                class="toolbar-icon-button"
-                type="primary"
-                plain
-                size="small"
-                aria-label="下载"
-                title="下载"
-                :disabled="store.selectedMessages.length === 0"
-                @click="handleBatchDownload"
-              >
-                <el-icon><Download /></el-icon>
-                <span class="toolbar-label">下载</span>
-              </el-button>
               <el-button
                 class="toolbar-icon-button"
                 type="danger"

@@ -537,19 +537,12 @@ getModelIconPath(rules, modelId, provider):
           │               MediaGenParamsEditor.vue
           │               OptionListEditor.vue
           │
-          └── 非 Vue 主线程代码
-                └── getActiveModelProperties()（config/model-metadata.ts）
-                      └── getActiveRules()（stores/modelMetadataStore.ts）
-                            │
-                            ├── request-builder.ts（模型家族路由判断）
-                            ├── preview-builder.ts（vision token 计算）
-                            ├── useTokenCalculatorState.ts（分词器匹配）
-                            └── tokenCalculator.registry.ts（跨模块服务）
+          └── 创建、导入或刷新时应用到模型对象
+                ├── 后台上下文预览读取已保存的模型属性
+                └── 分词工作台与跨工具计数读取 tokenizerProfileId
 
  model-metadata-presets.ts ─────────→ tokenCalculatorEngine.ts（Worker，降级可接受）
 ```
-
-上图中的非 Vue 运行时读取是当前遗留实现，不是新增消费方的推荐入口。后续迁移以 [`model-metadata-system-optimization-plan.md`](../Plan/model-metadata-system-optimization-plan.md) 为准；新代码不得继续扩大实时全局规则的运行时读取范围。
 
 模型创建、导入或从渠道刷新时，元数据规则匹配出的 `group` 是用户侧分类配置，持久化优先级高于渠道响应或内置预设携带的来源分组；仅在规则未提供分组时保留来源分组。该优先级只在上述元数据应用阶段生效，不在运行时动态覆盖已经持久化到模型对象上的分组。
 
@@ -559,9 +552,9 @@ getModelIconPath(rules, modelId, provider):
 
 | 消费模块                                                                                                                                       | 使用方式                                    | 用途                                                           |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------- |
-| [`src/llm-apis/request-builder.ts`](../../src/llm-apis/request-builder.ts)                                                                     | `getActiveModelProperties()`                | 判断模型家族（Claude/Gemini/OpenAI）以选择正确的请求构建器     |
+| [`src/llm-apis/request-builder.ts`](../../src/llm-apis/request-builder.ts) | `getModelFamily()`                | 判断模型家族（Claude/Gemini/OpenAI）以选择正确的请求构建器     |
 | [后台上下文预览](../../src/backend/chat/context-utils/preview-runtime.ts) | `buildPreviewDataFromContext()` | 从保存的模型配置读取预览所需的模型信息 |
-| [`src/tools/token-calculator/composables/useTokenCalculatorState.ts`](../../src/tools/token-calculator/composables/useTokenCalculatorState.ts) | `getActiveModelProperties()`                | 匹配 `tokenizer` 字段选择计算策略                              |
+| [`src/tools/token-calculator/composables/useTokenCalculatorState.ts`](../../src/tools/token-calculator/composables/useTokenCalculatorState.ts) | `model.tokenizerProfileId` | 按模型配置选择分词器                              |
 | [`src/tools/token-calculator/services/tokenCalculator.ts`](../../src/tools/token-calculator/services/tokenCalculator.ts)                     | `calculateTextTokens()`                | 提供跨模块 Token 计算服务时匹配分词器                          |
 | [`src/views/Settings/llm-service/components/ModelEditDialog.vue`](../../src/views/Settings/llm-service/components/ModelEditDialog.vue)         | `useModelMetadata().materializeModel()`   | 在编辑草稿中补齐预设元数据，按住 Shift 点击可覆盖匹配字段      |
 | [`src/tools/media-generator/`](../../src/tools/media-generator/)                                                                               | 运行时读取具体模型对象的 `mediaGenParams`   | 渲染参数控件并在请求前清理不支持的参数；全局规则只用于诊断对照 |

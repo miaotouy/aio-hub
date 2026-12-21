@@ -42,19 +42,13 @@ AIO Hub 不仅仅是一个工具集合，它是一个以开发者为中心、高
 
 ### 3.1 统一执行器与服务注册 (Unified Executor & Registry)
 
-项目采用高度解耦的服务化架构，通过 `src/services/` 建立了一套标准化的工具间通信机制。
-
-- **统一执行器 (Executor)**: 位于 `src/services/executor.ts`，是 UI 层与业务逻辑层的核心桥梁。程序通过发送 `ToolCall` 请求并返回 `ServiceResult`，实现调用者与实现者的彻底解耦。支持开发模式下的 `-dev` 实例自动路由。
+- **窗口调用**：`src/services/executor.ts` 把服务、方法和参数提交给共享后台，返回 `ServiceResult`。
 - **展示注册**：`src/services/auto-register.ts` 扫描桌面 `.presentation.ts`，注册页面和分离组件，并将工具配置加入导航。
 - **后台注册**：共享 Bun 后台装配业务服务，负责发现、执行和生命周期。详见[工具注册与后台服务](../guide/tool-registry-guide.md)。
 
 ### 3.2 插件化适配器架构 (Plugin Adapter Architecture)
 
-系统通过三层适配器模式满足不同场景的扩展需求，统一包装为 `PluginProxy`：
-
-- **JS Adapter**: 处理 ESM 动态导入的前端逻辑，支持 `logicHook` 注入。
-- **Native Adapter**: 桥接 Rust 编写的原生插件能力。
-- **Sidecar Adapter**: 管理独立的二进制子进程（如 Python/Go 程序），通过标准 IO 或网络协议通信。
+`src/backend/plugins/runtime.ts` 管理插件运行周期。JavaScript 与 Native 插件在各自的 Worker 中执行，Sidecar 进程由后台 `SidecarEngine` 管理。窗口负责插件 UI 和状态展示。详见[服务与插件系统](./services-architecture.md)。
 
 ### 3.3 LLM 基础设施 (LLM Infrastructure)
 
@@ -107,8 +101,9 @@ AIO Hub 不仅仅是一个工具集合，它是一个以开发者为中心、高
 ```text
 aio-hub/
 ├── src/                    # PC 端前端源码
-│   ├── tools/              # 工具特区：包含工具组件、Store 及 `.registry.ts` 服务定义
-│   ├── services/           # 核心基础设施：执行器、适配器、注册表、插件管理
+│   ├── tools/              # 工具页面、Store 和 `.presentation.ts` 展示声明
+│   ├── services/           # 窗口客户端、执行器、插件 UI 和 SDK
+│   ├── backend/            # Bun 后台业务服务与任务管理
 │   ├── llm-apis/           # LLM 适配层：统一协议转换与厂商适配
 │   ├── composables/        # 组合式逻辑：跨窗口分离、资产管理、主题系统等
 │   ├── config/             # 全局配置与 Agent 预设 (YAML/JSON)

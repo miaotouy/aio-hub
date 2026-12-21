@@ -16,7 +16,7 @@
 
 `autoRegisterServices()` 独立扫描全部 `.presentation.ts`，将视图贡献加入展示注册表，并将 `toolConfig` 加入工具导航。分离组件从展示注册表解析。服务的启停与页面是否加载分别管理。
 
-历史 `.registry.ts` 可用于查阅旧工具能力。桌面 Agent 的当前可调用目录由后台注册与发现决定。纯工作台工具可复用共享算法。
+桌面 Agent 的可调用目录由后台注册与发现决定。插件 SDK 通过 `src/services/plugin-ui.ts` 从同一批展示声明按需加载工具页面。
 
 ## 2. 展示注册
 

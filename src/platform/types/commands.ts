@@ -83,7 +83,6 @@ export interface CommandMap {
     { path: string; content: number[] },
     void
   >;
-  append_file_force: CommandDefinition<{ path: string; content: string }, void>;
   create_dir_force: CommandDefinition<{ path: string }, void>;
   delete_file_to_trash: CommandDefinition<{ filePath: string }, void>;
   delete_directory_in_app_data: CommandDefinition<
@@ -96,7 +95,6 @@ export interface CommandMap {
   >;
   list_directory: CommandDefinition<{ path: string }, string[]>;
   open_file_directory: CommandDefinition<{ filePath: string }, void>;
-  resolve_path_for_security: CommandDefinition<{ path: string }, unknown>;
 
   // === 系统与运维 ===
   exit_app: CommandDefinition<void, void>;

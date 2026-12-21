@@ -1627,10 +1627,6 @@ async function command(
       return getSystemWallpapers(app.getAppPath());
     case "get_app_config_dir":
       return app.getPath("userData");
-    case "resolve_path_for_security":
-    case "inspect_file_operation":
-    case "copy_path_force":
-    case "move_path_force":
     case "path_exists":
     case "is_directory":
     case "get_file_metadata":
@@ -1644,7 +1640,6 @@ async function command(
     case "read_file_binary":
     case "read_file_binary_raw":
     case "read_file_as_base64":
-    case "append_file_force":
     case "copy_file_to_app_data":
     case "save_uploaded_file":
     case "delete_directory_in_app_data":

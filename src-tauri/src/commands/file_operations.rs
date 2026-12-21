@@ -135,15 +135,6 @@ fn resolve_path_for_security_impl(path: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-/// 为前端安全策略解析路径：
-/// - 现有路径会解析所有符号链接；
-/// - 尚未创建的写入目标会解析最深已存在祖先，再附加剩余路径段。
-#[tauri::command]
-pub fn resolve_path_for_security(path: String) -> Result<String, String> {
-    resolve_path_for_security_impl(Path::new(&path))
-        .map(|resolved| resolved.to_string_lossy().to_string())
-}
-
 #[cfg(test)]
 mod security_path_tests {
     use super::*;
@@ -237,113 +228,6 @@ mod security_path_tests {
         )
         .is_err());
     }
-
-    fn external_rule(path: &Path, rule_type: &str) -> ExternalTransferSecurityRule {
-        ExternalTransferSecurityRule {
-            path: path.to_string_lossy().to_string(),
-            rule_type: rule_type.to_string(),
-        }
-    }
-
-    #[test]
-    fn external_transfer_enforces_whitelist_boundaries_and_size() {
-        let temp = tempdir().unwrap();
-        let allowed = temp.path().join("allowed");
-        let prefix_collision = temp.path().join("allowed-copy");
-        fs::create_dir_all(&allowed).unwrap();
-        fs::create_dir_all(&prefix_collision).unwrap();
-        let allowed_file = allowed.join("small.txt");
-        let outside_file = prefix_collision.join("small.txt");
-        fs::write(&allowed_file, b"ok").unwrap();
-        fs::write(&outside_file, b"no").unwrap();
-        let allowed_dirs = vec![allowed.to_string_lossy().to_string()];
-
-        let inspection =
-            inspect_external_transfer_impl(&allowed_file, &allowed_dirs, &[], "whitelist", 2)
-                .unwrap();
-        assert_eq!(inspection.policy, "allow");
-        assert_eq!(inspection.size, 2);
-
-        assert!(
-            inspect_external_transfer_impl(&outside_file, &allowed_dirs, &[], "whitelist", 2,)
-                .is_err()
-        );
-        assert!(
-            inspect_external_transfer_impl(&allowed_file, &allowed_dirs, &[], "whitelist", 1,)
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn external_transfer_requires_approval_and_blocks_dead_zones() {
-        let temp = tempdir().unwrap();
-        let allowed = temp.path().join("allowed");
-        let approve = allowed.join("approve");
-        let blocked = approve.join("blocked");
-        fs::create_dir_all(&blocked).unwrap();
-        let approval_file = approve.join("approval.txt");
-        let blocked_file = blocked.join("blocked.txt");
-        fs::write(&approval_file, b"approval").unwrap();
-        fs::write(&blocked_file, b"blocked").unwrap();
-        let allowed_dirs = vec![allowed.to_string_lossy().to_string()];
-        let rules = vec![
-            external_rule(&approve, "approve"),
-            external_rule(&blocked, "block"),
-        ];
-
-        let inspection = inspect_external_transfer_impl(
-            &approval_file,
-            &allowed_dirs,
-            &rules,
-            "whitelist",
-            1024,
-        )
-        .unwrap();
-        assert_eq!(inspection.policy, "approve");
-        assert!(inspect_external_transfer_impl(
-            &blocked_file,
-            &allowed_dirs,
-            &rules,
-            "whitelist",
-            1024,
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn external_transfer_keeps_dead_zone_priority_over_deeper_approval() {
-        let temp = tempdir().unwrap();
-        let parent = temp.path().join("blocked");
-        let child = parent.join("review");
-        fs::create_dir_all(&child).unwrap();
-        let file = child.join("fixture.txt");
-        fs::write(&file, "protected").unwrap();
-        for rules in [
-            vec![
-                external_rule(&parent, "block"),
-                external_rule(&child, "approve"),
-            ],
-            vec![
-                external_rule(&child, "approve"),
-                external_rule(&parent, "block"),
-            ],
-        ] {
-            assert!(inspect_external_transfer_impl(&file, &[], &rules, "blacklist", 1024).is_err());
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn external_transfer_rejects_unc_paths() {
-        assert!(inspect_external_transfer_impl(
-            Path::new(r"\\server\share\file.txt"),
-            &[],
-            &[],
-            "blacklist",
-            1024,
-        )
-        .is_err());
-    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -352,37 +236,6 @@ pub struct ExternalTransferSecurityRule {
     pub path: String,
     #[serde(rename = "type")]
     pub rule_type: String,
-}
-
-#[derive(Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ExternalTransferInspection {
-    pub normalized_path: String,
-    pub size: u64,
-    pub mime_type: String,
-    pub policy: String,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ExternalTransferReadResult {
-    pub normalized_path: String,
-    pub size: u64,
-    pub mime_type: String,
-    pub file_data: String,
-}
-
-fn is_unc_path(path: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let value = path.as_os_str().to_string_lossy();
-        value.starts_with(r"\\")
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-        false
-    }
 }
 
 fn path_is_within(target: &Path, root: &Path) -> bool {
@@ -396,131 +249,6 @@ fn path_is_within(target: &Path, root: &Path) -> bool {
     {
         target == root || target.starts_with(root)
     }
-}
-
-fn inspect_external_transfer_impl(
-    path: &Path,
-    allowed_directories: &[String],
-    black_list_rules: &[ExternalTransferSecurityRule],
-    sandbox_mode: &str,
-    max_file_size: u64,
-) -> Result<ExternalTransferInspection, String> {
-    if is_unc_path(path) {
-        return Err("外部文件传输不允许 UNC 或网络共享路径".to_string());
-    }
-    if sandbox_mode != "whitelist" && sandbox_mode != "blacklist" {
-        return Err("安全沙箱配置无效：sandboxMode 必须是 whitelist 或 blacklist".to_string());
-    }
-
-    let resolved = resolve_path_for_security_impl(path)?;
-    let metadata = fs::metadata(&resolved)
-        .map_err(|error| format!("读取文件元数据失败 {}: {error}", resolved.display()))?;
-    if !metadata.is_file() {
-        return Err(format!(
-            "外部文件传输只允许普通文件: {}",
-            resolved.display()
-        ));
-    }
-    if metadata.len() > max_file_size {
-        return Err(format!(
-            "文件大小 {} 字节超过外部传输上限 {} 字节",
-            metadata.len(),
-            max_file_size
-        ));
-    }
-
-    if sandbox_mode == "whitelist" {
-        let mut allowed = false;
-        for directory in allowed_directories {
-            let root = resolve_path_for_security_impl(Path::new(directory))?;
-            if path_is_within(&resolved, &root) {
-                allowed = true;
-                break;
-            }
-        }
-        if !allowed {
-            return Err(format!(
-                "安全沙箱拦截：路径不在允许的白名单目录中: {}",
-                resolved.display()
-            ));
-        }
-    }
-
-    let mut policy = "allow";
-    for rule in black_list_rules {
-        if rule.rule_type != "block" && rule.rule_type != "approve" {
-            return Err("安全沙箱配置无效：规则类型必须是 block 或 approve".to_string());
-        }
-        let rule_path = resolve_path_for_security_impl(Path::new(&rule.path))?;
-        if path_is_within(&resolved, &rule_path) {
-            if rule.rule_type == "block" {
-                return Err(format!("安全规则禁止外部传输文件: {}", resolved.display()));
-            }
-            policy = "approve";
-        }
-    }
-
-    Ok(ExternalTransferInspection {
-        normalized_path: resolved.to_string_lossy().to_string(),
-        size: metadata.len(),
-        mime_type: crate::utils::mime::guess_mime_type(&resolved),
-        policy: policy.to_string(),
-    })
-}
-
-#[tauri::command]
-pub fn inspect_file_for_external_transfer(
-    path: String,
-    allowed_directories: Vec<String>,
-    black_list_rules: Vec<ExternalTransferSecurityRule>,
-    sandbox_mode: String,
-    max_file_size: u64,
-) -> Result<ExternalTransferInspection, String> {
-    inspect_external_transfer_impl(
-        Path::new(&path),
-        &allowed_directories,
-        &black_list_rules,
-        &sandbox_mode,
-        max_file_size,
-    )
-}
-
-#[tauri::command]
-pub fn read_file_for_external_transfer(
-    path: String,
-    allowed_directories: Vec<String>,
-    black_list_rules: Vec<ExternalTransferSecurityRule>,
-    sandbox_mode: String,
-    max_file_size: u64,
-    approval_granted: bool,
-) -> Result<ExternalTransferReadResult, String> {
-    use base64::{engine::general_purpose, Engine as _};
-
-    let inspection = inspect_external_transfer_impl(
-        Path::new(&path),
-        &allowed_directories,
-        &black_list_rules,
-        &sandbox_mode,
-        max_file_size,
-    )?;
-    if inspection.policy == "approve" && !approval_granted {
-        return Err("该路径位于审批区，外部文件传输需要本地批准".to_string());
-    }
-
-    let bytes = fs::read(&inspection.normalized_path)
-        .map_err(|error| format!("读取文件失败 {}: {error}", inspection.normalized_path))?;
-    if bytes.len() as u64 > max_file_size {
-        return Err(format!(
-            "文件在读取期间超过外部传输上限 {max_file_size} 字节"
-        ));
-    }
-
-    Ok(ExternalTransferReadResult {
-        normalized_path: inspection.normalized_path,
-        size: bytes.len() as u64,
-        mime_type: inspection.mime_type,
-        file_data: general_purpose::STANDARD.encode(bytes),
-    })
 }
 
 // Tauri 命令：检查路径是否存在
@@ -718,7 +446,7 @@ pub async fn delete_file_to_trash(
     security: Option<AgentFileSecurity>,
 ) -> Result<String, String> {
     if let Some(ref scope) = security {
-        scope.ensure_operation("delete_file", Some(Path::new(&file_path)), None, None)?;
+        scope.ensure_deletion(Path::new(&file_path))?;
     }
     let path = PathBuf::from(&file_path);
 
@@ -1078,63 +806,6 @@ pub async fn read_text_file_force(
     fs::read_to_string(file_path).map_err(|e| format!("读取文件失败: {}", e))
 }
 
-// Tauri 命令：强制追加内容到文件（绕过前端路径检查，自动创建父目录）
-#[tauri::command]
-pub async fn append_file_force(
-    path: String,
-    content: Vec<u8>,
-    security: Option<AgentFileSecurity>,
-) -> Result<(), String> {
-    let file_path = PathBuf::from(&path);
-
-    if let Some(ref scope) = security {
-        scope.ensure_path(&file_path)?;
-        scope.ensure_size(content.len() as u64)?;
-        std::str::from_utf8(&content).map_err(|_| "追加内容必须是 UTF-8 文本".to_string())?;
-    } else {
-        // 通用调用方沿用原扩展名限制；Agent 调用使用显式路径安全配置。
-        let allowed_extensions = ["log", "txt", "json", "jsonl"];
-        let ext = file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_lowercase())
-            .unwrap_or_default();
-
-        if !allowed_extensions.contains(&ext.as_str()) {
-            return Err(format!("安全限制：不允许追加到扩展名为 .{} 的文件", ext));
-        }
-    }
-
-    // 确保父目录存在
-    if let Some(parent) = file_path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {}", e))?;
-        }
-    }
-
-    // 以追加模式打开文件
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&file_path)
-        .map_err(|e| format!("打开文件失败: {}", e))?;
-
-    if let Some(ref scope) = security {
-        let size = file
-            .metadata()
-            .map_err(|e| format!("读取文件信息失败: {e}"))?
-            .len();
-        let final_size = size
-            .checked_add(content.len() as u64)
-            .ok_or("文件大小溢出")?;
-        scope.ensure_size(final_size)?;
-    }
-    file.write_all(&content)
-        .map_err(|e| format!("写入文件失败: {}", e))?;
-
-    Ok(())
-}
-
 const APP_LOG_MIN_FILE_SIZE: u64 = 128 * 1024;
 const APP_LOG_MAX_FILE_SIZE: u64 = 20 * 1024 * 1024;
 const APP_LOG_RETENTION_DAYS: u64 = 30;
@@ -1407,86 +1078,6 @@ pub async fn create_dir_force(path: String) -> Result<(), String> {
 mod agent_security;
 pub use agent_security::*;
 
-// ==================== aio-file-operator 文件流转与搜索 ====================
-
-/// 递归复制目录内容
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|e| format!("创建目录 {}: {}", dst.display(), e))?;
-    for entry in fs::read_dir(src).map_err(|e| format!("读取目录 {}: {}", src.display(), e))? {
-        let entry = entry.map_err(|e| format!("遍历目录项失败: {}", e))?;
-        let entry_path = entry.path();
-        let target_path = dst.join(entry.file_name());
-        if entry
-            .file_type()
-            .map_err(|error| format!("读取目录项失败: {error}"))?
-            .is_symlink()
-        {
-            return Err(format!(
-                "目录复制包含符号链接，请单独处理该链接: {}",
-                entry_path.display()
-            ));
-        }
-        if entry_path.is_dir() {
-            copy_dir_recursive(&entry_path, &target_path)?;
-        } else {
-            fs::copy(&entry_path, &target_path)
-                .map_err(|e| format!("复制文件 {}: {}", entry_path.display(), e))?;
-        }
-    }
-    Ok(())
-}
-
-/// 校验复制/移动的源与目标，确保目标父目录存在。
-/// 返回 (source, target, 是否需要删除已存在的目标)。
-fn prepare_transfer_paths(
-    source_path: &str,
-    target_path: &str,
-    overwrite: bool,
-) -> Result<(PathBuf, PathBuf, bool), String> {
-    let source = PathBuf::from(source_path);
-    let target = PathBuf::from(target_path);
-
-    if !source.exists() {
-        return Err(format!("源路径不存在: {}", source_path));
-    }
-    let resolved_source = resolve_path_for_security_impl(&source)?;
-    let resolved_target = resolve_path_for_security_impl(&target)?;
-    if resolved_source == resolved_target {
-        return Err("源路径与目标路径相同，拒绝操作".to_string());
-    }
-    if source.is_dir() && path_is_within(&resolved_target, &resolved_source) {
-        return Err("不能将目录移动/复制到其自身内部".to_string());
-    }
-
-    if target.is_dir() && path_is_within(&resolved_source, &resolved_target) {
-        return Err("目标目录包含源路径，拒绝覆盖该目录".into());
-    }
-
-    let mut remove_existing = false;
-    if target.exists() {
-        if !overwrite {
-            return Err(format!("目标路径已存在: {}", target_path));
-        }
-        remove_existing = true;
-    }
-
-    if let Some(parent) = target.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {}", e))?;
-        }
-    }
-
-    Ok((source, target, remove_existing))
-}
-
-fn remove_path(path: &Path, label: &str) -> Result<(), String> {
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| format!("删除{}目录失败: {}", label, e))
-    } else {
-        fs::remove_file(path).map_err(|e| format!("删除{}文件失败: {}", label, e))
-    }
-}
-
 /// 简单通配符匹配：支持 `*`（任意长度）与 `?`（单字符），大小写不敏感。
 /// 无通配符时退化为包含匹配（子串搜索）。
 fn match_search_pattern(pattern: &str, candidate: &str) -> bool {
@@ -1618,84 +1209,6 @@ pub async fn search_files(
     }
 
     Ok(hits)
-}
-
-/// Tauri 命令：复制文件或目录（供 aio-file-operator 使用，前端已完成沙箱校验）
-#[tauri::command]
-pub async fn copy_path_force(
-    source_path: String,
-    target_path: String,
-    overwrite: Option<bool>,
-    security: Option<AgentFileSecurity>,
-) -> Result<(), String> {
-    if let Some(ref scope) = security {
-        scope.ensure_operation(
-            "copy_file",
-            None,
-            Some(Path::new(&source_path)),
-            Some(Path::new(&target_path)),
-        )?;
-    }
-    let (source, target, remove_existing) =
-        prepare_transfer_paths(&source_path, &target_path, overwrite.unwrap_or(false))?;
-
-    if remove_existing {
-        remove_path(&target, "已存在的目标")?;
-    }
-
-    if source.is_dir() {
-        copy_dir_recursive(&source, &target)
-    } else {
-        fs::copy(&source, &target)
-            .map_err(|e| format!("复制文件失败: {}", e))
-            .map(|_| ())
-    }
-}
-
-/// Tauri 命令：移动或重命名文件/目录（供 aio-file-operator 使用，前端已完成沙箱校验）。
-/// rename 失败（如跨盘符）时自动回退为复制 + 删除源。
-#[tauri::command]
-pub async fn move_path_force(
-    source_path: String,
-    target_path: String,
-    overwrite: Option<bool>,
-    security: Option<AgentFileSecurity>,
-) -> Result<(), String> {
-    if let Some(ref scope) = security {
-        scope.ensure_operation(
-            "move_file",
-            None,
-            Some(Path::new(&source_path)),
-            Some(Path::new(&target_path)),
-        )?;
-    }
-    let (source, target, remove_existing) =
-        prepare_transfer_paths(&source_path, &target_path, overwrite.unwrap_or(false))?;
-
-    if remove_existing {
-        remove_path(&target, "已存在的目标")?;
-    }
-
-    match fs::rename(&source, &target) {
-        Ok(()) => Ok(()),
-        Err(rename_err) => {
-            // 跨盘符等场景 rename 会失败，回退为复制 + 删除源
-            let is_dir = source.is_dir();
-            if is_dir {
-                copy_dir_recursive(&source, &target)?;
-            } else {
-                fs::copy(&source, &target)
-                    .map_err(|e| format!("跨盘移动复制失败: {}", e))
-                    .map(|_| ())?;
-            }
-            remove_path(&source, "源").map_err(|remove_err| {
-                format!(
-                    "内容已复制到目标但删除源失败（rename 错误: {}，删除错误: {}）",
-                    rename_err, remove_err
-                )
-            })
-        }
-    }
 }
 
 #[cfg(test)]

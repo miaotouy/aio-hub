@@ -15,14 +15,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { filePath, writeAtomic, writeLegacyFile } from "./filesystem";
-import {
-  canonicalPath,
-  FileSecurity,
-  resolveSecurityPath,
-  withinPath,
-} from "./file-security";
+import { canonicalPath, FileSecurity, withinPath } from "./file-security";
 import { scopedPath } from "./security";
-import { transferPath } from "./file-transfers";
 
 function string(value: unknown, label = "参数"): string {
   if (typeof value !== "string" || value.includes("\0"))
@@ -71,27 +65,6 @@ export async function fileCommand(
   const scope =
     args.security == null ? undefined : new FileSecurity(args.security);
   switch (name) {
-    case "resolve_path_for_security":
-      return resolveSecurityPath(args.path);
-    case "inspect_file_operation":
-      try {
-        if (!scope) throw new Error("缺少文件安全配置");
-        const approval = await scope.inspectOperation(
-          string(args.methodName),
-          args.path as string | undefined,
-          args.sourcePath as string | undefined,
-          args.targetPath as string | undefined
-        );
-        return { status: approval ? "approve" : "allow", message: null };
-      } catch (error) {
-        return {
-          status: "block",
-          message: error instanceof Error ? error.message : String(error),
-        };
-      }
-    case "copy_path_force":
-    case "move_path_force":
-      return transferPath(args, name === "move_path_force");
     case "path_exists":
       try {
         await fs.access(target());
@@ -206,22 +179,6 @@ export async function fileCommand(
     }
     case "write_file_force":
       return writeLegacyFile(target(), bytes(args.content));
-    case "append_file_force": {
-      const file = target(),
-        content = bytes(args.content);
-      if (scope) {
-        await scope.ensurePath(file);
-        scope.ensureSize(content.byteLength);
-        new TextDecoder("utf-8", { fatal: true }).decode(content);
-      } else if (
-        !["log", "txt", "json", "jsonl"].includes(
-          path.extname(file).slice(1).toLowerCase()
-        )
-      )
-        throw new Error("此文件类型不允许追加内容");
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      return fs.appendFile(file, content);
-    }
     case "copy_file_to_app_data":
     case "save_uploaded_file": {
       const directory = await appPath(host.root, args.subdirectory, true);

@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileCommand } from "./file-commands";
+import { resolveSecurityPath } from "./file-security";
 
 let directory: string, root: string, outside: string;
 const trashItem = vi.fn(async (_filename: string) => {});
@@ -63,27 +64,6 @@ describe("shared Electron file commands", () => {
     await expect(
       call("is_directory", { path: path.join(root, "missing") })
     ).rejects.toThrow();
-  });
-  it("appends exact bytes, creates parents, and retains the public extension restriction", async () => {
-    const file = path.join(root, "logs/events.jsonl");
-    await call("append_file_force", {
-      path: file,
-      content: Array.from(Buffer.from("第一条\n")),
-    });
-    await call("append_file_force", {
-      path: file,
-      content: Buffer.from("第二条\n"),
-    });
-    expect(await fs.readFile(file, "utf8")).toBe("第一条\n第二条\n");
-    await expect(
-      call("append_file_force", {
-        path: path.join(root, "run.exe"),
-        content: [1],
-      })
-    ).rejects.toThrow("文件类型");
-    await expect(
-      call("append_file_force", { path: file, content: [256] })
-    ).rejects.toThrow("字节数组");
   });
   it("saves uploaded metadata and copies avatar resources into app directories", async () => {
     const source = path.join(outside, "avatar.png");
@@ -244,13 +224,6 @@ describe("shared Electron file commands", () => {
         security: { ...approval, approvalGranted: true },
       })
     ).toBe("allowed");
-    await expect(
-      call("append_file_force", {
-        path: file,
-        content: [255],
-        security: scope(),
-      })
-    ).rejects.toThrow();
   });
   it("filters protected children and inspects nested deletion rules before recycling", async () => {
     const folder = path.join(root, "folder");
@@ -271,134 +244,8 @@ describe("shared Electron file commands", () => {
   });
 });
 
-// Covers data preservation, overwrite semantics and policy decisions used by file-operator.
-describe("file transfers and security inspection", () => {
-  it("copies directories, requires overwrite and replaces rather than merges a target", async () => {
-    const source = path.join(root, "source"),
-      target = path.join(root, "target");
-    await fs.mkdir(path.join(source, "nested"), { recursive: true });
-    await fs.writeFile(path.join(source, "nested/a.txt"), "原文");
-    await call("copy_path_force", { sourcePath: source, targetPath: target });
-    await fs.writeFile(path.join(target, "old.txt"), "old");
-    await expect(
-      call("copy_path_force", { sourcePath: source, targetPath: target })
-    ).rejects.toThrow("已存在");
-    await call("copy_path_force", {
-      sourcePath: source,
-      targetPath: target,
-      overwrite: true,
-    });
-    expect(await fs.readdir(target)).toEqual(["nested"]);
-    expect(await fs.readFile(path.join(target, "nested/a.txt"), "utf8")).toBe(
-      "原文"
-    );
-    for (const [from, to] of [
-      [source, source],
-      [source, path.join(source, "child")],
-      [path.join(source, "nested"), source],
-    ])
-      await expect(
-        call("move_path_force", {
-          sourcePath: from,
-          targetPath: to,
-          overwrite: true,
-        })
-      ).rejects.toThrow();
-    expect(await fs.readFile(path.join(source, "nested/a.txt"), "utf8")).toBe(
-      "原文"
-    );
-  });
-  it("moves files and falls back across devices while retaining source on copy failure", async () => {
-    const source = path.join(root, "source.txt"),
-      target = path.join(root, "new/target.txt");
-    await fs.writeFile(source, "move");
-    await call("move_path_force", { sourcePath: source, targetPath: target });
-    await expect(fs.stat(source)).rejects.toMatchObject({ code: "ENOENT" });
-    const rename = vi
-      .spyOn(fs, "rename")
-      .mockRejectedValue(
-        Object.assign(new Error("cross device"), { code: "EXDEV" })
-      );
-    try {
-      await call("move_path_force", { sourcePath: target, targetPath: source });
-      expect(await fs.readFile(source, "utf8")).toBe("move");
-      const copy = vi.spyOn(fs, "cp").mockRejectedValue(new Error("disk full"));
-      try {
-        await expect(
-          call("move_path_force", { sourcePath: source, targetPath: target })
-        ).rejects.toThrow("disk full");
-        expect(await fs.readFile(source, "utf8")).toBe("move");
-      } finally {
-        copy.mockRestore();
-      }
-    } finally {
-      rename.mockRestore();
-    }
-  });
-  it("inspects nested source, mapped destinations and existing target before changing data", async () => {
-    const source = path.join(root, "source"),
-      target = path.join(root, "target");
-    await fs.mkdir(source);
-    await fs.mkdir(target);
-    await fs.writeFile(path.join(source, "data.txt"), "data");
-    await fs.writeFile(path.join(target, "kept.txt"), "keep");
-    const args = {
-      methodName: "copy_file",
-      sourcePath: source,
-      targetPath: target,
-      overwrite: true,
-    };
-    const security = scope({
-      blackListRules: [
-        { path: path.join(target, "data.txt"), type: "approve" },
-      ],
-    });
-    expect(await call("inspect_file_operation", { ...args, security })).toEqual(
-      { status: "approve", message: null }
-    );
-    await expect(
-      call("copy_path_force", { ...args, security })
-    ).rejects.toThrow("审批");
-    expect(await fs.readFile(path.join(target, "kept.txt"), "utf8")).toBe(
-      "keep"
-    );
-    for (const blocked of [
-      path.join(source, "data.txt"),
-      path.join(target, "data.txt"),
-      path.join(target, "kept.txt"),
-    ]) {
-      const denied = scope({
-        blackListRules: [{ path: blocked, type: "block" }],
-      });
-      expect(
-        await call("inspect_file_operation", { ...args, security: denied })
-      ).toMatchObject({ status: "block" });
-      await expect(
-        call("copy_path_force", { ...args, security: denied })
-      ).rejects.toThrow("死区");
-    }
-    await call("copy_path_force", {
-      ...args,
-      security: { ...security, approvalGranted: true },
-    });
-    expect(await fs.readFile(path.join(target, "data.txt"), "utf8")).toBe(
-      "data"
-    );
-    expect(
-      await call("inspect_file_operation", {
-        ...args,
-        security: scope({ maxFileSize: 1 }),
-      })
-    ).toMatchObject({ status: "block" });
-    expect(
-      await call("inspect_file_operation", {
-        ...args,
-        methodName: "move_file",
-        security: scope({ maxFileSize: 1 }),
-      })
-    ).toMatchObject({ status: "allow" });
-  });
-  it("resolves links before parent traversal and refuses unresolved parents and link transfers", async () => {
+describe("file security paths", () => {
+  it("resolves links before parent traversal and refuses unresolved parents", async () => {
     const destination = path.join(outside, "sub");
     await fs.mkdir(destination);
     const link = path.join(root, "link");
@@ -408,37 +255,12 @@ describe("file transfers and security inspection", () => {
       process.platform === "win32" ? "junction" : "dir"
     );
     const raw = link + path.sep + ".." + path.sep + "new.txt";
-    expect(await call("resolve_path_for_security", { path: raw })).toBe(
-      path.join(outside, "new.txt")
-    );
+    expect(await resolveSecurityPath(raw)).toBe(path.join(outside, "new.txt"));
     await expect(
-      call("resolve_path_for_security", {
-        path: root + path.sep + "missing/../new.txt",
-      })
+      resolveSecurityPath(root + path.sep + "missing/../new.txt")
     ).rejects.toThrow("不存在");
-    await expect(
-      call("resolve_path_for_security", { path: "relative/file.txt" })
-    ).rejects.toThrow("绝对路径");
-    expect(
-      await call("inspect_file_operation", {
-        methodName: "copy_file",
-        sourcePath: link,
-        targetPath: path.join(root, "copy"),
-        security: scope({ sandboxMode: "blacklist" }),
-      })
-    ).toMatchObject({ status: "block" });
-    const source = path.join(root, "source");
-    await fs.mkdir(source);
-    await fs.writeFile(path.join(source, "new.txt"), "new");
-    await fs.writeFile(path.join(destination, "original.txt"), "keep");
-    await call("copy_path_force", {
-      sourcePath: source,
-      targetPath: link,
-      overwrite: true,
-    });
-    expect(
-      await fs.readFile(path.join(destination, "original.txt"), "utf8")
-    ).toBe("keep");
-    expect(await fs.readFile(path.join(link, "new.txt"), "utf8")).toBe("new");
+    await expect(resolveSecurityPath("relative/file.txt")).rejects.toThrow(
+      "绝对路径"
+    );
   });
 });

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use super::{path_is_within, resolve_path_for_security_impl, ExternalTransferSecurityRule};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{fs, path::Path};
 
 #[derive(Clone, Deserialize)]
@@ -38,13 +38,6 @@ pub struct AgentFileSecurity {
 
 fn default_max_file_size() -> u64 {
     10 * 1024 * 1024
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileOperationInspection {
-    status: &'static str,
-    message: Option<String>,
 }
 
 impl AgentFileSecurity {
@@ -143,109 +136,27 @@ impl AgentFileSecurity {
         self.ensure_path(path).is_ok()
     }
 
-    /// 复制/移动/删除目录前检查整棵树；在产生磁盘改动前发现嵌套规则及链接。
-    fn inspect_tree(
-        &self,
-        source: &Path,
-        target: Option<&Path>,
-        reject_links: bool,
-        check_size: bool,
-    ) -> Result<bool, String> {
+    /// 移入回收站前检查目录及其子项，遇到符号链接只检查该路径。
+    pub(super) fn ensure_deletion(&self, source: &Path) -> Result<(), String> {
         let mut approval = false;
-        let mut stack = vec![(source.to_path_buf(), target.map(Path::to_path_buf))];
-        while let Some((path, destination)) = stack.pop() {
+        let mut stack = vec![source.to_path_buf()];
+        while let Some(path) = stack.pop() {
             approval |= self.needs_approval(&path)?;
-            if let Some(ref destination) = destination {
-                approval |= self.needs_approval(destination)?;
-            }
             let metadata = fs::symlink_metadata(&path)
                 .map_err(|error| format!("读取目录项失败 {}: {error}", path.display()))?;
-            if check_size && metadata.is_file() {
-                self.ensure_size(metadata.len())?;
-            }
-            if metadata.file_type().is_symlink() {
-                if reject_links {
-                    return Err(format!(
-                        "目录流转包含符号链接，请单独处理该链接：{}",
-                        path.display()
-                    ));
-                }
-                continue;
-            }
-            if metadata.is_dir() {
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
                 for entry in fs::read_dir(&path)
                     .map_err(|error| format!("读取目录失败 {}: {error}", path.display()))?
                 {
                     let entry = entry.map_err(|error| format!("读取目录项失败：{error}"))?;
-                    stack.push((
-                        entry.path(),
-                        destination.as_ref().map(|d| d.join(entry.file_name())),
-                    ));
+                    stack.push(entry.path());
                 }
             }
         }
-        Ok(approval)
-    }
-
-    fn inspect_operation(
-        &self,
-        method: &str,
-        path: Option<&Path>,
-        source: Option<&Path>,
-        target: Option<&Path>,
-    ) -> Result<bool, String> {
-        match method {
-            "copy_file" | "move_file" => {
-                let source = source.ok_or("缺少源路径")?;
-                let target = target.ok_or("缺少目标路径")?;
-                let mut approval =
-                    self.inspect_tree(source, Some(target), true, method == "copy_file")?;
-                if fs::symlink_metadata(target).is_ok() {
-                    approval |= self.inspect_tree(target, None, true, false)?;
-                }
-                Ok(approval)
-            }
-            "delete_file" => self.inspect_tree(path.ok_or("缺少删除路径")?, None, false, false),
-            _ => Err("不支持的目录安全检查操作".into()),
-        }
-    }
-
-    pub(super) fn ensure_operation(
-        &self,
-        method: &str,
-        path: Option<&Path>,
-        source: Option<&Path>,
-        target: Option<&Path>,
-    ) -> Result<(), String> {
-        if self.inspect_operation(method, path, source, target)? && !self.approval_granted {
+        if approval && !self.approval_granted {
             return Err("目录中包含需要人工审批的路径，请确认后重试".into());
         }
         Ok(())
-    }
-}
-
-#[tauri::command]
-pub async fn inspect_file_operation(
-    method_name: String,
-    path: Option<String>,
-    source_path: Option<String>,
-    target_path: Option<String>,
-    security: AgentFileSecurity,
-) -> FileOperationInspection {
-    match security.inspect_operation(
-        &method_name,
-        path.as_deref().map(Path::new),
-        source_path.as_deref().map(Path::new),
-        target_path.as_deref().map(Path::new),
-    ) {
-        Ok(approval) => FileOperationInspection {
-            status: if approval { "approve" } else { "allow" },
-            message: None,
-        },
-        Err(error) => FileOperationInspection {
-            status: "block",
-            message: Some(error),
-        },
     }
 }
 
@@ -278,9 +189,9 @@ mod tests {
             "sessionWorkspaces": { "base": base, "current": own }
         }))
         .unwrap();
-        assert!(security.inspect_tree(&own, None, false, false).is_ok());
+        assert!(security.ensure_deletion(&own).is_ok());
         security.sandbox_mode = "blacklist".into();
-        assert!(security.inspect_tree(&other, None, false, false).is_err());
+        assert!(security.ensure_deletion(&other).is_err());
     }
 
     // 保护旧配置下原生读写的兼容性，同时保持有效白名单的授权边界。
@@ -372,45 +283,13 @@ mod tests {
         assert!(read_file_binary(arg, Some(security)).is_err());
     }
 
-    // 保护 Agent 文本追加能力与通用命令的兼容边界，使用真实临时文件。
-    #[tokio::test]
-    async fn scoped_append_supports_markdown_and_enforces_path_policy() {
-        use crate::commands::file_operations::append_file_force;
-        let temp = tempdir().unwrap();
-        let path = temp.path().join("note.md");
-        fs::write(&path, "原文\n").unwrap();
-        let arg = path.to_string_lossy().to_string();
-        assert!(append_file_force(arg.clone(), b"legacy".to_vec(), None)
-            .await
-            .is_err());
-        append_file_force(
-            arg.clone(),
-            "追加\n".as_bytes().to_vec(),
-            Some(scope(temp.path())),
-        )
-        .await
-        .unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "原文\n追加\n");
-        let outside = tempdir().unwrap();
-        assert!(
-            append_file_force(arg, b"blocked".to_vec(), Some(scope(outside.path())))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read_to_string(path).unwrap(), "原文\n追加\n");
-    }
-
-    // 保护写入、追加和复制的磁盘边界，超限检查发生在覆盖/修改之前。
     #[tokio::test]
     async fn scoped_size_limits_preserve_existing_files() {
         use crate::commands::file_operations::{
-            append_file_force, copy_path_force, read_file_binary, read_text_file_force,
-            write_text_file_force,
+            read_file_binary, read_text_file_force, write_text_file_force,
         };
         let temp = tempdir().unwrap();
-        let source = temp.path().join("source");
-        fs::create_dir(&source).unwrap();
-        let large = source.join("large.md");
+        let large = temp.path().join("large.md");
         let target = temp.path().join("target.md");
         fs::write(&large, "1234").unwrap();
         fs::write(&target, "123").unwrap();
@@ -425,11 +304,6 @@ mod tests {
         )
         .await
         .is_err());
-        assert!(
-            append_file_force(arg.clone(), b"4".to_vec(), Some(security.clone()))
-                .await
-                .is_err()
-        );
         assert_eq!(fs::read_to_string(&target).unwrap(), "123");
         let large_arg = large.to_string_lossy().to_string();
         assert!(
@@ -437,23 +311,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(read_file_binary(large_arg.clone(), Some(security.clone())).is_err());
-        assert!(
-            copy_path_force(large_arg, arg.clone(), Some(true), Some(security.clone()))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "123");
-        let dest = temp.path().join("copied");
-        assert!(copy_path_force(
-            source.to_string_lossy().into(),
-            dest.to_string_lossy().into(),
-            Some(true),
-            Some(security.clone())
-        )
-        .await
-        .is_err());
-        assert!(!dest.exists());
+        assert!(read_file_binary(large_arg, Some(security.clone())).is_err());
         write_text_file_force(arg.clone(), "中".into(), Some(security.clone()), Some(true))
             .await
             .unwrap();
@@ -467,14 +325,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn directory_operations_check_nested_rules_before_mutation() {
-        use crate::commands::file_operations::{
-            copy_path_force, delete_file_to_trash, move_path_force,
-        };
+    async fn recycling_checks_nested_rules_before_mutation() {
+        use crate::commands::file_operations::delete_file_to_trash;
         let temp = tempdir().unwrap();
         let source = temp.path().join("source");
         let child = source.join("protected");
-        let target = temp.path().join("target");
         fs::create_dir_all(&child).unwrap();
         fs::write(child.join("fixture.txt"), "unchanged").unwrap();
         let mut security = scope(temp.path());
@@ -485,38 +340,13 @@ mod tests {
                 rule_type: "approve".into(),
             });
         let source_arg = source.to_string_lossy().to_string();
-        let target_arg = target.to_string_lossy().to_string();
-        assert!(copy_path_force(
-            source_arg.clone(),
-            target_arg.clone(),
-            Some(true),
-            Some(security.clone())
-        )
-        .await
-        .is_err());
-        assert!(!target.exists());
+        let error = delete_file_to_trash(source_arg.clone(), Some(security.clone()))
+            .await
+            .unwrap_err();
+        assert!(error.contains("人工审批"));
         security.approval_granted = true;
-        copy_path_force(
-            source_arg.clone(),
-            target_arg.clone(),
-            Some(true),
-            Some(security.clone()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            fs::read_to_string(target.join("protected/fixture.txt")).unwrap(),
-            "unchanged"
-        );
+        assert!(security.ensure_deletion(&source).is_ok());
         security.black_list_rules[0].rule_type = "block".into();
-        assert!(move_path_force(
-            source_arg.clone(),
-            target_arg,
-            Some(true),
-            Some(security.clone())
-        )
-        .await
-        .is_err());
         assert!(delete_file_to_trash(source_arg, Some(security))
             .await
             .is_err());
@@ -528,8 +358,8 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn listing_prunes_protected_descendants_and_copy_rejects_links() {
-        use crate::commands::file_operations::{copy_path_force, list_directory, search_files};
+    async fn listing_and_search_prune_protected_descendants_and_links() {
+        use crate::commands::file_operations::{list_directory, search_files};
         let temp = tempdir().unwrap();
         let root = temp.path().join("root");
         let outside = temp.path().join("outside");
@@ -551,28 +381,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(entries, vec!["own.txt"]);
-        let hits = search_files(
-            root_arg.clone(),
-            "*.txt".into(),
-            Some(true),
-            None,
-            Some(security.clone()),
-        )
-        .await
-        .unwrap();
+        let hits = search_files(root_arg, "*.txt".into(), Some(true), None, Some(security))
+            .await
+            .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "own.txt");
-        security.allowed_directories = vec![temp.path().to_string_lossy().into()];
-        security.approval_granted = true;
-        let target = temp.path().join("copy");
-        assert!(copy_path_force(
-            root_arg,
-            target.to_string_lossy().into(),
-            Some(true),
-            Some(security)
-        )
-        .await
-        .is_err());
-        assert!(!target.exists());
     }
 }

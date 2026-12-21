@@ -207,11 +207,15 @@ it("keeps unmatched native notes and edited requests visible alongside a partial
     },
     global: { plugins: [ElementPlus] },
   });
-  expect(wrapper.findAll(".vcp-daily-note-container")).toHaveLength(2);
+  const previews = wrapper.findAll("details");
+  for (const preview of previews) {
+    if (!preview.element.open) await preview.get("summary").trigger("click");
+  }
+  const visibleRequests = previews
+    .filter((preview) => preview.element.open)
+    .map((preview) => JSON.parse(preview.get("pre").text()).Content);
+  expect(visibleRequests).toEqual(["编辑后的日记", "尚无回执的日记"]);
   expect(wrapper.text()).toContain("保留的助手正文");
-  expect(wrapper.text()).toContain("编辑后的日记");
-  expect(wrapper.text()).toContain("尚无回执的日记");
-  expect(wrapper.text()).not.toContain("配对日记");
 });
 
 it.each([

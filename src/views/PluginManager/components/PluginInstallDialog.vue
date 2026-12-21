@@ -200,7 +200,7 @@ function handleCancel() {
               {{ preflightResult.manifest.host.appVersion || "未指定" }}
             </ElDescriptionsItem>
             <ElDescriptionsItem label="API 版本要求" :span="1">
-              {{ preflightResult.manifest.host.apiVersion || "未指定" }}
+              {{ preflightResult.manifest.host.apiVersion }}
             </ElDescriptionsItem>
             <ElDescriptionsItem
               v-if="preflightResult.manifest.ui"

@@ -20,7 +20,7 @@ AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件
 
 ### 共用宿主开发服务
 
-插件清单由 Bun 扫描宿主指定的开发目录，开发项使用独立的 `-dev` 配置身份。Vite 索引 `plugins/*/*.vue` 展示组件，组件及其相对导入参与宿主 HMR。执行入口由后台按清单和保存策略装配。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
+插件清单由 Bun 扫描宿主指定的开发目录，开发项使用独立的 `-dev` 身份。插件 UI 使用清单 ID 调用 `aiohub-sdk`；Vite 源码入口自动选择开发实例，已安装包沿用正式 ID。Vite 索引 `plugins/*/*.vue` 展示组件，组件及其相对导入参与宿主 HMR。执行入口由后台按清单和保存策略装配。日常联调只需启动宿主 `bun run dev`，插件无需单独启动 Vite。
 
 独立依赖安装只改变包管理边界。宿主 Vite 通过 `resolve.dedupe` 让插件与宿主共用 Vue 运行时；插件发布时再运行自身的构建脚本。
 
@@ -49,7 +49,7 @@ AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件
 - **author**: 插件作者
 - **host**: 主机要求
   - **appVersion**: AIO Hub 的最低版本要求（semver 格式）
-  - **apiVersion**: (可选) 插件所依赖的插件系统 API 版本。API v3 起，不满足应用版本或要求高于宿主能力的插件会被标记为损坏且不会启用；API v3 Sidecar 还必须通过宿主注入的启动上下文完成握手。
+  - **apiVersion**: 必填，当前为 `3`。安装和启动时校验接口版本、应用版本和平台。旧插件保留在管理列表，可更新或卸载。
   - **platforms**: (可选) 支持的系统平台列表。如果不提供，默认支持所有平台。可选值：`win32-x64`、`win32-arm64`、`darwin-x64`、`darwin-arm64`、`linux-x64`、`linux-arm64`。
 - **type**: 插件类型：`javascript`、`native`、`sidecar`
 
@@ -108,7 +108,7 @@ AIO Hub 的插件系统基于现有的服务架构，支持三种类型的插件
 所有插件的方法都会被自动发现并注册到服务注册表，可以通过统一的 `execute` 执行器调用：
 
 ```typescript
-import { execute } from "@/services/executor";
+import { execute } from "aiohub-sdk";
 
 const result = await execute({
   service: "my-plugin", // 插件的 id
@@ -123,6 +123,10 @@ if (result.success) {
 }
 ```
 
+### 只读状态查询
+
+录制预览等高频状态读取可在清单对应方法上声明 `"kind": "query"`，窗口通过 `aiohub-sdk` 的 `query({ service, method, params })` 直接获得结果。查询失败会抛出错误。查询共用已启用的插件实例，跳过任务历史。启动、停止、写文件和需要审批的操作使用 `execute`。
+
 ## 插件配置系统
 
 插件配置由共享 Bun 后台读取和保存。`manifest.json` 中的 `settingsSchema` 定义公开字段和默认值，插件私有状态与公开设置共用独立配置文件。
@@ -135,41 +139,30 @@ if (result.success) {
   "settingsSchema": {
     "version": "1.1.0",
     "properties": {
-      "apiKey": {
-        "type": "string",
-        "secret": true,
-        "default": "",
-        "label": "API Key",
-        "description": "请输入您的翻译服务 API Key。"
-      },
       "defaultLanguage": {
-        "type": "string",
-        "default": "en",
+        "id": "defaultLanguage",
+        "modelPath": "defaultLanguage",
+        "component": "ElSelect",
         "label": "默认目标语言",
-        "description": "设置默认翻译的目标语言。",
-        "enum": ["en", "zh", "jp", "fr"]
+        "defaultValue": "en",
+        "options": [
+          { "label": "英文", "value": "en" },
+          { "label": "中文", "value": "zh" }
+        ]
       },
       "enableCache": {
-        "type": "boolean",
-        "default": true,
+        "id": "enableCache",
+        "modelPath": "enableCache",
+        "component": "ElSwitch",
         "label": "启用缓存",
-        "description": "缓存翻译结果以提高性能和节省配额。"
+        "defaultValue": true
       }
     }
   }
 }
 ```
 
-#### 字段详解
-
-- **`version` (必填)**: 配置的语义化版本号。当 `properties` 结构变化时必须提升此版本号，以触发自动迁移。
-- **`properties` (必填)**: 配置项定义的键值对对象。
-  - `type`: 可选值：`string`、`number`、`boolean`。
-  - `default`: 默认值，类型必须与 `type` 一致。
-  - `label`: 在设置 UI 中显示的友好名称。
-  - `description`: UI 中显示的详细说明。
-  - `secret` (可选): 若为 `true`，UI 渲染为密码输入框，值在日志中屏蔽。
-  - `enum` (可选): 提供可选值列表，UI 自动渲染为下拉选择框。
+`version` 是配置版本。每项设置声明 `id`、`label`、`component` 和 `modelPath`，其中 `modelPath` 与 `properties` 的顶层键一致。可用 `defaultValue` 设置默认值，用 `hint` 补充说明。私有设置用 `internal: true` 或 `layout: "hidden"` 隐藏；密码输入框使用 `ElInput` 和 `props: { "type": "password" }`。
 
 ### 配置存储与隔离
 
@@ -287,7 +280,7 @@ async function myMethod({ input }: MyMethodParams): Promise<string> {
 1. **插件 ID 必须唯一**: 避免与其他插件冲突。
 2. **遵循语义化版本**: 使用 semver 格式（如 `1.0.0`）。
 3. **完整的文档**: 提供 README.md 说明插件用途和使用方法。
-4. **向后兼容**: 升级时保持 API 兼容性。
+4. **插件升级**：保留插件 ID，按当前接口更新清单与运行文件。
 
 ## 技术细节
 
@@ -296,16 +289,9 @@ async function myMethod({ input }: MyMethodParams): Promise<string> {
 1. 共享后台发现清单、读取保存策略并校验插件来源。
 2. 工具工厂按保存态装配，独立进程加载 JavaScript、Native 库或 Sidecar。
 3. JavaScript 执行 `activate(context)` 并提供动态方法，其他类型读取清单声明。
-4. 窗口读取运行投影与方法目录，UI 组件使用插件代理提交后台任务。
+4. 窗口展示运行状态，UI 组件通过 `execute` 提交后台任务。
 5. 停用、替换与退出等待资源排空；窗口销毁只解除观察。
 
 ### 服务架构集成
 
-插件方法与内置工具共用后台目录、任务和审批。窗口通过 `pluginManager.getPlugin(id)` 获取命令代理，读取 `getMetadata()` 并调用声明方法；Agent 由后台保存态绑定与方法开放策略准入。
-
-## 后续开发
-
-- [ ] 插件权限系统
-- [ ] 插件市场 UI
-- [x] 插件生命周期钩子
-- [ ] 插件间通信机制
+插件方法与内置工具共用后台目录、任务和审批。插件 UI 从 `aiohub-sdk` 导入 `execute`，按 `success` 读取 `data` 或 `error`。`pluginManager.getPlugin(id)` 读取安装信息，`pluginManager.createPluginContext(id).storage` 读写插件数据。JavaScript 插件在后台 `activate(context)` 中注册聊天扩展并访问设置和环境。Agent 调用由后台检查绑定与方法开放策略。

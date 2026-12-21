@@ -9,9 +9,12 @@ import {
   type ToolService,
 } from "../tools/types";
 import { PluginManagement } from "./management";
-import { BackendPluginRuntime } from "./runtime";
+import { BackendPluginRuntime, checkPluginHost } from "./runtime";
 import { pluginError, pluginId } from "./catalog";
-import { PLUGIN_PACKAGE_TOOL_ID } from "../../shared/runtime/plugins";
+import {
+  PLUGIN_PACKAGE_TOOL_ID,
+  type PluginPackagePreflight,
+} from "../../shared/runtime/plugins";
 export function createPluginPackageTool(
   root: string,
   management: PluginManagement,
@@ -25,8 +28,7 @@ export function createPluginPackageTool(
   async function expected(
     args: Record<string, unknown>,
     id: string,
-    allowMissing: boolean,
-    allowDevelopment = false
+    allowMissing: boolean
   ) {
     if (args.id !== id)
       pluginError(
@@ -36,7 +38,7 @@ export function createPluginPackageTool(
     const entry = (await management.readCatalog()).entries.find(
       (e) => e.id === id
     );
-    if (entry?.devMode && !allowDevelopment)
+    if (entry?.devMode)
       pluginError(
         "PLUGIN_DEVELOPMENT_SOURCE",
         "开发目录中的插件请在源码仓库管理"
@@ -82,6 +84,7 @@ export function createPluginPackageTool(
           );
         },
         async commitInstall(stage, _target, manifest, revision, args, signal) {
+          checkPluginHost(manifest.host);
           const id = manifest.id;
           pluginId(id);
           if (args.archiveRevision !== revision)
@@ -106,7 +109,6 @@ export function createPluginPackageTool(
       "preflight_plugin_package",
       "install_plugin_from_zip",
       "uninstall_plugin",
-      "restart_plugin",
     ].map((name) => ({
       ...(name === "preflight_plugin_package"
         ? { kind: "query" as const }
@@ -125,7 +127,7 @@ export function createPluginPackageTool(
         const allowed =
           name === "preflight_plugin_package"
             ? ["zipPath"]
-            : name === "uninstall_plugin" || name === "restart_plugin"
+            : name === "uninstall_plugin"
               ? ["id", "expectedRevision"]
               : ["id", "expectedRevision", "zipPath", "archiveRevision"];
         if (Object.keys(args).some((key) => !allowed.includes(key)))
@@ -144,22 +146,6 @@ export function createPluginPackageTool(
             "PLUGIN_PACKAGE_UNAVAILABLE",
             "插件包服务暂不可用，请重试"
           );
-        if (name === "restart_plugin") {
-          await expected(args, args.id as string, false, true);
-          if (
-            (await management.readStates()).enabledStates[args.id as string] ===
-            false
-          )
-            pluginError("PLUGIN_DISABLED", "插件已停用，请先启用后重试");
-          await runtime.mutatePackage(
-            args.id as string,
-            async () => {
-              await expected(args, args.id as string, false, true);
-            },
-            context.signal
-          );
-          return null;
-        }
         if (name === "uninstall_plugin")
           await expected(args, args.id as string, false);
         // The engine owns one queue; progress stays attached to the accepted task.
@@ -182,17 +168,18 @@ export function createPluginPackageTool(
             }
           );
           if (name === "preflight_plugin_package") {
-            const checked = result as {
-              manifest: { id: string };
-              archiveRevision: string;
-            };
+            const checked = result as Omit<
+              PluginPackagePreflight,
+              "expectedRevision"
+            >;
+            checkPluginHost(checked.manifest.host);
             const entry = (await management.readCatalog()).entries.find(
               (e) => e.id === checked.manifest.id
             );
             return {
               ...checked,
               expectedRevision: entry?.revision ?? null,
-            } as JsonValue;
+            } as unknown as JsonValue;
           }
           return (result ?? null) as JsonValue;
         } catch (error) {

@@ -111,7 +111,7 @@ afterEach(async () => {
 
 describe("Electron plugin packages", () => {
   it("preflights a wrapped JS package and publishes flattened files with exact progress", async () => {
-    const value = manifest({ main: "index.ts", methods: [{ name: "answer" }] });
+    const value = manifest({ methods: [{ name: "answer" }] });
     const file = await archive(value, "release/", (zip) => {
       zip.file("release/.config/options.json", '{"enabled":true}');
       zip.file("release/chunks/中文.js", "export const answer = 42;");

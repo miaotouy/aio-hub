@@ -42,7 +42,6 @@ export function jobDefinition(
       ];
       if (
         !manifest.sidecar?.resident ||
-        (manifest.host.apiVersion ?? 2) < 3 ||
         caps.streamingResults !== true ||
         caps.batchMode !== "plugin" ||
         names.some(

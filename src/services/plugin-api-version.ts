@@ -26,11 +26,3 @@ export function createSidecarHostContext(): SidecarHostContext {
     sidecarProtocolVersion: CURRENT_SIDECAR_PROTOCOL_VERSION,
   };
 }
-
-export function isPluginApiVersionSupported(required?: number): boolean {
-  return required === undefined || required <= CURRENT_PLUGIN_API_VERSION;
-}
-
-export function requiresStrictPluginCompatibility(required?: number): boolean {
-  return (required ?? 0) >= 3;
-}

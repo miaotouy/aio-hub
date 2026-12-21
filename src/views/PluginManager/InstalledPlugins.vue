@@ -31,7 +31,6 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { open } from "@/platform/native/dialog";
 import { useFileDrop } from "@/composables/useFileDrop";
 import { compareVersions } from "compare-versions";
-import { CURRENT_PLUGIN_API_VERSION } from "@/services/plugin-api-version";
 
 const logger = createModuleLogger("PluginManager/InstalledPlugins");
 const errorHandler = createModuleErrorHandler("PluginManager/InstalledPlugins");
@@ -74,9 +73,6 @@ const selectedPluginId = ref<string | null>(null);
 const showPreflightDialog = ref(false);
 const preflightResult = ref<PreflightResult | null>(null);
 const preflightLoading = ref(false);
-
-// 当前主应用的插件 API 版本
-const HOST_PLUGIN_API_VERSION = CURRENT_PLUGIN_API_VERSION;
 
 // 插件列表容器 ref（用于拖放）
 const pluginsListRef = ref<HTMLElement>();
@@ -217,83 +213,66 @@ async function uninstallPlugin(plugin: PluginProxy) {
  * 执行插件预检
  */
 async function preflightPlugin(zipPath: string): Promise<PreflightResult> {
-  try {
-    const checked = await pluginManager.preflightPlugin(zipPath);
-    const { manifest } = checked;
+  const checked = await pluginManager.preflightPlugin(zipPath);
+  const { manifest } = checked;
 
-    logger.info("插件预检成功", {
-      pluginId: manifest.id,
-      version: manifest.version,
-    });
+  logger.info("插件预检成功", {
+    pluginId: manifest.id,
+    version: manifest.version,
+  });
 
-    // 检查与现有插件的关系
-    const existingPlugin = pluginManager.getPlugin(manifest.id);
+  // 检查与现有插件的关系
+  const existingPlugin = pluginManager.getPlugin(manifest.id);
 
-    let installType: InstallType;
-    let existingVersion: string | undefined;
-    const conflicts: string[] = [];
+  let installType: InstallType;
+  let existingVersion: string | undefined;
+  const conflicts: string[] = [];
 
-    // 1. 检查 API 版本兼容性
-    const requiredApiVersion = manifest.host.apiVersion;
-    if (requiredApiVersion && requiredApiVersion > HOST_PLUGIN_API_VERSION) {
-      conflicts.push(
-        `插件需要的 API 版本 (v${requiredApiVersion}) 高于当前应用支持的版本 (v${HOST_PLUGIN_API_VERSION})。请先升级主应用。`
-      );
-    }
+  if (existingPlugin) {
+    existingVersion = existingPlugin.manifest.version;
 
-    if (existingPlugin) {
-      existingVersion = existingPlugin.manifest.version;
-
-      try {
-        const comparison = compareVersions(manifest.version, existingVersion);
-        if (comparison > 0) {
-          installType = "upgrade";
-        } else if (comparison < 0) {
-          installType = "downgrade";
-        } else {
-          installType = "reinstall";
-        }
-      } catch (error) {
-        // 版本比较失败，可能是非标准版本号
-        logger.warn("版本比较失败", {
-          error,
-          newVersion: manifest.version,
-          oldVersion: existingVersion,
-        });
-        if (manifest.version === existingVersion) {
-          installType = "reinstall";
-        } else {
-          // 无法确定升级还是降级，标记为冲突
-          installType = "conflict";
-          conflicts.push(
-            `无法比较版本号: ${manifest.version} vs ${existingVersion}`
-          );
-        }
+    try {
+      const comparison = compareVersions(manifest.version, existingVersion);
+      if (comparison > 0) {
+        installType = "upgrade";
+      } else if (comparison < 0) {
+        installType = "downgrade";
+      } else {
+        installType = "reinstall";
       }
-    } else {
-      installType = "new";
+    } catch (error) {
+      // 版本比较失败，可能是非标准版本号
+      logger.warn("版本比较失败", {
+        error,
+        newVersion: manifest.version,
+        oldVersion: existingVersion,
+      });
+      if (manifest.version === existingVersion) {
+        installType = "reinstall";
+      } else {
+        // 无法确定升级还是降级，标记为冲突
+        installType = "conflict";
+        conflicts.push(
+          `无法比较版本号: ${manifest.version} vs ${existingVersion}`
+        );
+      }
     }
-
-    // 如果存在任何冲突，则将安装类型强制设置为 'conflict'
-    if (conflicts.length > 0) {
-      installType = "conflict";
-    }
-
-    return {
-      ...checked,
-      zipPath,
-      installType,
-      existingVersion,
-      conflicts: conflicts.length > 0 ? conflicts : undefined,
-    };
-  } catch (error) {
-    errorHandler.handle(error as Error, {
-      userMessage: "插件预检失败",
-      context: { zipPath },
-      showToUser: false,
-    });
-    throw error;
+  } else {
+    installType = "new";
   }
+
+  // 如果存在任何冲突，则将安装类型强制设置为 'conflict'
+  if (conflicts.length > 0) {
+    installType = "conflict";
+  }
+
+  return {
+    ...checked,
+    zipPath,
+    installType,
+    existingVersion,
+    conflicts: conflicts.length > 0 ? conflicts : undefined,
+  };
 }
 
 /**
@@ -307,7 +286,7 @@ async function startPreflightFlow(zipPath: string) {
     const result = await preflightPlugin(zipPath);
     preflightResult.value = result;
   } catch (error) {
-    errorHandler.error(error as Error, "预检失败");
+    errorHandler.error(error as Error, "插件预检失败", { zipPath });
     showPreflightDialog.value = false;
   } finally {
     preflightLoading.value = false;

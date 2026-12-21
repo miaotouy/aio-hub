@@ -308,19 +308,6 @@ it("settles concurrent one-shot calls independently after exit and discards outp
     result: false,
   });
 });
-it("continues serving API v2 one-shot calls with their original request shape", async () => {
-  await fixture("legacy", false, false, {
-    host: { appVersion: ">=999.0.0", apiVersion: 2 },
-  });
-  await runtime.refresh();
-
-  const task = await call("legacy", "echo", { key: "legacy" });
-  expect(task).toMatchObject({
-    status: "completed",
-    result: { params: { key: "legacy" }, settings: { flag: true } },
-  });
-  expect(task.result).not.toHaveProperty("hostContext");
-});
 it("initializes resident code once per backend lifetime, isolates dev identity and recovers after crash without replaying a failed call", async () => {
   await fixture("resident", true);
   await fixture("resident", true, true);
@@ -512,6 +499,10 @@ it("restarts settings-dependent residents, preserves failed configuration bytes 
   expect((await call("resident")).status).toBe("completed");
 });
 it("reports incompatible API, app and platform requirements before exposing Sidecar methods", async () => {
+  await fixture("legacy", false, false, {
+    host: { appVersion: "*", apiVersion: 2 },
+  });
+  await fixture("unversioned", false, false, { host: { appVersion: "*" } });
   await fixture("future", true, false, {
     host: { appVersion: "*", apiVersion: 999 },
   });
@@ -524,6 +515,8 @@ it("reports incompatible API, app and platform requirements before exposing Side
   await runtime.refresh();
   const { entries } = runtime.snapshot();
   for (const [id, reason] of [
+    ["legacy", "新版插件"],
+    ["unversioned", "新版插件"],
     ["future", "宿主 API"],
     ["future-app", "应用版本"],
     ["missing-binary", "当前系统"],

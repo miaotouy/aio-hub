@@ -24,11 +24,11 @@ import type {
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import {
   createSidecarHostContext,
-  isPluginApiVersionSupported,
-  requiresStrictPluginCompatibility,
+  CURRENT_PLUGIN_API_VERSION,
 } from "../../services/plugin-api-version";
 import type {
   PluginOcrEngineContribution,
+  PluginManifest,
   PlatformKey,
 } from "../../services/plugin-types";
 import {
@@ -87,6 +87,31 @@ interface Loaded {
   processors?: PluginChatProcessorRegistration[];
   chatSettings?: PluginChatSettingsSection[];
 }
+
+/** Used before publishing a package and before starting an installed plugin. */
+export function checkPluginHost(host: PluginManifest["host"]) {
+  if (host.apiVersion !== CURRENT_PLUGIN_API_VERSION)
+    pluginError(
+      "PLUGIN_API_UNSUPPORTED",
+      host.apiVersion && host.apiVersion > CURRENT_PLUGIN_API_VERSION
+        ? "插件需要更高版本的宿主 API，请升级应用后重试"
+        : "插件使用旧版接口，请安装新版插件"
+    );
+  const platform = `${process.platform}-${process.arch}` as PlatformKey;
+  if (host.platforms && !host.platforms.includes(platform))
+    pluginError("PLUGIN_PLATFORM_UNSUPPORTED", "插件暂未支持当前系统");
+  if (host.appVersion.trim() === "*") return;
+  try {
+    if (satisfies(appVersion.split(/[-+]/)[0], host.appVersion)) return;
+  } catch {
+    // Invalid version ranges receive the same actionable message.
+  }
+  pluginError(
+    "PLUGIN_APP_UNSUPPORTED",
+    "插件与当前应用版本不兼容，请检查插件要求"
+  );
+}
+
 /** The process owner is the backend generation. Documents only observe snapshots. */
 export class BackendPluginRuntime {
   readonly generation = randomUUID();
@@ -540,19 +565,7 @@ export class BackendPluginRuntime {
     const relative = relativeApplicationPath(
       main.replace(/\\/g, "/").replace(/^\.\//, "")
     );
-    let filename = await containedApplicationPath(source.directory, relative);
-    // Legacy package builds can retain a TS manifest while shipping the compiled JS peer.
-    if (
-      relative.endsWith(".ts") &&
-      !(await fs.stat(filename).catch((error) => {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
-      }))
-    )
-      filename = await containedApplicationPath(
-        source.directory,
-        relative.slice(0, -3) + ".js"
-      );
+    const filename = await containedApplicationPath(source.directory, relative);
     const info = await fs.stat(filename);
     if (!info.isFile() || !info.size)
       pluginError(
@@ -595,36 +608,13 @@ export class BackendPluginRuntime {
     );
   }
   private compatible(entry: PluginCatalogEntry) {
+    checkPluginHost(entry.manifest.host);
     for (const contribution of entry.manifest.contributions ?? [])
       if (contribution.type === "ocr-engine")
         jobDefinition(
           entry.manifest,
           (contribution as PluginOcrEngineContribution).method
         );
-    const host = entry.manifest.host;
-    if (!isPluginApiVersionSupported(host.apiVersion))
-      pluginError(
-        "PLUGIN_API_UNSUPPORTED",
-        "插件需要更高版本的宿主 API，请升级应用后重试"
-      );
-    const platform = `${process.platform}-${process.arch}` as PlatformKey;
-    if (host.platforms && !host.platforms.includes(platform))
-      pluginError("PLUGIN_PLATFORM_UNSUPPORTED", "插件暂未支持当前系统");
-    if (requiresStrictPluginCompatibility(host.apiVersion)) {
-      let valid = false;
-      try {
-        valid =
-          host.appVersion.trim() === "*" ||
-          satisfies(appVersion.split("-")[0].split("+")[0], host.appVersion);
-      } catch {
-        /* Report a bounded compatibility diagnostic. */
-      }
-      if (!valid)
-        pluginError(
-          "PLUGIN_APP_UNSUPPORTED",
-          "插件与当前应用版本不兼容，请检查插件要求"
-        );
-    }
   }
   private async reconcile() {
     const catalog = await this.management.readCatalog();
@@ -641,13 +631,11 @@ export class BackendPluginRuntime {
       let current = this.loaded.get(entry.id);
       let signature: string;
       try {
+        if (enabled) this.compatible(entry);
         const settings = enabled
           ? await this.management.readSettings(entry.id)
           : undefined;
-        if (enabled) {
-          this.compatible(entry);
-          await this.artifact(entry);
-        }
+        if (enabled) await this.artifact(entry);
         signature = hash([entry.revision, settings?.revision ?? null, enabled]);
       } catch (error) {
         if (current) await this.remove(current);
@@ -1527,11 +1515,7 @@ export class BackendPluginRuntime {
                 params,
                 settings,
                 environment,
-                ...(requiresStrictPluginCompatibility(
-                  current.entry.manifest.host.apiVersion
-                )
-                  ? { hostContext: createSidecarHostContext() }
-                  : {}),
+                hostContext: createSidecarHostContext(),
               }),
             },
           },

@@ -374,14 +374,6 @@ it("respects saved plugin and tool availability before loading code, and discove
       ],
     }
   );
-  const manifestPath = path.join(root, "plugins/js/manifest.json");
-  const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
-  manifest.main = "index.ts";
-  await fs.writeFile(manifestPath, JSON.stringify(manifest));
-  await fs.rename(
-    path.join(root, "plugins/js/index.mjs"),
-    path.join(root, "plugins/js/index.js")
-  );
   await policy(false);
   expect(registry.list()).toEqual([]);
   const entered = path.join(root, "plugins/js/entered");

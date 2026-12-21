@@ -211,6 +211,16 @@ it("binds installation to the full preflighted ZIP and preserves an existing ins
     "1"
   );
 });
+it("keeps the installed plugin when a replacement targets a retired API", async () => {
+  expectCompleted(await install(await archive()));
+  const file = await archive("2", { host: { appVersion: "*", apiVersion: 2 } });
+  await expect(preflight(file)).rejects.toMatchObject({
+    code: "PLUGIN_API_UNSUPPORTED",
+  });
+  expect((await management.readCatalog()).entries[0].manifest.version).toBe(
+    "1"
+  );
+});
 it("rejects stale confirmation after another install and keeps the newly installed version", async () => {
   const first = await archive();
   const stale = await preflight(first);
@@ -318,53 +328,17 @@ it("recycles through the private host port after draining and deduplicates a rep
   expect(signal).toBeInstanceOf(AbortSignal);
   expect((await management.readCatalog()).entries).toEqual([]);
 });
-it("restarts a declared resident through the task pipeline and honors saved disabled policy", async () => {
-  const pid = await seedResident();
-  const revision = (await management.readCatalog()).entries[0].revision;
-  expect(
-    (
-      await terminal(
-        (
-          await submit("restart_plugin", {
-            id: "fixture",
-            expectedRevision: revision,
-          })
-        ).id
-      )
-    ).status
-  ).toBe("completed");
-  expect(alive(pid)).toBe(false);
-  const states = await management.readStates();
-  await management.saveStates({
-    operationId: crypto.randomUUID(),
-    expectedRevision: states.revision,
-    states: { fixture: false },
-  });
-  const task = await terminal(
-    (
-      await submit("restart_plugin", {
-        id: "fixture",
-        expectedRevision: revision,
-      })
-    ).id
-  );
-  expect(task.error?.code).toBe("PLUGIN_DISABLED");
-});
-
-it("allows a development resident restart while protecting its source from package removal", async () => {
+it("protects development sources from package removal", async () => {
   const pid = await seedResident(true);
   const entry = (await management.readCatalog()).entries.find(
     (e) => e.id === "fixture-dev"
   )!;
   const args = { id: entry.id, expectedRevision: entry.revision };
   expect(
-    (await terminal((await submit("restart_plugin", args)).id)).status
-  ).toBe("completed");
-  expect(alive(pid)).toBe(false);
-  expect(
     (await terminal((await submit("uninstall_plugin", args)).id)).error?.code
   ).toBe("PLUGIN_DEVELOPMENT_SOURCE");
   expect(recycle).not.toHaveBeenCalled();
+  expect(alive(pid)).toBe(true);
   expect(
     JSON.parse(
       await fs.readFile(path.join(root, "dev/fixture/manifest.json"), "utf8")

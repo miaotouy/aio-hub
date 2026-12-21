@@ -33,6 +33,7 @@ interface PluginManifest extends Record<string, unknown> {
   version: string;
   type: "javascript" | "native" | "sidecar";
   main?: string;
+  host: { appVersion: string; apiVersion?: number };
 }
 
 const limits = {
@@ -99,11 +100,6 @@ function parseManifest(content: string): PluginManifest {
   pluginId(value.id);
   const host = object(value.host);
   manifestText(host, "appVersion");
-  if (
-    host.apiVersion !== undefined &&
-    (!Number.isSafeInteger(host.apiVersion) || Number(host.apiVersion) < 0)
-  )
-    throw new Error("插件 API 版本需为非负整数");
   if (!["javascript", "native", "sidecar"].includes(String(value.type)))
     throw new Error("插件类型无效");
   return value as unknown as PluginManifest;
@@ -269,11 +265,6 @@ export class PluginPackages {
     let entry: string;
     if (manifest.type === "javascript") {
       entry = entryPath(manifest.main);
-      if (
-        !entries.some((item) => item.relative === entry) &&
-        entry.endsWith(".ts")
-      )
-        entry = entry.slice(0, -3) + ".js";
     } else {
       const key = `${process.platform}-${process.arch}`;
       const config = object(manifest[manifest.type]);

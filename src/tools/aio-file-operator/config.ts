@@ -19,35 +19,11 @@ import {
   DEFAULT_MAX_FILE_SIZE,
   DEFAULT_MAX_READ_TEXT_BYTES,
 } from "../../shared/file-operator/security-defaults";
-import { getAppWorkDir } from "@/utils/appPath";
 import type { AioFileOperatorConfig } from "../../shared/file-operator/types";
-import { desktopDir, documentDir, downloadDir } from "@/platform/native/path";
-
-/** 默认允许的沙箱目录（用户可配置） */
-export const DEFAULT_ALLOWED_DIRECTORIES: string[] = [];
-
-/** 使用系统目录 API，兼容目录重定向；不可用的目录保持关闭。 */
-export async function getDefaultAllowedDirectories(): Promise<string[]> {
-  const results = await Promise.allSettled([
-    desktopDir(),
-    documentDir(),
-    downloadDir(),
-    getAppWorkDir(),
-  ]);
-  return [
-    ...new Set(
-      results.flatMap((result) =>
-        result.status === "fulfilled" && result.value
-          ? [result.value.replace(/\\/g, "/")]
-          : []
-      )
-    ),
-  ];
-}
 
 /** 默认配置 */
 export const DEFAULT_CONFIG: AioFileOperatorConfig = {
-  allowedDirectories: DEFAULT_ALLOWED_DIRECTORIES,
+  allowedDirectories: [],
   blackListRules: [],
   sandboxMode: "whitelist",
   maxFileSize: DEFAULT_MAX_FILE_SIZE,

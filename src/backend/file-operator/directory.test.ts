@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool } from "./runtime";
+import { FileOperatorSettingsRepository } from "./settings";
 import {
   FileReplacementJournals,
   ReplacementOperation,
@@ -220,6 +221,51 @@ it("honors a blocked workspace before any creation", async () => {
   await expect(fs.stat(path.join(data, "workspace"))).rejects.toMatchObject({
     code: "ENOENT",
   });
+});
+
+it("retains the workspace grant after a config save and applies saved block rules to real files", async () => {
+  const repository = new FileOperatorSettingsRepository(data, async () => []);
+  try {
+    const workspace = path.join(data, "workspace");
+    const privateDir = path.join(workspace, "private");
+    const note = path.join(workspace, "note.txt");
+    const privateNote = path.join(privateDir, "note.txt");
+    const sibling = path.join(data, "workspace-other", "note.txt");
+    await fs.mkdir(privateDir, { recursive: true });
+    await fs.mkdir(path.dirname(sibling));
+    await fs.writeFile(note, "shared notes");
+    await fs.writeFile(privateNote, "private notes");
+    await fs.writeFile(sibling, "outside the workspace");
+
+    const initial = await repository.read();
+    expect(initial.workspace).toBe(workspace);
+    const service = tool(true);
+    const read = (filename: string) =>
+      call(service, filename, new AbortController().signal, "read_file");
+    await expect(read(privateNote)).resolves.toMatchObject({
+      data: { content: "private notes" },
+    });
+    await repository.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: initial.revision,
+      config: {
+        ...initial.config,
+        allowedDirectories: [],
+        blackListRules: [{ id: "private", path: privateDir, type: "block" }],
+      },
+    });
+
+    expect((await repository.read()).config.allowedDirectories).toEqual([
+      workspace,
+    ]);
+    await expect(read(note)).resolves.toMatchObject({
+      data: { content: "shared notes" },
+    });
+    await expect(read(privateNote)).rejects.toThrow(/死区/);
+    await expect(read(sibling)).rejects.toThrow(/白名单/);
+  } finally {
+    await repository.close();
+  }
 });
 
 it("isolates chat files even with an application-wide grant and preserves shared access", async () => {

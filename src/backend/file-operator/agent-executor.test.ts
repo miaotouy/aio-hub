@@ -90,20 +90,78 @@ it("returns literal text from a whitelisted file to the saved Agent", async () =
   expect(reply.result.endsWith("\n\n" + text)).toBe(true);
 });
 
-it("returns an image reference separately from the model-visible result text", async () => {
-  const target = file("image.png");
-  await fs.writeFile(target, Buffer.from([137, 80, 78, 71]));
+it("creates the advertised workspace and finds its saved content through the Agent executor", async () => {
+  const workspace = file("app/workspace");
+  const target = path.join(workspace, "notes.txt");
   const call = setup();
-  const reply = await call("read_file", { path: target });
-  expect(reply).toMatchObject({
-    status: "success",
-    localMedia: [
-      { path: target, type: "image", mimeType: "image/png", size: 4 },
-    ],
+  const directory = await call("get_working_directory", {});
+  expect(directory.status).toBe("success");
+  expect(directory.result).toContain(workspace);
+  expect((await fs.stat(workspace)).isDirectory()).toBe(true);
+
+  const write = await call("write", {
+    mode: "write",
+    path: target,
+    content: "heading\nfixture needle\n",
   });
-  expect(reply.result).toContain("image/png");
-  expect(reply.result).toContain("4 B");
+  expect(write.status).toBe("success");
+  expect(await fs.readFile(target, "utf8")).toBe("heading\nfixture needle\n");
+  const search = await call("search_content", {
+    directoryPath: workspace,
+    query: "needle",
+  });
+  expect(search.status).toBe("success");
+  expect(search.result).toContain("notes.txt");
+  expect(search.result).toContain("fixture needle");
 });
+
+it.each([
+  {
+    extension: "png",
+    type: "image",
+    mimeType: "image/png",
+    attachByDefault: true,
+  },
+  {
+    extension: "mp3",
+    type: "audio",
+    mimeType: "audio/mpeg",
+    attachByDefault: false,
+  },
+  {
+    extension: "mp4",
+    type: "video",
+    mimeType: "video/mp4",
+    attachByDefault: false,
+  },
+])(
+  "returns $type info with the correct attachment default and explicit override",
+  async ({ extension, type, mimeType, attachByDefault }) => {
+    const target = file(`media.${extension}`);
+    await fs.writeFile(target, Buffer.from([1, 2, 3, 4]));
+    const call = setup();
+    const reference = [
+      expect.objectContaining({ path: target, type, mimeType, size: 4 }),
+    ];
+
+    const defaultReply = await call("read_file", { path: target });
+    expect(defaultReply.status).toBe("success");
+    expect(defaultReply.result).toContain(mimeType);
+    expect(defaultReply.result).toContain("4 B");
+    expect(defaultReply.localMedia).toEqual(
+      attachByDefault ? reference : undefined
+    );
+
+    const override = await call("read_file", {
+      path: target,
+      includeMedia: String(!attachByDefault),
+    });
+    expect(override.status).toBe("success");
+    expect(override.localMedia).toEqual(
+      attachByDefault ? undefined : reference
+    );
+  }
+);
 
 it.each(["白名单", "死区"] as const)(
   "rejects a saved Agent read blocked by the %s file policy",

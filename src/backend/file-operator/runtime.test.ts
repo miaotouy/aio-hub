@@ -135,6 +135,31 @@ it("writes, appends in one owner lane, reads literal ranges and protects an exis
     lineRange: { startLine: 2, endLine: 3, totalLines: 4, returnedLines: 2 },
   });
 });
+it("applies the saved overwrite policy to full writes and reports the actual path", async () => {
+  const target = file("notes.txt");
+  await fs.writeFile(target, "original");
+  policy.overwritePolicy = "never";
+  const renamed = await invoke("write", {
+    mode: "write",
+    path: target,
+    content: "separate copy",
+    allowOverwrite: true,
+  });
+  expect(renamed.data.path).toBe(file("notes(1).txt"));
+  expect(await fs.readFile(renamed.data.path, "utf8")).toBe("separate copy");
+  expect(await fs.readFile(target, "utf8")).toBe("original");
+
+  policy.overwritePolicy = "always";
+  const overwritten = await invoke("write", {
+    mode: "write",
+    path: target,
+    content: "replacement",
+    allowOverwrite: false,
+  });
+  expect(overwritten.data.path).toBe(target);
+  expect(await fs.readFile(target, "utf8")).toBe("replacement");
+  expect(await fs.readdir(allowed)).toEqual(["notes(1).txt", "notes.txt"]);
+});
 it("applies the shared search/replace algorithm with CRLF preservation and rejects stale content versions", async () => {
   await fs.writeFile(file("notes.md"), "# title\r\noriginal\r\n");
   const read = await invoke("read_file", { path: file("notes.md") });
@@ -837,19 +862,6 @@ it("paginates a single large UTF-8 line without losing text", async () => {
   });
   expect(first.data.content + second.data.content).toBe(body);
   expect(second.data.nextOffset).toBeUndefined();
-});
-
-it("only attaches audio and video after explicit media opt-in", async () => {
-  const target = file("clip.mp4");
-  await fs.writeFile(target, "synthetic bytes");
-  const info = await invoke("read_file", { path: target });
-  expect(info.data).toMatchObject({ mimeType: "video/mp4", path: target });
-  expect(info.localMedia).toBeUndefined();
-  const included = await invoke("read_file", {
-    path: target,
-    includeMedia: true,
-  });
-  expect(included.localMedia).toMatchObject([{ type: "video", path: target }]);
 });
 
 it("exposes the PDF page count separately from the extracted text", async () => {

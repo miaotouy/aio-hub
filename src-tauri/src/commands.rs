@@ -236,8 +236,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         #[cfg(windows)]
         set_danmaku_overlay_ignore_cursor,
         #[cfg(windows)]
-        get_mpc_be_status,
-        #[cfg(windows)]
         get_external_player_status,
         #[cfg(windows)]
         bring_danmaku_overlay_to_top,

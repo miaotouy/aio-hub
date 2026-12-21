@@ -144,11 +144,6 @@ pub fn bring_danmaku_overlay_to_top(app: AppHandle) -> Result<(), String> {
 }
 #[cfg(windows)]
 #[tauri::command]
-pub async fn get_mpc_be_status(port: u16) -> Result<Option<MpcBeStatusResult>, String> {
-    core::get_mpc_be_status(port).await
-}
-#[cfg(windows)]
-#[tauri::command]
 pub async fn get_external_player_status(
     player_type: String,
     port: u16,

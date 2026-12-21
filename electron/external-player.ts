@@ -8,7 +8,6 @@ export const externalPlayerCommands = [
   "get_player_window_rect",
   "is_window_valid",
   "get_external_player_status",
-  "get_mpc_be_status",
   "create_danmaku_overlay_window",
   "close_danmaku_overlay_window",
   "set_danmaku_overlay_zorder",

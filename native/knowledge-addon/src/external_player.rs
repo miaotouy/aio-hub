@@ -13,7 +13,7 @@ pub async fn external_player(command: String, configuration: String) -> Result<S
         let args: serde_json::Value =
             serde_json::from_str(&configuration).map_err(|e| Error::from_reason(e.to_string()))?;
         let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(String::from);
-        let value = if command == "get_external_player_status" || command == "get_mpc_be_status" {
+        let value = if command == "get_external_player_status" {
             let port = args
                 .get("port")
                 .and_then(|v| v.as_u64())

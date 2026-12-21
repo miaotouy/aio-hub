@@ -746,11 +746,6 @@ async fn get_mpv_status(ipc_path: Option<String>) -> Result<Option<MpcBeStatusRe
 }
 
 #[cfg(windows)]
-pub async fn get_mpc_be_status(port: u16) -> Result<Option<MpcBeStatusResult>, String> {
-    get_mpc_status_via_web(port).await
-}
-
-#[cfg(windows)]
 pub async fn get_external_player_status(
     player_type: String,
     port: u16,

@@ -93,7 +93,6 @@
 - `set_danmaku_overlay_zorder`：窗口模式下把 overlay 插到播放器正上方；全屏增强开启时使用 `HWND_TOPMOST`。
 - `close_danmaku_overlay_window`：关闭 overlay。
 - `get_external_player_status`：按播放器类型读取播放状态，并统一返回 file/state/position/duration/volumeLevel。
-- `get_mpc_be_status`：兼容旧 MPC-BE 调用，内部复用 MPC Web Interface 解析。
 
 Rust 返回给前端的结构体均使用 `#[serde(rename_all = "camelCase")]`，与前端类型字段保持一致。
 

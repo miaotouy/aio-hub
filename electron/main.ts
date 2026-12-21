@@ -1305,7 +1305,6 @@ async function command(
     case "get_player_window_rect":
     case "is_window_valid":
     case "get_external_player_status":
-    case "get_mpc_be_status":
     case "create_danmaku_overlay_window":
     case "close_danmaku_overlay_window":
     case "set_danmaku_overlay_zorder":

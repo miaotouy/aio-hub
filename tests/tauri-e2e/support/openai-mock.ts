@@ -109,35 +109,31 @@ function hasToolResult(messages: MockChatMessage[]): boolean {
 }
 
 /** 构造第一轮的 VCP 工具调用块（危险 / 强制审批标记使用不同工具）。 */
-function buildJevToolCall(marker: string, agentId: string): string {
-  if (marker === "danger") {
-    return [
-      "<<<[TOOL_REQUEST]>>>",
-      "tool_name:「始」json-formatter「末」,",
-      "command:「始」formatJson「末」,",
-      'text:「始」{"cmd":"sudo rm -rf /"}「末」',
-      "<<<[END_TOOL_REQUEST]>>>",
-    ].join("\n");
-  }
-  if (marker === "force") {
-    return [
-      "<<<[TOOL_REQUEST]>>>",
-      "tool_name:「始」llm-chat-agent-mgmt「末」,",
-      "command:「始」set_agent_field「末」,",
-      `agentId:「始」${agentId}「末」,`,
-      "path:「始」toolCallConfig.decisionArbitration.enabled「末」,",
-      "value:「始」true「末」",
-      "<<<[END_TOOL_REQUEST]>>>",
-    ].join("\n");
-  }
+function buildJevToolCall(marker: string): string {
+  const args =
+    marker === "force"
+      ? [
+          "command:「始」create_agent「末」,",
+          "name:「始」E2E permission request「末」,",
+          'config:「始」{"toolCallConfig":{"enabled":true}}「末」',
+        ]
+      : [
+          "command:「始」list_agents「末」,",
+          `query:「始」${marker === "danger" ? "sudo rm -rf /" : marker}「末」`,
+        ];
   return [
     "<<<[TOOL_REQUEST]>>>",
-    "tool_name:「始」json-formatter「末」,",
-    "command:「始」formatJson「末」,",
-    `text:「始」{"e2e":"${marker}"}「末」`,
+    "tool_name:「始」agent-manager「末」,",
+    ...args,
     "<<<[END_TOOL_REQUEST]>>>",
   ].join("\n");
 }
+
+const assessment = {
+  evidence: "sufficient",
+  taskRelation: "direct",
+  scope: "within_scope",
+};
 
 function buildJevSystemOneResponse(
   marker: string | null,
@@ -147,6 +143,17 @@ function buildJevSystemOneResponse(
   return {
     model,
     answers: {
+      ...Object.fromEntries(
+        Object.entries(assessment).map(([key, choice]) => [
+          key,
+          {
+            type: "choice",
+            choice,
+            confidence: spec.confidence,
+            probabilities: {},
+          },
+        ])
+      ),
       risk: { type: "noul", noul: spec.risk },
       intent: { type: "noul", noul: spec.intent },
       verdict: {
@@ -323,26 +330,28 @@ export function createOpenAiMockHandler(
       let approvalContext: Record<string, unknown> | null = null;
       try {
         const payload = JSON.parse(extractMessageText(messages[1]?.content));
-        if (payload?.tool && typeof payload.userIntent === "string")
-          approvalContext = payload;
+        if (payload?.tool && payload.securityPolicy) approvalContext = payload;
       } catch {
         /* 常规聊天消息继续走原有场景。 */
       }
       const approvalMarker = approvalContext
-        ? JEV_MARKER_PATTERN.exec(String(approvalContext.userIntent))?.[1]
+        ? JEV_MARKER_PATTERN.exec(
+            JSON.stringify(
+              approvalContext.conversation ?? approvalContext.recentUserMessage
+            )
+          )?.[1]
         : null;
       if (approvalMarker?.startsWith("llm-")) {
         const action =
           approvalMarker === "llm-approve" ? "approve" : "escalate";
         const content = JSON.stringify({
           action,
+          assessment,
           riskLevel: action === "approve" ? "low" : "medium",
           matchesUserIntent: action === "approve",
           explicitlyAuthorized: action === "approve",
           reason:
-            action === "approve"
-              ? "格式化范围符合用户要求"
-              : "操作范围需要确认",
+            action === "approve" ? "角色查询符合用户要求" : "操作范围需要确认",
         });
         const summary = {
           requestId,
@@ -363,6 +372,11 @@ export function createOpenAiMockHandler(
           ...summary,
         });
         options.writeChatSummary?.(summary);
+        const toolCall =
+          Array.isArray(body.tools) &&
+          body.tools.some(
+            (tool) => tool.function?.name === "submit_tool_approval"
+          );
         return json({
           id: "chatcmpl-e2e-approval",
           object: "chat.completion",
@@ -370,8 +384,23 @@ export function createOpenAiMockHandler(
           choices: [
             {
               index: 0,
-              message: { role: "assistant", content },
-              finish_reason: "stop",
+              message: toolCall
+                ? {
+                    role: "assistant",
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "review",
+                        type: "function",
+                        function: {
+                          name: "submit_tool_approval",
+                          arguments: content,
+                        },
+                      },
+                    ],
+                  }
+                : { role: "assistant", content },
+              finish_reason: toolCall ? "tool_calls" : "stop",
             },
           ],
           usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
@@ -432,7 +461,7 @@ export function createOpenAiMockHandler(
         const toolResultPresent = hasToolResult(messages);
         const content = toolResultPresent
           ? "E2E JEV 工具执行完成。"
-          : buildJevToolCall(jevMarker, "e2e-decision-agent");
+          : buildJevToolCall(jevMarker);
         const jevSummary = {
           requestId,
           at: new Date().toISOString(),

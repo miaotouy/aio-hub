@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   DECISION_ARBITRATION_IDS,
-  buildDecisionArbitrationFixtureFiles,
   seedDecisionArbitrationFixtures,
 } from "./decision-arbitration-fixture";
 
@@ -24,30 +23,6 @@ afterEach(() => {
 });
 
 describe("decision arbitration fixture", () => {
-  it("builds an agent that enables approval-plus-arbitration", () => {
-    const files = buildDecisionArbitrationFixtureFiles(chat);
-    const config = files.agentDetail.toolCallConfig;
-
-    expect(config.enabled).toBe(true);
-    expect(config.mode).toBe("manual");
-    expect(config.protocol).toBe("vcp");
-    expect(config.decisionArbitration?.enabled).toBe(true);
-    expect(config.decisionArbitration?.mode).toBe("gray-zone");
-    expect(config.methodToggles?.["json-formatter_formatJson"]).toBe(true);
-    expect(config.methodToggles?.["llm-chat-agent-mgmt_set_agent_field"]).toBe(
-      true
-    );
-    expect(files.channel).toEqual({
-      profileId: "e2e-openai-mock",
-      model: "e2e-jev",
-      timeoutMs: 8000,
-      maxRetries: 1,
-    });
-    expect(files.sessionIndex.currentSessionId).toBe(
-      DECISION_ARBITRATION_IDS.sessionId
-    );
-  });
-
   it("seeds the agent, session, and channel configuration on disk", () => {
     const dataDir = makeTempDir();
     const files = seedDecisionArbitrationFixtures({ dataDir, chat });

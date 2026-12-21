@@ -160,6 +160,15 @@ This starts a new virtual session through the Chat UI, sends its first message,
 and verifies that the session detail and index are persisted and the session
 appears in the history list.
 
+## Chat preset editing
+
+Use the default deterministic fixtures to edit the same preset twice from the Chat sidebar.
+The spec reloads the window, reads the second set of model filters and restores the fixture.
+
+```powershell
+bun run test:tauri:e2e -- --spec tests/tauri-e2e/specs/agent-preset-edit.spec.ts
+```
+
 ## Decision arbitration lane (JEV / ordinary LLM)
 
 `specs/decision-arbitration.spec.ts` drives the gray-zone approval arbiter
@@ -180,11 +189,10 @@ to a degraded manual approval, and gray-zone force-approval requests skip
 arbitration entirely. Decision and Chat request summaries are written to
 `decision-requests.jsonl` and `chat-requests.jsonl` in the artifact directory.
 
-Note: because the mock listens on `127.0.0.1`, decision requests are routed
-through the app's Rust LLM proxy (local/IP base URLs always force proxy mode).
-Each marker uses a distinct VCP tool argument (`{"e2e":"<marker>"}`) so the
-in-window arbitration fingerprint dedup (anti-loop red line) does not collapse
-otherwise-identical test requests.
+The mock decision model uses the System One adapter. Ordinary cases search for distinct
+role names with `agent-manager.list_agents` so each approval has its own arguments.
+The permission case requests `create_agent` with explicit tool settings and rejects it
+at the separate permission prompt.
 
 The decision-arbitration lane also selects an ordinary LLM through the real
 settings UI, verifies automatic approval, and resumes an escalated request
@@ -206,11 +214,9 @@ background call whose delegated message carries the child JEV marker:
 bun run test:tauri:e2e -- --preset background-task-approval
 ```
 
-The lane covers two visible paths: an escalated sub-agent approval that projects
-the task to `awaiting_approval`, surfaces a reminder in the parent session's
-approval bar, resolves from the task center detail, resumes execution, and
-writes back a persisted approval record; and a low-risk sub-agent call that JEV
-auto-approves without ever opening approval UI.
+For a manual decision, open the running task from the title bar, approve it in the task center,
+and check its completion and approval record. The automatic case verifies the model decision.
+Both cases check that the parent chat receives the child’s response.
 
 Run the deterministic Recall workflow directly:
 

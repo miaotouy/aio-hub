@@ -48,10 +48,9 @@ export interface DecisionArbitrationFixtureFiles {
 /**
  * 构造启用 JEV 决策仲裁的智能体。
  *
- * - `mode: "manual"`：所有工具调用都需要审批，确保进入仲裁收口点；
+ * - 仅为创建角色放行普通审批，写入工具权限仍需独立确认；
  * - `protocol: "vcp"`：mock 通过 VCP 文本块发出工具调用；
  * - `decisionArbitration.enabled: true`：触发仲裁；
- * - 仅启用 e2e 需要的两个工具，避免系统提示词膨胀。
  */
 export function buildDecisionArbitrationAgent(
   chat: DecisionChatRole
@@ -87,17 +86,14 @@ export function buildDecisionArbitrationAgent(
     },
     toolCallConfig: {
       enabled: true,
-      mode: "manual",
-      toolToggles: {
-        "json-formatter": true,
-        "llm-chat-agent-mgmt": true,
-      },
+      mode: "auto",
+      toolToggles: { "agent-manager": true },
       methodToggles: {
-        "json-formatter_formatJson": true,
-        "llm-chat-agent-mgmt_set_agent_field": true,
+        "agent-manager_list_agents": true,
+        "agent-manager_create_agent": true,
       },
       autoApproveTools: {},
-      autoApproveMethods: {},
+      autoApproveMethods: { "agent-manager_create_agent": true },
       defaultToolEnabled: false,
       defaultAutoApprove: false,
       maxIterations: 3,

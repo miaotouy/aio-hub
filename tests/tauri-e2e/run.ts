@@ -509,6 +509,7 @@ function createMockProfile(includeEmbedding: boolean): LlmProfile {
         group: "E2E",
         provider: "typesafe",
         capabilities: { decision: true },
+        routing: { bindings: { decision: { adapterId: "typesafe-system-one" } } },
       },
       ...(includeEmbedding
         ? [

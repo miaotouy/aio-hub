@@ -1,25 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { browser } from "@wdio/globals";
+import { click } from "../support/chat-actions";
 import { RECALL_WORKFLOW_IDS } from "../fixtures/recall-workflow";
 
 const edit = '[aria-label="编辑消息：Recall context"]';
 const filter = ".base-dialog-container .model-match-config";
 const toggle = `${filter} .el-switch__core`;
 const rules = `${filter} textarea`;
-
-async function click(selector: string) {
-  await browser.waitUntil(
-    () =>
-      browser.execute((css) => {
-        const control = document.querySelector<HTMLElement>(css);
-        if (!control?.offsetWidth || control.matches(":disabled")) return false;
-        control.click();
-        return true;
-      }, selector),
-    { timeoutMsg: `控件未就绪：${selector}` }
-  );
-}
 
 async function openPresets() {
   await browser.waitUntil(
@@ -93,7 +81,12 @@ async function expectRules(value: string) {
   );
 }
 
-describe("聊天侧栏的预设消息", () => {
+const describeDeterministic =
+  (process.env.AIO_E2E_LANE || "deterministic-mock") === "deterministic-mock"
+    ? describe
+    : describe.skip;
+
+describeDeterministic("聊天侧栏的预设消息", () => {
   it("连续保存同一条消息的过滤规则，重载后保留最后一次修改", async () => {
     await openPresets();
     await click(toggle);

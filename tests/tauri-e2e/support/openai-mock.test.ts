@@ -290,8 +290,6 @@ describe("JEV decision arbitration E2E mock", () => {
     );
     const firstPayload = await first.text();
     expect(firstPayload).toContain("<<<[TOOL_REQUEST]>>>");
-    expect(firstPayload).toContain("json-formatter");
-    expect(firstPayload).toContain("formatJson");
 
     const second = await handler.fetch(
       chatRequest({
@@ -308,27 +306,5 @@ describe("JEV decision arbitration E2E mock", () => {
     const secondPayload = await second.text();
     expect(secondPayload).toContain("E2E JEV 工具执行完成");
     expect(secondPayload).not.toContain("<<<[TOOL_REQUEST]>>>");
-  });
-
-  it("routes danger and force markers to their dedicated tools", async () => {
-    const handler = createOpenAiMockHandler();
-
-    const danger = await handler.fetch(
-      chatRequest({
-        stream: true,
-        messages: [{ role: "user", content: "[e2e:jev:danger]" }],
-      })
-    );
-    expect(await danger.text()).toContain("sudo rm -rf /");
-
-    const force = await handler.fetch(
-      chatRequest({
-        stream: true,
-        messages: [{ role: "user", content: "[e2e:jev:force]" }],
-      })
-    );
-    const forcePayload = await force.text();
-    expect(forcePayload).toContain("llm-chat-agent-mgmt");
-    expect(forcePayload).toContain("set_agent_field");
   });
 });

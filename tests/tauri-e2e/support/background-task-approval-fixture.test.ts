@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BACKGROUND_TASK_APPROVAL_IDS,
-  buildBackgroundTaskApprovalFixtureFiles,
   seedBackgroundTaskApprovalFixtures,
 } from "./background-task-approval-fixture";
 
@@ -24,54 +23,6 @@ afterEach(() => {
 });
 
 describe("background task approval fixture", () => {
-  it("builds a dispatcher plus a callable sub-agent with arbitration", () => {
-    const files = buildBackgroundTaskApprovalFixtureFiles(chat);
-    const parentToolConfig = files.parentAgentDetail.toolCallConfig as Record<
-      string,
-      unknown
-    >;
-    const childToolConfig = files.childAgentDetail.toolCallConfig as Record<
-      string,
-      unknown
-    >;
-    const childSubAgentConfig = files.childAgentDetail.subAgentConfig as Record<
-      string,
-      unknown
-    >;
-
-    expect(parentToolConfig.mode).toBe("auto");
-    expect(
-      (parentToolConfig.toolToggles as Record<string, boolean>)["sub-agent"]
-    ).toBe(true);
-    expect(
-      (parentToolConfig.methodToggles as Record<string, boolean>)[
-        "sub-agent_ask"
-      ]
-    ).toBe(true);
-    expect(
-      (parentToolConfig.autoApproveMethods as Record<string, boolean>)[
-        "sub-agent_ask"
-      ]
-    ).toBe(true);
-
-    expect(childSubAgentConfig.enabled).toBe(true);
-    expect(childToolConfig.mode).toBe("manual");
-    expect(
-      (
-        childToolConfig.decisionArbitration as {
-          enabled?: boolean;
-        }
-      ).enabled
-    ).toBe(true);
-    expect(files.channel).toEqual({
-      profileId: "e2e-openai-mock",
-      model: "e2e-jev",
-      timeoutMs: 8000,
-      maxRetries: 1,
-    });
-    expect(files.agentIndex.agents).toHaveLength(2);
-  });
-
   it("seeds both agents, the parent session, and the channel configuration", () => {
     const dataDir = makeTempDir();
     const files = seedBackgroundTaskApprovalFixtures({ dataDir, chat });

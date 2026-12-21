@@ -110,7 +110,7 @@ function buildAgent(options: BuildAgentOptions): Record<string, unknown> {
  * - 调度方（parent）：`mode: "auto"` + 仅开启 `sub-agent.ask`，使其能立即派发
  *   background 任务且自身调用不触发审批；
  * - 子智能体（child）：开启 `subAgentConfig.enabled` 以供调用，工具为 manual +
- *   `decisionArbitration.enabled`，使子会话内的 json-formatter 调用进入 JEV 仲裁。
+ *   `decisionArbitration.enabled`，使子会话内的 agent-manager 调用进入 JEV 仲裁。
  */
 export function buildBackgroundTaskAgents(
   chat: BackgroundTaskChatRole
@@ -152,8 +152,8 @@ export function buildBackgroundTaskAgents(
     toolCallConfig: {
       enabled: true,
       mode: "manual",
-      toolToggles: { "json-formatter": true },
-      methodToggles: { "json-formatter_formatJson": true },
+      toolToggles: { "agent-manager": true },
+      methodToggles: { "agent-manager_list_agents": true },
       autoApproveTools: {},
       autoApproveMethods: {},
       defaultToolEnabled: false,

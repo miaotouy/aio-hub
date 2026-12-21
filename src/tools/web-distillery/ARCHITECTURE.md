@@ -71,7 +71,7 @@ macOS 接续需先落实可观察的物理停止边界：当前 Wry 的 WKWebVie
 
 ### DeepSeek Search / Fetch
 
-- 纯协议位于 `src/llm-apis/adapters/deepseek/tool-protocol.ts`，负责端点、Unicode 参数校验、响应映射和可行动错误。`tools.ts` 保留窗口鉴权／网络适配，后台由 `execution/deepseekToolExecutor.ts` 接渠道任务作用域；两端共享 Search／Fetch 契约。
+- 纯协议位于 `src/llm-apis/adapters/deepseek/tool-protocol.ts`，负责端点、Unicode 参数校验、响应映射和可行动错误。后台由 `execution/deepseekToolExecutor.ts` 在渠道任务作用域执行请求。设置页通过 `tools.ts` 复用协议的端点构建函数。
 - `deepseek.profileId` 引用已启用的 DeepSeek LLM 渠道，复用 API 基础地址、自定义请求头、密钥仓库与网络偏好。空值表示自动选择，由渠道管理按列表顺序解析首个已启用的 DeepSeek 渠道，搜索页和设置界面展示当前自动选择结果；搜索和抓取共用该规则。显式绑定失效时提示重新选择，保留原绑定。原配置通过默认合并自动补齐该字段。
 - 搜索页与偏好设置复用 `DeepSeekChannelConfig`，在当前页面选择渠道并通过弹窗新增或修改连接字段；保存复用 `useLlmProfiles.saveProfile()` 和渠道密钥仓库，合并最新渠道对象以保留模型及高级设置。取消编辑保持共享配置原值。接口地址预览与请求复用 `buildDeepSeekToolUrl()`。
 - 工具请求等待 Key 状态加载，遵守启用、轮询及熔断状态。401 可按现有策略标记鉴权失败；账号级 429 与余额不足仅记录状态，保持 Key 可用性。每次用户操作对应一次请求，重试由调用方决定。

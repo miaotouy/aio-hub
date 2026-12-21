@@ -147,8 +147,10 @@ describe("createChannelProbeService", () => {
       signal: controller.signal,
     });
     expect(started).toEqual(["a"]);
-    expect(
-      results.slice(1).every((item) => item.category === "cancelled")
-    ).toBe(true);
+    expect(results).toMatchObject([
+      { modelId: "a" },
+      { modelId: "b", success: false, category: "cancelled" },
+      { modelId: "c", success: false, category: "cancelled" },
+    ]);
   });
 });

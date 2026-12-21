@@ -51,6 +51,7 @@ flowchart LR
 1. **资源节点资产解析**：Markdown 原文不执行全文 `resolveAsset`；普通图片节点只把自身 URL 交给调用方解析一次，递归节点沿用同一契约，避免非幂等 resolver 重复编码或追加鉴权参数。
 2. **流式节流**：首内容、清空内容与完成态立即刷新；仅连续 generating 内容最多每 80ms 更新一次。组件卸载会清理挂起 timer。
 3. **结构化分段**：思考标签、块级 KaTeX 与 VCP 协议先从普通 Markdown 中切出；流式未闭合的 think/VCP 块保持可见，完成态未闭合 VCP 不伪装成结构化块。
+   工具请求由 `<<<[TOOL_REQUEST]>>>` 开始。独立的 `TOOL_REQUEST_ESCAPE` 围栏按字面显示，标准请求内仍支持 `「始ESCAPE」…「末ESCAPE」` 参数。
 4. **Markdown token 规范化**：`marked` 负责基础 Markdown token；行内 KaTeX 与完整 GitHub 提示标记会转换为专有 token。提示块只匹配 blockquote 首行完整的 `[!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`，近似文本仍是普通引用。
 5. **递归呈现**：子 token 通过同一组件的 `tokens` prop 递归渲染，不再次进行全文资产替换或流式定时调度。
 

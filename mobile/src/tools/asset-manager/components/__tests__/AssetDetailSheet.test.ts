@@ -43,19 +43,18 @@ describe("AssetDetailSheet", () => {
       props: { detail, preview: null, busy: true },
     });
 
-    expect(
-      wrapper
-        .findAll(".detail-actions button")
-        .every((button) => button.attributes("disabled") !== undefined)
-    ).toBe(true);
-    expect(
-      wrapper
-        .findAll(".header-actions button")
-        .every((button) => button.attributes("disabled") !== undefined)
-    ).toBe(true);
-    expect(
-      wrapper.get(".preview-button").attributes("disabled")
-    ).not.toBeUndefined();
+    const actions = wrapper.get('[role="toolbar"]').findAll("button");
+    expect(actions).toHaveLength(3);
+    for (const button of actions) {
+      expect(button.element.disabled).toBe(true);
+    }
+
+    for (const action of ["save", "share", "close", "preview"]) {
+      const button = wrapper.get<HTMLButtonElement>(
+        `button[data-testid="asset-detail-${action}"]`
+      );
+      expect(button.element.disabled, action).toBe(true);
+    }
   });
 
   it("emits reverse actions for a hidden pinned asset", async () => {

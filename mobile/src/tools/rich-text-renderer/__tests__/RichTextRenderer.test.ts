@@ -300,7 +300,7 @@ JEV:「始」请使用 {联网搜索} 中的 \`B站搜索\`，搜索【明日方
   it("keeps an unfinished streaming VCP request visible without treating it as Markdown", async () => {
     const wrapper = mount(RichTextRenderer, {
       props: {
-        content: `<<<[TOOL_REQUEST_ESCAPE]>>>
+        content: `<<<[TOOL_REQUEST]>>>
 tool_name:「始ESCAPE」Search「末ESCAPE」
 query:「始」partial query`,
         isStreaming: true,

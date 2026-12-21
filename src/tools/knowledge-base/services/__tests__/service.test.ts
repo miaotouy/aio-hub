@@ -4,7 +4,6 @@ import {
   applyKnowledgeLibraryConfig,
   createKnowledgeLibrary,
   retryKnowledgeIngestTask,
-  searchKnowledge,
   searchKnowledgeDetailed,
   updateKnowledgeDocumentTags,
   updateKnowledgeLibrary,
@@ -94,7 +93,7 @@ function chunk(id: string): KnowledgeChunk {
   };
 }
 
-describe("searchKnowledge", () => {
+describe("Knowledge service", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     embeddingMocks.call.mockReset();
@@ -118,7 +117,7 @@ describe("searchKnowledge", () => {
       throw new Error(`Unexpected command: ${command}`);
     });
 
-    const results = await searchKnowledge({
+    const { results } = await searchKnowledgeDetailed({
       query: "query",
       libraryIds: [],
       strategy: "auto",
@@ -158,7 +157,7 @@ describe("searchKnowledge", () => {
     });
 
     await expect(
-      searchKnowledge({
+      searchKnowledgeDetailed({
         query: "query",
         libraryIds: ["missing-library"],
         strategy: "semantic",
@@ -170,7 +169,7 @@ describe("searchKnowledge", () => {
 
   it("rejects a precomputed semantic vector without a space ID", async () => {
     await expect(
-      searchKnowledge({
+      searchKnowledgeDetailed({
         query: "query",
         libraryIds: ["library-a"],
         strategy: "semantic",

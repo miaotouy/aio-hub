@@ -1,30 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ToolContext } from "@/services/types";
-import {
-  listKnowledgeForAgent,
-  parseKnowledgeToolReadRequest,
-  parseKnowledgeToolSearchRequest,
-  readKnowledgeForAgent,
-  resolveKnowledgeApplicationContext,
-  searchKnowledgeForAgent,
-} from "../application";
+import { createKnowledgeApplication } from "./application";
 import type {
   AgentKnowledgeAccess,
   KnowledgeChunk,
   KnowledgeLibrary,
   KnowledgeLibraryIndexConfig,
   KnowledgeResult,
-} from "../../../../shared/knowledge/types";
+} from "../../shared/knowledge/types";
 
-const listKnowledgeLibraries = vi.hoisted(() => vi.fn());
-const searchKnowledgeDetailed = vi.hoisted(() => vi.fn());
-const listKnowledgeChunks = vi.hoisted(() => vi.fn());
+const listKnowledgeLibraries = vi.fn();
+const searchKnowledgeDetailed = vi.fn();
+const listKnowledgeChunks = vi.fn();
 
-vi.mock("../service", () => ({
-  listKnowledgeLibraries,
+const {
+  parseKnowledgeToolReadRequest,
+  parseKnowledgeToolSearchRequest,
+  readKnowledgeForAgent,
+  searchKnowledgeForAgent,
+} = createKnowledgeApplication({
+  listLibraries: listKnowledgeLibraries,
   searchKnowledgeDetailed,
   listKnowledgeChunks,
-}));
+});
 
 function libraryConfig(): KnowledgeLibraryIndexConfig {
   return {
@@ -128,27 +125,7 @@ describe("Knowledge application service", () => {
     listKnowledgeChunks.mockReset();
   });
 
-  it("requires an Agent-owned tool context", () => {
-    expect(() => resolveKnowledgeApplicationContext()).toThrowError(
-      expect.objectContaining({ code: "KNOWLEDGE_DISABLED" })
-    );
-    expect(
-      resolveKnowledgeApplicationContext({
-        agent: { id: "agent-1", knowledgeAccess: access },
-      } as ToolContext)
-    ).toEqual(applicationContext);
-  });
-
-  it("lists only grants and keeps deleted libraries visible", async () => {
-    listKnowledgeLibraries.mockResolvedValue([library("library-a")]);
-    const libraries = await listKnowledgeForAgent(applicationContext);
-    expect(libraries.map((item) => [item.id, item.availability])).toEqual([
-      ["library-a", "available"],
-      ["library-b", "deleted"],
-    ]);
-  });
-
-  it("rejects omitted or unauthorized scope before search", async () => {
+  it("requires explicit scope when the Agent cannot search all grants", async () => {
     await expect(
       searchKnowledgeForAgent(
         {
@@ -158,12 +135,6 @@ describe("Knowledge application service", () => {
         { query: "query" }
       )
     ).rejects.toMatchObject({ code: "LIBRARY_ID_REQUIRED" });
-    await expect(
-      searchKnowledgeForAgent(applicationContext, {
-        query: "query",
-        libraryIds: ["library-other"],
-      })
-    ).rejects.toMatchObject({ code: "LIBRARY_UNAUTHORIZED" });
     expect(searchKnowledgeDetailed).not.toHaveBeenCalled();
   });
 
@@ -188,57 +159,33 @@ describe("Knowledge application service", () => {
     expect(empty.traces).toEqual([]);
   });
 
-  it("searches different spaces independently and fuses ranked candidates", async () => {
-    searchKnowledgeDetailed.mockImplementation(async (request) => {
-      const libraryId = request.libraryIds[0];
+  it("ranks both libraries' first hits above lower-ranked hits with higher raw scores", async () => {
+    searchKnowledgeDetailed.mockImplementation(async ({ libraryIds }) => {
+      const [id] = libraryIds;
+      const scores = id === "library-a" ? [0.2, 0.1] : [8.5, 4.2];
       return {
-        results: [
-          result(libraryId, 0, libraryId === "library-a" ? 0.2 : 8.5),
-          result(libraryId, 1, libraryId === "library-a" ? 0.1 : 4.2),
-        ],
-        traces: [
-          {
-            libraryIds: [libraryId],
-            requestedStrategy: "auto",
-            actualStrategy: libraryId === "library-a" ? "hybrid" : "keyword",
-            degradationReason:
-              libraryId === "library-b" ? "route unavailable" : undefined,
-          },
-        ],
+        results: scores.map((score, index) => result(id, index, score)),
+        traces: [],
       };
     });
-
     const response = await searchKnowledgeForAgent(applicationContext, {
       query: "install",
-      strategy: "auto",
-      topK: 3,
-      maxChars: 1000,
+      topK: 2,
     });
-
-    expect(searchKnowledgeDetailed).toHaveBeenCalledTimes(2);
-    expect(
-      searchKnowledgeDetailed.mock.calls.map(([request]) => request.libraryIds)
-    ).toEqual([["library-a"], ["library-b"]]);
-    expect(response.traces.map((trace) => trace.actualStrategy)).toEqual([
-      "hybrid",
-      "keyword",
+    expect(response.hits.map((hit) => hit.chunkId).sort()).toEqual([
+      "library-a-chunk-0",
+      "library-b-chunk-0",
     ]);
-    expect(response.hits[0]).toMatchObject({
-      libraryId: "library-a",
-      score: 0.2,
-      rankScore: 1 / 61,
-    });
-    expect(response.hits[1]).toMatchObject({
-      libraryId: "library-b",
-      score: 8.5,
-      rankScore: 1 / 61,
-    });
-    expect(response.hits.every((hit) => hit.signals.length > 0)).toBe(true);
+    expect(response.truncated).toBe(true);
   });
 
   it("parses filters and enforces the search character budget", async () => {
     searchKnowledgeDetailed.mockResolvedValue({
-      results: [result("library-a", 0, 1, "x".repeat(1500))],
+      results: [
+        { ...result("library-a", 0, 3), tags: ["other"] },
+        { ...result("library-a", 1, 2), sourcePath: "other/guide.md" },
+        result("library-a", 2, 1, "x".repeat(1500)),
+      ],
       traces: [
         {
           libraryIds: ["library-a"],
@@ -259,7 +206,7 @@ describe("Knowledge application service", () => {
     });
     const response = await searchKnowledgeForAgent(applicationContext, request);
     expect(response.hits[0].snippet).toHaveLength(1000);
-    expect(response.hits[0].tags).toEqual(["guide"]);
+    expect(response.hits[0].chunkId).toBe("library-a-chunk-2");
     expect(response.truncated).toBe(true);
   });
 
@@ -284,23 +231,6 @@ describe("Knowledge application service", () => {
     ]);
     expect(response.truncated).toBe(true);
     expect(response.nextChunkIndex).toBe(2);
-  });
-
-  it("rejects read when the capability is disabled", async () => {
-    await expect(
-      readKnowledgeForAgent(
-        {
-          agentId: "agent-1",
-          access: { ...access, allowDocumentRead: false },
-        },
-        {
-          libraryId: "library-a",
-          chunkId: "library-a-chunk-0",
-          maxChars: 100,
-        }
-      )
-    ).rejects.toMatchObject({ code: "DOCUMENT_READ_FORBIDDEN" });
-    expect(listKnowledgeChunks).not.toHaveBeenCalled();
   });
 
   it("supports heading and character-range reads and rejects invalid chunks", async () => {

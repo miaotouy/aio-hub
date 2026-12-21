@@ -23,7 +23,6 @@ import type {
   KnowledgeLibraryIndexConfig,
   KnowledgeLibraryUpdate,
   KnowledgeResult,
-  KnowledgeSearchRequest,
   KnowledgeSource,
   KnowledgeVectorRecord,
 } from "../../../shared/knowledge/types";
@@ -34,24 +33,14 @@ import {
 } from "../config";
 import { knowledgeRuntimeConfigManager } from "../config";
 import { KNOWLEDGE_PARSER_VERSION } from "../core/fileParser";
+import {
+  ensureKnowledgeInitialized,
+  listKnowledgeLibraries,
+} from "./directory";
 
-let initialization: Promise<void> | null = null;
+export { ensureKnowledgeInitialized, listKnowledgeLibraries };
+
 const logger = createModuleLogger("knowledge-base/service");
-
-export function ensureKnowledgeInitialized(): Promise<void> {
-  if (!initialization) {
-    initialization = invoke<void>("knowledge_initialize").catch((error) => {
-      initialization = null;
-      throw error;
-    });
-  }
-  return initialization;
-}
-
-export async function listKnowledgeLibraries(): Promise<KnowledgeLibrary[]> {
-  await ensureKnowledgeInitialized();
-  return invoke<KnowledgeLibrary[]>("knowledge_list_libraries");
-}
 
 export async function createKnowledgeLibrary(
   name: string,
@@ -366,12 +355,6 @@ export async function switchKnowledgeEmbeddingRoute(
     spaceId,
     routeKey,
   });
-}
-
-export async function searchKnowledge(
-  request: KnowledgeSearchRequest
-): Promise<KnowledgeResult[]> {
-  return (await searchKnowledgeDetailed(request)).results;
 }
 
 const knowledgeSearch = createKnowledgeSearch({

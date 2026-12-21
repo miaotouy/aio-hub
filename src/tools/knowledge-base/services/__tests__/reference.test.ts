@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createKnowledgeReferenceValidator } from "../../../../shared/knowledge/reference";
 import {
   createKnowledgeReference,
   normalizeKnowledgeReference,
@@ -9,17 +10,8 @@ import type {
   KnowledgeLibrarySummary,
 } from "../../../../shared/knowledge/types";
 
-const { listKnowledgeForAgent } = vi.hoisted(() => ({
-  listKnowledgeForAgent: vi.fn(),
-}));
-
-vi.mock("../application", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../application")>();
-  return {
-    ...original,
-    listKnowledgeForAgent,
-  };
-});
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@/platform/native/core", () => ({ invoke }));
 
 const access: AgentKnowledgeAccess = {
   enabled: true,
@@ -47,7 +39,14 @@ function library(
 
 describe("KnowledgeReference", () => {
   beforeEach(() => {
-    listKnowledgeForAgent.mockReset();
+    invoke.mockReset();
+    invoke.mockImplementation(async (command) => {
+      if (command === "knowledge_initialize") return;
+      if (command === "knowledge_list_libraries") {
+        return [{ id: "library-a", name: "新名称", documentCount: 1 }];
+      }
+      throw new Error("Unexpected command: " + command);
+    });
   });
 
   it("normalizes IDs while retaining versioned display snapshots", () => {
@@ -69,9 +68,6 @@ describe("KnowledgeReference", () => {
   });
 
   it("refreshes renamed libraries during preflight without changing IDs", async () => {
-    listKnowledgeForAgent.mockResolvedValue([
-      library("library-a", { name: "新名称" }),
-    ]);
     const reference = createKnowledgeReference([
       library("library-a", { name: "旧名称" }),
     ]);
@@ -89,9 +85,8 @@ describe("KnowledgeReference", () => {
     ["deleted", "LIBRARY_DELETED"],
     ["unavailable", "LIBRARY_UNAVAILABLE"],
   ] as const)("blocks %s libraries", async (availability, code) => {
-    listKnowledgeForAgent.mockResolvedValue([
-      library("library-a", { availability }),
-    ]);
+    if (availability === "deleted") invoke.mockResolvedValue([]);
+    else invoke.mockRejectedValue(new Error("offline"));
 
     await expect(
       validateKnowledgeReferenceForAgent(
@@ -102,7 +97,7 @@ describe("KnowledgeReference", () => {
   });
 
   it("blocks a library whose indexes are not ready", async () => {
-    listKnowledgeForAgent.mockResolvedValue([
+    const validate = createKnowledgeReferenceValidator(async () => [
       library("library-a", {
         supportsKeywordSearch: false,
         indexStatus: { keyword: "unavailable", semantic: "notBuilt" },
@@ -110,7 +105,7 @@ describe("KnowledgeReference", () => {
     ]);
 
     await expect(
-      validateKnowledgeReferenceForAgent(
+      validate(
         { agentId: "agent-a", access },
         createKnowledgeReference([library("library-a")])
       )
@@ -136,7 +131,6 @@ describe("KnowledgeReference", () => {
   });
 
   it("opens research mode when the Agent has permission", async () => {
-    listKnowledgeForAgent.mockResolvedValue([library("library-a")]);
     const result = await validateKnowledgeReferenceForAgent(
       { agentId: "agent-a", access: { ...access, allowResearch: true } },
       createKnowledgeReference([library("library-a")], "research")

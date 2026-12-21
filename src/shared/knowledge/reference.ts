@@ -94,19 +94,12 @@ export function createKnowledgeReference(
   };
 }
 
-export function createKnowledgeReferenceService(
-  ports: Pick<
-    ReturnType<typeof createKnowledgeApplication>,
-    "listKnowledgeForAgent" | "searchKnowledgeForAgent"
-  > &
-    Pick<ReturnType<typeof createKnowledgeResearch>, "runKnowledgeResearch">
+export function createKnowledgeReferenceValidator(
+  listKnowledgeForAgent: (
+    context: KnowledgeApplicationContext
+  ) => Promise<KnowledgeLibrarySummary[]>
 ) {
-  const {
-    listKnowledgeForAgent,
-    searchKnowledgeForAgent,
-    runKnowledgeResearch,
-  } = ports;
-  async function validateKnowledgeReferenceForAgent(
+  return async function validateKnowledgeReferenceForAgent(
     context: KnowledgeApplicationContext,
     value: unknown
   ): Promise<KnowledgeReference> {
@@ -166,7 +159,17 @@ export function createKnowledgeReferenceService(
     });
 
     return createKnowledgeReference(resolved, reference.mode);
-  }
+  };
+}
+
+export function createKnowledgeReferenceService(
+  ports: Pick<
+    ReturnType<typeof createKnowledgeApplication>,
+    "listKnowledgeForAgent" | "searchKnowledgeForAgent"
+  > &
+    Pick<ReturnType<typeof createKnowledgeResearch>, "runKnowledgeResearch">
+) {
+  const { searchKnowledgeForAgent, runKnowledgeResearch } = ports;
 
   async function executeKnowledgeReferenceSearch(
     context: KnowledgeApplicationContext,
@@ -221,7 +224,9 @@ export function createKnowledgeReferenceService(
   }
 
   return {
-    validateKnowledgeReferenceForAgent,
+    validateKnowledgeReferenceForAgent: createKnowledgeReferenceValidator(
+      ports.listKnowledgeForAgent
+    ),
     executeKnowledgeReferenceSearch,
     executeKnowledgeReferenceResearch,
   };

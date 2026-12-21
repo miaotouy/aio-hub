@@ -3,7 +3,7 @@
 - **状态**：现行产品契约已确认；代码与阶段自动化已落地，最终真实 Tauri 回归待完成
 - **创建日期**：2026-07-17
 - **最近修订**：2026-07-19
-- **适用范围**：`src/tools/knowledge-base/`、`src/tools/retrieval/`、`src/tools/llm-chat/`、`src/tools/agent-manager/`、`src-tauri/src/knowledge/`
+- **适用范围**：`src/tools/knowledge-base/`、`src/tools/llm-chat/`、`src/tools/agent-manager/`、`src-tauri/src/knowledge/`
 - **关联文档**：
   - [Knowledge 架构说明](../../ARCHITECTURE.md)
   - [设备待验证清单](../../../../../docs/Plan/device-validation-pending.md#桌面端)

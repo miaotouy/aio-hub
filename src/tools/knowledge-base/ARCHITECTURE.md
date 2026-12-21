@@ -44,7 +44,7 @@ Knowledge 是 AIO Hub 的文档资料与来源回溯领域，与 Recall 思绪�
 ```text
 knowledge-base/
 ├── core/          # 格式能力与文件解析等纯领域能力
-├── services/      # IPC、授权、应用编排、导入与研究服务
+├── services/      # 目录、显式引用预检、导入与工作台查询
 ├── stores/        # Knowledge 工作台运行态
 ├── components/    # 可复用业务组件
 ├── views/         # 工作区与设置视图
@@ -77,18 +77,17 @@ Knowledge 前端不导入 Recall store、entry、priority、tag pool 或 workspa
 ## 4. Chat 与 Agent
 
 - Agent 使用 `knowledgeAccess` 保存 `enabled`、稳定 `allowedLibraryIds`、`allowSearchAll`、`allowDocumentRead` 和 `allowResearch`。
-- `core/access.ts` 是可注入的共享授权解析边界，`services/access.ts` 提供前端默认读取适配。该核心负责 ID 去重、默认值、查询范围校验、越权错误、已删除/暂不可用状态和目录格式。宏、Knowledge 工具、Chat 显式引用与 Agent Manager 必须复用该边界。
+- [共享授权解析](../../shared/knowledge/access.ts) 支持注入数据源，`services/access.ts` 提供前端默认读取适配。该核心负责 ID 去重、默认值、查询范围校验、越权错误、已删除/暂不可用状态和目录格式。宏、Knowledge 工具、Chat 显式引用与 Agent Manager 必须复用该边界。
 - `{{knowledge_list}}` 在用户指定的预设位置展开授权资料库目录，只读取摘要，不执行检索；宏缺失时不自动注入。名称和状态从资料库真源实时解析，持久化只保存 ID。后台保存态上下文复用 `knowledge-runtime.ts` 宏定义，经私有 `context.knowledge.listLibraries` 读取现有宿主资料库所有者，按保存的 Agent 授权过滤摘要。
 - 不注册 `{{knowledge}}` 或 `【knowledge::...】`，上下文管道也没有 Knowledge processor。普通消息和 Agent 授权不会触发 Knowledge 检索。
-- `core/application.ts` 提供可注入的应用服务工厂，`services/application.ts` 保留前端适配。工厂提供 `knowledge.listLibraries`、`knowledge.search`、`knowledge.read`：各入口先从 `ToolContext` 解析 Agent 快照，再校验授权、可用状态和能力权限。`services/research.ts` 只编排这些原子服务，不建立第二套检索或授权路径。后台 `src/backend/tools/knowledge.ts` 复用同一工厂，在任务接受时取得保存态 Agent 授权，持有查询模型作用域并将结果和来源随任务回执保存。
-- `core/search.ts` 复用查询向量、模型身份／维度校验和实际策略追踪，工作台适配器与后台模型服务分别提供端口。`search` 按 library 独立调用底层检索，使不同 Embedding 空间分别生成 query vector 和候选；跨库只按 RRF rank score 融合，原始 score 与 signals 仅用于解释。`auto` 返回实际策略和降级原因，结果按字符预算裁剪并可选补充相邻 chunk。
+- [后台工具](../../backend/tools/knowledge.ts)注册 Agent 可调用的 `knowledge.listLibraries`、`knowledge.search`、`knowledge.read`，按任务受理时取得的 Agent 授权确定资料库范围。聊天输入区通过 `services/application.ts` 和 `services/reference.ts` 加载已授权目录并预检引用。[聊天后台](../../backend/chat/knowledge-reference.ts)执行显式查询和研究引用。
+- 工作台通过 `searchKnowledgeDetailed` 查询选中的资料库。工作台与后台工具复用 [查询实现](../../backend/knowledge/search.ts)，各自提供 Embedding 端口，由查询实现校验模型身份和维度并记录实际策略。Agent 的 `knowledge.search` 按资料库独立查询，为各 Embedding 空间生成查询向量和候选，跨资料库按 RRF 排名融合。`auto` 返回实际策略和降级原因，结果按字符预算裁剪并可选补充相邻 chunk。
 - `read` 支持 chunk ID、document + chunk index 邻域、heading 和字符范围，强制字符预算并返回前后 chunk 定位和完整来源字段。
-- 工具结果通过 `ToolMethodResult.executionMetadata` 把来源、耗时外的实际策略和失败类型写入可见工具事件。现有 Retrieval 上层组合入口复用同一权限范围，不能旁路访问未授权 Knowledge 库。
+- 工具任务结果中的 `executionMetadata` 记录 Agent ID、来源及检索实际策略。资料库目录记录每个授权来源的可用状态，搜索和读取记录文档路径与 chunk 定位。
 - `KnowledgeReference` 是 `ChatMessageNode` 的独立版本化字段。`schemaVersion: 1` 保存稳定 `libraryIds`、mode 和发送时显示快照；名称快照只用于历史展示，执行前始终用 ID 重新校验当前 Agent 权限、资料库可用性和索引状态。
 - `useChatInputManager` 以草稿 schema v3 按会话保存和跨窗口同步未发送引用。输入区独立 Knowledge 按钮只列已授权库，引用标记与发送控件分行布局；有 `allowResearch` 权限时可以显式切换到 research mode。
 - 显式 search 发送时创建 `user -> tool -> assistant` 节点链。`tool` 节点先显示执行态，成功后保存实际策略、命中来源和 user message 关联并进入 LLM 上下文；失败时保留可见错误事件、删除未执行的 assistant 节点，不退化为普通文本发送。没有引用的消息不进入该分支。
 - 显式 research 复用同一节点链，由当前 Agent 编排。Knowledge 工具节点持续保存轮次、调用数和证据字符进度，支持取消；完成、失败或取消都保留已收集引用、查询、空缺、潜在冲突和终止原因，随后由当前 Agent 基于结构化证据生成最终回答。
-- mixed 检索只属于上层显式编排，先保留 Recall 与 Knowledge 的分域配额，再使用 RRF 融合，不直接比较两域原始分数。
 
 显式检索占位符重新引入前必须重新评审四项边界：触发方式（用户/Agent 是否可预期）、权限继承（是否完全复用 `knowledgeAccess`）、可见性（工具节点与引用是否可追溯）以及与主动 `knowledge.*` 工具的共存与去重。本轮不恢复 `{{knowledge}}`、`{{kb}}` 或 `【knowledge::...】`。
 

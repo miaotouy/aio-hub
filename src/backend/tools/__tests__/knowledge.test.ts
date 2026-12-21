@@ -40,6 +40,13 @@ const chunk = (index: number): KnowledgeChunk => ({
   startOffset: index * 20,
   endOffset: index * 20 + 12,
 });
+const source = (index: number) => ({
+  libraryId: "allowed",
+  documentId: "doc",
+  chunkId: "chunk-" + index,
+  sourcePath: "guide.md",
+  chunkIndex: index,
+});
 function fixture(options: Partial<BackendKnowledgePorts> = {}) {
   const calls = vi.fn(async () => []);
   const ports: BackendKnowledgePorts = {
@@ -106,12 +113,39 @@ it("applies accepted Agent scope to native search and bounded read, with durable
         ] as KnowledgeResult[])
   );
   const owner = fixture({ invoke: native as BackendKnowledgePorts["invoke"] });
+  await owner.ready;
+  const discovery = await owner.discovery.createScope({ id: owner.agent.id });
+  const [tool] = discovery.getToolDefinitions({
+    includeToolIds: ["knowledge"],
+  });
+  expect(tool.methods.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(["listLibraries", "read", "search"])
+  );
+
+  owner.saveAgent({
+    ...owner.agent,
+    knowledgeAccess: {
+      ...owner.agent.knowledgeAccess!,
+      allowedLibraryIds: ["allowed", "deleted"],
+    },
+  });
   const directory = await owner.execute("listLibraries");
   expect(directory.status).toBe("completed");
   expect(directory.result).toMatchObject({
-    result: [{ id: "allowed" }],
-    executionMetadata: { sourceCount: 1 },
+    result: [
+      { id: "allowed", availability: "available" },
+      { id: "deleted", availability: "deleted" },
+    ],
+    executionMetadata: {
+      agentId: owner.agent.id,
+      sourceCount: 2,
+      sources: [
+        { libraryId: "allowed", availability: "available" },
+        { libraryId: "deleted", availability: "deleted" },
+      ],
+    },
   });
+  owner.saveAgent(owner.agent);
   const search = await owner.execute("search", {
     query: "fact",
     strategy: "keyword",
@@ -128,7 +162,13 @@ it("applies accepted Agent scope to native search and bounded read, with durable
       ],
       truncated: true,
     },
-    executionMetadata: { sources: [{ chunkId: "chunk-1" }] },
+    executionMetadata: {
+      agentId: owner.agent.id,
+      requestedStrategy: "keyword",
+      actualStrategies: [{ libraryIds: ["allowed"], strategy: "keyword" }],
+      resultCount: 1,
+      sources: [source(1)],
+    },
   });
   expect(native).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -155,7 +195,11 @@ it("applies accepted Agent scope to native search and bounded read, with durable
       chunks: [{ content: "Saved fact 0" }, { content: "Sav" }],
       truncated: true,
     },
-    executionMetadata: { resultCount: 2 },
+    executionMetadata: {
+      agentId: owner.agent.id,
+      resultCount: 2,
+      sources: [source(0), source(1)],
+    },
   });
   native.mockClear();
   expect(
@@ -187,7 +231,7 @@ it("applies accepted Agent scope to native search and bounded read, with durable
     error: { code: "DOCUMENT_READ_FORBIDDEN" },
   });
 });
-it("uses saved model scope and space dimensions, disposes it, and only auto strategy degrades", async () => {
+it("routes each authorized library to its saved space or keyword fallback, with strict semantic errors", async () => {
   const dispose = vi.fn(async () => {}),
     sendEmbedding = vi.fn(async () => ({ data: [{ embedding: [1, 0, 0] }] }));
   let canonicalId = "fixture/embedding";
@@ -215,9 +259,30 @@ it("uses saved model scope and space dimensions, disposes it, and only auto stra
       encodingFormat: "float",
     },
   } as KnowledgeLibrary;
-  const native = vi.fn(async () => []);
+  const native = vi.fn(async (request: ContextKnowledgeRequest) => {
+    if (request.command !== "knowledge_search") throw Error("Expected search");
+    const libraryId = request.args.request.libraryIds[0];
+    return [
+      {
+        ...source(0),
+        sourceType: "knowledge",
+        libraryId,
+        libraryName: libraryId,
+        chunkId: libraryId + "-chunk",
+        title: "Guide",
+        tags: [],
+        content: "Saved fact from " + libraryId,
+        score: libraryId === "allowed" ? 0.2 : 8.5,
+        signals: [],
+      },
+    ] satisfies KnowledgeResult[];
+  });
   const owner = fixture({
-    listLibraries: async () => [semantic],
+    listLibraries: async () => [
+      semantic,
+      library("keyword"),
+      library("private"),
+    ],
     invoke: native as BackendKnowledgePorts["invoke"],
     models: () =>
       ({ createScope }) as unknown as ReturnType<
@@ -281,6 +346,73 @@ it("uses saved model scope and space dimensions, disposes it, and only auto stra
     },
   });
   expect(dispose).toHaveBeenCalledTimes(4);
+
+  owner.saveAgent({
+    ...owner.agent,
+    knowledgeAccess: {
+      ...owner.agent.knowledgeAccess!,
+      allowedLibraryIds: ["allowed", "keyword"],
+    },
+  });
+  native.mockClear();
+  sendEmbedding.mockClear();
+  const result = await owner.execute("search", { query: "Saved fact" });
+  expect(result).toMatchObject({
+    status: "completed",
+    result: {
+      result: {
+        hits: [
+          { libraryId: "allowed", snippet: "Saved fact from allowed" },
+          { libraryId: "keyword", snippet: "Saved fact from keyword" },
+        ],
+      },
+      executionMetadata: {
+        requestedStrategy: "auto",
+        actualStrategies: [
+          { libraryIds: ["allowed"], strategy: "hybrid" },
+          {
+            libraryIds: ["keyword"],
+            strategy: "keyword",
+            degradationReason: expect.stringContaining("尚未建立语义索引"),
+          },
+        ],
+      },
+    },
+  });
+  expect(native).toHaveBeenCalledTimes(2);
+  expect(native).toHaveBeenNthCalledWith(
+    1,
+    {
+      command: "knowledge_search",
+      args: {
+        request: expect.objectContaining({
+          query: "Saved fact",
+          libraryIds: ["allowed"],
+          strategy: "auto",
+          queryVector: [1, 0, 0],
+          spaceId: "space",
+        }),
+      },
+    },
+    expect.any(AbortSignal)
+  );
+  expect(native).toHaveBeenNthCalledWith(
+    2,
+    {
+      command: "knowledge_search",
+      args: {
+        request: {
+          query: "Saved fact",
+          libraryIds: ["keyword"],
+          strategy: "keyword",
+          limit: 16,
+          minScore: 0,
+        },
+      },
+    },
+    expect.any(AbortSignal)
+  );
+  expect(sendEmbedding).toHaveBeenCalledTimes(1);
 });
 it("cancels one pending native read without falling back or blocking a separate task", async () => {
   const started = deferred();

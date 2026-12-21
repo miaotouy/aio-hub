@@ -93,7 +93,7 @@ import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
-import { describeArbitration } from "@/services/decision-arbiter";
+import { describeArbitration, type ArbiterAuditInfo } from "@/services/decision-arbiter";
 import BackgroundTaskDispatchLink from "@/tools/sub-agent/components/BackgroundTaskDispatchLink.vue";
 import ExternalAgentDispatchLink from "@/tools/external-agent-workbench/ExternalAgentDispatchLink.vue";
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
@@ -476,7 +476,7 @@ const vcpStatusLabel = computed(() => {
   }
 });
 
-// ----- 放行源徽标（§3.2，旁路审计映射 + executor rule 旁路） -----
+// 工具审批来源
 // action 语义统一由 describeArbitration 判定，禁止在此把 escalate 当作
 // approve 渲染（否则人工审批弹窗出现前会误显示「Jev 自动放行」）。
 interface AuditBadge {
@@ -497,9 +497,12 @@ const auditBadge = computed<AuditBadge | null>(() => {
   if (toolCalls.value.length !== 1) return null;
   const tc = toolCalls.value[0];
   if (!tc) return null;
-  const presentation = describeArbitration(
-    toolCallingStore.getAuditRecord?.(tc.requestId)
-  );
+  // VCP 请求 ID 可在下一轮复用。后台任务以当前消息保存的审批结果为准。
+  const metadata = tc.resultMetadata;
+  const audit = metadata?.taskId
+    ? (metadata.approvalAudit as ArbiterAuditInfo | undefined)
+    : toolCallingStore.getAuditRecord?.(tc.requestId);
+  const presentation = describeArbitration(audit);
   if (presentation?.kind === "jev" || presentation?.kind === "llm") {
     const engine = presentation.kind;
     const label = engine === "llm" ? "LLM" : "Jev";
@@ -534,7 +537,7 @@ const auditBadge = computed<AuditBadge | null>(() => {
       tone: "success",
     };
   }
-  if (presentation?.kind === "manual") {
+  if (presentation?.kind === "manual" && tc.status !== "denied") {
     return { key: "manual", label: "人工确认放行", tone: "primary" };
   }
   if (tc.resultMetadata?.approvalOrigin === "rule") {

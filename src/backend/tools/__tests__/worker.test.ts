@@ -164,7 +164,13 @@ it("runs the packaged Bun tool owner and recovers its task receipt across proces
         settingsSchema: {
           version: "1",
           properties: {
-            flag: { type: "boolean", default: true, label: "Flag" },
+            flag: {
+              id: "flag",
+              label: "Flag",
+              component: "ElSwitch",
+              modelPath: "flag",
+              defaultValue: true,
+            },
           },
         },
       })

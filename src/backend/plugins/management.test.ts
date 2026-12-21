@@ -5,9 +5,19 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PluginManagement } from "./management";
+import type { PluginRecyclePort } from "./package-store";
+import type {
+  PluginSettingItem,
+  SettingsSchema,
+} from "../../services/plugin-types";
 import type { PluginSettingsSave } from "../../shared/runtime/plugins";
 let root: string, dev: string;
 const owners: PluginManagement[] = [];
+const setting = (
+  id: string,
+  component: PluginSettingItem["component"],
+  defaultValue: PluginSettingItem["defaultValue"]
+) => ({ id, label: id, component, modelPath: id, defaultValue });
 const manifest = (patch: Record<string, unknown> = {}) => ({
   id: "fixture",
   name: "Fixture",
@@ -20,24 +30,20 @@ const manifest = (patch: Record<string, unknown> = {}) => ({
   settingsSchema: {
     version: "1",
     properties: {
-      name: { type: "string", default: "default", label: "Name" },
-      count: { type: "number", default: 1, label: "Count" },
-      flag: { type: "boolean", default: true, label: "Flag" },
+      name: setting("name", "ElInput", "default"),
+      count: setting("count", "ElInputNumber", 1),
+      flag: setting("flag", "ElSwitch", true),
       internal: {
-        type: "string",
-        default: "internal-default",
+        ...setting("internal", "ElInput", "internal-default"),
         internal: true,
-        label: "Internal",
       },
       private: {
-        type: "string",
-        default: "private-default",
+        ...setting("private", "ElInput", "private-default"),
         secret: true,
-        internal: true,
-        label: "Private",
+        layout: "hidden",
       },
     },
-  },
+  } satisfies SettingsSchema,
   ...patch,
 });
 async function writeManifest(
@@ -50,8 +56,12 @@ async function writeManifest(
   await fs.writeFile(file, JSON.stringify(manifest(patch)));
   return file;
 }
-function owner(development?: string, changed?: () => void) {
-  const p = new PluginManagement(root, development, changed);
+function owner(
+  development?: string,
+  changed?: () => void,
+  recycle?: PluginRecyclePort
+) {
+  const p = new PluginManagement(root, development, changed, recycle);
   owners.push(p);
   return p;
 }
@@ -119,6 +129,39 @@ it("discovers installed and host-approved development manifests without executin
     code: "PLUGIN_ID_CONFLICT",
   });
 });
+it("lists and removes installed plugins with old settings while requiring an update to edit them", async () => {
+  const p = owner(undefined, undefined, ({ path }) =>
+    fs.rename(path, config() + ".recycled-plugin")
+  );
+  const pending = await command(p, { name: "draft" });
+  const raw = JSON.stringify({ version: "old", name: "saved" });
+  await fs.mkdir(path.dirname(config()), { recursive: true });
+  await fs.writeFile(config(), raw);
+  const filename = await writeManifest({
+    host: { appVersion: "*", apiVersion: 2 },
+    settingsSchema: {
+      version: "old",
+      properties: {
+        name: { type: "string", default: "old-default", internal: true },
+        ffmpegPath: { type: "path", label: "FFmpeg" },
+      },
+    },
+  });
+  const catalog = await p.readCatalog();
+  expect(catalog.entries.map((entry) => entry.id)).toEqual(["fixture"]);
+  expect(catalog.failures).toEqual([]);
+  expect(JSON.stringify(catalog)).not.toContain("old-default");
+  await expect(p.readSettings("fixture")).rejects.toMatchObject({
+    code: "PLUGIN_SETTINGS_UPDATE_REQUIRED",
+  });
+  await expect(p.saveSettings(pending)).rejects.toMatchObject({
+    code: "PLUGIN_SETTINGS_UPDATE_REQUIRED",
+  });
+  await p.packageStore.remove("fixture", new AbortController().signal);
+  await expect(fs.stat(filename)).rejects.toMatchObject({ code: "ENOENT" });
+  expect((await p.readCatalog()).entries).toEqual([]);
+  expect(await fs.readFile(config(), "utf8")).toBe(raw);
+});
 it("preserves legacy bytes, unknown/private fields and typed empty values while backing up the first saved edit", async () => {
   const raw = Buffer.from(
     "\uFEFF" +
@@ -149,7 +192,7 @@ it("preserves legacy bytes, unknown/private fields and typed empty values while 
     expect((await fs.stat(config())).mode & 0o777).toBe(0o600);
   const updated = manifest().settingsSchema;
   updated.version = "2";
-  updated.properties.name.default = "new default";
+  updated.properties.name.defaultValue = "new default";
   await writeManifest({ settingsSchema: updated });
   expect((await owner().readSettings("fixture")).values).toMatchObject({
     name: "",

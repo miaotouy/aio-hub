@@ -39,7 +39,13 @@ const manifest = (version = "1", extra = {}) => ({
   settingsSchema: {
     version: "1",
     properties: {
-      label: { type: "string", label: "Label", default: "default" },
+      label: {
+        id: "label",
+        label: "Label",
+        component: "ElInput",
+        modelPath: "label",
+        defaultValue: "default",
+      },
     },
   },
   ...extra,

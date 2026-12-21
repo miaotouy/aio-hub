@@ -121,7 +121,15 @@ async function fixture() {
       },
       settingsSchema: {
         version: "1",
-        properties: { label: { type: "string", default: "default" } },
+        properties: {
+          label: {
+            id: "label",
+            label: "Label",
+            component: "ElInput",
+            modelPath: "label",
+            defaultValue: "default",
+          },
+        },
       },
       methods: [
         "echo",

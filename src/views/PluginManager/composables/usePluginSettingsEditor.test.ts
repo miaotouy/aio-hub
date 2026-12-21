@@ -33,10 +33,39 @@ const snapshot = (
   schemaRevision: "schema",
   schema: {
     version: "1",
-    properties: { name: { type: "string", default: "default", label: "Name" } },
+    properties: {
+      name: {
+        id: "name",
+        label: "Name",
+        component: "ElInput",
+        modelPath: "name",
+        defaultValue: "default",
+      },
+    },
   },
   values: { name, private: "hidden" },
   publicValues: { name },
+});
+it("keeps the draft and drops retry when the installed settings format requires an update", async () => {
+  const editor = scope.run(() => usePluginSettingsEditor(() => "first"))!;
+  await flushPromises();
+  editor.update({ name: "draft" });
+  mocks.save.mockRejectedValueOnce(
+    Object.assign(Error("Please update the plugin"), {
+      code: "PLUGIN_SETTINGS_UPDATE_REQUIRED",
+    })
+  );
+  expect(await editor.save()).toBe(false);
+  expect(editor.state.value).toMatchObject({
+    snapshot: null,
+    draft: { name: "draft" },
+    pending: null,
+    error: "Please update the plugin",
+  });
+  expect(await editor.save()).toBe(false);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+  expect(await editor.reload()).toBe(true);
+  expect(editor.state.value?.draft).toEqual({ name: "saved" });
 });
 let scope: EffectScope;
 beforeEach(() => {

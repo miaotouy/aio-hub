@@ -16,14 +16,28 @@ import type {
   PluginStatesSnapshot,
 } from "../../shared/runtime/plugins";
 import { assertArguments, assertJson } from "../tools/types";
-import { PluginCatalog, pluginId, pluginError, hash } from "./catalog";
+import {
+  PluginCatalog,
+  hasSettingItems,
+  pluginId,
+  pluginError,
+  hash,
+} from "./catalog";
 import type { SettingsSchema } from "../../services/plugin-types";
 const STATES = "plugin-manager/plugin-states.json";
+function requireSettingItems(schema?: SettingsSchema) {
+  if (schema && !hasSettingItems(schema))
+    pluginError(
+      "PLUGIN_SETTINGS_UPDATE_REQUIRED",
+      "插件使用旧版配置格式，请更新插件后再编辑配置"
+    );
+  return schema;
+}
 function configValues(doc: Record<string, unknown>, schema?: SettingsSchema) {
   const defaults: Record<string, unknown> = {};
   for (const [key, p] of Object.entries(schema?.properties ?? {})) {
-    if ("defaultValue" in p) defaults[key] = structuredClone(p.defaultValue);
-    else if ("default" in p) defaults[key] = structuredClone(p.default);
+    if (p.defaultValue !== undefined)
+      defaults[key] = structuredClone(p.defaultValue);
   }
   const { version: _, ...saved } = doc;
   return { ...defaults, ...saved };
@@ -39,13 +53,8 @@ function validateValues(
       /^__.*Backend$/.test(key)
     )
       pluginError("INVALID_ARGUMENTS", "配置键无效，请重新加载后保存");
-    const p = schema?.properties[key] as unknown as
-      Record<string, unknown> | undefined;
+    const p = schema?.properties[key];
     if (!p) continue;
-    if (p.type !== undefined && typeof v !== p.type)
-      pluginError("INVALID_ARGUMENTS", "插件配置类型不匹配，请检查输入值");
-    if (Array.isArray(p.enum) && !p.enum.includes(v))
-      pluginError("INVALID_ARGUMENTS", "请选择插件支持的配置选项");
     if (
       (p.component === "ElSwitch" && typeof v !== "boolean") ||
       (p.component === "ElInputNumber" && typeof v !== "number") ||
@@ -121,9 +130,10 @@ export class PluginManagement {
       const id = relative.split("/")[1];
       pluginId(id);
       const { doc } = await this.load(relative);
+      const schema = entries.find((e) => e.id === id)?.manifest.settingsSchema;
       validateValues(
         configValues(doc),
-        entries.find((e) => e.id === id)?.manifest.settingsSchema
+        schema && hasSettingItems(schema) ? schema : undefined
       );
     }
   }
@@ -171,11 +181,8 @@ export class PluginManagement {
       publicValues: Record<string, unknown> = {};
     for (const [key, p] of Object.entries(schema?.properties ?? {}))
       if (
-        !("internal" in p && p.internal) &&
-        !(
-          "layout" in p &&
-          (p as unknown as Record<string, unknown>).layout === "hidden"
-        ) &&
+        !p.internal &&
+        p.layout !== "hidden" &&
         Object.prototype.hasOwnProperty.call(values, key)
       )
         publicValues[key] = structuredClone(values[key]);
@@ -193,8 +200,9 @@ export class PluginManagement {
     return this.track(async () => {
       pluginId(id);
       const entry = await this.catalog.get(id);
+      const schema = requireSettingItems(entry.manifest.settingsSchema);
       const { doc } = await this.load(`plugins-config/${id}/config.json`);
-      return this.settingsSnapshot(id, doc, entry.manifest.settingsSchema);
+      return this.settingsSnapshot(id, doc, schema);
     });
   }
   private statesSnapshot(doc: Record<string, unknown>): PluginStatesSnapshot {
@@ -282,7 +290,7 @@ export class PluginManagement {
       fingerprint,
       async (doc) => {
         const entry = await this.catalog.get(c.id),
-          schema = entry.manifest.settingsSchema;
+          schema = requireSettingItems(entry.manifest.settingsSchema);
         const before = this.settingsSnapshot(c.id, doc, schema);
         if (before.schemaRevision !== c.schemaRevision)
           pluginError("SCHEMA_CHANGED", "插件配置项已更新，请重新加载后保存");

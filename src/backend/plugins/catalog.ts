@@ -102,9 +102,7 @@ export function parseDocument(bytes: Buffer): Record<string, unknown> {
     );
   }
 }
-export function settingsSchema(
-  value: unknown
-): asserts value is SettingsSchema | undefined {
+function validateSettingsEnvelope(value: unknown) {
   if (value === undefined) return;
   assertArguments(value);
   if (
@@ -116,26 +114,26 @@ export function settingsSchema(
   assertArguments(value.properties);
   if (Object.keys(value.properties).length > 512)
     pluginError("PLUGIN_MANIFEST_INVALID", "插件配置项过多");
-  for (const [key, field] of Object.entries(value.properties)) {
-    if (
-      !key ||
-      ["version", "__proto__", "constructor", "prototype"].includes(key) ||
-      /^__.*Backend$/.test(key)
-    )
-      pluginError("PLUGIN_MANIFEST_INVALID", "插件配置键无效");
-    assertArguments(field);
-    if (
-      field.type !== undefined &&
-      !["string", "number", "boolean"].includes(field.type as string)
-    )
-      pluginError("PLUGIN_MANIFEST_INVALID", "插件配置类型无效");
-    if (
-      field.default !== undefined &&
-      field.type !== undefined &&
-      typeof field.default !== field.type
-    )
-      pluginError("PLUGIN_MANIFEST_INVALID", "插件配置默认值类型无效");
-  }
+}
+
+/** The manifest envelope has already been validated during discovery. */
+export function hasSettingItems(schema: SettingsSchema): boolean {
+  return Object.entries(schema.properties).every(
+    ([key, field]) =>
+      key &&
+      !/[.\[\]]/.test(key) &&
+      !["version", "__proto__", "constructor", "prototype"].includes(key) &&
+      !/^__.*Backend$/.test(key) &&
+      field !== null &&
+      typeof field === "object" &&
+      typeof field.id === "string" &&
+      field.id.length > 0 &&
+      typeof field.label === "string" &&
+      typeof field.component === "string" &&
+      field.component.length > 0 &&
+      field.modelPath === key &&
+      (field.options === undefined || Array.isArray(field.options))
+  );
 }
 function manifest(value: Record<string, unknown>): PluginManifest {
   pluginId(value.id);
@@ -181,7 +179,7 @@ function manifest(value: Record<string, unknown>): PluginManifest {
     assertArguments(spec[field]);
     for (const filename of Object.values(spec[field])) checkPath(filename);
   }
-  settingsSchema(value.settingsSchema);
+  validateSettingsEnvelope(value.settingsSchema);
   return value as unknown as PluginManifest;
 }
 /** Metadata discovery only; loading plugin code belongs to the runtime owner. */
@@ -341,23 +339,27 @@ export class PluginCatalog {
   async read(): Promise<PluginCatalogSnapshot> {
     const catalog = await this.entries();
     // Dedicated settings reads carry private defaults; directory consumers only need presentation metadata.
-    for (const e of catalog.entries)
-      for (const field of Object.values(
-        e.manifest.settingsSchema?.properties ?? {}
-      )) {
-        const data = field as unknown as Record<string, unknown>;
-        const props = data.props as Record<string, unknown> | undefined;
+    for (const { manifest } of catalog.entries) {
+      const schema = manifest.settingsSchema;
+      if (!schema) continue;
+      if (!hasSettingItems(schema)) {
+        // Keep the settings tab reachable so it can explain the required update.
+        manifest.settingsSchema = { version: schema.version, properties: {} };
+        continue;
+      }
+      for (const field of Object.values(schema.properties)) {
         if (
-          data.secret ||
-          data.internal ||
-          data.layout === "hidden" ||
-          props?.type === "password" ||
-          props?.showPassword
+          field.secret ||
+          field.internal ||
+          field.layout === "hidden" ||
+          field.props?.type === "password" ||
+          field.props?.showPassword
         ) {
-          delete data.default;
-          delete data.defaultValue;
+          delete (field as { default?: unknown }).default;
+          delete field.defaultValue;
         }
       }
+    }
     return { entries: catalog.entries, failures: catalog.failures };
   }
 }

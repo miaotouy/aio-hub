@@ -33,6 +33,14 @@ export function usePluginSettingsEditor(selectedId: () => string | undefined) {
   });
   function report(editor: Editor, cause: unknown) {
     if (stopped) return;
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      cause.code === "PLUGIN_SETTINGS_UPDATE_REQUIRED"
+    ) {
+      editor.snapshot = null;
+      editor.pending = null;
+    }
     editor.error =
       cause instanceof Error ? cause.message : "插件配置暂时无法更新，请重试";
     errors.handle(cause, { showToUser: false });
@@ -146,13 +154,13 @@ export function usePluginSettingsEditor(selectedId: () => string | undefined) {
   }
   function update(value: Record<string, unknown>) {
     const e = state.value;
-    if (!e || e.saving || e.loading || e.pending) return;
+    if (!e?.snapshot || e.saving || e.loading || e.pending) return;
     e.draft = clone(value);
     e.dirty = true;
   }
   function touch() {
     const e = state.value;
-    if (e && !e.loading && !e.saving && !e.pending) e.dirty = true;
+    if (e?.snapshot && !e.loading && !e.saving && !e.pending) e.dirty = true;
   }
   onScopeDispose(() => {
     stopped = true;

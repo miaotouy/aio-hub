@@ -858,7 +858,15 @@ async function seedArchivedPlugin() {
     main: "index.js",
     settingsSchema: {
       version: "1",
-      properties: { count: { type: "number", default: 1, label: "Count" } },
+      properties: {
+        count: {
+          id: "count",
+          label: "Count",
+          component: "ElInputNumber",
+          modelPath: "count",
+          defaultValue: 1,
+        },
+      },
     },
   };
   const files = {
@@ -1000,7 +1008,13 @@ it("validates retained settings against an imported plugin schema before committ
       settingsSchema: {
         version: "2",
         properties: {
-          count: { type: "string", default: "new", label: "Count" },
+          count: {
+            id: "count",
+            label: "Count",
+            component: "ElInput",
+            modelPath: "count",
+            defaultValue: "new",
+          },
         },
       },
     }),

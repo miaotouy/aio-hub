@@ -17,11 +17,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { usePluginSettingsEditor } from "../composables/usePluginSettingsEditor";
-import type {
-  PluginProxy,
-  SettingsSchema,
-  SettingsProperty,
-} from "@/services/plugin-types";
+import type { PluginProxy } from "@/services/plugin-types";
 import type { SettingItem } from "@/types/settings-renderer";
 import { customMessage } from "@/utils/customMessage";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
@@ -38,81 +34,14 @@ const editor = settings.state;
 const formData = computed(() => editor.value?.draft ?? {});
 const loading = computed(() => editor.value?.loading ?? false);
 const saving = computed(() => editor.value?.saving ?? false);
-const settingsSchema = computed<SettingsSchema | undefined>(
-  () => editor.value?.snapshot?.schema
+const settingsItems = computed<SettingItem[]>(() =>
+  Object.values(editor.value?.snapshot?.schema?.properties ?? {}).flatMap(
+    ({ internal, layout, hint, keywords, ...item }) =>
+      internal || layout === "hidden"
+        ? []
+        : [{ ...item, layout, hint: hint ?? "", keywords: keywords ?? "" }]
+  )
 );
-
-// 计算属性：配置项列表（转换为 SettingItem 数组）
-const settingsItems = computed<SettingItem[]>(() => {
-  if (!settingsSchema.value) return [];
-
-  return Object.entries(settingsSchema.value.properties)
-    .filter(([_, property]) => {
-      // 过滤掉隐藏项或内部项
-      const p = property as any;
-      if ("layout" in p && p.layout === "hidden") return false;
-      if ("internal" in p && p.internal) return false;
-      return true;
-    })
-    .map(([key, property]) => {
-      // 如果已经是完整的 SettingItem，直接使用
-      if ("component" in property && "modelPath" in property) {
-        return property as SettingItem;
-      }
-
-      // 否则从旧格式的 SettingsProperty 转换
-      const oldProp = property as SettingsProperty;
-
-      // 自动推断组件类型
-      let component: string;
-      let layout: "inline" | "block" = "block";
-
-      if (oldProp.enum && oldProp.enum.length > 0) {
-        component = "ElSelect";
-      } else if (oldProp.type === "boolean") {
-        component = "ElSwitch";
-        layout = "inline";
-      } else if (oldProp.type === "number") {
-        component = "ElInputNumber";
-      } else {
-        component = "ElInput";
-      }
-
-      // 构建 props
-      const props: Record<string, any> = {};
-      if (oldProp.secret) {
-        props.type = "password";
-        props.showPassword = true;
-      }
-      if (component === "ElInput") {
-        props.placeholder = `请输入${oldProp.label}`;
-      } else if (component === "ElSelect") {
-        props.placeholder = `请选择${oldProp.label}`;
-      } else if (component === "ElInputNumber") {
-        props.placeholder = `请输入${oldProp.label}`;
-        props.style = { width: "100%" };
-      }
-
-      // 构建 options
-      const options = oldProp.enum?.map((value) => ({
-        label: String(value),
-        value: value,
-      }));
-
-      return {
-        id: key,
-        label: oldProp.label,
-        component: component as any,
-        modelPath: key,
-        hint: oldProp.description || "",
-        defaultValue: oldProp.default,
-        layout,
-        props,
-        options,
-        keywords: `${key} ${oldProp.label} ${oldProp.description || ""}`,
-      } as SettingItem;
-    });
-});
 function handleSettingsUpdate(value: Record<string, unknown>) {
   settings.update(value);
 }
@@ -155,13 +84,16 @@ async function saveConfig() {
     </div>
 
     <div
-      v-else-if="plugin && (!settingsSchema || settingsItems.length === 0)"
+      v-else-if="plugin && !editor?.error && settingsItems.length === 0"
       class="empty-state"
     >
       <el-empty description="该插件没有可配置项" :image-size="100" />
     </div>
 
-    <div v-else-if="plugin && editor?.snapshot" class="settings-content">
+    <div
+      v-else-if="plugin && editor?.snapshot && settingsItems.length"
+      class="settings-content"
+    >
       <div class="settings-header">
         <h3 class="settings-title">{{ plugin.name }} - 设置</h3>
         <div class="header-actions">

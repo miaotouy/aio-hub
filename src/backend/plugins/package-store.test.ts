@@ -21,7 +21,15 @@ const manifest = (id: string, version: string) => ({
   main: "index.js",
   settingsSchema: {
     version: "1",
-    properties: { label: { type: "string", label: "Label", default: version } },
+    properties: {
+      label: {
+        id: "label",
+        label: "Label",
+        component: "ElInput",
+        modelPath: "label",
+        defaultValue: version,
+      },
+    },
   },
 });
 async function seed(relative: string, version: string, id = "fixture") {

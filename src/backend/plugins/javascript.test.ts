@@ -138,8 +138,20 @@ async function fixture(code?: string, patch: Record<string, unknown> = {}) {
       settingsSchema: {
         version: "1",
         properties: {
-          counter: { type: "number", default: 0 },
-          label: { type: "string", default: "saved" },
+          counter: {
+            id: "counter",
+            label: "Counter",
+            component: "ElInputNumber",
+            modelPath: "counter",
+            defaultValue: 0,
+          },
+          label: {
+            id: "label",
+            label: "Label",
+            component: "ElInput",
+            modelPath: "label",
+            defaultValue: "saved",
+          },
         },
       },
       ...patch,

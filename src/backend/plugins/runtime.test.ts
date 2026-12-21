@@ -104,11 +104,19 @@ async function fixture(
     settingsSchema: {
       version: "1",
       properties: {
-        flag: { type: "boolean", default: true, label: "Flag" },
+        flag: {
+          id: "flag",
+          label: "Flag",
+          component: "ElSwitch",
+          modelPath: "flag",
+          defaultValue: true,
+        },
         secret: {
-          type: "string",
-          default: "private-default",
-          secret: true,
+          id: "secret",
+          component: "ElInput",
+          modelPath: "secret",
+          defaultValue: "private-default",
+          props: { type: "password" },
           label: "Secret",
         },
       },

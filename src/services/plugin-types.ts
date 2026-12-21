@@ -47,43 +47,34 @@ export interface PluginUiConfig {
  * 插件类型
  */
 export type PluginType = "javascript" | "sidecar" | "native";
-/**
- * 配置项类型（保留用于向后兼容）
- * @deprecated 请直接使用 SettingItem 类型
- */
-export type SettingsPropertyType = "string" | "number" | "boolean";
-
-/**
- * 配置项定义（保留用于向后兼容）
- * @deprecated 请直接使用 SettingItem 类型
- */
-export interface SettingsProperty {
-  /** 配置项类型 */
-  type: SettingsPropertyType;
-  /** 默认值 */
-  default: string | number | boolean;
-  /** 显示标签 */
-  label: string;
-  /** 详细描述 */
-  description?: string;
-  /** 是否为敏感信息（如密码、API Key） */
-  secret?: boolean;
-  /** 是否为内部配置（不显示在设置界面） */
+/** 可写入插件清单的静态设置项。modelPath 与配置文件中的顶层键一致。 */
+export interface PluginSettingItem extends Omit<
+  SettingItem,
+  | "component"
+  | "layout"
+  | "hint"
+  | "keywords"
+  | "props"
+  | "options"
+  | "visible"
+  | "slots"
+  | "defaultValue"
+> {
+  component: Extract<SettingItem["component"], string>;
+  layout?: SettingItem["layout"] | "hidden";
+  hint?: string;
+  keywords?: string;
+  props?: Record<string, import("../shared/runtime/tools").JsonValue>;
+  options?: Extract<SettingItem["options"], readonly unknown[]>;
+  defaultValue?: import("../shared/runtime/tools").JsonValue;
   internal?: boolean;
-  /** 可选值列表（用于下拉选择） */
-  enum?: string[];
+  secret?: boolean;
 }
 
-/**
- * 插件配置模式
- *
- * 插件可以直接使用 SettingItem 类型来定义配置项，以获得更丰富的 UI 渲染能力
- */
+/** 插件配置模式。 */
 export interface SettingsSchema {
-  /** 配置模式版本 */
   version: string;
-  /** 配置项定义 - 支持完整的 SettingItem 配置 */
-  properties: Record<string, SettingItem | SettingsProperty>;
+  properties: Record<string, PluginSettingItem>;
 }
 
 /**

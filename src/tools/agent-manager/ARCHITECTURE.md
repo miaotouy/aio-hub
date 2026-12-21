@@ -237,6 +237,10 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 当前 Agent 的执行权限与审批策略位于“能力与执行 → 执行与权限”，写入 Agent 草稿。全局审批模型由工具调用模块的 `ApprovalSettingsDialog` 独立编辑保存；Agent 编辑器提供快捷入口及已保存模型摘要。模块配置贡献通过 `targetSectionId` 指定分区，VCP 记忆挂在 `memory.recall`，配置继续存于 `moduleConfig["vcp-connector"]`。
 
+### 工具与记录展示
+
+「回复呈现 → 工具与记录展示」的三项偏好分别保存在 `toolDisplay.tool`、`record`、`failure`，缺省时各自跟随全局。旧的 `defaultToolCallCollapsed` 显式布尔值只迁移到 `tool`。工具与方法行的展示方式保存在 `toolDisplay.tools[toolId]` 的 `mode` 与 `methods[methodName]`。含日记或思绪写入方法的工具可选「书写时展开」，其中普通方法跳过该模式。导入导出按展示偏好处理，兼容旧桌面的导出包会为显式工具调用详情附上旧布尔字段。
+
 ### 流式文字特效
 
 编辑分区「交互与呈现 → 回复呈现」中的 `streamEffect` 随 Agent 配置保存，支持六种动效、`none`（关闭）和 `inherit`（跟随聊天全局）。旧 Agent 缺少该字段时默认继承；编辑表单加载时也回落为跟随全局，切换编辑对象时重置。消息渲染使用消息绑定 Agent 的配置，截图模式统一关闭；全局节点进入动画开关与系统减少动态效果偏好继续生效。

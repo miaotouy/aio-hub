@@ -78,7 +78,7 @@ type ImportDecision = {
 | 预设 | `presetMessages`、`presetGroups`、`presetSources`、`displayPresetCount` | 一起处理。保留组合正文全部备选、消息顺序、组状态和显式接管的来源。清除计算缓存。 |
 | 开局 | `greetings`、`defaultGreetingId` | 一起处理。默认项须属于新列表。逐项区分私有附件和本机全局附件。 |
 | 资源 | `icon`、`avatarHistory`、`assets`、`assetGroups` | 私有文件转换为包内引用；表情、内置图标、网络地址按原类型保留。 |
-| 生成与表现 | `parameters`、`llmThinkRules`、`richTextStyleOptions`、`streamEffect`、`defaultToolCallCollapsed`、`virtualTimeConfig`、`regexConfig`、`interactionConfig`、`visualGuideline`、`variableConfig` | 随角色携带。继续复用默认参数清理、版本迁移及各端能力提示。 |
+| 生成与表现 | `parameters`、`llmThinkRules`、`richTextStyleOptions`、`streamEffect`、`toolDisplay`、`virtualTimeConfig`、`regexConfig`、`interactionConfig`、`visualGuideline`、`variableConfig` | 随角色携带。旧 `defaultToolCallCollapsed` 只映射工具详情；兼容旧版导出时按显式工具偏好附加该字段。继续复用默认参数清理、版本迁移及各端能力提示。 |
 | 模型与委派 | `profileId`、`modelId`、`subAgentConfig` | 传模型偏好和继承语义。本机渠道由用户选择；继承调用方时允许空绑定。内置身份由本机判断。 |
 | 世界书 | `worldbookIds`、`worldbookSettings` | 扫描设置随角色携带。源 ID 仅用于源端查书，目标绑定按导入结果生成。 |
 | 本地依赖 | `userProfileId`、`quickActionSetIds`、`knowledgeAccess`、`recallConfig`、`recallSettings` | 分开处理功能设置和实体绑定。分享时说明依赖，已确认可用的本地目标才能接入；知识库访问、思绪绑定沿用各自权限语义。 |

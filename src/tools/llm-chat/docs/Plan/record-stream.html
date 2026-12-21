@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>
+      落笔 · 记录卡交互参考
+    </title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color-scheme: dark;
+        --paper: #22252d;
+        --fg: #edeaf1;
+        --muted: #abaeba;
+        --edge: #ffffff1c;
+        --pink: #f1b7cf;
+        --sky: #9fd4eb;
+        --good: #94d7ba;
+        --warn: #ffb984;
+        background: #181a21;
+        color: var(--fg);
+        font:
+          14px/1.7 system-ui,
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      body.light {
+        color-scheme: light;
+        --paper: #fff;
+        --fg: #292638;
+        --muted: #666779;
+        --edge: #29263822;
+        --pink: #943a5e;
+        --sky: #206486;
+        --good: #217253;
+        --warn: #a23c19;
+        background: #f5f5f9;
+      }
+      main {
+        max-width: 790px;
+        margin: auto;
+        padding: 14px;
+      }
+      nav,
+      header,
+      summary,
+      footer,
+      .meta {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+      }
+      nav {
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--muted);
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--edge);
+      }
+      button,
+      select {
+        font: inherit;
+        color: var(--fg);
+        background: var(--paper);
+        border: 1px solid var(--edge);
+        padding: 4px 9px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--sky);
+      }
+      header {
+        margin: 15px 0 9px;
+      }
+      header span,
+      small,
+      footer,
+      .meta,
+      #process {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      header i {
+        background: var(--paper);
+        border: 1px solid var(--edge);
+        border-radius: 50%;
+        height: 30px;
+        width: 30px;
+        display: grid;
+        place-items: center;
+        font-style: normal;
+        color: var(--pink);
+      }
+      summary {
+        list-style: none;
+        cursor: pointer;
+        min-width: 0;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      summary:before {
+        content: "›";
+        font: 19px/1 system-ui;
+        transition: transform 0.16s;
+      }
+      details[open] > summary:before {
+        transform: rotate(90deg);
+      }
+      #process {
+        margin: 0 0 12px;
+      }
+      #process > summary {
+        font-size: 13px;
+      }
+      #tools {
+        border-left: 1px solid var(--edge);
+        margin: 6px 0 8px 5px;
+        padding-left: 12px;
+      }
+      #tools summary {
+        padding: 4px 0;
+      }
+      pre,
+      .copy {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 225px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        margin: 0;
+      }
+      pre {
+        padding: 9px;
+        background: var(--paper);
+        border-radius: 8px;
+      }
+      .card {
+        --ink: var(--pink);
+        background:
+          linear-gradient(
+            110deg,
+            color-mix(in srgb, var(--ink) 7%, transparent),
+            transparent
+          ),
+          var(--paper);
+        border: 1px solid color-mix(in srgb, var(--ink) 24%, transparent);
+        border-radius: 12px;
+        margin: 10px 0;
+        color: var(--ink);
+      }
+      .recall {
+        --ink: var(--sky);
+      }
+      .card > summary {
+        padding: 12px 14px;
+      }
+      .card b {
+        flex: 1;
+        color: var(--fg);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 550;
+      }
+      .badge {
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .ok {
+        color: var(--good);
+      }
+      .fail {
+        color: var(--warn);
+      }
+      svg {
+        flex: none;
+      }
+      .paper {
+        padding: 0 20px 0 18px;
+      }
+      .meta:after {
+        content: "";
+        height: 1px;
+        background: var(--edge);
+        flex: 1;
+      }
+      .copy {
+        color: var(--fg);
+        font:
+          16px/32px "Songti SC",
+          SimSun,
+          serif;
+        letter-spacing: 0.35px;
+        background: repeating-linear-gradient(
+          transparent 0 31px,
+          var(--edge) 31px 32px
+        );
+        padding: 0 23px 0 0;
+        margin: 5px 0;
+        overflow-anchor: none;
+      }
+      .old {
+        color: var(--muted);
+        text-decoration: line-through;
+      }
+      .nib {
+        position: relative;
+        display: inline-block;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+        user-select: none;
+        color: var(--ink);
+      }
+      .nib svg {
+        position: absolute;
+        bottom: -4px;
+        left: 0;
+        transform-origin: 2px 28px;
+      }
+      .moving svg {
+        animation: write 0.26s ease-in-out infinite alternate;
+      }
+      @keyframes write {
+        0% {
+          transform: rotate(-8deg);
+        }
+        55% {
+          transform: translateY(1px) rotate(4deg);
+        }
+        100% {
+          transform: translate(1px, -2px) rotate(-2deg);
+        }
+      }
+      footer {
+        min-height: 34px;
+        justify-content: space-between;
+      }
+      footer span:first-child {
+        color: var(--ink);
+      }
+      #reply {
+        margin: 15px 0 2px;
+      }
+      aside {
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: 15px;
+        line-height: 1.6;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 450px) {
+        main {
+          padding: 10px;
+        }
+        .paper {
+          padding: 0 12px;
+        }
+        .card > summary {
+          padding: 10px;
+          gap: 6px;
+        }
+        nav {
+          gap: 6px;
+        }
+        .copy {
+          font-size: 15px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .moving svg {
+          animation: none;
+        }
+      }
+      select {
+        max-width: 100%;
+        min-width: 0;
+        width: 155px;
+      }
+      .copy {
+        white-space: normal;
+      }
+      .text,
+      .old {
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <select id="scene" aria-label="模拟场景">
+          <option value="pair">日记 + 思绪</option>
+          <option value="long">
+            长日记 + 普通工具
+          </option>
+          <option value="fail">拒绝写入</option>
+          <option value="dry">
+            思绪修改 · 仅预览
+          </option></select
+        ><button id="replay">↻ 重播</button
+        ><button id="pause">暂停</button
+        ><button id="finish">完成本轮</button
+        ><button id="theme">浅色</button>
+      </nav>
+      <header><i>✦</i><b>咕咕</b><span id="phase"></span></header>
+      <details id="process">
+        <summary id="summary"></summary>
+        <div id="tools"></div>
+      </details>
+      <section id="cards" aria-label="独立记录"></section>
+      <div id="reply"></div>
+      <aside id="hint"></aside>
+      <template id="tpl"
+        ><details class="card">
+          <summary>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20"
+              /></svg
+            ><b></b><span class="badge" role="status"></span>
+          </summary>
+          <div class="paper">
+            <div class="meta"></div>
+            <div class="copy" tabindex="0">
+              <div class="old" hidden></div>
+              <span class="text"></span
+              ><span class="nib" aria-hidden="true"
+                ><svg width="30" height="30" viewBox="0 0 32 32">
+                  <path
+                    d="M2 29Q9 18 21 9"
+                    stroke="currentColor"
+                    fill="none"
+                    stroke-width="1.6"
+                  />
+                  <path
+                    fill="currentColor"
+                    d="M6 23C6 12 17 3 30 2Q29 7 25 11L20 12L24 13Q20 18 15 19L11 19L14 21L7 24Q15 13 24 7Q13 13 6 23Z"
+                  />
+                  <path d="M2 29L4 23L8 25Z" fill="#e1ae6b" /></svg
+              ></span>
+            </div>
+            <footer>
+              <span class="tags"></span><span class="size"></span>
+            </footer>
+          </div></details
+      ></template>
+    </main>
+    <script>
+      // UI 示意。输入已按字段拆好，计时器只模拟上游推送，绝不执行工具。
+      const $ = (id) => document.getElementById(id);
+      const diary = {
+        name: "vcp:DailyNote / create",
+        title: "工位上的第一眼",
+        meta: "日记 · 咕咕　/　12 月 21 日",
+        field: "Content",
+        args: { maid: "咕咕", Date: "2026-12-21" },
+        text: "姐姐转来两张截图，日记又藏进工具详情里了。\n她想在我写到一半的时候就能翻开看看，字尾还得跟着一支笔。\n昨天掉在沙发上的那根羽毛，派上用场了。",
+        tags: "# AIO 开发　# 日常",
+      };
+      const recall = {
+        name: "recall-basic / upsertEntry",
+        title: "读到哪里，就停在哪里",
+        meta: "思绪集　/　界面偏好",
+        field: "content",
+        args: {
+          key: "读到哪里，就停在哪里",
+        },
+        text: "展开一条正在写的记录后，哪怕本轮工具过程自动收起，也保留这页的展开状态。\n往上翻的时候，别把人拽回最后一行。",
+        tags: "# 交互　# 阅读位置",
+        blue: true,
+      };
+      const longText = (label) =>
+        "【首 · " +
+        label +
+        "】\n" +
+        Array.from(
+          { length: 540 },
+          (_, i) =>
+            (i === 270 ? "【中 · " + label + "】\n" : "") +
+            (i + 1) +
+            "　今早窗台上落了一根羽毛。翻回第一页还能看见它。\u{1fab6}\n"
+        ).join("") +
+        "【尾 · " +
+        label +
+        "】";
+      function fixtures(mode) {
+        if (mode === "long")
+          return [
+            {
+              ...diary,
+              title: "翻到第一页 · 长日记",
+              text: longText("日记"),
+            },
+            {
+              name: "示例普通工具 / write",
+              field: "text",
+              args: {},
+              text: longText("普通工具"),
+              rawOnly: true,
+            },
+          ];
+        if (mode === "dry")
+          return [
+            {
+              ...recall,
+              name: "recall-basic / updateEntryContent",
+              field: "replaceWith",
+              args: {
+                key: recall.title,
+                targetContent: "保存后收起。",
+                dryRun: true,
+              },
+              text: "保存后，沿用用户最后一次选择的展开状态。",
+              dry: true,
+            },
+          ];
+        if (mode === "fail") return [{ ...diary, fail: true }];
+        return [diary, recall];
+      }
+      let calls, clock, tick, paused, ended;
+      function createCall(d, index) {
+        const tool = document.createElement("details"),
+          title = document.createElement("summary"),
+          raw = document.createElement("pre");
+        tool.append(title, raw);
+        $("tools").append(tool);
+        const c = {
+          ...d,
+          tool,
+          titleEl: title,
+          raw,
+          body: "",
+          offset: 0,
+          chars: Array.from(d.text),
+        };
+        if (d.rawOnly) return c;
+        const el = $("tpl").content.firstElementChild.cloneNode(true),
+          q = (s) => el.querySelector("." + s);
+        if (d.blue) {
+          el.classList.add("recall");
+          el.querySelector("path").setAttribute(
+            "d",
+            "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z"
+          );
+        }
+        el.open = index === 0;
+        el.querySelector("b").textContent = d.title;
+        q("meta").textContent = d.meta;
+        if (d.args.targetContent) {
+          q("old").hidden = false;
+          q("old").textContent = d.args.targetContent;
+        }
+        $("cards").append(el);
+        return Object.assign(c, {
+          el,
+          copy: q("copy"),
+          txt: q("text"),
+          size: q("size"),
+          tagsEl: q("tags"),
+          nib: q("nib"),
+          badge: q("badge"),
+        });
+      }
+      function update(c, chunk, stage) {
+        c.offset += chunk.length;
+        const s = chunk.join("");
+        c.body += s;
+        const done = stage === "receipt",
+          writing = stage === "stream";
+        const label = writing
+          ? "落笔中"
+          : !done
+            ? "待回执"
+            : c.fail
+              ? "已拒绝 · 未写入"
+              : c.dry
+                ? "仅预览"
+                : "✓ 已保存";
+        c.titleEl.textContent =
+          c.name +
+          " · " +
+          (writing
+            ? "参数生成中"
+            : !done
+              ? "待回执"
+              : c.rawOnly
+                ? "已完成"
+                : label);
+        const args = { ...c.args, [c.field]: c.body };
+        const json = JSON.stringify(args, null, 2);
+        c.raw.textContent = writing ? json.slice(0, -3) : json;
+        if (c.rawOnly) return;
+        const follow =
+          c.el.open &&
+          c.copy.scrollHeight - c.copy.scrollTop - c.copy.clientHeight < 14;
+        if (s) c.txt.append(s);
+        c.size.textContent = c.offset.toLocaleString("zh-CN") + " 字符";
+        c.nib.hidden = !writing;
+        c.nib.classList.toggle("moving", writing && !!s && !paused);
+        c.badge.textContent = label;
+        c.badge.className =
+          "badge" + (done ? (c.fail ? " fail" : c.dry ? "" : " ok") : "");
+        if (!writing) c.tagsEl.textContent = c.tags;
+        if (follow) c.copy.scrollTop = c.copy.scrollHeight;
+      }
+      function step(fast = false) {
+        if (ended) return;
+        let all = true;
+        for (const [i, c] of calls.entries()) {
+          if (c.finished) continue;
+          if (c.offset < c.chars.length) {
+            const n = fast
+              ? c.chars.length
+              : $("scene").value === "long"
+                ? tick === 0
+                  ? 8800
+                  : 97
+                : tick === 0
+                  ? 7
+                  : tick % 12 === 7
+                    ? 0
+                    : [1, 3, 2, 1][(tick + i) % 4];
+            update(c, c.chars.slice(c.offset, c.offset + n), "stream");
+          }
+          if (c.offset === c.chars.length) {
+            c.wait = (c.wait ?? 0) + 1;
+            c.finished = fast || c.wait >= 6 + i * 3;
+            update(c, [], c.finished ? "receipt" : "pending");
+          }
+          if (!c.finished) all = false;
+        }
+        tick++;
+        if (all) {
+          ended = true;
+          clearInterval(clock);
+          $("process").open = false;
+          $("summary").textContent =
+            "本轮过程 · 已结束";
+          $("phase").textContent =
+            "模拟回放 · 已结束";
+          $("pause").disabled = $("finish").disabled = true;
+          $("pause").textContent = "暂停";
+          $("reply").textContent = {
+            fail: "这篇没写进去，草稿留在上面了。",
+            dry: "上面是修改预览，原文还留着。",
+            pair: "姐姐，我写完了。刚才翻开的那页还在。",
+            long: "现在可以翻到开头，检查两份全文。",
+          }[$("scene").value];
+        }
+      }
+      function play() {
+        clearInterval(clock);
+        tick = 0;
+        ended = paused = false;
+        $("cards").replaceChildren();
+        $("tools").replaceChildren();
+        $("reply").textContent = "";
+        $("phase").textContent =
+          "模拟回放 · 生成中";
+        $("summary").textContent =
+          "本轮过程 · 工具调用";
+        $("process").open = false;
+        $("pause").disabled = $("finish").disabled = false;
+        $("pause").textContent = "暂停";
+        const mode = $("scene").value;
+        calls = fixtures(mode).map(createCall);
+        $("hint").textContent =
+          mode === "long"
+            ? "第一包就超过 8192。点暂停，分别在日记和「本轮过程 → 示例普通工具」中检查【首】；完成后再检查【中】【尾】。"
+            : "点标题独立展开或收起。试试展开本轮过程，再点「完成本轮」，看哪一层收了起来。";
+        step();
+        clock = setInterval(() => {
+          if (!paused) step();
+        }, 210);
+      }
+      $("scene").onchange = $("replay").onclick = play;
+      $("finish").onclick = () => step(true);
+      $("pause").onclick = () => {
+        paused = !paused;
+        $("pause").textContent = paused ? "继续" : "暂停";
+        for (const c of calls) c.nib?.classList.remove("moving");
+      };
+      $("theme").onclick = () => {
+        $("theme").textContent = document.body.classList.toggle("light")
+          ? "深色"
+          : "浅色";
+      };
+      play();
+    </script>
+  </body>
+</html>

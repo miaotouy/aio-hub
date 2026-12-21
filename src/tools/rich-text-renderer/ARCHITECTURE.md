@@ -131,7 +131,13 @@ graph TD
 
 日记卡片展示标题、日期、署名、文件夹、Markdown 正文与标签；更新卡片标题显示“更新日记 · 名称”，名称依次取文件名、文件夹、署名，收起时仍可辨认更新对象。展开后显示原文和替换内容，空替换表示删除。正文复用 CustomParser 和 AstNodeRenderer，并继承所在消息的 Markdown 样式与资源上下文。旧 `<<<DailyNoteStart>>>` 围栏由 `parseVcpDailyNote` 提取头部字段并保留正文。卡片使用现有主题主色、文字、背景、边框和模糊变量，窄容器下更新内容纵向排列；折叠状态沿用渲染器视图状态。
 
+桌面聊天的[原生写记录调用](../llm-chat/docs/Plan/record-stream.md)由消息列表展示。它复用 `resolveDailyNoteDisplay` 的日记字段，流式阶段用文本节点展示，字段完成后由 `NativeRecordMarkdown` 渲染禁用原始 HTML 的 Markdown。附件、媒体和工作区链接经消息资源上下文解析。
+
 富文本测试页的「VCP 日记」预设可走查创建、更新和旧格式在当前主题中的效果。
+
+`RichTextRenderer` 与直接挂载的 `VcpToolNode` 都接受 `toolDisplay`。日记按 `vcp:DailyNote` 的创建或更新方法读取记录偏好；旧日记围栏按创建处理。仅收到旧折叠开关时，日记默认展开。工具结果围栏只带展示名，按工具结果状态读取通用策略。失败摘要保留在卡头，点开展示完整回执。
+
+同一消息的多个渲染区域分别传入稳定的 `disclosureScope`。宿主按消息保存手动开合与正文滚动位置，渲染器按区域、节点路径和卡片类型区分各条记录。默认开合只在展示时计算，手动操作才会通知消息列表。截图可强制展开、强制收起、按配置显示，或沿用宿主提供的阅读状态。
 
 ### 3.1 稳定区与待定区 (Stable vs Pending)
 
@@ -541,6 +547,8 @@ src/tools/rich-text-renderer/
 | `seamlessMode`             | `boolean`                      | `false`            | HTML 预览无边框模式                    |
 | `defaultCodeBlockExpanded` | `boolean`                      | `false`            | 代码块默认展开                         |
 | `defaultToolCallCollapsed` | `boolean`                      | `false`            | 工具调用默认折叠                       |
+| `toolDisplay`              | `ToolDisplayContext`           | —                  | 工具、记录和失败回执的展示偏好         |
+| `disclosureScope`          | `string`                       | —                  | 消息内渲染区域的稳定标识               |
 | `enableCdnLocalizer`       | `boolean`                      | `true`             | 是否启用 CDN 资源本地化                |
 | `throttleMs`               | `number`                       | `80`               | AST 更新节流时间（ms）                 |
 | `enableEnterAnimation`     | `boolean`                      | `true`             | 是否启用节点进入动画                   |

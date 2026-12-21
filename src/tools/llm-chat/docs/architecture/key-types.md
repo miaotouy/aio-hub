@@ -173,7 +173,7 @@
 
 ### 5.9 UI 偏好
 
-- `defaultToolCallCollapsed`: UI 中工具调用消息块是否默认折叠的偏好开关。
+- `toolDisplay`: `tool`、`record` 和 `failure` 分别设置工具详情、记录卡片和失败展示。`tools[toolId].mode` 与 `tools[toolId].methods[methodName]` 保存智能体精细覆盖。旧 `defaultToolCallCollapsed` 显式值只迁移到 `tool`。
 - `visualGuideline`: 视觉化输出指南，用于在上下文中指导 LLM 如何使用 HTML/CSS/JS 进行可视化输出。
 - `avatarHistory`: (`string[]`，仅 `ChatAgent` 运行时字段) 历史头像的相对文件名列表，由系统自动维护，供头像选择器快速展示历史选项。
 

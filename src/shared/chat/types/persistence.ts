@@ -14,12 +14,6 @@
 
 import type { ChatSessionIndex } from "../session";
 
-export interface PersistenceMeta {
-  schema: 1;
-  revision: number;
-  committedAt: string;
-}
-
 export interface FavoriteFolder {
   id: string;
   name: string;
@@ -34,59 +28,6 @@ export interface SessionsIndex {
   currentSessionId: string | null;
   sessions: ChatSessionIndex[];
   favoriteFolders?: FavoriteFolder[];
-  _persistence?: PersistenceMeta;
-}
-
-export type PersistReason =
-  | "session-content"
-  | "session-created"
-  | "session-completed"
-  | "session-import"
-  | "index-mutation"
-  | "current-session"
-  | "delete"
-  | "repair";
-
-export type LlmChatPersistenceKind = "session" | "index" | "corruptionManifest";
-
-export interface AtomicWriteRequest {
-  kind: LlmChatPersistenceKind;
-  sessionId?: string;
-  content: string;
-  revision: number;
-  expectedMinRevision?: number;
-  keepLastValidBackup: boolean;
-}
-
-export interface CommitResult {
-  outcome: "committed" | "staleRejected" | "cancelled" | "coalesced";
-  revision: number;
-  bytes: number;
-  writeMs?: number;
-  syncMs?: number;
-  replaceMs?: number;
-}
-
-export type IndexLoadResult =
-  | { status: "ready"; source: "primary"; index: SessionsIndex }
-  | { status: "recovered"; source: "backup" | "temp"; index: SessionsIndex }
-  | { status: "missing"; sessionsDirectoryEmpty: boolean }
-  | { status: "corrupt"; primaryError: string; backupError?: string }
-  | { status: "unsupported"; detectedVersion?: string }
-  | { status: "io-error"; error: unknown };
-
-export interface CorruptionManifestEntry {
-  sessionId: string;
-  originalPath: string;
-  quarantinedPath?: string;
-  reason: string;
-  detectedAt: string;
-}
-
-export interface CorruptionManifest {
-  version: 1;
-  entries: CorruptionManifestEntry[];
-  _persistence: PersistenceMeta;
 }
 
 export interface RecoveryState {

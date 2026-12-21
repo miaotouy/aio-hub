@@ -35,7 +35,6 @@ pub mod file_operations;
 pub mod font_list;
 pub mod git_analyzer;
 pub mod git_committer;
-pub mod llm_chat_persistence;
 pub mod llm_inspector;
 pub mod media_generator_search;
 #[cfg(target_os = "linux")]
@@ -78,7 +77,6 @@ pub use file_operations::*;
 pub use font_list::*;
 pub use git_analyzer::*;
 pub use git_committer::*;
-pub use llm_chat_persistence::*;
 pub use llm_inspector::*;
 pub use media_generator_search::*;
 pub use ocr::*;
@@ -172,9 +170,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         stop_dedup_scan,
         read_file_content_for_diff,
         delete_duplicate_files,
-        // LLM Chat 会话原子持久化
-        llm_chat_atomic_write,
-        llm_chat_delete_session,
         // LLM检查器命令
         start_llm_inspector,
         stop_llm_inspector,

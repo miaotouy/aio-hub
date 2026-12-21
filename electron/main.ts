@@ -133,7 +133,6 @@ import type { LlmKeyState } from "../src/llm-apis/configuration/keyStateRuntime"
 import { CHAT_CONTEXT_PROGRESS } from "../src/shared/runtime/chat-context";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
 import type { LlmConfiguration } from "../src/llm-apis/configuration/configurationRuntime";
-import { LlmChatPersistence } from "./llm-chat-persistence";
 
 import { PluginResources } from "./plugin-resources";
 import { Sidecars } from "./sidecars";
@@ -260,7 +259,6 @@ const llmConfiguration: Pick<LlmConfiguration, "load" | "save"> = {
   load: () => backgroundRuntime.call(0, "configuration.load", null) as ReturnType<LlmConfiguration["load"]>,
   save: (profiles, expectedRevision) => backgroundRuntime.call(0, "configuration.save", { profiles, expectedRevision }) as ReturnType<LlmConfiguration["save"]>,
 };
-const llmChatPersistence = new LlmChatPersistence(app.getPath("userData"));
 const directoryTrees = new DirectoryTrees();
 const directoryJanitor = new DirectoryJanitor({ trashItem: file => shell.trashItem(file), emit: publishOwned });
 const directorySearch = new DirectorySearch(app.getAppPath(), { emit: publishOwned });
@@ -1153,7 +1151,6 @@ const hostShutdown = new HostShutdown({
       () => managedWebviews.shutdown(),
       () => vcpAdminWindow.shutdown(),
       () => dragSessions.shutdown(),
-      () => llmChatPersistence.shutdown(),
       async () => {
         try { await recallBackup.shutdown(); }
         finally { try { await backgroundRuntime.shutdown(); } finally { await recall.shutdown(); } }
@@ -1541,10 +1538,6 @@ async function command(
       );
     case "search_media_generator_data":
       return searchMediaGeneratorData(app.getPath("userData"), args);
-    case "llm_chat_atomic_write":
-      return llmChatPersistence.write(args.request);
-    case "llm_chat_delete_session":
-      return llmChatPersistence.deleteSession(args.request);
     case "set_show_tray_icon":
       return desktopControls.setShowTrayIcon(bool(args.show));
     case "update_tray_setting":

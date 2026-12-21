@@ -396,13 +396,9 @@ Electron 已承接技能发现、资源读写、脚本执行、内置模板安�
 
 ## LLM 会话与草稿
 
-Electron 已接通 `llm_chat_atomic_write` 与 `llm_chat_delete_session`，沿用 `llm-chat/sessions-index.json`、`sessions/`、`sessions-corrupt/` 和 `request-snapshots/` 布局。写入按 revision 排序，旧 revision 返回冲突结果；索引轮换最后可解析的主文件备份，同目录临时文件同步写盘后替换目标。
+Electron 和 Tauri 共用 Bun 后台的 [SQLite 会话仓储](../../src/tools/llm-chat/docs/architecture/data-persistence.md)。窗口通过后台读取和保存消息、索引与请求快照。旧会话 JSON 用于迁移；外部编辑通过带版本的 `session-exports/` 文件导入。
 
-删除先保存持久化删除标记，再清理请求快照并将会话移入 `sessions-trash/`；迟到写入在重启后仍被拒绝。文件和目录访问通过统一应用路径检查，窗口退出时等待已接收的持久化任务完成。
-
-主进程为同路径操作排队，并以目录租约协调其他 Electron 进程。租约每 5 秒更新、30 秒判定过期，获取等待约 5 秒；发生锁失效或超时会返回保存错误。Electron 与 Tauri 沿用独立数据目录，正式迁移按执行待办推进。
-
-输入草稿通过现有配置管理器保存到 `llm-chat/input-drafts.json`。分离窗口将保存操作交给主窗口；真实 Windows 生产资源实例已验证会话切换、刷新、分离/回附和整进程重启恢复。请求快照文件的 revision、格式与大小限制由同一持久化后端承接。
+输入草稿通过配置管理器保存到 `llm-chat/input-drafts.json`。分离窗口将保存操作交给主窗口。
 
 ## LLM 流式搜索
 

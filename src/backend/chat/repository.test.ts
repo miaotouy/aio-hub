@@ -217,24 +217,41 @@ describe("backend session repository", () => {
       expectedRevision: first.revision,
       session: { ...left.index, ...left.detail, name: "Accepted" },
     };
+    command.session.nodes.root.content = textMessageParts("Accepted message");
     const receipt = await a.save(command);
-    await expect(
-      save(
-        b,
-        { ...right.index, ...right.detail, name: "Lost update" },
-        right.index.repositoryRevision!
-      )
-    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    const stale: SessionWriteCommand = {
+      operationId: "stale-window-save",
+      expectedRevision: right.index.repositoryRevision!,
+      session: { ...right.index, ...right.detail, name: "Lost update" },
+    };
+    stale.session.nodes.root.content = textMessageParts("Conflicting message");
+    await expect(b.save(stale)).rejects.toMatchObject({
+      code: "SESSION_REVISION_CONFLICT",
+    });
     expect((await b.list()).sessions).toEqual([
       expect.objectContaining({
         name: "Accepted",
         repositoryRevision: receipt.revision,
       }),
     ]);
+    const latest = (await b.get(first.id))!;
+    expect(latest.detail.nodes.root.content).toEqual(
+      textMessageParts("Accepted message")
+    );
+    const checkpoint = { ...latest.index, ...latest.detail };
+    checkpoint.nodes.root.content = textMessageParts("Newer message");
+    const newer = await save(b, checkpoint, receipt.revision);
+    expect(await a.save(command)).toEqual(receipt);
+    expect(await a.get(first.id)).toMatchObject({
+      index: { repositoryRevision: newer.revision },
+      detail: {
+        nodes: { root: { content: textMessageParts("Newer message") } },
+      },
+    });
     const removed = await a.delete({
       id: first.id,
       operationId: "delete",
-      expectedRevision: receipt.revision,
+      expectedRevision: newer.revision,
     });
     expect(await a.save(command)).toEqual(receipt);
     await expect(save(a, sessionFixture())).rejects.toMatchObject({
@@ -243,6 +260,9 @@ describe("backend session repository", () => {
     await a.close();
     await b.close();
     const restarted = repository();
+    await expect(restarted.save(stale)).rejects.toMatchObject({
+      code: "SESSION_NOT_FOUND",
+    });
     expect(await restarted.save(command)).toEqual(receipt);
     expect(await restarted.get(first.id)).toBeNull();
     expect((await restarted.list()).sessions).toEqual([]);
@@ -250,7 +270,7 @@ describe("backend session repository", () => {
       await restarted.delete({
         id: first.id,
         operationId: "delete",
-        expectedRevision: receipt.revision,
+        expectedRevision: newer.revision,
       })
     ).toEqual(removed);
     await expect(
@@ -310,16 +330,31 @@ describe("backend session repository", () => {
     expect(
       (await fs.readdir(path.join(root, "llm-chat/session-backups"))).length
     ).toBeGreaterThanOrEqual(3);
-    await owner.delete({
+    const edited = await save(
+      owner,
+      { ...loaded.index, ...loaded.detail, name: "Edited in SQLite" },
+      loaded.index.repositoryRevision!
+    );
+    await owner.close();
+    const restarted = repository();
+    expect((await restarted.reconcile()).sessions).toEqual([
+      expect.objectContaining({
+        id: source.id,
+        name: "Edited in SQLite",
+        repositoryRevision: edited.revision,
+      }),
+    ]);
+    expect(await fs.readFile(filename, "utf8")).toBe(JSON.stringify(source));
+    await restarted.delete({
       id: source.id,
       operationId: "remove-legacy",
-      expectedRevision: loaded.index.repositoryRevision!,
+      expectedRevision: edited.revision,
     });
-    expect((await owner.reconcile()).sessions).toEqual([]);
+    expect((await restarted.reconcile()).sessions).toEqual([]);
     await put("llm-chat/sessions/new-file.json", sessionFixture("new-file"));
-    expect((await owner.reconcile()).sessions.map((item) => item.id)).toEqual([
-      "new-file",
-    ]);
+    expect(
+      (await restarted.reconcile()).sessions.map((item) => item.id)
+    ).toEqual(["new-file"]);
   });
   it("keeps reading position out of accepted content and validates tree edits before committing", async () => {
     const owner = repository(),

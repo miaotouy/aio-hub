@@ -58,7 +58,11 @@ vi.mock("../../agent-editor/AgentEditor.vue", () => ({
     <input data-field="name" v-model="modelValue.name" />
     <input data-field="temperature" type="number" v-model.number="modelValue.parameters.temperature" />
     <input data-field="summaryPrompt" v-if="modelValue.parameters.contextCompression" v-model="modelValue.parameters.contextCompression.summaryPrompt" />
-    <input data-field="fold" type="checkbox" v-model="modelValue.defaultToolCallCollapsed" />
+    <select data-field="tool" v-model="modelValue.toolDisplay.tool">
+      <option :value="undefined">跟随全局</option>
+      <option value="expanded">展开</option>
+      <option value="collapsed">折叠</option>
+    </select>
     <input data-field="visualGuideline" v-model="modelValue.visualGuideline" />
   </div>`,
   },
@@ -138,7 +142,11 @@ describe("agent configuration draft persistence", () => {
     const wrapper = openDialog({
       saveAgent: mocks.save.mockImplementation(
         (data: AgentEditData, options: { agentId: string }) => {
-          mocks.agents.set(options.agentId, { ...original, ...data });
+          mocks.agents.set(options.agentId, {
+            id: options.agentId,
+            createdAt: original.createdAt,
+            ...data,
+          });
         }
       ),
     });
@@ -160,7 +168,9 @@ describe("agent configuration draft persistence", () => {
     ).toBe("0.4");
     await wrapper.get("[data-field=temperature]").setValue("0.9");
     await wrapper.get("[data-field=summaryPrompt]").setValue("saved summary");
-    await wrapper.get("[data-field=fold]").setValue(true);
+    const tool = wrapper.get<HTMLSelectElement>("[data-field=tool]");
+    expect(tool.element.value).toBe("expanded");
+    await tool.setValue("collapsed");
     await wrapper
       .get("[data-field=visualGuideline]")
       .setValue("saved guideline");
@@ -173,7 +183,8 @@ describe("agent configuration draft persistence", () => {
       contextPostProcessing: original.parameters!.contextPostProcessing,
       custom: original.parameters!.custom,
     });
-    expect(saved.defaultToolCallCollapsed).toBe(true);
+    expect(saved.toolDisplay).toEqual({ tool: "collapsed" });
+    expect(saved.defaultToolCallCollapsed).toBeUndefined();
     expect(saved.visualGuideline).toBe("saved guideline");
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
@@ -182,9 +193,21 @@ describe("agent configuration draft persistence", () => {
       (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
         .value
     ).toBe("0.9");
+    const reopened = wrapper.get<HTMLSelectElement>("[data-field=tool]");
+    expect(reopened.element.value).toBe("collapsed");
+    reopened.element.selectedIndex = 0;
+    await reopened.trigger("change");
+    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    expect(mocks.save.mock.calls[1][0].toolDisplay).toBeUndefined();
     expect(
-      (wrapper.get("[data-field=fold]").element as HTMLInputElement).checked
-    ).toBe(true);
+      mocks.save.mock.calls[1][0].defaultToolCallCollapsed
+    ).toBeUndefined();
+    await wrapper.setProps({ visible: false });
+    await wrapper.setProps({ visible: true });
+    await flushPromises();
+    expect(
+      wrapper.get<HTMLSelectElement>("[data-field=tool]").element.selectedIndex
+    ).toBe(0);
     wrapper.unmount();
   });
 

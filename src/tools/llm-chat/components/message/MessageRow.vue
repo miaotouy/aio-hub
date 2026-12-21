@@ -325,7 +325,11 @@ const common = computed(() => ({
           >
             {{ localStatus.label }}
           </div>
-          <slot v-if="$slots.default" :toolbar-target="toolbarTarget" />
+          <slot
+            v-if="$slots.default"
+            :toolbar-target="toolbarTarget"
+            :paired-tool-result="pairedToolResult"
+          />
           <CompressionMessage
             v-else-if="message.metadata?.isCompressionNode"
             v-bind="common"

@@ -69,6 +69,7 @@ export type Token =
       raw: string;
       closed: boolean;
       tool_name: string;
+      pendingIdentity?: "tool_name" | "command";
       command: string;
       maid?: string;
       args: Record<string, string>;

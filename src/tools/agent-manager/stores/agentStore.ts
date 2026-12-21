@@ -1,4 +1,5 @@
 import { migrateAgentSchema } from "@/shared/agents/agent-schema";
+import { toolDisplayPreferences } from "@/shared/chat/tool-display";
 import { replaceMessageText } from "../../../shared/chat/content";
 import {
   assertPresetComposition,
@@ -428,8 +429,16 @@ export const useAgentStore = defineStore("llmChatAgent", {
         projection(this).remember(snapshot);
         delete this.repositoryUpdates[agentId];
         const latest = this.agents.find((agent) => agent.id === agentId);
-        if (latest)
-          Object.assign(latest, mergeAgentSnapshot(snapshot, before, latest));
+        if (latest) {
+          const merged = mergeAgentSnapshot(snapshot, before, latest);
+          for (const key of [
+            "toolDisplay",
+            "defaultToolCallCollapsed",
+          ] as const) {
+            if (!(key in merged)) delete latest[key];
+          }
+          Object.assign(latest, merged);
+        }
       });
     },
 
@@ -451,7 +460,15 @@ export const useAgentStore = defineStore("llmChatAgent", {
           copyAgent(this.getAgentById(agentId)!)
         );
       } else {
-        await this.saveAgentDraft(agentId, data);
+        // 跨窗口表单经过 JSON 序列化，缺省的展示偏好在这里清除。
+        const preferences = toolDisplayPreferences(data);
+        await this.saveAgentDraft(agentId, {
+          ...data,
+          toolDisplay: Object.keys(preferences).length
+            ? preferences
+            : undefined,
+          defaultToolCallCollapsed: undefined,
+        });
       }
       return agentId;
     },

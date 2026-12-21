@@ -5,6 +5,19 @@ import { DEFAULT_SETTINGS } from "@/shared/chat/default-settings";
 import { createPluginSettingsSections } from "../../composables/settings/plugin-settings-projection";
 import { normalizePluginChatSettings } from "@/shared/runtime/plugin-chat-settings";
 import { groupPages, searchSettings } from "./settingsNavigation";
+import { settingsConfig } from "./settingsConfig";
+
+it.each([
+  ["工具调用默认折叠", "toolDetailDisplay"],
+  ["书写时展开", "recordCardDisplay"],
+  ["错误摘要", "toolFailureDisplay"],
+])("routes the %s search to its tool and record setting", (query, id) => {
+  const groups = groupPages(settingsConfig, []);
+  expect(searchSettings(groups, DEFAULT_SETTINGS, query)[0]).toMatchObject({
+    page: "工具与记录展示",
+    id,
+  });
+});
 
 it("routes a hidden plugin result across pages without modifying defaults, and retires it with the plugin", () => {
   const entries = shallowRef([

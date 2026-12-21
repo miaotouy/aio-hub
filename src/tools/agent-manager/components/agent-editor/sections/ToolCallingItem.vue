@@ -16,6 +16,12 @@
 
 <script setup lang="ts">
 import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
+import ToolDisplaySelect from "../components/ToolDisplaySelect.vue";
+import {
+  nativeRecordKind,
+  type RecordDisplayMode,
+  type ToolDisplayPreferences,
+} from "@/shared/chat/tool-display";
 import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
@@ -78,6 +84,41 @@ const savedAgent = inject<{ id: string } | undefined>(
 );
 const editForm = inject<any>("agent-edit-form");
 const toolsStore = useToolsStore();
+
+const display = computed<ToolDisplayPreferences>(
+  () => editForm.toolDisplay ?? {}
+);
+const toolDisplay = computed(() => display.value.tools?.[props.tool.toolId]);
+const hasRecordMethods = computed(() =>
+  props.tool.methods.some((method: { name: string }) =>
+    nativeRecordKind(props.tool.toolId, method.name)
+  )
+);
+
+function setDisplayMode(
+  mode: RecordDisplayMode | "summary" | undefined,
+  method?: string
+) {
+  if (mode === "summary") return;
+  const toolId = props.tool.toolId;
+  const tools = { ...display.value.tools };
+  const entry = { ...toolDisplay.value };
+  if (method === undefined) {
+    if (mode) entry.mode = mode;
+    else delete entry.mode;
+  } else {
+    const methods = { ...entry.methods };
+    if (mode) methods[method] = mode;
+    else delete methods[method];
+    if (Object.keys(methods).length) entry.methods = methods;
+    else delete entry.methods;
+  }
+  if (Object.keys(entry).length) tools[toolId] = entry;
+  else delete tools[toolId];
+  const preferences: ToolDisplayPreferences = { ...display.value, tools };
+  if (!Object.keys(tools).length) delete preferences.tools;
+  editForm.toolDisplay = preferences;
+}
 
 // 覆盖相关逻辑
 const editingOverrideId = ref<string | null>(null);
@@ -508,6 +549,17 @@ const pasteToolSettings = async () => {
         </div>
       </div>
       <div class="tool-action" @click.stop>
+        <label class="display-choice">
+          展示方式
+          <ToolDisplaySelect
+            :aria-label="`${tool.toolName}展示方式`"
+            size="small"
+            :kind="hasRecordMethods ? 'record' : 'tool'"
+            :model-value="toolDisplay?.mode"
+            inherit-label="跟随智能体"
+            @update:model-value="setDisplayMode($event)"
+          />
+        </label>
         <template
           v-if="
             advanced &&
@@ -717,6 +769,26 @@ const pasteToolSettings = async () => {
                   </el-tooltip>
                 </div>
                 <div class="method-actions" @click.stop>
+                  <label class="display-choice">
+                    展示方式
+                    <ToolDisplaySelect
+                      :aria-label="`${methodLabel(method)}展示方式`"
+                      size="small"
+                      :kind="
+                        nativeRecordKind(tool.toolId, method.name)
+                          ? 'record'
+                          : 'tool'
+                      "
+                      :model-value="toolDisplay?.methods?.[method.name]"
+                      :inherit-label="
+                        toolDisplay?.mode === 'writing' &&
+                        !nativeRecordKind(tool.toolId, method.name)
+                          ? '跟随智能体'
+                          : '跟随工具'
+                      "
+                      @update:model-value="setDisplayMode($event, method.name)"
+                    />
+                  </label>
                   <el-tooltip
                     :content="
                       getOverride(`${tool.toolId}:${method.name}`).enabled
@@ -982,6 +1054,8 @@ const pasteToolSettings = async () => {
 }
 .tool-item {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   align-items: center;
   padding: 12px;
@@ -1173,6 +1247,8 @@ const pasteToolSettings = async () => {
 
 .method-item {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
@@ -1236,6 +1312,18 @@ const pasteToolSettings = async () => {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.display-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.display-choice .el-select {
+  width: 104px;
 }
 
 .icon-toggle--small {

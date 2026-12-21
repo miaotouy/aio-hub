@@ -36,7 +36,11 @@
         v-for="(result, index) in batchDisplay?.results"
         :key="index"
         :node-id="`${nodeId}:result:${index}`"
-        v-bind="result"
+        :disclosure-path="`${disclosurePath ?? nodeId}/result/${index}`"
+        :tool_name="result.tool_name"
+        :status="result.statusKind"
+        :result-content="result.resultContent"
+        :raw="result.raw"
         command=""
         :args="{}"
         :closed="true"
@@ -71,7 +75,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import VcpToolNode from "./VcpToolNode.vue";
-import { parseVcpToolBatchDisplay } from "../../utils/vcpToolBatchDisplay";
+import { parseVcpToolMessageDisplay } from "../../utils/vcpToolBatchDisplay";
 import {
   User,
   Bot,
@@ -82,6 +86,7 @@ import {
 
 const props = defineProps<{
   nodeId: string;
+  disclosurePath?: string;
   role: "user" | "assistant" | "system";
   variant?: "tool_summary" | "tool_batch";
   batchContent?: string;
@@ -96,11 +101,14 @@ const props = defineProps<{
 
 const isToolSummary = computed(() => props.variant === "tool_summary");
 const isToolBatch = computed(() => props.variant === "tool_batch");
-const batchDisplay = computed(() =>
-  isToolBatch.value && props.closed
-    ? parseVcpToolBatchDisplay(props.batchContent ?? "")
-    : undefined
-);
+const batchDisplay = computed(() => {
+  if (!isToolBatch.value || !props.closed) return;
+  const content = props.batchContent?.trim();
+  if (!content) return;
+  const [block] = parseVcpToolMessageDisplay(content).blocks;
+  // This node already owns the outer envelope. Nested envelopes remain literal.
+  if (block?.content === content && block.calls.length) return block;
+});
 const visibleSummaryItems = computed(() =>
   isToolBatch.value
     ? (batchDisplay.value?.summaryItems ?? [])
@@ -179,6 +187,10 @@ const roleIcon = computed(() => {
   border-inline-start: 1px solid var(--border-color);
   max-height: 1200px;
   overflow-y: auto;
+}
+
+.vcp-role-content:has(.capture-expanded) {
+  max-height: none;
 }
 
 .tool-batch-content {

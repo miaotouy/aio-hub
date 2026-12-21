@@ -36,6 +36,9 @@ import type {
 } from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
 import MessageHeader from "./MessageHeader.vue";
+import NativeRecordCards from "./NativeRecordCards.vue";
+import { useLlmChatStore } from "../../stores/llmChatStore";
+import { hasNativeRecord, isRecordCall } from "../../utils/nativeRecords";
 import MessageContent from "./MessageContent.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import {
@@ -163,6 +166,12 @@ const messageDisplayStatus = computed(
 );
 
 const messageRef = ref<HTMLElement | null>(null);
+const chatStore = useLlmChatStore();
+const inlineRecords = computed(() =>
+  !props.continuous && props.message.role === 'assistant' &&
+  (hasNativeRecord(props.message, props.pairedToolResult) ||
+    (!props.screenshotMode && chatStore.nativeToolPreviews?.get(props.message.id)?.calls.some(isRecordCall)))
+);
 const showMessageBody = useMessageBodyPresence(
   messageRef,
   () =>
@@ -325,6 +334,7 @@ defineExpose({
       'chat-message',
       `message-${message.role}`,
       {
+        'has-inline-records': inlineRecords,
         'is-disabled': isDisabled,
         'is-preset-display': isPresetDisplay,
         'is-live-greeting': isLiveGreeting,
@@ -378,6 +388,13 @@ defineExpose({
           @save-edit="saveEdit"
           @cancel-edit="cancelEdit"
           @save-to-branch="onSaveToBranch"
+        />
+        <NativeRecordCards
+          v-if="inlineRecords && showMessageBody && !isEditing"
+          :message="message"
+          :session-detail="sessionDetail"
+          :paired-tool-result="pairedToolResult"
+          :screenshot-mode="screenshotMode"
         />
         <template
           v-if="

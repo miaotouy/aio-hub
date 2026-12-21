@@ -174,6 +174,7 @@ const AstNodeRenderer = defineComponent({
   name: "AstNodeRenderer",
   props: {
     viewportBlocks: { type: Boolean, default: false },
+    disclosurePath: { type: String, default: "" },
     nodes: {
       type: Array as PropType<AstNode[]>,
       required: true,
@@ -215,7 +216,12 @@ const AstNodeRenderer = defineComponent({
       if (blocks) {
         blocks.revision.value;
       }
-      const renderNode = (node: AstNode, restored = false): VNode => {
+      const renderNode = (
+        node: AstNode,
+        index: number,
+        restored = false
+      ): VNode => {
+        const path = `${props.disclosurePath}/${index}`;
         let NodeComponent = nodeComponents[node.type] || FallbackNode;
 
         // 特殊处理：如果是一个 generic_html 且标签名为 style，则使用专门的 StyleNode
@@ -257,6 +263,7 @@ const AstNodeRenderer = defineComponent({
           NodeComponent !== DetailsNode
             ? h(AstNodeRenderer, {
                 nodes: node.children,
+                disclosurePath: path,
                 generationMeta: props.generationMeta,
                 enableEnterAnimation: enableAnimation.value,
                 parentContainerId: containerId || props.parentContainerId,
@@ -313,6 +320,12 @@ const AstNodeRenderer = defineComponent({
               })()
             : node.props),
           generationMeta: props.generationMeta,
+          ...(node.type === "vcp_tool" ||
+          node.type === "vcp_daily_note" ||
+          node.type === "vcp_role" ||
+          NodeComponent === DetailsNode
+            ? { disclosurePath: path }
+            : {}),
           // StyleNode 和 DetailsNode 都通过 sourceNodes 接管子节点的渲染
           sourceNodes:
             NodeComponent === StyleNode || NodeComponent === DetailsNode
@@ -351,13 +364,16 @@ const AstNodeRenderer = defineComponent({
             props.generationMeta,
             enableAnimation.value,
             props.parentContainerId,
+            props.disclosurePath,
             hasStyleNode,
             blocks?.version(node),
           ],
           () =>
             blocks
-              ? blocks.render(node, (restored) => renderNode(node, restored))
-              : renderNode(node),
+              ? blocks.render(node, (restored) =>
+                  renderNode(node, index, restored)
+                )
+              : renderNode(node, index),
           renderCache,
           index
         )

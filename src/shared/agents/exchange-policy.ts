@@ -54,6 +54,7 @@ export const agentFields = {
   interactionConfig: "upgrade",
   worldbookSettings: "upgrade",
   streamEffect: "preferences",
+  toolDisplay: "preferences",
   defaultToolCallCollapsed: "preferences",
   visualGuideline: "preferences",
   variableConfig: "preferences",
@@ -169,6 +170,9 @@ export function createLegacyAgentPackage(
     agents: [
       {
         ...agent,
+        ...(agent.toolDisplay?.tool && {
+          defaultToolCallCollapsed: agent.toolDisplay.tool === "collapsed",
+        }),
         version: agent.recallConfig || agent.recallSettings ? 4 : 3,
         presetMessages,
       },

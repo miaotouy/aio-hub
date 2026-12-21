@@ -24,7 +24,7 @@
         type="button"
         class="vcp-daily-note-header inline-summary"
         :aria-expanded="!isCollapsed"
-        @click="isCollapsed = !isCollapsed"
+        @click="toggle"
       >
         <ChevronRight class="summary-chevron" :size="16" aria-hidden="true" />
         <NotebookPen v-if="isUpdate" :size="16" aria-hidden="true" />
@@ -47,7 +47,13 @@
       <time v-if="note?.date" class="diary-date">{{ note.date }}</time>
       <slot name="actions" />
     </div>
-    <div v-show="!isCollapsed" class="vcp-daily-note-content">
+    <div
+      ref="body"
+      v-show="!isCollapsed"
+      class="vcp-daily-note-content"
+      :class="{ 'capture-expanded': forcedCollapse === false }"
+      @scroll.passive="rememberScroll"
+    >
       <div v-if="note?.author || note?.folder" class="diary-meta">
         <span v-if="note.author" class="diary-author">{{ note.author }}</span>
         <span v-if="note.folder" class="diary-folder"
@@ -59,6 +65,7 @@
           <div class="diary-side-label">原文</div>
           <AstNodeRenderer
             :nodes="beforeNodes"
+            :disclosure-path="`${disclosurePath ?? nodeId}/before`"
             :enable-enter-animation="false"
             :generation-meta="generationMeta"
           />
@@ -70,6 +77,7 @@
           <div class="diary-side-label">替换为</div>
           <AstNodeRenderer
             :nodes="afterNodes"
+            :disclosure-path="`${disclosurePath ?? nodeId}/after`"
             :enable-enter-animation="false"
             :generation-meta="generationMeta"
           />
@@ -86,6 +94,7 @@
         <slot>
           <AstNodeRenderer
             :nodes="bodyNodes"
+            :disclosure-path="`${disclosurePath ?? nodeId}/body`"
             :enable-enter-animation="false"
             :generation-meta="generationMeta"
           />
@@ -102,8 +111,12 @@
 </template>
 
 <script setup lang="ts">
-import { useRendererNodeState } from "../../composables/useRendererViewState";
-import { computed, inject, useId, watch } from "vue";
+import { useVcpDisclosure } from "../../composables/useVcpDisclosure";
+import {
+  resolveToolDisplay,
+  type ToolDisplayContext,
+} from "@/shared/chat/tool-display";
+import { computed, inject, useId } from "vue";
 import {
   BookOpen,
   NotebookPen,
@@ -126,28 +139,12 @@ const props = defineProps<{
   closed: boolean;
   note?: DailyNoteDisplay;
   isPending?: boolean;
-  collapsedByDefault?: boolean;
+  toolDisplay?: ToolDisplayContext;
+  disclosurePath?: string;
   generationMeta?: Record<string, unknown>;
 }>();
 
 const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
-const viewState = useRendererNodeState(() => props.nodeId, "daily-note");
-const isCollapsed = viewState.ref(
-  "isCollapsed",
-  props.collapsedByDefault ?? false
-);
-const previousDefault = viewState.ref(
-  "collapsedDefault",
-  props.collapsedByDefault ?? false
-);
-watch(
-  () => props.collapsedByDefault ?? false,
-  (value) => {
-    if (previousDefault.value === value) return;
-    previousDefault.value = value;
-    isCollapsed.value = value;
-  }
-);
 const isUpdate = computed(() => props.note?.command === "update");
 const displayTitle = computed(() => {
   if (!isUpdate.value) return props.note?.title || "日记";
@@ -157,6 +154,32 @@ const displayTitle = computed(() => {
 const isGenerating = computed(
   () =>
     !props.closed && (props.isPending || context?.isStreaming?.value !== false)
+);
+const defaultCollapsed = computed(() => {
+  const display = props.toolDisplay ?? context?.toolDisplay?.value;
+  return (
+    !!display &&
+    resolveToolDisplay(display, {
+      kind: "record",
+      toolId: "vcp:DailyNote",
+      methodName: props.note?.command ?? "create",
+      writing: isGenerating.value,
+      failed: !props.closed && !isGenerating.value,
+    }).collapsed
+  );
+});
+const {
+  collapsed: isCollapsed,
+  forcedCollapse,
+  toggle,
+  body,
+  rememberScroll,
+} = useVcpDisclosure(
+  () => props.nodeId,
+  () => props.disclosurePath,
+  () => "record",
+  () => defaultCollapsed.value,
+  () => isGenerating.value
 );
 const localId = useId();
 function parseBody(content: string, side: string): AstNode[] {
@@ -239,9 +262,14 @@ const afterNodes = computed(() =>
   color: var(--el-color-warning);
 }
 .vcp-daily-note-content {
+  max-height: 600px;
+  overflow-y: auto;
   border-block-start: var(--border-width) solid var(--border-color);
   padding: 12px 16px;
   overflow-wrap: anywhere;
+}
+.vcp-daily-note-content.capture-expanded {
+  max-height: none;
 }
 .diary-meta {
   display: flex;

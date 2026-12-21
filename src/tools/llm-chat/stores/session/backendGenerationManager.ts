@@ -4,10 +4,8 @@ import { getMessageText } from "@/shared/chat/content";
 import { listen } from "@/platform/native/events";
 import { shallowReactive, watch, type Ref } from "vue";
 import type { RequestContextUsage } from "@/shared/chat/context-usage";
-import type {
-  ChatGenerationSnapshot,
-  NativeToolPreview,
-} from "@/shared/runtime/chat-generation";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import { isRecordCall, type RecordPreview } from "../../utils/nativeRecords";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
@@ -46,10 +44,22 @@ export function createBackendGenerationManager(state: {
 }) {
   const queued = shallowReactive(new Map<string, ChatGenerationSnapshot>());
   const snapshots = shallowReactive(new Map<string, ChatGenerationSnapshot>());
-  const nativeToolPreviews = shallowReactive(
-    new Map<string, NativeToolPreview>()
-  );
+  const nativeToolPreviews = shallowReactive(new Map<string, RecordPreview>());
   const previewOwners = new Map<string, string>();
+  // No draft is persisted. Keep only the interrupted records for this loaded turn.
+  const interrupted = new Map<string, string>();
+  function clearInterrupted(session: string) {
+    const node = interrupted.get(session);
+    if (node) nativeToolPreviews.delete(node);
+    interrupted.delete(session);
+  }
+  watch(
+    () => [...state.sessionDetailMap.value.keys()],
+    () => {
+      for (const id of interrupted.keys())
+        if (!state.sessionDetailMap.value.has(id)) clearInterrupted(id);
+    }
+  );
   const preparation = shallowReactive(new Map<string, string>());
   const contextUsage = shallowReactive(
     new Map<string, { nodeId: string; usage: RequestContextUsage }>()
@@ -171,6 +181,7 @@ export function createBackendGenerationManager(state: {
       ),
     ownership: (run) => {
       unloadedActive.delete(run.sessionId);
+      if (generationIsActive(run)) clearInterrupted(run.sessionId);
       snapshots.set(run.id, run);
       updateSessionActivity(run);
       for (const id of run.nodeIds)
@@ -189,7 +200,24 @@ export function createBackendGenerationManager(state: {
       const previous = previewOwners.get(run.id);
       const current = generationIsActive(run) ? preview : undefined;
       if (previous && previous !== current?.nodeId) {
-        nativeToolPreviews.delete(previous);
+        const node = sessionNodes(run.sessionId)?.[previous];
+        const last = nativeToolPreviews.get(previous);
+        if (
+          node &&
+          last &&
+          !generationIsActive(run) &&
+          run.status !== "completed" &&
+          !node.metadata?.toolCallsRequested?.length &&
+          last.calls.some(isRecordCall)
+        ) {
+          clearInterrupted(run.sessionId);
+          interrupted.set(run.sessionId, previous);
+          nativeToolPreviews.set(previous, {
+            nodeId: previous,
+            calls: last.calls.filter(isRecordCall),
+            interrupted: true,
+          });
+        } else nativeToolPreviews.delete(previous);
         previewOwners.delete(run.id);
       }
       if (

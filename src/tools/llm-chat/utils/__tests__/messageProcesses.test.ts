@@ -5,6 +5,7 @@ import { legacyMessageParts, textMessageParts } from "@/shared/chat/content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { projectMessagePresentation } from "../messagePresentation";
+import { nativeRecords } from "../nativeRecords";
 import { projectMessageProcesses } from "../messageProcesses";
 import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
 
@@ -102,6 +103,177 @@ const explanation = [
 ];
 
 describe("message process projection", () => {
+  it("keeps reading rows outside both folds, preserving original diagnostic addresses and source order", () => {
+    const nodes = loop("先记下来");
+    const request = nodes[1];
+    const pending = nodes.slice(0, 2);
+    request.status = "generating";
+    delete request.metadata!.toolCallsRequested;
+    const live = projectMessageProcesses(
+      projectMessagePresentation(pending, true),
+      [run(pending, { status: "running" })],
+      new Map(),
+      true,
+      true,
+      undefined,
+      new Set([request.id]),
+      new Set([request.id])
+    );
+    topology(live);
+    const reading = live.slots.at(-1)!;
+    expect(reading.kind).toBe("records");
+    expect(live.rows.get(request.id)).not.toBe(live.rows.get(reading.id));
+    request.status = "complete";
+    request.metadata!.toolCallFormat = "native";
+    request.metadata!.toolCallsRequested = [
+      {
+        requestId: "read",
+        toolName: "工具",
+        args: { Content: "一" },
+        toolId: "vcp:DailyNote",
+        methodName: "create",
+        status: "completed",
+      },
+    ];
+    const closed = project(nodes, [run(nodes)]);
+    const header = closed.slots[1];
+    expect(header).toMatchObject({ kind: "turn", expanded: false });
+    expect(closed.slots.map((s) => s.id)).toEqual([
+      "u",
+      header.id,
+      reading.id,
+      "f",
+    ]);
+    const expanded = project(nodes, [run(nodes)], new Map([[header.id, true]]));
+    for (const p of [closed, expanded]) {
+      topology(p);
+      expect(
+        p.slots.filter((s) => s.kind === "records").map((s) => s.id)
+      ).toEqual([reading.id]);
+      expect(p.slots[p.rows.get(request.id)!.index].members).toContain(request);
+      expect(p.rows.get(request.id)!.index).toBeLessThan(
+        p.rows.get(reading.id)!.index
+      );
+    }
+  });
+
+  it("pairs same-method records by stream index then request ID, even when receipts arrive in reverse", () => {
+    const [, a, t] = loop();
+    delete a.metadata!.toolCallsRequested;
+    const calls = [3, 6, 8].map((index, i) => ({
+      index,
+      toolId: i === 1 ? "other" : "vcp:DailyNote",
+      methodName: "create",
+      name: "同名",
+      text: `{"Content":"${i}`,
+      length: 13,
+    }));
+    const streaming = nativeRecords(a, undefined, { nodeId: a.id, calls });
+    expect(streaming.map((card) => card.raw)).toEqual([
+      calls[0].text,
+      calls[2].text,
+    ]);
+    const requests = calls.map((call, i) => ({
+      toolName: call.name,
+      requestId: `call-${i}`,
+      previewIndex: call.index,
+      toolId: call.toolId,
+      methodName: call.methodName,
+      args: { Content: String(i) },
+      nativeArguments: call.text + '"}',
+      status: "completed" as const,
+    }));
+    a.metadata!.toolCallFormat = "native";
+    a.metadata!.toolCallsRequested = requests;
+    t.metadata = {
+      toolCallFormat: "native",
+      toolCalls: requests
+        .map((r) => ({ ...r, rawArgs: r.args, status: "success" as const }))
+        .reverse(),
+      nativeToolExchange: {
+        target: {
+          profileId: "p",
+          modelId: "m",
+          adapterId: "openai-chat-completions",
+        },
+        display: { assistant: "", result: "" },
+        messages: requests
+          .map((r, i) => ({
+            role: "tool" as const,
+            toolCallId: r.requestId,
+            content: JSON.stringify({ success: i === 0 }),
+          }))
+          .reverse(),
+      },
+    };
+    const saved = nativeRecords(a, t, { nodeId: a.id, calls });
+    expect(saved.map((card) => card.nodeId)).toEqual(
+      streaming.map((card) => card.nodeId)
+    );
+    expect(saved.map((card) => card.tone)).toEqual(["success", "warning"]);
+    requests[0].nativeArguments = '{"Content":"重写"}';
+    expect(nativeRecords(a, t)[0]).toMatchObject({
+      raw: requests[0].nativeArguments,
+      tone: "warning",
+    });
+    expect(nativeRecords(a, { ...t, parentId: "another-branch" })[0].tone).toBe(
+      "warning"
+    );
+    expect(nativeRecords(a, t)[1].raw).toBe(requests[2].nativeArguments);
+  });
+
+  it("treats a successful dry run as a preview, and only recovers identity from the selected receipt", () => {
+    const [, a, t] = loop();
+    const args = { key: "entry", replaceWith: "", targetContent: "old" };
+    const request = {
+      toolName: "修改",
+      requestId: "call_0",
+      args,
+      status: "completed" as const,
+    };
+    a.metadata = { toolCallFormat: "native", toolCallsRequested: [request] };
+    const receipt = {
+      ...request,
+      toolId: "recall-basic",
+      methodName: "updateEntryContent",
+      rawArgs: args,
+      status: "success" as const,
+    };
+    t.metadata = {
+      toolCallFormat: "native",
+      toolCalls: [receipt],
+      nativeToolExchange: {
+        target: {
+          adapterId: "gemini-generate-content",
+          profileId: "p",
+          modelId: "m",
+        },
+        display: { assistant: "", result: "" },
+        messages: [
+          {
+            role: "tool",
+            content: [
+              {
+                type: "tool_result",
+                toolResultId: "",
+                toolName: "change",
+                toolResultContent: '{"success":true,"dryRun":true}',
+              },
+            ],
+          },
+        ],
+      },
+    };
+    expect(nativeRecords(a, t)).toMatchObject([
+      { status: "仅预览", methodName: "updateEntryContent" },
+    ]);
+    expect(nativeRecords(a, { ...t, parentId: "sibling" })).toEqual([]);
+    t.metadata.toolCalls![0].status = "denied";
+    expect(nativeRecords(a, t)).toMatchObject([
+      { tone: "warning", raw: JSON.stringify(args) },
+    ]);
+  });
+
   it("keeps an external dispatch receipt visible in a collapsed turn", () => {
     const nodes = loop();
     nodes[2].metadata!.toolCall!.resultMetadata = {
@@ -243,6 +415,17 @@ tool_name:「始」read「末」
     }
   );
 
+  it.each([
+    "<<<DailyNoteStart>>>\nContent: 一页\n<<<DailyNoteEnd>>>",
+    "<<<[TOOL_REQUEST]>>>\ntool_name:「始」DailyNote「末」\ncommand:「始」create「末」\nContent:「始」一页「末」\n<<<[END_TOOL_REQUEST]>>>",
+  ])("keeps a diary in the assistant text readable when its receipt folds: %s", text => {
+    const nodes = loop(text);
+    const p = project(nodes, [run(nodes)]);
+    expect(p.slots[1]).toMatchObject({kind:"message",message:nodes[1]});
+    expect(p.slots[2]).toMatchObject({kind:"process",expanded:false,members:[nodes[2]]});
+    topology(p);
+  });
+
   it("keeps a rich reply between tool batches visible even when the whole turn is manually closed", () => {
     const nodes = loop("先检查文件");
     const body = node("body", "assistant", "t", explanation.join("\n\n"));
@@ -251,7 +434,7 @@ tool_name:「始」read「末」
       "assistant",
       "body",
       `<<<[TOOL_REQUEST]>>>
-tool_name:「始」DailyNote「末」
+tool_name:「始」reader「末」
 content:「始」${explanation.join("\n\n")}「末」
 <<<[END_TOOL_REQUEST]>>>`
     );

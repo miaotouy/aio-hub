@@ -38,6 +38,8 @@ import {
 } from "./screenshotTypes";
 import ScreenshotBrandStrip from "./ScreenshotBrandStrip.vue";
 
+import NativeRecordCards from "../message/NativeRecordCards.vue";
+import { provideMessageReadingState } from "../../composables/ui/useMessageReadingState";
 import MessageRow from "../message/MessageRow.vue";
 import MessageProcess from "../message/MessageProcess.vue";
 import MessageProcessRows from "../message/MessageProcessRows.vue";
@@ -104,6 +106,11 @@ watch(
 );
 
 const screenshotMode = ref(true);
+provideMessageReadingState(
+  computed(() => props.sessionIndex?.id ?? ""),
+  () =>
+    props.collapseStrategy === "preserve" ? props.processChoices : undefined
+);
 provide("screenshotMode", screenshotMode);
 provide(
   "screenshotCollapseStrategy",
@@ -173,10 +180,13 @@ function rowProps(
 ) {
   const index = sourceIndices.value.get(message.id) ?? 0;
   const layout = getMessageLayout(index);
+  const next = props.messages[index + 1];
   return {
     sessionIndex: props.sessionIndex,
     sessionDetail: props.sessionDetail,
     message,
+    pairedToolResult:
+      next?.role === "tool" && next.parentId === message.id ? next : undefined,
     messageDepth: props.messages.length - 1 - index,
     screenshotMode: true,
     readonly: true,
@@ -499,8 +509,19 @@ defineExpose({
           :data-message-id="slot.id"
           @layout-change="emit('layout-change')"
         >
-          <template v-if="slot.kind !== 'message'" #default>
+          <template
+            v-if="slot.kind !== 'message'"
+            #default="{ pairedToolResult }"
+          >
+            <NativeRecordCards
+              v-if="slot.kind === 'records'"
+              :message="slot.message"
+              :session-detail="sessionDetail"
+              :paired-tool-result="pairedToolResult"
+              screenshot-mode
+            />
             <MessageProcess
+              v-else
               :process="slot"
               @toggle="
                 previewProcessChoices.set(slot.id, !slot.expanded);

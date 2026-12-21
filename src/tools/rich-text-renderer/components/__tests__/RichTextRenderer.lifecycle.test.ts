@@ -26,7 +26,10 @@ import { RICH_TEXT_CONTEXT_KEY } from "../../../../shared/rich-text/types";
 import LlmThinkNode from "../nodes/LlmThinkNode.vue";
 import { provideRendererViewState } from "../../composables/useRendererViewState";
 import RichTextRenderer from "../../RichTextRenderer.vue";
-import { rendererHostActiveKey } from "../../composables/useRendererViewState";
+import {
+  rendererHostActiveKey,
+  rendererToolDisclosureKey,
+} from "../../composables/useRendererViewState";
 import { RendererVersion } from "../../../../shared/rich-text/types";
 import { Tokenizer } from "../../parser/Tokenizer";
 import type { ChatRegexRule } from "@/shared/chat/chat-regex";
@@ -69,6 +72,51 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 80));
   await nextTick();
 }
+
+it("isolates legacy diary and tool choices by rich text region across renderer remounts", async () => {
+  const choices = new Map<string, boolean>();
+  const show = (disclosureScope: string) =>
+    mount(RichTextRenderer, {
+      props: {
+        disclosureScope,
+        content: [
+          "<<<DailyNoteStart>>>\nContent: 日记\n<<<DailyNoteEnd>>>",
+          "<<<[TOOL_REQUEST]>>>\ntool_name:「始」demo-tool「末」,\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>",
+        ].join("\n\n"),
+        defaultToolCallCollapsed: true,
+        toolDisplay: {
+          global: { record: "collapsed", tool: "collapsed" },
+          agent: { tools: { "demo-tool": { methods: { read: "expanded" } } } },
+        },
+        throttleEnabled: false,
+      },
+      global: {
+        provide: {
+          [rendererToolDisclosureKey as symbol]: {
+            getChoice: (key: string) => choices.get(key),
+            isOpen: (key: string) => choices.get(key) === true,
+            setOpen: (key: string, open: boolean) => choices.set(key, open),
+          },
+        },
+      },
+    });
+  wrapper = show("original");
+  await settle();
+  const headers = () => wrapper.findAll("button[aria-expanded]");
+  const states = () =>
+    headers().map((button) => button.attributes("aria-expanded"));
+  expect(states()).toEqual(["false", "true"]);
+  expect(choices.size).toBe(0);
+  for (const button of headers()) await button.trigger("click");
+  wrapper.unmount();
+  wrapper = show("translation");
+  await settle();
+  expect(states()).toEqual(["false", "true"]);
+  wrapper.unmount();
+  wrapper = show("original");
+  await settle();
+  expect(states()).toEqual(["true", "false"]);
+});
 
 it.each([
   [RendererVersion.V1_MARKDOWN_IT, "[source](https://example.org/paper)"],

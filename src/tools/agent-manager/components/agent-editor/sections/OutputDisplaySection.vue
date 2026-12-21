@@ -20,6 +20,7 @@ import { inject, defineAsyncComponent, computed, markRaw, ref } from "vue";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import type { SettingItem } from "@/types/settings-renderer";
 import { STREAM_EFFECT_OPTIONS } from "@/shared/rich-text/stream-effects";
+import ToolDisplaySelect from "../components/ToolDisplaySelect.vue";
 
 const ChatRegexEditor = defineAsyncComponent(
   () => import("@/tools/llm-chat/components/common/ChatRegexEditor.vue")
@@ -33,25 +34,37 @@ const MarkdownStyleEditor = defineAsyncComponent(
 );
 
 const renderer = ref<InstanceType<typeof SettingListRenderer>>();
+const displayRenderer = ref<InstanceType<typeof SettingListRenderer>>();
 const complexRenderer = ref<InstanceType<typeof SettingListRenderer>>();
 defineExpose({
   revealSetting: (id: string) =>
-    ["regexConfig", "llmThinkRules", "richTextStyleOptions"].includes(id)
-      ? complexRenderer.value?.revealSetting(id)
-      : renderer.value?.revealSetting(id),
+    id.startsWith("toolDisplay.")
+      ? displayRenderer.value?.revealSetting(id)
+      : ["regexConfig", "llmThinkRules", "richTextStyleOptions"].includes(id)
+        ? complexRenderer.value?.revealSetting(id)
+        : renderer.value?.revealSetting(id),
 });
 const editForm = inject<any>("agent-edit-form");
 
+const displaySettings = withAgentSettingMetadata(
+  "interaction.rendering",
+  (
+    [
+      ["tool", "选择聊天消息中工具调用详情的默认开合状态。"],
+      ["record", "日记和思绪记录可以在书写时展开，完成后收起。"],
+      ["failure", "选择工具调用失败时显示的详情或摘要。"],
+    ] as const
+  ).map(([kind, hint]) => ({
+    id: `toolDisplay.${kind}`,
+    modelPath: `toolDisplay.${kind}`,
+    component: markRaw(ToolDisplaySelect),
+    props: { kind, inheritLabel: "跟随全局" },
+    hint,
+  }))
+);
+
 const outputSettings = computed<SettingItem[]>(() =>
   withAgentSettingMetadata("interaction.rendering", [
-    {
-      id: "defaultToolCallCollapsed",
-
-      layout: "inline",
-      component: "ElSwitch",
-      modelPath: "defaultToolCallCollapsed",
-      hint: "开启后，消息中的工具调用组件将默认处于折叠状态。",
-    },
     {
       id: "streamEffect",
 
@@ -121,17 +134,24 @@ const outputSettings = computed<SettingItem[]>(() =>
 
 <template>
   <div class="agent-section">
+    <h3>工具与记录展示</h3>
+    <SettingListRenderer
+      ref="displayRenderer"
+      :items="displaySettings"
+      :settings="editForm"
+      @update:settings="Object.assign(editForm, $event)"
+    />
     <h3>基础展示</h3>
     <SettingListRenderer
       ref="renderer"
-      :items="outputSettings.slice(0, 3)"
+      :items="outputSettings.slice(0, 2)"
       :settings="editForm"
       @update:settings="Object.assign(editForm, $event)"
     />
     <h3>文本处理与样式</h3>
     <SettingListRenderer
       ref="complexRenderer"
-      :items="outputSettings.slice(3)"
+      :items="outputSettings.slice(2)"
       :settings="editForm"
       @update:settings="Object.assign(editForm, $event)"
     />

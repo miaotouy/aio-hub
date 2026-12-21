@@ -64,6 +64,7 @@ export function useMessagePresentation(
     enabled: () => boolean;
     openDetails?: ReadonlySet<string>;
     nativePreviews?: Pick<ReadonlySet<string>, "has">;
+    recordPreviews?: Pick<ReadonlySet<string>, "has">;
     autoCollapseTurnProcess?: () => boolean;
   }
 ) {
@@ -87,7 +88,8 @@ export function useMessagePresentation(
       layout.value.continuous && !!processes?.enabled(),
       processes?.autoCollapseTurnProcess?.() ?? true,
       processes?.openDetails,
-      processes?.nativePreviews
+      processes?.nativePreviews,
+      processes?.recordPreviews
     );
     // A text delta can change folding without changing the other rows' identities.
     // Reuse those objects so historical components retain stable props.

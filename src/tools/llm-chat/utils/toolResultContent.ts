@@ -29,6 +29,28 @@ export function previewToolResult(content: string): string {
     (prefix.length > 120 || content.length > 512 ? "..." : "")
   );
 }
+/** Unwrap a provider's error envelope before putting a reason in a folded card. */
+export function previewToolError(reason: unknown): string | undefined {
+  if (typeof reason === "string") {
+    const text = reason.trim();
+    if (!text) return;
+    if (!text.startsWith("{")) return previewToolResult(text);
+    try {
+      reason = JSON.parse(text);
+    } catch {
+      return previewToolResult(text);
+    }
+  }
+  if (!reason || typeof reason !== "object") return;
+  const { error, message } = reason as { error?: unknown; message?: unknown };
+  const detail =
+    typeof error === "object" && error
+      ? (error as { message?: unknown }).message
+      : error;
+  const text = typeof detail === "string" ? detail : message;
+  if (typeof text === "string" && text.trim()) return previewToolResult(text);
+}
+
 /** Keep the stored command receipt intact; only project known process fields for reading. */
 function processOutput(value: Record<string, unknown>): string | undefined {
   const { stdout, stderr, exitCode, truncated, durationMs, sessionState, message, ...extra } = value;
@@ -73,6 +95,27 @@ export function formatToolResult(content: string): string {
   }
 }
 
+export function nativeResultsById(exchange?: NativeToolExchange) {
+  const byId = new Map<string, string>();
+  if (!exchange) return byId;
+  let index = 0;
+  for (const message of exchange.messages) {
+    if (message.role !== "tool") continue;
+    if (typeof message.content === "string") {
+      if (message.toolCallId) byId.set(message.toolCallId, message.content);
+    } else {
+      for (const part of message.content) {
+        if (part.type !== "tool_result") continue;
+        // Gemini omits synthetic IDs on the wire; the provider creates call_N in wire order.
+        const id = part.toolResultId || (exchange.target?.adapterId === "gemini-generate-content" ? `call_${index}` : undefined);
+        if (id && typeof part.toolResultContent === "string") byId.set(id, part.toolResultContent);
+        index++;
+      }
+    }
+  }
+  return byId;
+}
+
 /** Use the original request IDs, never tool names or delimiters inside a tool's output. */
 export function nativeResultRows(
   calls: readonly { requestId: string; toolName: string; status: string }[],
@@ -80,19 +123,7 @@ export function nativeResultRows(
   source: string
 ): string[] | undefined {
   if (calls.length < 2 || !exchange || exchange.display.result !== source) return;
-  const byId = new Map<string, string>();
-  for (const message of exchange.messages) {
-    if (message.role !== "tool") continue;
-    if (typeof message.content === "string") {
-      if (message.toolCallId) byId.set(message.toolCallId, message.content);
-    } else {
-      for (const part of message.content) {
-        if (part.type === "tool_result" && part.toolResultId &&
-            typeof part.toolResultContent === "string")
-          byId.set(part.toolResultId, part.toolResultContent);
-      }
-    }
-  }
+  const byId = nativeResultsById(exchange);
   if (byId.size !== calls.length) return;
   const rows: string[] = [];
   let offset = 0;

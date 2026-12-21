@@ -21,6 +21,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { MessageRole } from "@/shared/chat/types/common";
 import type { LlmParameters } from "@/shared/chat/llm";
 import type { Asset } from "@/types/asset-management";
+import type { ToolDisplayPreferences } from "../chat/tool-display";
 
 /**
  * 资产类型
@@ -450,9 +451,9 @@ export interface AgentBaseConfig {
   streamEffect?:
     import("@/shared/rich-text/stream-effects").StreamEffect | "inherit";
 
-  /**
-   * 工具调用默认折叠
-   */
+  /** 工具与记录展示。省略的项目跟随聊天全局设置。 */
+  toolDisplay?: ToolDisplayPreferences;
+  /** @deprecated 旧配置中的工具调用详情折叠偏好。 */
   defaultToolCallCollapsed?: boolean;
 
   /**

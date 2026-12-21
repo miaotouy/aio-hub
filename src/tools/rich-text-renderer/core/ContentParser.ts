@@ -413,6 +413,7 @@ export class ContentParser implements ParserContext {
             raw: token.raw,
             closed: token.closed,
             tool_name: token.tool_name,
+            pendingIdentity: token.pendingIdentity,
             command: token.command,
             maid: token.maid,
             args: token.args,

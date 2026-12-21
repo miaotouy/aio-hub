@@ -68,6 +68,7 @@ export function getChatVisualPreviewEnvironment(
     letterSpacing: ui.letterSpacing,
     renderer: buildRichTextRendererSettings(ui, {
       screenshotMode: true,
+      toolDisplay: agent?.toolDisplay,
       defaultToolCallCollapsed: agent?.defaultToolCallCollapsed,
     }),
     styleOptions: mergeStyleOptions(

@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from "./default-settings";
 import { normalizeContinuationSettings } from "../../llm-apis/continuation";
 import { normalizeInputToolbarLayout } from "./input-toolbar";
 import { normalizeMessageToolbarLayout } from "./message-toolbar";
+import { toolDisplayPreferences } from "./tool-display";
 import { ContextDependencyError } from "./context-errors";
 import type { ChatSettings } from "./types/settings";
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -66,5 +67,12 @@ export function normalizeChatSettings(value: unknown): ChatSettings {
   settings.uiPreferences.messageToolbar = normalizeMessageToolbarLayout(
     ui.messageToolbar
   );
+  const toolDisplay = toolDisplayPreferences(settings.uiPreferences);
+  delete settings.uiPreferences.defaultToolCallCollapsed;
+  if (Object.keys(toolDisplay).length) {
+    settings.uiPreferences.toolDisplay = toolDisplay;
+  } else {
+    delete settings.uiPreferences.toolDisplay;
+  }
   return JSON.parse(JSON.stringify(settings)) as ChatSettings;
 }

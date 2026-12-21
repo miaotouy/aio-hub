@@ -31,7 +31,8 @@ export function resolveDailyNoteDisplay(request: {
 }): DailyNoteDisplay | null {
   if (
     request.isResult ||
-    request.tool_name.trim().toLowerCase() !== "dailynote"
+    (request.tool_name.trim().toLowerCase() !== "dailynote" &&
+      request.tool_name.trim() !== "vcp:DailyNote")
   )
     return null;
   const fields = Object.fromEntries(

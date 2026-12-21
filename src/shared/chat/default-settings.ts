@@ -63,7 +63,6 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     defaultRenderHtml: false, // 默认不自动渲染 HTML
     seamlessMode: false, // 默认关闭无边框模式
     defaultCodeBlockExpanded: false, // 默认不展开代码块
-    defaultToolCallCollapsed: false, // 默认不折叠工具调用
     autoCollapseTurnProcess: true,
     markdownStyle: undefined, // 默认不设置全局样式
     enableContentWidthLimit: false, // 默认不限制宽度

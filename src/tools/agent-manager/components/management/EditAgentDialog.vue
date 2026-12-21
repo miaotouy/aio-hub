@@ -18,6 +18,7 @@
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { DEFAULT_AGENT_IMAGE_COMPRESSION } from "@/shared/chat/image-dimensions";
+import { toolDisplayPreferences } from "@/shared/chat/tool-display";
 
 import { reactive, watch, ref, computed, shallowRef } from "vue";
 import { ElMessageBox } from "element-plus";
@@ -114,7 +115,7 @@ const defaultFormState = {
   displayPresetCount: 0, // 显示的预设消息数量
   parameters: { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS } as LlmParameters,
   streamEffect: "inherit" as NonNullable<ChatAgent["streamEffect"]>,
-  defaultToolCallCollapsed: false,
+  toolDisplay: {},
   visualGuideline: "",
   llmThinkRules: [] as LlmThinkRule[], // LLM 思考块规则配置
   richTextStyleOptions: {} as RichTextRendererStyleOptions, // 富文本样式配置
@@ -308,6 +309,7 @@ function formValues(source: Partial<ChatAgent>) {
   for (const key of Object.keys(defaultFormState))
     form[key] = values[key] ?? form[key];
   form.knowledgeAccess = normalizeAgentKnowledgeAccess(form.knowledgeAccess);
+  form.toolDisplay = toolDisplayPreferences(values);
   form.modelCombo =
     form.profileId && form.modelId ? `${form.profileId}:${form.modelId}` : "";
   return form;
@@ -336,7 +338,11 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     displayPresetCount: editForm.displayPresetCount,
     parameters: JSON.parse(JSON.stringify(editForm.parameters)),
     streamEffect: editForm.streamEffect,
-    defaultToolCallCollapsed: editForm.defaultToolCallCollapsed,
+    toolDisplay: Object.values(editForm.toolDisplay).some(
+      (value) => value !== undefined
+    )
+      ? editorCopy(editForm.toolDisplay)
+      : undefined,
     visualGuideline: editForm.visualGuideline || undefined,
     llmThinkRules: editForm.llmThinkRules,
     richTextStyleOptions: editForm.richTextStyleOptions,
@@ -360,7 +366,11 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     variableConfig: editForm.variableConfig,
   };
 }
-function openSession(id: string, request: number, initial = saveData(editForm)) {
+function openSession(
+  id: string,
+  request: number,
+  initial = saveData(editForm)
+) {
   const toData = (agent: ChatAgent | null) =>
     agent && saveData(formValues(agent));
   return createEditorSession<AgentEditData>({

@@ -1,7 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { mount, flushPromises } from "@vue/test-utils";
 import { reactive, ref } from "vue";
-import ElementPlus from "element-plus";
+import ElementPlus, { ElOption, ElSelect } from "element-plus";
+import type { ToolDisplayPreferences } from "@/shared/chat/tool-display";
+import ToolDisplaySelect from "../components/ToolDisplaySelect.vue";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
 import { createNativeToolPlan } from "@/backend/chat/execution/native-tools";
@@ -24,6 +26,58 @@ vi.mock(
 );
 import ToolCallingItem from "./ToolCallingItem.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+
+it("edits mixed-tool display overrides independently of method bindings", async () => {
+  const tool = {
+    toolId: "recall-basic",
+    toolName: "思绪",
+    methods: ["search", "upsertEntry"].map((name) => ({
+      name,
+      description: name,
+      agentCallable: true,
+      parameters: [],
+    })),
+  };
+  const execution = structuredClone(DEFAULT_TOOL_CALL_CONFIG);
+  const form = reactive({
+    toolCallConfig: structuredClone(execution),
+    toolDisplay: { failure: "summary" } as ToolDisplayPreferences,
+  });
+  const wrapper = mount(ToolCallingItem, {
+    props: { tool, deliveryMode: "text", expanded: true, advanced: false },
+    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+  });
+  try {
+    const [toolRow, ordinary, record] =
+      wrapper.findAllComponents(ToolDisplaySelect);
+    for (const row of [toolRow, record]) {
+      expect(
+        row.findAllComponents(ElOption).map((o) => o.props("value"))
+      ).toContain("writing");
+    }
+    expect(
+      ordinary.findAllComponents(ElOption).map((o) => o.props("value"))
+    ).not.toContain("writing");
+    toolRow.getComponent(ElSelect).vm.$emit("update:modelValue", "writing");
+    await flushPromises();
+    expect(ordinary.props("inheritLabel")).toBe("跟随智能体");
+    ordinary.getComponent(ElSelect).vm.$emit("update:modelValue", "expanded");
+    record.getComponent(ElSelect).vm.$emit("update:modelValue", "collapsed");
+    expect(form.toolDisplay.tools).toEqual({
+      "recall-basic": {
+        mode: "writing",
+        methods: { search: "expanded", upsertEntry: "collapsed" },
+      },
+    });
+    for (const row of [toolRow, record, ordinary]) {
+      row.getComponent(ElSelect).vm.$emit("update:modelValue", "inherit");
+    }
+    expect(form.toolDisplay).toEqual({ failure: "summary" });
+    expect(form.toolCallConfig).toEqual(execution);
+  } finally {
+    wrapper.unmount();
+  }
+});
 
 it("previews only enabled methods with the production declaration format and exposes instruction editing in the normal view", async () => {
   const tool = {

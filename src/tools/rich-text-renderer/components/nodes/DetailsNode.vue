@@ -42,6 +42,7 @@
       <AstNodeRenderer
         v-if="summaryNodes.length"
         :nodes="summaryNodes"
+        :disclosure-path="`${disclosurePath}/summary`"
         :enable-enter-animation="false"
       />
       <template v-else-if="!summaryNode">{{ fallbackSummary }}</template>
@@ -55,6 +56,7 @@
         <AstNodeRenderer
           v-if="summaryNodes.length > 0"
           :nodes="summaryNodes"
+          :disclosure-path="`${disclosurePath}/summary`"
           :enable-enter-animation="false"
         />
         <span v-else class="details-fallback-title">{{ fallbackSummary }}</span>
@@ -78,6 +80,7 @@
     <AstNodeRenderer
       v-if="nativeLayout && bodyInitialized && bodyNodes.length"
       :nodes="bodyNodes"
+      :disclosure-path="`${disclosurePath}/body`"
     />
     <div
       v-else-if="!nativeLayout"
@@ -89,6 +92,7 @@
       <AstNodeRenderer
         v-if="bodyInitialized && bodyNodes.length > 0"
         :nodes="bodyNodes"
+        :disclosure-path="`${disclosurePath}/body`"
       />
     </div>
   </details>
@@ -122,6 +126,7 @@ const logger = createModuleLogger("rich-text-renderer/DetailsNode");
 
 const props = defineProps<{
   nodeId: string;
+  disclosurePath?: string;
   tagName: string;
   attributes: Record<string, string>;
   /** 原始 AST 子节点数组（由 AstNodeRenderer 通过 sourceNodes 模式传入） */

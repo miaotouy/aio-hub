@@ -5,6 +5,8 @@ import { ElSegmented } from "element-plus";
 import { inject, ref } from "vue";
 import { beforeEach, expect, it, vi } from "vitest";
 import AgentEditor from "./AgentEditor.vue";
+import "./sections/OutputDisplaySection.vue";
+import ToolDisplaySelect from "./components/ToolDisplaySelect.vue";
 
 vi.mock("@vueuse/core", async (original) => ({
   ...(await original<object>()),
@@ -82,6 +84,40 @@ const autocomplete = {
   emits: ["select"],
   template: "<div />",
 };
+it("opens each tool display setting from search and writes the selected preference", async () => {
+  const wrapper = mountEditor();
+  const search = wrapper.findComponent(autocomplete);
+  try {
+    for (const [keyword, key, value] of [
+      ["工具调用详情", "tool", "collapsed"],
+      ["书写时展开", "record", "writing"],
+      ["失败展示", "failure", "summary"],
+    ] as const) {
+      let result: any;
+      search.props("fetchSuggestions")(keyword, (items: any[]) => {
+        result = items.find((item) => item.id === `toolDisplay.${key}`);
+      });
+      expect(result?.sectionId).toBe("interaction.rendering");
+      search.vm.$emit("select", result);
+      const selector = `[data-setting-id="toolDisplay.${key}"]`;
+      await vi.waitFor(() =>
+        expect(wrapper.get(selector).classes()).toContain("setting-highlight")
+      );
+      wrapper
+        .get(selector)
+        .getComponent(ToolDisplaySelect)
+        .vm.$emit("update:modelValue", value);
+      await flushPromises();
+    }
+    expect(wrapper.props("modelValue").toolDisplay).toEqual({
+      tool: "collapsed",
+      record: "writing",
+      failure: "summary",
+    });
+  } finally {
+    wrapper.unmount();
+  }
+});
 function mountEditor(initialLocation?: {
   sectionId: "character.prompts";
   settingId: string;

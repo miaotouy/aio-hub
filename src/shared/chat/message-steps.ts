@@ -3,7 +3,8 @@
 import { getMessageText } from "./content";
 import { resolveMessageDisplayStatus } from "./message-status";
 import type { ChatMessageNode } from "./types/message";
-import { scanVcpToolRequests } from "../tool-calling/vcp-request-scan";
+import { resolveDailyNoteDisplay } from "../../tools/rich-text-renderer/utils/vcpDailyNote";
+import { scanVcpBlocks } from "../tool-calling/vcp-request-scan";
 import { projectMessageMedia } from "./media-presentation";
 import { formatToolSummary } from "./tool-summary";
 import { transformContent } from "../content-transform";
@@ -13,6 +14,7 @@ interface ProcessContent {
   body: string;
   toolNames: string[];
   substantive?: boolean;
+  inlineDiary?: boolean;
   streaming: boolean;
 }
 const processContentCache = new WeakMap<ChatMessageNode, ProcessContent>();
@@ -28,10 +30,12 @@ export function processContent(node: ChatMessageNode) {
     toolNames: [],
     streaming,
   };
-  if (text.includes("<<<[TOOL_REQUEST]>>>")) {
+  if (text.includes("<<<[TOOL_REQUEST]>>>") || text.includes("<<<DailyNoteStart>>>")) {
     let cursor = 0;
     const body: string[] = [];
-    for (const block of scanVcpToolRequests(text)) {
+    const { requests, legacyDiary } = scanVcpBlocks(text);
+    content.inlineDiary = legacyDiary || requests.some(block => !!resolveDailyNoteDisplay(block.token));
+    for (const block of requests) {
       // Only an in-flight request can borrow an open boundary for display.
       if (block.closed ? !block.toolName : !streaming) continue;
       body.push(text.slice(cursor, block.start));

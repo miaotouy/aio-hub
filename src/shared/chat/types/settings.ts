@@ -18,6 +18,7 @@ import {
 } from "@/shared/rich-text/types";
 import type { TranscriptionConfig as BaseTranscriptionConfig } from "@/shared/transcription/types";
 import type { ChatRegexConfig } from "../chat-regex";
+import type { ToolDisplayPreferences } from "../tool-display";
 
 /**
  * 聊天场景下的转写配置
@@ -205,8 +206,10 @@ export interface ChatSettings {
     seamlessMode: boolean;
     /** 代码块是否默认展开 */
     defaultCodeBlockExpanded: boolean;
-    /** 工具调用是否默认折叠 */
-    defaultToolCallCollapsed: boolean;
+    /** 工具调用详情、独立记录卡片和失败的展示偏好 */
+    toolDisplay?: ToolDisplayPreferences;
+    /** 旧版工具调用折叠偏好，仅用于迁移 */
+    defaultToolCallCollapsed?: boolean;
     /** 连续紧凑布局下，回复完成后是否自动收起整轮过程 */
     autoCollapseTurnProcess: boolean;
     /** 全局 Markdown 样式 */

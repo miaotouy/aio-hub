@@ -55,6 +55,8 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import ContextCompressionTask from "./ContextCompressionTask.vue";
 import { useContextCompressor } from "../../composables/features/useContextCompressor";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
+import NativeRecordCards from "./NativeRecordCards.vue";
+import { isRecordCall } from "../../utils/nativeRecords";
 import MessageRow from "./MessageRow.vue";
 import { provideMessageReadingState } from "../../composables/ui/useMessageReadingState";
 import MessageProcess from "./MessageProcess.vue";
@@ -162,9 +164,15 @@ const {
 });
 
 const isCompactMode = computed(() => bubbleLayout.value.continuous);
-const { openDetails } = provideMessageReadingState(viewSessionId);
+const { openDetails, snapshot } = provideMessageReadingState(viewSessionId);
 // Updating streamed argument text must not re-project the entire list.
 const previewIds = computed(() => new Set(store.nativeToolPreviews.keys()));
+const recordPreviewIds = computed<Set<string>>((previous) => {
+  const ids = new Set<string>();
+  for (const [id, preview] of store.nativeToolPreviews)
+    if (preview.calls.some(isRecordCall)) ids.add(id);
+  return previous && previous.size === ids.size && [...ids].every(id => previous.has(id)) ? previous : ids;
+});
 const processChoices = reactive(new Map<string, boolean>());
 watch(viewSessionId, () => processChoices.clear());
 const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
@@ -179,6 +187,7 @@ const { presentation, characterCounts, rowLayoutKeys } = useMessagePresentation(
     choices: processChoices,
     openDetails,
     nativePreviews: { has: (id) => previewIds.value.has(id) },
+    recordPreviews: { has: (id) => recordPreviewIds.value.has(id) },
     enabled: () => !props.screenshotMode,
     autoCollapseTurnProcess: () =>
       settings.value.uiPreferences.autoCollapseTurnProcess,
@@ -463,7 +472,7 @@ const scrollToMessageId = async (id: string) => {
   for (let level = 0; level < 2; level++) {
     const row = presentation.value.rows.get(id);
     const slot = row && presentation.value.slots[row.index];
-    if (!slot || slot.kind === "message" || slot.expanded) break;
+    if (!slot || slot.kind === "message" || slot.kind === "records" || slot.expanded) break;
     processChoices.set(slot.id, true);
     await nextTick();
     if (sessionId !== viewSessionId.value) return;
@@ -530,7 +539,7 @@ const updateVisibleIndex = () => {
   if (!slots?.length) return;
   const centerY = containerRect.top + containerRect.height / 2;
 
-  // 外层 slot 与消息一一对应；二分查找避免每次滚动遍历全部富文本消息。
+  // 按物理行二分查找，记录行和过程入口共用源消息。
   let low = 0;
   let high = slots.length - 1;
   while (low < high) {
@@ -562,7 +571,7 @@ const updateVisibleIndex = () => {
   const message = presentation.value.slots[low];
   if (message) {
     rememberReadingAnchor({
-      id: message.kind === "turn" ? message.id : message.message.id,
+      id: message.kind === "turn" || message.kind === "records" ? message.id : message.message.id,
       offset: slots[low].getBoundingClientRect().top - containerRect.top,
     });
   }
@@ -601,6 +610,18 @@ watch(navigationPoints, () => nextTick(updateVisibleIndex), { flush: "post" });
 watch(viewSessionId, () => {
   crossedCompressionIds.value = new Set();
 });
+
+// 上翻记录时暂停整个列表的贴底跟随，避免续答把正在读的卡片推出视口。
+function onRecordScroll(event: Event) {
+  const paper = event.target;
+  if (!(paper instanceof HTMLElement) || !paper.matches(".record-paper, .native-arguments, .args-content-wrapper, .tool-result-text, .vcp-daily-note-content")) return;
+  if (paper.scrollHeight - paper.clientHeight - paper.scrollTop <= 12) return;
+  pauseFollowing();
+  const row = paper.closest<HTMLElement>(".message-slot");
+  const container = messagesContainer.value;
+  if (row?.dataset.messageId && container)
+    rememberReadingAnchor({ id: row.dataset.messageId, offset: row.getBoundingClientRect().top - container.getBoundingClientRect().top });
+}
 
 // 滚动事件处理
 const onScroll = () => {
@@ -1022,12 +1043,12 @@ defineExpose({
   navigationIndex,
   isCompactMode,
   getMessageAreaWidth,
-  getProcessChoices: () =>
-    new Map(
-      presentation.value.slots
-        .filter((slot) => slot.kind !== "message")
-        .map((slot) => [slot.id, !!slot.expanded])
-    ),
+  getProcessChoices: () => {
+    const result = snapshot();
+    for (const slot of presentation.value.slots)
+      if (slot.kind === "turn" || slot.kind === "process") result.set(slot.id, !!slot.expanded);
+    return result;
+  },
 });
 </script>
 
@@ -1053,6 +1074,7 @@ defineExpose({
       @click="clearSegmentOnBackground"
       @keydown.esc="selectedSegment = undefined"
       @scroll="onScroll"
+      @scroll.capture="onRecordScroll"
       @wheel.passive="onWheel"
       @keydown="onKeydown"
       @pointerdown="onPointerdown"
@@ -1126,9 +1148,17 @@ defineExpose({
           >
             <template
               v-if="slot.kind !== 'message'"
-              #default="{ toolbarTarget }"
+              #default="{ toolbarTarget, pairedToolResult }"
             >
+              <NativeRecordCards
+                v-if="slot.kind === 'records'"
+                :message="slot.message"
+                :screenshot-mode="screenshotMode"
+                :session-detail="sessionDetail"
+                :paired-tool-result="pairedToolResult"
+              />
               <MessageProcess
+                v-else
                 :process="slot"
                 @toggle="toggleProcess(slot, $event)"
               >

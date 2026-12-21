@@ -4,6 +4,10 @@ import {
   normalizeMessageNodeContent,
   type MessagePart,
 } from "../chat/message-parts";
+import {
+  toolDisplayPreferences,
+  type ToolDisplayPreferences,
+} from "../chat/tool-display";
 
 // Earlier clients set version 2/3 at creation and 4 only when migrating Recall.
 // All three can contain either strings or parts, so inspect the actual bodies.
@@ -35,11 +39,20 @@ export function readAgentSchemaVersion(value: object): number {
 
 /** Upgrade a caller-owned draft. The author's agentVersion is independent. */
 export function migrateAgentSchema(agent: {
+  toolDisplay?: ToolDisplayPreferences;
+  defaultToolCallCollapsed?: boolean;
   agentSchemaVersion?: number;
   presetMessages?: { content: MessagePart[]; metadata?: object }[];
 }): boolean {
   const version = readAgentSchemaVersion(agent);
   let changed = version < AGENT_SCHEMA_VERSION;
+  if ("defaultToolCallCollapsed" in agent) {
+    const preferences = toolDisplayPreferences(agent);
+    if (Object.keys(preferences).length) agent.toolDisplay = preferences;
+    else delete agent.toolDisplay;
+    delete agent.defaultToolCallCollapsed;
+    changed = true;
+  }
   for (const message of agent.presetMessages ?? []) {
     if (
       !Array.isArray(message.content) ||

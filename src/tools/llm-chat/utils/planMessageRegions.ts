@@ -5,6 +5,35 @@ import type { PreviewEmbed } from "@/shared/chat/preview-artifacts";
 import type { HostedVcpBatch } from "@/shared/chat/types/message";
 import type { MarkdownRegion } from "@/tools/rich-text-renderer/core/orderedMarkdown";
 
+export function hostedToolProps(call: HostedVcpBatch["calls"][number]) {
+  let toolName = call.name || "上游工具";
+  let command = "";
+  let args: Record<string, string> = { 参数: call.arguments };
+  try {
+    const parsed: unknown = JSON.parse(call.arguments);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const values = { ...parsed } as Record<string, unknown>;
+      if (call.name === "vcptools" && typeof values.tool_name === "string") {
+        toolName = values.tool_name || toolName;
+        delete values.tool_name;
+      }
+      if (typeof values.command === "string") {
+        command = values.command;
+        delete values.command;
+      }
+      args = Object.fromEntries(
+        Object.entries(values).map(([key, value]) => [
+          key,
+          typeof value === "string" ? value : JSON.stringify(value, null, 2),
+        ])
+      );
+    }
+  } catch {
+    // Keep incomplete streaming arguments visible until the JSON is complete.
+  }
+  return { tool_name: toolName, command, args, raw: call.arguments };
+}
+
 type Region =
   | MarkdownRegion
   | { type: "hosted"; id: string; batch: HostedVcpBatch }

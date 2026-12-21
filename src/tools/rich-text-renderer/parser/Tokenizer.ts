@@ -856,8 +856,12 @@ export class Tokenizer {
             }
 
             const { fields, pending } = readVcpFields(vcpContentForParsing);
-            if (pending && !(pending.key in fields))
+            let pendingIdentity: "tool_name" | "command" | undefined;
+            if (pending && !(pending.key in fields)) {
               fields[pending.key] = pending.value;
+              if (pending.key === "tool_name" || pending.key === "command")
+                pendingIdentity = pending.key;
+            }
             let tool_name = fields.tool_name ?? "";
             const command = fields.command ?? "";
             const maid = fields.maid ?? "";
@@ -879,6 +883,7 @@ export class Tokenizer {
               raw: text.slice(posAfterIndent, currentPos),
               closed,
               tool_name,
+              pendingIdentity,
               command,
               maid,
               args,

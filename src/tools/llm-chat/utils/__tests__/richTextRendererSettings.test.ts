@@ -44,6 +44,7 @@ describe("buildRichTextRendererSettings", () => {
 
     expect(buildRichTextRendererSettings(preferences)).toEqual({
       version: preferences.rendererVersion,
+      toolDisplay: { global: { tool: "collapsed" }, agent: {} },
       defaultRenderHtml: true,
       seamlessMode: true,
       defaultCodeBlockExpanded: true,

@@ -139,6 +139,7 @@ export const tools = group(
           field("自动批准"),
           field("继承全局 / 工具配置"),
           field("名称、说明与示例覆盖"),
+          field("展示方式（工具与方法可分别设置）"),
         ],
       }
     ),

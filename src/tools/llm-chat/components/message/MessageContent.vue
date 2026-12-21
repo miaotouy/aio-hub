@@ -16,9 +16,8 @@
 
 <script setup lang="ts">
 import { parsePreviewEmbeds } from "@/shared/chat/preview-artifacts";
-import { planMessageRegions } from "../../utils/planMessageRegions";
+import { planMessageRegions, hostedToolProps } from "../../utils/planMessageRegions";
 import ChatPreviewArtifact from "./ChatPreviewArtifact.vue";
-import type { HostedVcpBatch } from "@/shared/chat/types/message";
 import { applyRegexRulesToMessageParts } from "../../utils/chatRegexUtils";
 import { useAttachmentCharacterCount } from "../../composables/features/useAttachmentCharacterCount";
 import { backendChatAttachmentTextClient } from "@/services/backend-chat-attachment-text-client";
@@ -27,8 +26,6 @@ import { getBrowserClipboard } from "@/platform/browser";
 import StreamingIndicator from "./StreamingIndicator.vue";
 import NativeToolProgress from "./NativeToolProgress.vue";
 import NativeToolArgumentEditor from "./NativeToolArgumentEditor.vue";
-import NativeDailyNoteCard from "./NativeDailyNoteCard.vue";
-import { resolveNativeDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
 import {
   matchesNativeReceipt,
   nativeHistoryRequests,
@@ -37,7 +34,10 @@ import {
   resolveNativeHistoryCall,
   type NativeArgumentEdit,
 } from "@/shared/chat/native-tool-history";
-import { useMessageReading } from "../../composables/ui/useMessageReadingState";
+import { previewToolError } from "../../utils/toolResultContent";
+import { resolveToolDisplay, nativeRecordKind } from "@/shared/chat/tool-display";
+import type { CollapseStrategy } from "../screenshot/screenshotTypes";
+import { useMessageReading, useToolDisclosure } from "../../composables/ui/useMessageReadingState";
 import MessageStatistics from "./MessageStatistics.vue";
 import { reportMessageCharacterCount } from "../../composables/ui/useMessagePresentation";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
@@ -62,6 +62,7 @@ import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiS
 import {
   ref,
   computed,
+  type Ref,
   watch,
   provide,
   nextTick,
@@ -154,6 +155,7 @@ const { settings } = useChatSettings();
 const rendererSettingsProps = computed(() =>
   buildRichTextRendererSettings(settings.value.uiPreferences, {
     streamEffect: currentAgent.value?.streamEffect,
+    toolDisplay: currentAgent.value?.toolDisplay,
     defaultToolCallCollapsed: currentAgent.value?.defaultToolCallCollapsed,
     screenshotMode: props.screenshotMode,
   })
@@ -217,7 +219,8 @@ const llmChatStore = useLlmChatStore();
 const firstDisplay = useMessageReading(props.message.id);
 const nativePreview = computed(() => {
   if (props.screenshotMode || props.message.role !== "assistant" || props.message.metadata?.toolCallsRequested?.length) return;
-  return llmChatStore.nativeToolPreviews?.get(props.message.id);
+  const preview = llmChatStore.nativeToolPreviews?.get(props.message.id);
+  return preview?.interrupted ? undefined : preview;
 });
 const recoveryErrorHandler = createModuleErrorHandler("MessageContent");
 const { openModelReselectDialog, getTemporaryModelPayload } =
@@ -482,35 +485,6 @@ const displayRegions = computed(() => {
     plan
   );
 });
-
-function hostedToolProps(call: HostedVcpBatch["calls"][number]) {
-  let toolName = call.name || "上游工具";
-  let command = "";
-  let args: Record<string, string> = { 参数: call.arguments };
-  try {
-    const parsed: unknown = JSON.parse(call.arguments);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const values = { ...parsed } as Record<string, unknown>;
-      if (call.name === "vcptools" && typeof values.tool_name === "string") {
-        toolName = values.tool_name || toolName;
-        delete values.tool_name;
-      }
-      if (typeof values.command === "string") {
-        command = values.command;
-        delete values.command;
-      }
-      args = Object.fromEntries(
-        Object.entries(values).map(([key, value]) => [
-          key,
-          typeof value === "string" ? value : JSON.stringify(value, null, 2),
-        ])
-      );
-    }
-  } catch {
-    // Keep incomplete streaming arguments visible until the JSON is complete.
-  }
-  return { tool_name: toolName, command, args, raw: call.arguments };
-}
 
 // 编辑状态
 const removedTextIds = ref(new Set<string>());
@@ -1361,21 +1335,58 @@ const containerClasses = computed(() => ({
 
 // 元数据响应式提取，确保异步更新能被触发
 const messageMetadata = computed(() => props.message.metadata);
+const historyDisclosure = useToolDisclosure(
+  () => props.message,
+  () => true
+);
+const captureStrategy = inject<Readonly<Ref<CollapseStrategy>> | null>(
+  "screenshotCollapseStrategy",
+  null
+);
 const nativeRequestPreviews = computed(() => {
   const receipts = receiptCalls(props.pairedToolResult);
   return nativeHistoryRequests(props.message).flatMap((request) => {
-    const receipt = receipts.find((call) => call.requestId === request.requestId);
-    const note = resolveNativeDailyNoteDisplay(request);
-    if (receipt && matchesNativeReceipt(request, receipt) &&
-        (!note || resolveNativeDailyNoteDisplay(receipt))) return [];
-    return [{
-      ...request,
-      note,
-      edited: receipt ? !matchesNativeReceipt(request, receipt) : request.argumentsEdited,
-      raw: resolveNativeHistoryCall(request, props.message, props.sessionDetail?.nodes).arguments,
-    }];
+    const receipt = receipts.find(
+      (call) => call.requestId === request.requestId
+    );
+    if (receipt && matchesNativeReceipt(request, receipt)) return [];
+    const key =
+      request.previewIndex == null
+        ? `request:${request.requestId}`
+        : `call:${request.previewIndex}`;
+    const policy = resolveToolDisplay(rendererSettingsProps.value.toolDisplay, {
+      kind: "tool",
+      toolId: request.toolId,
+      methodName: request.methodName,
+      failed: request.status === "error" || request.status === "denied",
+    });
+    const capture = props.screenshotMode && captureStrategy?.value;
+    const open =
+      capture === "override-expand" ||
+      (capture !== "override-collapse" &&
+        (historyDisclosure.choice(key) ??
+          historyDisclosure.choice("batch") ??
+          (!nativeRecordKind(request.toolId, request.methodName) &&
+            !policy.collapsed)));
+    return [
+      {
+        ...request,
+        key,
+        open,
+        errorSummary: policy.showError && previewToolError(request.error),
+        edited: receipt
+          ? !matchesNativeReceipt(request, receipt)
+          : request.argumentsEdited,
+        raw: resolveNativeHistoryCall(
+          request,
+          props.message,
+          props.sessionDetail?.nodes
+        ).arguments,
+      },
+    ];
   });
 });
+
 const errorMessage = computed(() =>
   props.hideDiagnostics || recovery.value
     ? undefined
@@ -1756,10 +1767,8 @@ reportMessageCharacterCount(() => props.message, charCount);
               :node-id="`${message.id}:${part.id}:${call.index}`"
               v-bind="hostedToolProps(call)"
               :closed="!!part.batch.receiptChars || !isGenerating"
-              :collapsed-by-default="
-                currentAgent?.defaultToolCallCollapsed ??
-                settings.uiPreferences.defaultToolCallCollapsed
-              "
+              :tool-display="rendererSettingsProps.toolDisplay"
+              :collapsed-by-default="rendererSettingsProps.defaultToolCallCollapsed"
             />
           </div>
           <LlmThinkNode
@@ -1780,6 +1789,7 @@ reportMessageCharacterCount(() => props.message, charCount);
               <RichTextRenderer
                 suspend-on-deactivate
                 v-bind="rendererSettingsProps"
+                :disclosure-scope="part.id"
                 :content="content"
                 :is-streaming="
                   isReasoning &&
@@ -1820,6 +1830,7 @@ reportMessageCharacterCount(() => props.message, charCount);
             "
             :key="`${originalRendererKey}:${part.id}:${regionKeys.get(part.id) ?? 0}`"
             v-bind="rendererSettingsProps"
+            :disclosure-scope="part.id"
             :content="singleText ? originalRendererContent : part.text"
             :stream-source="
               streamingSource ??
@@ -1843,24 +1854,20 @@ reportMessageCharacterCount(() => props.message, charCount);
             :enable-enter-animation="originalRendererEnterAnimation"
           />
         </template>
-        <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" />
+        <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" :tool-display="rendererSettingsProps.toolDisplay" />
         <div v-if="nativeRequestPreviews.length" class="native-history-requests">
           <section v-for="request in nativeRequestPreviews" :key="request.requestId">
             <small v-if="request.edited">参数已编辑</small>
-            <NativeDailyNoteCard
-              v-if="request.note"
-              v-bind="rendererSettingsProps"
-              :node-id="`${message.id}:request:${request.requestId}`"
-              :note="request.note"
-              :resources="resources"
-              :resolve-asset="resolveAsset"
-              :render-file-placeholder="renderFilePlaceholder"
-              :style-options="frozenStyleOptions"
-            />
-            <details>
-              <summary>{{ request.note ? "原始参数" : request.toolName }}</summary>
-              <pre>{{ request.raw }}</pre>
+            <details :open="request.open">
+              <summary @click.prevent="!screenshotMode && historyDisclosure.choose(request.key, !request.open)">
+                {{ request.toolName }}
+              </summary>
+              <pre
+                @vue:mounted="historyDisclosure.restore(request.key, $event.el)"
+                @scroll.passive="historyDisclosure.remember(request.key, $event.target as HTMLElement)"
+              >{{ request.raw }}</pre>
             </details>
+            <small v-if="!request.open && request.errorSummary">{{ request.errorSummary }}</small>
           </section>
         </div>
         <div v-else-if="emptyContentPlaceholder" class="empty-content-placeholder">
@@ -1921,6 +1928,7 @@ reportMessageCharacterCount(() => props.message, charCount);
           <RichTextRenderer
             suspend-on-deactivate
             v-bind="rendererSettingsProps"
+            disclosure-scope="translation"
             :content="
               isTranslating || !message.metadata?.translation
                 ? translationContent
@@ -2063,6 +2071,8 @@ reportMessageCharacterCount(() => props.message, charCount);
   color: var(--text-color-light);
 }
 .native-history-requests pre {
+  max-height: min(240px, 32vh);
+  overflow: auto;
   margin: 4px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

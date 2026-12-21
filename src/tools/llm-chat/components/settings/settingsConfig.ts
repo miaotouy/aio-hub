@@ -26,6 +26,7 @@ import {
   Keyboard,
   PenTool,
   TerminalSquare,
+  ListTree,
   Palette,
   Globe,
   Regex,
@@ -103,6 +104,12 @@ type Requirement = {
   hint: string;
   met: (s: ChatSettings) => boolean;
 };
+
+export const INHERIT_TOOL_DISPLAY = "inherit";
+const expandCollapseOptions = [
+  { label: "展开", value: "expanded" },
+  { label: "折叠", value: "collapsed" },
+];
 function when(...conditions: Requirement[]) {
   return {
     visible: (s: ChatSettings) => conditions.every((c) => c.met(s)),
@@ -507,6 +514,53 @@ export const settingsConfig: SettingsSection[] = [
         hint: "为当前角色选择图片。思考、执行工具、回复和请求失败时可单独选图，留空沿用默认立绘。",
         keywords:
           "工作区 侧栏 立绘 角色状态 默认 思考 执行工具 回复 请求失败 图片 操作区 顺序 位置 大小 对齐 构图 高度 缩放 水平偏移 垂直偏移 不透明度 下缘渐隐",
+      },
+    ],
+  },
+  {
+    title: "工具与记录展示",
+    icon: ListTree,
+    items: [
+      {
+        id: "toolDetailDisplay",
+        label: "工具调用详情",
+        component: "ElSelect",
+        modelPath: "uiPreferences.toolDisplay.tool",
+        defaultValue: INHERIT_TOOL_DISPLAY,
+        options: [
+          { label: "跟随默认", value: INHERIT_TOOL_DISPLAY },
+          ...expandCollapseOptions,
+        ],
+        hint: "参数和执行结果默认折叠，展开后可查看详情。",
+        keywords: "工具调用折叠 工具调用默认折叠 参数 回执 tool call details",
+      },
+      {
+        id: "recordCardDisplay",
+        label: "独立记录卡片",
+        component: "ElSelect",
+        modelPath: "uiPreferences.toolDisplay.record",
+        defaultValue: INHERIT_TOOL_DISPLAY,
+        options: [
+          { label: "跟随工具推荐", value: INHERIT_TOOL_DISPLAY },
+          ...expandCollapseOptions,
+          { label: "书写时展开", value: "writing" },
+        ],
+        hint: "日记和思绪默认展开。选「书写时展开」，写完后自动收起。",
+        keywords: "日记 思绪 记录 流式 书写 展开 折叠 record card",
+      },
+      {
+        id: "toolFailureDisplay",
+        label: "失败展示",
+        component: "ElSelect",
+        modelPath: "uiPreferences.toolDisplay.failure",
+        defaultValue: INHERIT_TOOL_DISPLAY,
+        options: [
+          { label: "跟随默认", value: INHERIT_TOOL_DISPLAY },
+          { label: "错误摘要", value: "summary" },
+          ...expandCollapseOptions,
+        ],
+        hint: "默认显示错误摘要，也可展开详情或折叠显示。",
+        keywords: "错误 失败 摘要 展开 折叠 error failure",
       },
     ],
   },
@@ -1170,15 +1224,6 @@ export const settingsConfig: SettingsSection[] = [
         modelPath: "uiPreferences.defaultCodeBlockExpanded",
         hint: "开启后，消息中的代码块将默认处于展开状态",
         keywords: "ui code block expand 展开 代码块",
-      },
-      {
-        id: "defaultToolCallCollapsed",
-        label: "工具调用默认折叠",
-        layout: "inline",
-        component: "ElSwitch",
-        modelPath: "uiPreferences.defaultToolCallCollapsed",
-        hint: "开启后，消息中的工具调用将默认处于折叠状态",
-        keywords: "ui tool call collapse 折叠 工具调用",
       },
       {
         id: "seamlessMode",

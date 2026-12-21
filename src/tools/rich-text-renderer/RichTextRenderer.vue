@@ -29,6 +29,7 @@
       <AstNodeRenderer
         v-if="useAstRenderer"
         :nodes="ast"
+        :disclosure-path="disclosureScope"
         :viewport-blocks="suspendOnDeactivate"
         :generation-meta="generationMeta"
         :enable-enter-animation="renderEnableAnimation"
@@ -101,6 +102,7 @@ import {
 import { transformVcpTextOutsideBatches } from "@/utils/vcpToolBatch";
 import { applyRegexRules } from "@/tools/llm-chat/utils/chatRegexUtils";
 import type { ChatRegexRule } from "@/shared/chat/chat-regex";
+import type { ToolDisplayContext } from "@/shared/chat/tool-display";
 
 /**
  * 防御性处理：检测裸 HTML 页面并自动包裹在代码块中
@@ -191,6 +193,8 @@ const props = withDefaults(
     seamlessMode?: boolean; // HTML 预览无边框模式
     defaultCodeBlockExpanded?: boolean; // 代码块默认展开
     defaultToolCallCollapsed?: boolean; // 工具调用默认折叠
+    toolDisplay?: ToolDisplayContext;
+    disclosureScope?: string;
     enableCdnLocalizer?: boolean; // 是否启用 CDN 资源本地化
     throttleMs?: number; // 节流时间（毫秒）
     enableEnterAnimation?: boolean; // 是否启用节点进入动画
@@ -419,6 +423,7 @@ const {
     props.defaultRenderHtml,
     props.defaultCodeBlockExpanded,
     props.defaultToolCallCollapsed,
+    props.toolDisplay,
     props.seamlessMode,
     props.shouldFreeze,
   ],
@@ -433,6 +438,7 @@ provideRendererBlockMounting({
   held,
   layout: () => [
     props.styleOptions,
+    props.toolDisplay,
     props.defaultCodeBlockExpanded,
     props.seamlessMode,
     props.defaultRenderHtml,
@@ -482,6 +488,7 @@ provide(RICH_TEXT_CONTEXT_KEY, {
   seamlessMode: computed(() => props.seamlessMode),
   defaultCodeBlockExpanded: computed(() => props.defaultCodeBlockExpanded),
   defaultToolCallCollapsed: computed(() => props.defaultToolCallCollapsed),
+  toolDisplay: computed(() => props.toolDisplay),
   enableCdnLocalizer: computed(() => props.enableCdnLocalizer),
   allowExternalScripts: computed(() => props.allowExternalScripts),
   allowDangerousHtml: computed(() => props.allowDangerousHtml),

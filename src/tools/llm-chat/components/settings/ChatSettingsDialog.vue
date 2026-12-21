@@ -227,7 +227,7 @@ import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { type ChatSettings } from "../../../../shared/chat/types/settings";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { settingsConfig } from "./settingsConfig";
+import { INHERIT_TOOL_DISPLAY, settingsConfig } from "./settingsConfig";
 import { getPluginSettingsSections } from "../../composables/settings/usePluginSettings";
 import { groupPages, pageId, searchSettings } from "./settingsNavigation";
 import MessageAppearancePreview from "./MessageAppearancePreview.vue";
@@ -287,6 +287,13 @@ const loadLocalSettings = async () => {
 };
 
 const handleSettingsUpdate = (newSettings: ChatSettings) => {
+  const display = newSettings.uiPreferences.toolDisplay;
+  if (display) {
+    for (const key of ["tool", "record", "failure"] as const) {
+      const selection: unknown = display[key];
+      if (selection === INHERIT_TOOL_DISPLAY) delete display[key];
+    }
+  }
   localSettings.value = newSettings;
 };
 

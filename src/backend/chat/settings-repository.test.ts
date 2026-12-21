@@ -128,6 +128,49 @@ it("serializes independent editors, rejects the stale version and replays the or
     first.save({ ...a, settings: baseline.settings })
   ).rejects.toMatchObject({ code: "CHAT_SETTINGS_OPERATION_CONFLICT" });
 });
+it.each([
+  [true, { tool: "collapsed" }],
+  [false, { tool: "expanded" }],
+  [undefined, undefined],
+])(
+  "migrates the persisted tool preference %s and keeps it cleared after saving",
+  async (legacy, expected) => {
+    const directory = path.join(root, "llm-chat");
+    const file = path.join(directory, "chat-settings.json");
+    await fs.mkdir(directory);
+    await fs.writeFile(
+      file,
+      JSON.stringify({ uiPreferences: { defaultToolCallCollapsed: legacy } })
+    );
+    const repository = store();
+    const before = await repository.read();
+    expect(before.settings.uiPreferences.toolDisplay).toEqual(expected);
+    expect(
+      before.settings.uiPreferences.defaultToolCallCollapsed
+    ).toBeUndefined();
+
+    // Save a full settings draft after choosing to follow defaults for call details.
+    before.settings.uiPreferences.toolDisplay = {
+      record: "writing",
+      failure: "summary",
+      tools: { sample: { methods: { write: "expanded" } } },
+    };
+    const receipt = await repository.save({
+      operationId: "follow-tool-default",
+      expectedRevision: before.revision,
+      settings: before.settings,
+    });
+    const reopened = await store().read();
+    expect(reopened.revision).toBe(receipt.revision);
+    expect(reopened.settings.uiPreferences.toolDisplay).toEqual({
+      record: "writing",
+      failure: "summary",
+      tools: { sample: { methods: { write: "expanded" } } },
+    });
+    const saved = JSON.parse(await fs.readFile(file, "utf8"));
+    expect(saved.uiPreferences.defaultToolCallCollapsed).toBeUndefined();
+  }
+);
 it("keeps the same normalized revision when saving the same business content", async () => {
   const repository = store();
   const baseline = await repository.read();

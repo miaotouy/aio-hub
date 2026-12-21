@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import type { ChatSettings } from "../../../shared/chat/types/settings";
+import {
+  toolDisplayPreferences,
+  resolveToolDisplay,
+} from "@/shared/chat/tool-display";
 import type { AgentBaseConfig } from "@/shared/agents/types";
 
 /**
@@ -25,19 +29,23 @@ export function buildRichTextRendererSettings(
   uiPreferences: ChatSettings["uiPreferences"],
   overrides: Pick<
     AgentBaseConfig,
-    "streamEffect" | "defaultToolCallCollapsed"
+    "streamEffect" | "defaultToolCallCollapsed" | "toolDisplay"
   > & {
     screenshotMode?: boolean;
   } = {}
 ) {
+  const toolDisplay = {
+    global: toolDisplayPreferences(uiPreferences),
+    agent: toolDisplayPreferences(overrides),
+  };
   return {
     version: uiPreferences.rendererVersion,
     defaultRenderHtml: uiPreferences.defaultRenderHtml,
     seamlessMode: uiPreferences.seamlessMode,
     defaultCodeBlockExpanded: uiPreferences.defaultCodeBlockExpanded,
-    defaultToolCallCollapsed:
-      overrides.defaultToolCallCollapsed ??
-      uiPreferences.defaultToolCallCollapsed,
+    toolDisplay,
+    defaultToolCallCollapsed: resolveToolDisplay(toolDisplay, { kind: "tool" })
+      .collapsed,
     enableCdnLocalizer: uiPreferences.enableCdnLocalizer,
     allowExternalScripts: uiPreferences.allowExternalScripts,
     allowDangerousHtml: uiPreferences.allowDangerousHtml,

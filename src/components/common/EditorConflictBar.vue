@@ -63,6 +63,7 @@ const labels: Record<string, string> = {
   virtualTimeConfig: "虚拟时间",
   displayPresetCount: "预设显示数量",
   defaultToolCallCollapsed: "工具默认折叠",
+  toolDisplay: "工具与记录展示",
   streamEffect: "流式效果",
 };
 function display(value: unknown) {

@@ -11,6 +11,15 @@
   width: 100%;
 }
 
+/* 普通卡片的悬浮操作栏会遮住最后一张记录的标题和状态。 */
+.chat-message-rows.mode-card .has-inline-records:has(> .menubar-wrapper) .message-inner {
+  padding-bottom: 32px;
+}
+.chat-message-rows.mode-card .has-inline-records > .menubar-wrapper {
+  position: relative;
+  inset: auto;
+}
+
 /* 消息间距统一由列表 gap 管理，工具卡片沿用相同的行间距。 */
 .chat-message-rows .tool-call-message {
   margin-block: 0;

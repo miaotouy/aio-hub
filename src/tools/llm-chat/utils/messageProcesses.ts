@@ -11,6 +11,9 @@ import {
   toolStep,
 } from "@/shared/chat/message-steps";
 export { exposed, silent, stepsTitle } from "@/shared/chat/message-steps";
+import { resolveDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
+import { hostedToolProps } from "./planMessageRegions";
+import { hasNativeRecord } from "./nativeRecords";
 import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
@@ -24,7 +27,7 @@ import type {
 type Presentation = ReturnType<typeof projectMessagePresentation>;
 export interface MessageProcessSlot {
   id: string;
-  kind: "message" | "process" | "turn";
+  kind: "message" | "process" | "turn" | "records";
   message: ChatMessageNode;
   members: ChatMessageNode[];
   groupId: string;
@@ -139,7 +142,8 @@ export function projectMessageProcesses(
   enabled: boolean,
   autoCollapseTurnProcess = true,
   openDetails?: ReadonlySet<string>,
-  nativePreviews?: Pick<ReadonlySet<string>, "has">
+  nativePreviews?: Pick<ReadonlySet<string>, "has">,
+  recordPreviews?: Pick<ReadonlySet<string>, "has">
 ) {
   const slots: MessageProcessSlot[] = [];
   const rows = new Map<string, MessagePresentationRow>();
@@ -195,6 +199,12 @@ export function projectMessageProcesses(
     members: [node],
     groupId,
   });
+  // Inline VCP and old diary fences live in the assistant's rich text. Keep
+  // that reading surface outside the bounded step; the receipt folds separately.
+  const inlineDiary = (node: ChatMessageNode) =>
+    node.role === "assistant" && (processContent(node).inlineDiary ||
+      node.metadata?.hostedVcpBatches?.some(batch =>
+        batch.calls.some(call => resolveDailyNoteDisplay(hostedToolProps(call)))));
   function steps(
     nodes: ChatMessageNode[],
     groupId: string,
@@ -210,7 +220,7 @@ export function projectMessageProcesses(
   ) {
     const result: MessageProcessSlot[] = [];
     const isSilent = (node: ChatMessageNode) =>
-      silent(node, foldToolFailures, node === activeTail);
+      !inlineDiary(node) && silent(node, foldToolFailures, node === activeTail);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
@@ -278,6 +288,7 @@ export function projectMessageProcesses(
       (node) =>
         node !== final &&
         node !== terminal &&
+        !inlineDiary(node) &&
         !exposed(node, node !== tail || active, node === activeTail)
     );
     if (nodes.length < 2 || !process.length || !nodes.some(isToolStep))
@@ -360,7 +371,7 @@ export function projectMessageProcesses(
     }
     return result;
   }
-  for (const group of source.groups) {
+  for (const [groupIndex, group] of source.groups.entries()) {
     const projected: MessageProcessSlot[] = [];
     if (!enabled || group.actor.role !== "assistant") {
       projected.push(
@@ -376,6 +387,41 @@ export function projectMessageProcesses(
         )
           i++;
         projected.push(...turn(group.members.slice(start, i), group.id, chain));
+      }
+    }
+    // Reading rows have a stable key across step/turn regrouping. The process
+    // retains the source node address for search, selection and diagnostics.
+    if (enabled && group.actor.role === "assistant") {
+      const anchors = new Map<string, number>();
+      projected.forEach((slot, i) => {
+        for (const node of slot.members) anchors.set(node.id, i);
+      });
+      let after = 0,
+        inserted = 0;
+      for (const [i, node] of group.members.entries()) {
+        // A closed turn can own a step after another exposed message.
+        after = Math.max(after, anchors.get(node.id) ?? 0);
+        if (node.role !== "assistant") continue;
+        const next =
+          group.members[i + 1] ?? source.groups[groupIndex + 1]?.actor;
+        if (
+          !recordPreviews?.has(node.id) &&
+          !hasNativeRecord(
+            node,
+            next?.role === "tool" && next.parentId === node.id
+              ? next
+              : undefined
+          )
+        )
+          continue;
+        projected.splice(after + 1 + inserted++, 0, {
+          id: `records:${node.id}`,
+          kind: "records",
+          groupId: group.id,
+          message: node,
+          members: [],
+          active: liveNode(node),
+        });
       }
     }
     const tail = group.members[group.members.length - 1];
@@ -403,7 +449,8 @@ export function projectMessageProcesses(
         groupId: group.id,
         first: i === 0,
         last: i === projected.length - 1,
-        grouped: source.rows.get(slot.message.id)!.grouped,
+        grouped:
+          source.rows.get(slot.message.id)!.grouped || projected.length > 1,
         layoutKey: JSON.stringify([
           source.rows.get(slot.message.id)?.layoutKey,
           slot.kind,

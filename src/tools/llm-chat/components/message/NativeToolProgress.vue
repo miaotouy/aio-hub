@@ -1,16 +1,48 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
-import { ChevronRight, Loader2 } from "lucide-vue-next";
+import { computed } from "vue";
+import { useClipboard } from "@vueuse/core";
+import { ChevronRight, Loader2, Copy } from "lucide-vue-next";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { NativeToolPreview } from "@/shared/runtime/chat-generation";
 import { countToolNames, formatToolSummary } from "@/shared/chat/tool-summary";
+import {
+  nativeRecordKind,
+  resolveToolDisplay,
+  type ToolDisplayContext,
+} from "@/shared/chat/tool-display";
 import { useToolDisclosure } from "../../composables/ui/useMessageReadingState";
 
 const props = defineProps<{
   message: ChatMessageNode;
   preview: NativeToolPreview;
+  toolDisplay?: ToolDisplayContext;
 }>();
-const collapsed = useToolDisclosure(() => props.message);
+const { copy } = useClipboard();
+const calls = computed(() =>
+  props.preview.calls.map((call) => ({
+    ...call,
+    key: `call:${call.index}`,
+    // A record's public card has its own choice. Its raw arguments are diagnostic.
+    folded:
+      !!nativeRecordKind(call.toolId, call.methodName) ||
+      resolveToolDisplay(props.toolDisplay, {
+        kind: "tool",
+        toolId: call.toolId,
+        methodName: call.methodName,
+      }).collapsed,
+  }))
+);
+const { collapsed, callCollapsed, choose, restore, remember } =
+  useToolDisclosure(
+    () => props.message,
+    () => calls.value.every((call) => call.folded)
+  );
+function toggleCall(call: (typeof calls.value)[number]) {
+  const open = callCollapsed(call.key, call.folded);
+  choose(call.key, open);
+  if (nativeRecordKind(call.toolId, call.methodName))
+    choose(`raw:${call.key}`, open);
+}
 const summary = computed(() =>
   formatToolSummary(
     countToolNames(props.preview.calls.map((call) => call.name || "工具调用"))
@@ -24,14 +56,6 @@ const length = computed(() =>
 function previewText(call: NativeToolPreview["calls"][number]) {
   const { text } = call;
   if (!text) return "等待参数…";
-  if (call.length > text.length) {
-    const tail = call.pathBased
-      ? text
-      : text.replace(/\\(?:[nrt"\\/]|u[\da-fA-F]{4})/g, (escape) =>
-          JSON.parse('"' + escape + '"')
-        );
-    return "…" + tail;
-  }
   if (call.pathBased || !text.trimStart().startsWith("{")) return text;
   try {
     const fields = JSON.parse(
@@ -50,21 +74,6 @@ function previewText(call: NativeToolPreview["calls"][number]) {
     return text;
   }
 }
-const body = ref<HTMLElement>();
-let follow = true;
-function trackScroll() {
-  const el = body.value;
-  if (el) follow = el.scrollHeight - el.scrollTop - el.clientHeight < 12;
-}
-watch(
-  [body, () => props.preview],
-  ([el], [previous]) => {
-    if (!el) return;
-    if (!previous) follow = true;
-    if (follow) el.scrollTop = el.scrollHeight;
-  },
-  { flush: "post" }
-);
 </script>
 
 <template>
@@ -84,19 +93,41 @@ watch(
       >
       <ChevronRight class="chevron" :size="13" aria-hidden="true" />
     </button>
-    <div
-      v-if="!collapsed"
-      ref="body"
-      class="native-arguments"
-      @scroll.passive="trackScroll"
-    >
-      <template v-for="call in preview.calls" :key="call.index">
-        <strong v-if="preview.calls.length > 1">{{
-          call.name || "工具调用"
-        }}</strong>
-        <pre>{{ previewText(call) }}</pre>
-      </template>
-    </div>
+    <template v-if="!collapsed">
+      <div v-for="call in calls" :key="call.key">
+        <div class="argument-heading">
+          <button
+            v-if="calls.length > 1"
+            type="button"
+            :aria-expanded="!callCollapsed(call.key, call.folded)"
+            @click="toggleCall(call)"
+          >
+            <ChevronRight class="chevron" :size="13" aria-hidden="true" />
+            {{ call.name || "工具调用" }}
+          </button>
+          <strong v-else>{{ call.name || "工具调用" }}</strong>
+          <button
+            type="button"
+            title="复制原始参数"
+            aria-label="复制原始参数"
+            :disabled="!call.text"
+            @click="copy(call.text)"
+          >
+            <Copy :size="13" aria-hidden="true" />
+          </button>
+        </div>
+        <div
+          v-if="calls.length === 1 || !callCollapsed(call.key, call.folded)"
+          class="native-arguments"
+          tabindex="0"
+          @vue:mounted="restore(call.key, $event.el, true)"
+          @vue:updated="restore(call.key, $event.el, true)"
+          @scroll.passive="remember(call.key, $event.target as HTMLElement)"
+        >
+          <pre>{{ previewText(call) }}</pre>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -158,6 +189,8 @@ watch(
   padding: 6px 10px;
   max-height: min(240px, 32vh);
   overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
   border-inline-start: 2px solid var(--border-color);
   color: var(--text-color);
   font-size: 12px;
@@ -174,8 +207,25 @@ watch(
   overflow-wrap: anywhere;
   font-family: var(--font-family-mono, monospace);
 }
-.native-arguments pre + strong {
-  display: block;
-  margin-top: 8px;
+.argument-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.argument-heading button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-color-light);
+}
+.argument-heading button:hover {
+  color: var(--primary-color);
 }
 </style>

@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { resolveToolDisplay } from "@/shared/chat/tool-display";
 import { useToolDisclosure } from "../../composables/ui/useMessageReadingState";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { projectMessageMedia } from "@/shared/chat/media-presentation";
@@ -78,14 +79,12 @@ import type {
 } from "@/shared/rich-text/types";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 import { useToolResultDisplay } from "../../composables/ui/useToolResultDisplay";
-import { formatToolResult, nativeResultRows, previewToolResult } from "../../utils/toolResultContent";
+import { formatToolResult, nativeResultRows, nativeResultsById, previewToolError, previewToolResult } from "../../utils/toolResultContent";
 import { parseVcpToolMessageDisplay } from "@/tools/rich-text-renderer/utils/vcpToolBatchDisplay";
 import CodeMirrorSourceViewer from "@/tools/rich-text-renderer/components/nodes/code-block/CodeMirrorSourceViewer.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
-import NativeDailyNoteCard from "./NativeDailyNoteCard.vue";
-import { useMessageResources } from "../../composables/features/useMessageResources";
-import { resolveNativeDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
-import { matchesNativeReceipt, nativeHistoryRequests, parseNativeArguments, type NativeHistoryRequest } from "@/shared/chat/native-tool-history";
+import { isRecordCall } from "../../utils/nativeRecords";
+import { matchesNativeReceipt, nativeHistoryRequests, parseNativeArguments, receiptCalls, type NativeHistoryRequest } from "@/shared/chat/native-tool-history";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
@@ -118,7 +117,7 @@ interface Props {
   llmThinkRules?: LlmThinkRule[];
   richTextStyleOptions?: RichTextRendererStyleOptions;
   buttonVisibility?: ButtonVisibility;
-  /** 截图模式: 隐藏操作栏 / 预览按钮 / 异步任务操作, 强制展开 */
+  /** 截图模式: 隐藏操作栏 / 预览按钮 / 异步任务操作，按截图策略展示 */
   screenshotMode?: boolean;
   /** 阻断任务控制与消息写操作，用于会话只读透视 */
   readonly?: boolean;
@@ -169,7 +168,7 @@ const isSessionReadOnly = computed(
 
 const { settings } = useChatSettings();
 const rendererSettingsProps = computed(() =>
-  buildRichTextRendererSettings(settings.value.uiPreferences)
+  buildRichTextRendererSettings(settings.value.uiPreferences, currentAgent.value)
 );
 const agentStore = useAgentStore();
 const userProfileStore = useUserProfileStore();
@@ -239,12 +238,22 @@ const forcedCollapse = computed(() => {
   if (screenshotStrategy?.value === "override-expand") return false;
   if (screenshotStrategy?.value === "override-collapse") return true;
 });
-const manuallyCollapsed = useToolDisclosure(() => props.message);
+const {
+  collapsed: manuallyCollapsed,
+  choice,
+  choose,
+  callCollapsed,
+  restore,
+  remember,
+} = useToolDisclosure(
+  () => props.message,
+  () => defaults.value.every((item) => item.collapsed)
+);
 const isCollapsed = computed(
   () => forcedCollapse.value ?? manuallyCollapsed.value
 );
+
 const imageDetailsOpen = ref(false);
-const argsCollapsedMap = ref<Record<string, boolean>>({}); // 用于存储每个工具调用的参数折叠状态
 const editingContent = ref("");
 const editorRef = ref<any>(null);
 
@@ -268,12 +277,18 @@ const toggleCollapse = () => {
 
 const toggleArgsCollapse = (requestId: string) => {
   if (props.screenshotMode && !isSessionReadOnly.value) return;
-  argsCollapsedMap.value[requestId] = !isArgsCollapsed(requestId);
+  choose(`args:${requestId}`, isArgsCollapsed(requestId));
 };
 
 const isArgsCollapsed = (requestId: string) => {
-  // 默认不折叠，除非明确设置为 true
-  return argsCollapsedMap.value[requestId] ?? dailyNotes.value.has(requestId);
+  return (
+    forcedCollapse.value ??
+    !(
+      choice(`args:${requestId}`) ??
+      choice(`raw:${callKey(requestId)}`) ??
+      !recordIds.value.has(requestId)
+    )
+  );
 };
 
 // 提供消息 ID 给后代组件
@@ -339,15 +354,11 @@ const toolCalls = computed(() => {
 
   return [];
 });
-const dailyNotes = computed(() => new Map(
+const recordIds = computed(() => new Set(
   props.message.metadata?.toolCallFormat === "native"
-    ? toolCalls.value.flatMap((call) => {
-        const note = resolveNativeDailyNoteDisplay(call);
-        return note ? [[call.requestId, note] as const] : [];
-      })
+    ? receiptCalls(props.message).filter(isRecordCall).map(call => call.requestId)
     : []
 ));
-const { resources: noteResources } = useMessageResources(props);
 const originalRequests = computed(() => {
   const parent = props.sessionDetail?.nodes[props.message.parentId ?? ""];
   return new Map<string, NativeHistoryRequest>(
@@ -544,7 +555,11 @@ const { currentAgentId } = useLlmChatUiState();
 
 const currentAgent = computed(() => {
   const agentId =
-    props.message.metadata?.agentId ?? currentAgentId.value ?? undefined;
+    props.message.metadata?.agentId ??
+    props.sessionDetail?.nodes[props.message.parentId ?? ""]?.metadata
+      ?.agentId ??
+    currentAgentId.value ??
+    undefined;
   return agentId ? agentStore.getAgentById(agentId) : undefined;
 });
 
@@ -594,6 +609,8 @@ const summaryMedia = computed(() => {
 });
 const summaryStatus = computed(() => {
   const task = asyncTaskStatus.value;
+  if (toolCalls.value.length && toolCalls.value.every(call => call.status === "denied"))
+    return {label: "已拒绝", tone: "error"};
   if (mainStatus.value === "partial")
     return { label: vcpStatusLabel.value, tone: "partial" };
   if (
@@ -627,6 +644,82 @@ const summaryStatus = computed(() => {
     return { label: vcpStatusLabel.value, tone: "muted" };
   return null;
 });
+// For native batches the live index belongs to the request, never the receipt order.
+function callKey(requestId: string) {
+  const index = originalRequests.value.get(requestId)?.previewIndex;
+  return index == null ? `request:${requestId}` : `call:${index}`;
+}
+const defaults = computed(() => {
+  const context = rendererSettingsProps.value.toolDisplay;
+  if (!toolCalls.value.length || vcpDisplay.value) {
+    return [
+      resolveToolDisplay(context, {
+        kind: "tool",
+        failed:
+          ["error", "partial"].includes(mainStatus.value) ||
+          props.message.status === "error",
+      }),
+    ];
+  }
+  return toolCalls.value.map((call) => {
+    const request = originalRequests.value.get(call.requestId);
+    const failed =
+      call.status === "error" ||
+      call.status === "denied" ||
+      (toolCalls.value.length === 1 && summaryStatus.value?.tone === "error");
+    // Independent records own the method preference; their diagnostic row stays quiet.
+    if (recordIds.value.has(call.requestId) && !failed)
+      return { collapsed: true, showError: false };
+    return resolveToolDisplay(context, {
+      kind: "tool",
+      failed,
+      toolId: call.toolId ?? request?.toolId,
+      methodName: call.methodName ?? request?.methodName,
+    });
+  });
+});
+function rowCollapsed(index: number) {
+  return (
+    forcedCollapse.value ??
+    callCollapsed(
+      callKey(toolCalls.value[index].requestId),
+      defaults.value[index]?.collapsed ?? true
+    )
+  );
+}
+function toggleRow(index: number) {
+  if (!collapseLocked.value)
+    choose(callKey(toolCalls.value[index].requestId), rowCollapsed(index));
+}
+const failureReasons = computed(() => {
+  if (
+    forcedCollapse.value !== undefined ||
+    !defaults.value.some((option) => option.showError)
+  )
+    return [];
+  const outputs = nativeResultsById(props.message.metadata?.nativeToolExchange);
+  return defaults.value.map((option, index) => {
+    if (!option.showError) return;
+    const call = toolCalls.value[index];
+    const reason =
+      (call &&
+        (originalRequests.value.get(call.requestId)?.error ||
+          outputs.get(call.requestId))) ||
+      props.message.metadata?.error ||
+      asyncTaskStatus.value?.error ||
+      vcpDisplay.value?.blocks
+        .flatMap((block) => block.results)
+        .find((result) => result.statusKind === "error")?.resultContent;
+    return (
+      previewToolError(reason) ??
+      (defaults.value.length === 1 ? resultPreview.value : call?.toolName)
+    );
+  });
+});
+const errorSummary = computed(() =>
+  [...new Set(failureReasons.value.filter(Boolean))].join("；")
+);
+
 const resultPreview = computed(() => {
   if (resultAttachments.value.length)
     return `${resultAttachments.value.length} 个附件`;
@@ -645,14 +738,12 @@ const resultPreview = computed(() => {
 });
 
 const activeRules = computed(() => {
-  const agentId =
-    props.message.metadata?.agentId ?? currentAgentId.value ?? undefined;
   const userProfileId =
     props.message.metadata?.userProfileId ??
     userProfileStore.globalProfileId ??
     undefined;
 
-  const agent = agentId ? agentStore.getAgentById(agentId) : undefined;
+  const agent = currentAgent.value;
   const userProfile = userProfileStore.getEffectiveProfile(userProfileId);
   const globalConfig = settings.value.regexConfig;
 
@@ -1058,6 +1149,7 @@ defineExpose({
         >
         <ChevronRight :size="13" class="summary-chevron" aria-hidden="true" />
       </button>
+      <div v-if="continuous && isCollapsed && errorSummary" class="tool-error-summary">{{ errorSummary }}</div>
       <div
         v-if="continuous && !isCollapsed && !isEditing && resultImages.length"
         class="compact-image-result"
@@ -1223,17 +1315,19 @@ defineExpose({
               :key="tc.requestId"
               class="tool-call-item"
             >
-              <div class="item-header">
-                <div class="item-title">
+              <button class="item-header call-toggle" type="button" :aria-expanded="!rowCollapsed(index)"
+                :disabled="collapseLocked" @click="toggleRow(index)">
+                <span class="item-title">
+                  <ChevronRight :size="12" class="summary-chevron" />
                   <Terminal :size="12" />
                   <span class="item-name">{{ tc.toolName }}</span>
                   <span class="item-id">#{{ tc.requestId.slice(0, 6) }}</span>
-                </div>
-                <div class="item-meta">
+                </span>
+                <span class="item-meta">
                   <span v-if="tc.durationMs" class="item-duration"
                     >{{ tc.durationMs }}ms</span
                   >
-                  <div class="item-status" :class="`status-${tc.status}`">
+                  <span class="item-status" :class="`status-${tc.status}`">
                     <Loader2
                       v-if="tc.status === 'executing'"
                       :size="11"
@@ -1241,19 +1335,12 @@ defineExpose({
                       aria-hidden="true"
                     />
                     {{ toolStatusLabel(tc.status) }}
-                  </div>
-                </div>
-              </div>
+                  </span>
+                </span>
+              </button>
+              <div v-if="rowCollapsed(index) && failureReasons[index]" class="tool-error-summary">{{ failureReasons[index] }}</div>
+              <template v-if="!rowCollapsed(index)">
               <small v-if="isOldReceipt(tc)">历史回执 · 编辑前的参数</small>
-              <NativeDailyNoteCard
-                v-if="dailyNotes.has(tc.requestId)"
-                v-bind="rendererSettingsProps"
-                :node-id="`${message.id}:receipt:${tc.requestId}`"
-                :note="dailyNotes.get(tc.requestId)!"
-                :resources="noteResources"
-                :resolve-asset="resolveAsset"
-                :style-options="richTextStyleOptions"
-              />
               <div
                 v-if="tc.rawArgs || tc.nativeArguments !== undefined"
                 class="tool-args-preview mini"
@@ -1272,7 +1359,7 @@ defineExpose({
                         }"
                       />
                     </span>
-                    {{ dailyNotes.has(tc.requestId) ? "原始参数" : "参数" }}
+                    {{ recordIds.has(tc.requestId) ? "原始参数" : "参数" }}
                   </div>
                   <button
                     v-if="!props.screenshotMode"
@@ -1285,8 +1372,10 @@ defineExpose({
                 <div
                   v-if="!isArgsCollapsed(tc.requestId)"
                   class="args-content-wrapper"
+                  @vue:mounted="restore(callKey(tc.requestId), $event.el)"
+                  @scroll.passive="remember(callKey(tc.requestId), $event.target as HTMLElement)"
                 >
-                  <pre v-if="tc.nativeArguments !== undefined && (dailyNotes.has(tc.requestId) || !parseNativeArguments(tc.nativeArguments))" class="tool-result-text">{{ tc.nativeArguments }}</pre>
+                  <pre v-if="tc.nativeArguments !== undefined && (recordIds.has(tc.requestId) || !parseNativeArguments(tc.nativeArguments))" class="tool-result-text">{{ tc.nativeArguments }}</pre>
                   <div v-else class="args-list">
                     <div
                       v-for="(value, key) in tc.rawArgs"
@@ -1320,23 +1409,17 @@ defineExpose({
                   :word-wrap-enabled="true"
                   :closed="true"
                 />
-                <pre v-else class="tool-result-text">{{ nativeRows[index] }}</pre>
+                <pre v-else class="tool-result-text"
+                  @vue:mounted="restore(`result:${tc.requestId}`, $event.el)"
+                  @scroll.passive="remember(`result:${tc.requestId}`, $event.target as HTMLElement)">{{ nativeRows[index] }}</pre>
               </div>
+              </template>
             </div>
           </div>
 
           <!-- 单工具参数预览 (始终在顶部) -->
           <template v-else-if="!vcpDisplay && toolCalls.length === 1">
             <small v-if="isOldReceipt(toolCalls[0])">历史回执 · 编辑前的参数</small>
-            <NativeDailyNoteCard
-              v-if="dailyNotes.has(toolCalls[0].requestId)"
-              v-bind="rendererSettingsProps"
-              :node-id="`${message.id}:receipt:${toolCalls[0].requestId}`"
-              :note="dailyNotes.get(toolCalls[0].requestId)!"
-              :resources="noteResources"
-              :resolve-asset="resolveAsset"
-              :style-options="richTextStyleOptions"
-            />
           <div
             v-if="toolCalls[0].rawArgs || toolCalls[0].nativeArguments !== undefined"
             class="tool-args-preview"
@@ -1355,7 +1438,7 @@ defineExpose({
                     }"
                   />
                 </span>
-                {{ dailyNotes.has(toolCalls[0].requestId) ? "原始参数" : "输入参数" }}
+                {{ recordIds.has(toolCalls[0].requestId) ? "原始参数" : "输入参数" }}
               </div>
               <button
                 v-if="!props.screenshotMode"
@@ -1368,8 +1451,10 @@ defineExpose({
             <div
               v-if="!isArgsCollapsed(toolCalls[0].requestId)"
               class="args-content-wrapper"
+              @vue:mounted="restore(callKey(toolCalls[0].requestId), $event.el)"
+              @scroll.passive="remember(callKey(toolCalls[0].requestId), $event.target as HTMLElement)"
             >
-              <pre v-if="toolCalls[0].nativeArguments !== undefined && (dailyNotes.has(toolCalls[0].requestId) || !parseNativeArguments(toolCalls[0].nativeArguments))" class="tool-result-text">{{ toolCalls[0].nativeArguments }}</pre>
+              <pre v-if="toolCalls[0].nativeArguments !== undefined && (recordIds.has(toolCalls[0].requestId) || !parseNativeArguments(toolCalls[0].nativeArguments))" class="tool-result-text">{{ toolCalls[0].nativeArguments }}</pre>
               <div v-else class="args-list">
                 <div
                   v-for="(value, key) in toolCalls[0].rawArgs"
@@ -1609,7 +1694,9 @@ defineExpose({
                   :word-wrap-enabled="true"
                   :closed="!resultIsStreaming"
                 />
-                <pre v-else class="tool-result-text">{{ displayContent }}</pre>
+                <pre v-else class="tool-result-text"
+                  @vue:mounted="restore('result', $event.el)"
+                  @scroll.passive="remember('result', $event.target as HTMLElement)">{{ displayContent }}</pre>
               </div>
             </div>
 
@@ -1690,7 +1777,7 @@ defineExpose({
             message.metadata?.vcpResponse ? "[上游工具]" : "[未知工具]"
           }}</span>
           <span class="preview-text">
-            {{ resultPreview }}
+            {{ errorSummary || (summaryStatus?.tone === "error" || summaryStatus?.tone === "partial" ? "" : resultPreview) }}
           </span>
         </div>
         <div
@@ -2035,6 +2122,7 @@ defineExpose({
 .summary-status.pending {
   color: var(--el-color-warning);
 }
+.call-toggle[aria-expanded="true"] .summary-chevron,
 [aria-expanded="true"] > .summary-chevron {
   transform: rotate(90deg);
 }
@@ -2346,6 +2434,21 @@ defineExpose({
   border-bottom: none;
 }
 
+.call-toggle {
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.call-toggle:hover .item-title { color: var(--primary-color); }
+.tool-error-summary {
+  color: var(--warning-color);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .item-header {
   display: flex;
   justify-content: space-between;
@@ -2476,12 +2579,14 @@ defineExpose({
   cursor: pointer;
 }
 
+.args-content-wrapper > .tool-result-text { max-height: none; }
 .args-content-wrapper {
   max-height: 250px;
   overflow-y: auto;
 }
 
-.mini .args-content-wrapper {
+.mini .args-content-wrapper > .tool-result-text { max-height: none; }
+.args-content-wrapper {
   max-height: 150px;
 }
 

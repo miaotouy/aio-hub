@@ -111,6 +111,7 @@ const SECTION_FIELDS: Record<string, string[]> = {
     "worldbookSettings",
     "quickActionSetIds",
     "defaultToolCallCollapsed",
+    "toolDisplay",
   ],
 };
 

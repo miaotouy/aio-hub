@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it, vi } from "vitest";
 import { assertAgentExchange } from "./exchange-format";
-import { createAgentPackage, portableAgent } from "./exchange-policy";
+import {
+  createAgentPackage,
+  createLegacyAgentPackage,
+  portableAgent,
+} from "./exchange-policy";
+import { migrateAgentSchema } from "./agent-schema";
 import { importModuleConfig } from "./module-contributions";
 import {
   agentResourceReferences,
@@ -101,4 +106,44 @@ it("checks the package header and every role schema independently before import"
   expect(() => assertAgentExchange({ ...bundle, version: 1 })).toThrow(
     "版本字段"
   );
+});
+
+it("round-trips display choices through current and legacy packages", () => {
+  const source = {
+    id: "a",
+    name: "A",
+    modelId: "m",
+    profileId: "p",
+    createdAt: "",
+    toolDisplay: {
+      tool: "expanded",
+      record: "writing",
+      failure: "summary",
+      tools: {
+        "recall-basic": { mode: "writing", methods: { search: "collapsed" } },
+      },
+    },
+  } satisfies ChatAgent;
+  const shared = portableAgent(source);
+  const current = createAgentPackage(shared).agents[0];
+  expect(current.toolDisplay).toEqual(source.toolDisplay);
+  expect(current).not.toHaveProperty("defaultToolCallCollapsed");
+  const legacy = createLegacyAgentPackage(shared).agents[0];
+  expect(legacy.defaultToolCallCollapsed).toBe(false);
+  const imported = JSON.parse(JSON.stringify(legacy));
+  migrateAgentSchema(imported);
+  expect(imported.toolDisplay).toEqual(source.toolDisplay);
+  expect(imported).not.toHaveProperty("defaultToolCallCollapsed");
+  for (const collapsed of [true, false, undefined]) {
+    const old = portableAgent({
+      ...source,
+      toolDisplay: undefined,
+      defaultToolCallCollapsed: collapsed,
+    });
+    expect(old.toolDisplay).toEqual(
+      collapsed === undefined
+        ? undefined
+        : { tool: collapsed ? "collapsed" : "expanded" }
+    );
+  }
 });

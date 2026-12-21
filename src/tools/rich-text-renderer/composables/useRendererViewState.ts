@@ -114,6 +114,8 @@ const displayHoldKey: InjectionKey<DisplayHolds> = Symbol(
 /** A host can keep manually opened tool requests visible across row regrouping. */
 export const rendererToolDisclosureKey: InjectionKey<{
   isOpen(id: string): boolean;
+  getChoice?(id: string): boolean | undefined;
+  positions?: Map<string, number>;
   setOpen(id: string, open: boolean): void;
 }> = Symbol("renderer-tool-disclosure");
 

@@ -8,15 +8,20 @@ import {
 /** Execution and process folding use the renderer's strict, side-effect-free boundaries. */
 export function scanVcpToolRequests(text: string) {
   if (!text.includes("<<<[TOOL_REQUEST]>>>")) return [];
+  return scanVcpBlocks(text).requests;
+}
+
+export function scanVcpBlocks(text: string) {
   const ranges: TokenSourceRange[] = [];
   const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
     text,
     ranges
   );
-  return tokens.flatMap((token, index) =>
+  const requests = tokens.flatMap((token, index) =>
     token.type === "vcp_tool" && !token.isResult && !token.fenceError
       ? [
           {
+            token,
             raw: token.raw,
             closed: token.closed,
             toolName: token.tool_name.trim(),
@@ -25,4 +30,8 @@ export function scanVcpToolRequests(text: string) {
         ]
       : []
   );
+  return {
+    requests,
+    legacyDiary: tokens.some((token) => token.type === "vcp_daily_note"),
+  };
 }

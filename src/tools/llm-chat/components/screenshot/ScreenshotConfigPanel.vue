@@ -471,7 +471,7 @@
         <el-option label="跟随配置" value="config" />
         <el-option label="维持现状" value="preserve" />
       </el-select>
-      <p class="section-hint">决定工具调用节点在截图中是展开还是收起。</p>
+      <p class="section-hint">选择截图中工具过程、调用详情和独立记录卡片的开合方式。</p>
     </div>
 
     <div class="config-section">

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { Ref, VNode } from "vue";
+import type { ToolDisplayContext } from "../chat/tool-display";
 
 /**
  * 富文本渲染引擎 - 核心类型定义
@@ -522,6 +523,7 @@ export interface VcpToolNode extends BaseAstNode {
     closed: boolean;
     /** 解析后的工具名称 */
     tool_name: string;
+    pendingIdentity?: "tool_name" | "command";
     /** 解析后的命令 */
     command: string;
     /** 解析后的 maid（可选） */
@@ -909,6 +911,7 @@ export interface RichTextContext {
   seamlessMode?: Ref<boolean>;
   defaultCodeBlockExpanded?: Ref<boolean>;
   defaultToolCallCollapsed?: Ref<boolean>;
+  toolDisplay?: Readonly<Ref<ToolDisplayContext | undefined>>;
   enableCdnLocalizer?: Ref<boolean>;
   allowExternalScripts?: Ref<boolean>;
   /** 是否允许渲染危险的 HTML 标签（黑名单中的标签） */

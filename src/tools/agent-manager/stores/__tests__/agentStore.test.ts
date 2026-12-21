@@ -121,6 +121,28 @@ describe("agentStore migration loading", () => {
     );
   });
 
+  it("clears display overrides in both the saved document and the open agent", async () => {
+    const store = useAgentStore();
+    store.agents.push({
+      ...agent,
+      repositoryRevision: 1,
+      defaultToolCallCollapsed: false,
+      toolDisplay: { tool: "collapsed" },
+    });
+    storageMocks.persistAgent.mockResolvedValue({ revision: 2 });
+    await store.saveAgentFromEditor(
+      { ...agent, repositoryRevision: 1 },
+      agent.id
+    );
+    for (const value of [
+      storageMocks.persistAgent.mock.calls[0][0],
+      store.getAgentById(agent.id),
+    ]) {
+      expect(value).not.toHaveProperty("toolDisplay");
+      expect(value).not.toHaveProperty("defaultToolCallCollapsed");
+    }
+  });
+
   it("waits for a usable model before preparing the first-use guide", async () => {
     const store = useAgentStore();
     await store.createDefaultAgents();

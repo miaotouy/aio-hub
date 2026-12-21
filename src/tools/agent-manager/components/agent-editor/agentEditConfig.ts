@@ -201,7 +201,7 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "toolCalling",
         label: "工具调用 (Agent)",
-        keywords: "tool calling agent 工具 调用",
+        keywords: "tool calling agent 工具 调用 方法 展示方式 覆盖",
       },
     ],
   },
@@ -315,9 +315,19 @@ export const agentEditSections: AgentEditSection[] = [
     label: "回复呈现",
     items: [
       {
-        id: "defaultToolCallCollapsed",
-        label: "工具调用折叠",
-        keywords: "tool call collapse 工具调用 折叠",
+        id: "toolDisplay.tool",
+        label: "工具调用详情",
+        keywords: "tool call collapse 工具与记录展示 工具调用折叠 工具调用默认折叠 展开 跟随全局",
+      },
+      {
+        id: "toolDisplay.record",
+        label: "独立记录卡片",
+        keywords: "record writing 工具与记录展示 日记 思绪 书写时展开 折叠 跟随全局",
+      },
+      {
+        id: "toolDisplay.failure",
+        label: "失败展示",
+        keywords: "failure summary 工具与记录展示 错误 摘要 折叠 展开 跟随全局",
       },
       {
         id: "streamEffect",

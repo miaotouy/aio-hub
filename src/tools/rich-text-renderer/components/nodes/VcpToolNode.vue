@@ -21,7 +21,8 @@
     :note="dailyNote"
     :closed="closed"
     :is-pending="isPending"
-    :collapsed-by-default="defaultCollapsed"
+    :tool-display="displayContext"
+    :disclosure-path="disclosurePath"
     :generation-meta="generationMeta"
   >
     <template #actions>
@@ -55,14 +56,24 @@
         <span class="tool-name">{{ tool_name || "Unknown Tool" }}</span>
         <span
           v-if="isResult"
-          :class="isSuccess ? 'success-text' : 'error-text'"
+          :class="{
+            'success-text': resultStatus === 'success',
+            'error-text': resultStatus === 'error',
+          }"
         >
-          {{ isSuccess ? "成功" : "失败" }}
+          {{
+            resultStatus === "success"
+              ? "成功"
+              : resultStatus === "error"
+                ? "失败"
+                : "已返回"
+          }}
         </span>
         <span v-else-if="command && !commandInDetails" class="command-name">{{
           command
         }}</span>
         <span v-if="maid" class="summary-meta">{{ maid }}</span>
+        <span v-if="errorSummary" class="error-text">{{ errorSummary }}</span>
         <span
           v-if="!closed"
           :class="isExecuting ? 'pending-text' : 'error-text'"
@@ -100,7 +111,13 @@
       </el-tooltip>
     </div>
 
-    <div v-show="!isCollapsed" class="vcp-content inline-details">
+    <div
+      ref="body"
+      v-show="!isCollapsed"
+      class="vcp-content inline-details"
+      :class="{ 'capture-expanded': forcedCollapse === false }"
+      @scroll.passive="rememberScroll"
+    >
       <!-- 结果内容 -->
       <div v-if="isResult && resultContent" class="vcp-body result-body">
         <div class="result-label">返回内容</div>
@@ -164,10 +181,14 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
+import { useVcpDisclosure } from "../../composables/useVcpDisclosure";
 import {
-  rendererToolDisclosureKey,
-  useRendererNodeState,
-} from "../../composables/useRendererViewState";
+  resolveToolDisplay,
+  type ToolDisplayContext,
+} from "@/shared/chat/tool-display";
+import { toolCatalog } from "@/services/tool-catalog";
+import { vcpDisplayIdentity } from "../../utils/vcpDisplayIdentity";
+import { normalizeToolStatus } from "@/utils/vcpToolSummary";
 import { ref, computed, inject, watch } from "vue";
 import { useThrottleFn } from "@vueuse/core";
 import {
@@ -188,34 +209,45 @@ import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.prox
 import VcpDailyNoteNode from "./VcpDailyNoteNode.vue";
 import { resolveDailyNoteDisplay } from "../../utils/vcpDailyNote";
 
-const props = defineProps<{
-  nodeId?: string;
-  tool_name: string;
-  command: string;
-  maid?: string;
-  args: Record<string, string>;
-  closed: boolean;
-  raw: string;
-  collapsedByDefault?: boolean;
-  isResult?: boolean;
-  status?: string;
-  resultContent?: string;
-  isPending?: boolean;
-  fenceError?: string;
-  generationMeta?: {
-    modelId?: string;
-    [key: string]: any;
-  };
-}>();
-
-const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
-const dailyNote = computed(() =>
-  props.fenceError ? null : resolveDailyNoteDisplay(props)
+const props = withDefaults(
+  defineProps<{
+    nodeId?: string;
+    toolDisplay?: ToolDisplayContext;
+    disclosurePath?: string;
+    tool_name: string;
+    pendingIdentity?: "tool_name" | "command";
+    command: string;
+    maid?: string;
+    args: Record<string, string>;
+    closed: boolean;
+    raw: string;
+    collapsedByDefault?: boolean;
+    isResult?: boolean;
+    status?: string;
+    resultContent?: string;
+    isPending?: boolean;
+    fenceError?: string;
+    generationMeta?: {
+      modelId?: string;
+      [key: string]: any;
+    };
+  }>(),
+  { collapsedByDefault: undefined }
 );
 
-const disclosure = inject(rendererToolDisclosureKey, null);
-const viewState = useRendererNodeState(() => props.nodeId, "vcp-tool");
-const isCollapsed = viewState.ref("isCollapsed", false);
+const context = inject<RichTextContext>(RICH_TEXT_CONTEXT_KEY);
+const indexedCommands = computed(() =>
+  Object.keys(props.args).some((key) => /^command\d+$/.test(key))
+);
+const dailyNote = computed(() =>
+  props.fenceError || props.pendingIdentity || indexedCommands.value
+    ? null
+    : resolveDailyNoteDisplay(props)
+);
+
+const displayContext = computed(
+  () => props.toolDisplay ?? context?.toolDisplay?.value
+);
 const copied = ref(false);
 const tokenCount = ref<number>(0);
 
@@ -230,7 +262,7 @@ const isExecuting = computed(() => {
   return true;
 });
 
-const isSuccess = computed(() => props.status?.includes("SUCCESS"));
+const resultStatus = computed(() => normalizeToolStatus(props.status ?? ""));
 
 const statusIcon = computed(() => {
   if (isExecuting.value) return Loader2;
@@ -238,18 +270,22 @@ const statusIcon = computed(() => {
   // 未闭合且不在执行中，说明是内容中断
   if (!props.closed) return AlertCircle;
   if (props.isResult) {
-    return isSuccess.value ? CheckCircle2 : AlertCircle;
+    if (resultStatus.value === "success") return CheckCircle2;
+    if (resultStatus.value === "error") return AlertCircle;
   }
   return Settings;
 });
 
 // VCP 的 command 既可表示操作名，也可携带完整脚本。
+const isScriptTool = computed(
+  () =>
+    props.tool_name.trim().replace(/^vcp:/, "") === "ServerPowerShellExecutor"
+);
 const commandInDetails = computed(
   () =>
     !props.isResult &&
     !!props.command &&
-    (props.tool_name === "ServerPowerShellExecutor" ||
-      !/^[\p{L}\p{N}_.:-]{1,40}$/u.test(props.command))
+    (isScriptTool.value || !/^[\p{L}\p{N}_.:-]{1,40}$/u.test(props.command))
 );
 const displayArgs = computed(() => {
   const entries = Object.entries(props.args);
@@ -303,10 +339,76 @@ const formatJsonVal = (val: any) => {
   return String(val);
 };
 
-const toggleCollapse = () => {
-  isCollapsed.value = !isCollapsed.value;
-  if (props.nodeId) disclosure?.setOpen(props.nodeId, !isCollapsed.value);
-};
+const policy = computed(() => {
+  const display = displayContext.value;
+  if (!display)
+    return {
+      collapsed:
+        props.isResult ||
+        (props.collapsedByDefault ??
+          context?.defaultToolCallCollapsed?.value ??
+          false),
+      showError: false,
+    };
+  // Old receipts carry a display label, without a registered tool/method pair.
+  const hasMethod =
+    !props.pendingIdentity &&
+    !props.fenceError &&
+    !indexedCommands.value &&
+    !isScriptTool.value;
+  const identity =
+    !props.isResult &&
+    props.pendingIdentity !== "tool_name" &&
+    display.agent?.tools
+      ? vcpDisplayIdentity(
+          props.tool_name.trim(),
+          hasMethod ? props.command.trim() : undefined,
+          toolCatalog.list(),
+          display.agent.tools
+        )
+      : {};
+  return resolveToolDisplay(display, {
+    kind: "tool",
+    ...identity,
+    failed:
+      (props.isResult && resultStatus.value === "error") ||
+      !!props.fenceError ||
+      (!props.closed && !isExecuting.value),
+  });
+});
+const {
+  collapsed: isCollapsed,
+  forcedCollapse,
+  toggle: toggleCollapse,
+  body,
+  rememberScroll,
+} = useVcpDisclosure(
+  () => props.nodeId,
+  () => props.disclosurePath,
+  () => (props.isResult ? "result" : "tool"),
+  () => policy.value.collapsed
+);
+const errorSummary = computed(() => {
+  if (
+    forcedCollapse.value !== undefined ||
+    !policy.value.showError ||
+    !isCollapsed.value ||
+    resultStatus.value !== "error"
+  )
+    return "";
+  const result = parsedJson.value;
+  const message = [
+    result?.error?.message,
+    result?.error,
+    result?.message,
+    props.resultContent,
+  ].find(
+    (value): value is string => typeof value === "string" && !!value.trim()
+  );
+  if (!message) return "";
+  const text = message.trim().replace(/\s+/g, " ");
+  return text.length > 160 ? text.slice(0, 159) + "…" : text;
+});
 
 /**
  * 计算 Token 数
@@ -344,36 +446,6 @@ watch(
       updateTokenCount();
     }
   }
-);
-
-const defaultCollapsed = computed(() => {
-  // 优先级：如果是结果块则默认折叠 > Props 传入 > 上下文全局设置 > 默认不折叠(false)
-  if (props.isResult) return true;
-  return (
-    props.collapsedByDefault ??
-    context?.defaultToolCallCollapsed?.value ??
-    false
-  );
-});
-
-const previousCollapsedDefault = viewState.ref(
-  "collapsedDefault",
-  defaultCollapsed.value
-);
-watch(
-  defaultCollapsed,
-  (collapsed, previous) => {
-    if (
-      previous === undefined &&
-      viewState.restored &&
-      previousCollapsedDefault.value === collapsed
-    )
-      return;
-    previousCollapsedDefault.value = collapsed;
-    isCollapsed.value =
-      collapsed && !(props.nodeId && disclosure?.isOpen(props.nodeId));
-  },
-  { immediate: true }
 );
 
 const copyContent = async () => {
@@ -481,6 +553,10 @@ const copyContent = async () => {
 
 .vcp-content:empty {
   display: none;
+}
+
+.vcp-content.capture-expanded {
+  max-height: none;
 }
 
 .vcp-body + .vcp-body {

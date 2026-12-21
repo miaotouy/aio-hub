@@ -34,7 +34,7 @@ const tracks = computed(() => {
         const first = count;
         const ids = group.slotIds ?? group.members.map((member) => member.id);
         count += ids.length;
-        return group.members.length > 1
+        return group.members.length > 1 || ids.length > 1
           ? [
               {
                 id: group.id,

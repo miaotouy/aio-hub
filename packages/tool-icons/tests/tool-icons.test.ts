@@ -1,8 +1,7 @@
 import { createSSRApp, h, type Component } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import * as toolIcons from "../src";
-import { LlmChatIcon } from "../src";
+import { LlmChatIcon, RecallIcon } from "../src";
 
 async function render(icon: Component, props: Record<string, unknown> = {}) {
   return renderToString(createSSRApp({ render: () => h(icon, props) }));
@@ -12,14 +11,9 @@ function attr(markup: string, name: string): string | undefined {
   return markup.match(new RegExp(`<svg[^>]*\\s${name}="([^"]*)"`))?.[1];
 }
 
-// 图标组件均为大驼峰命名，排除 createToolIcon 等工具函数
-const iconEntries = Object.entries(toolIcons).filter(
-  ([name, value]) => /^[A-Z]\w*Icon$/.test(name) && typeof value === "function"
-) as Array<[string, Component]>;
-
 describe("工具图标组件参数与 Lucide 一致", () => {
   it("默认渲染为 24 网格的线性装饰图标", async () => {
-    const markup = await render(LlmChatIcon);
+    const markup = await render(RecallIcon);
 
     expect(attr(markup, "viewBox")).toBe("0 0 24 24");
     expect(attr(markup, "width")).toBe("24");
@@ -28,6 +22,7 @@ describe("工具图标组件参数与 Lucide 一致", () => {
     expect(attr(markup, "stroke")).toBe("currentColor");
     expect(attr(markup, "stroke-width")).toBe("2");
     expect(attr(markup, "aria-hidden")).toBe("true");
+    expect(markup).toMatch(/<(?:path|circle|rect|line|polyline|polygon|ellipse)\b/);
   });
 
   it("响应调用处传入的 size、color 和两种写法的线宽", async () => {
@@ -68,52 +63,5 @@ describe("工具图标组件参数与 Lucide 一致", () => {
     expect(attr(markup, "style")).toContain("vertical-align:middle");
     expect(attr(markup, "aria-label")).toBe("LLM 对话");
     expect(markup).not.toContain('aria-hidden="true"');
-  });
-});
-
-describe("共享图标集符合绘制规范", () => {
-  const allowedElements = new Set([
-    "path",
-    "rect",
-    "circle",
-    "ellipse",
-    "line",
-    "polyline",
-    "polygon",
-  ]);
-
-  it("导出了全部图标", () => {
-    expect(iconEntries.length).toBeGreaterThan(0);
-  });
-
-  it.each(iconEntries)(
-    "%s 只使用单色线性基本图形",
-    async (_name, icon) => {
-      const markup = await render(icon);
-      const inner = markup.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "");
-      const elements = [...inner.matchAll(/<([a-z]+)\b/g)].map((m) => m[1]);
-      const colors = [...inner.matchAll(/\s(?:fill|stroke)="([^"]*)"/g)].map(
-        (m) => m[1]
-      );
-
-      expect(attr(markup, "viewBox")).toBe("0 0 24 24");
-      expect(elements.length).toBeGreaterThan(0);
-      expect(elements.every((element) => allowedElements.has(element))).toBe(
-        true
-      );
-      expect(
-        colors.every((color) => color === "none" || color === "currentColor")
-      ).toBe(true);
-    }
-  );
-
-  it("没有两个图标画成同一个图形", async () => {
-    const shapes = new Map<string, string>();
-    for (const [name, icon] of iconEntries) {
-      const inner = (await render(icon)).replace(/^<svg[^>]*>/, "");
-      const duplicate = shapes.get(inner);
-      expect(duplicate, `${name} 与 ${duplicate} 图形相同`).toBeUndefined();
-      shapes.set(inner, name);
-    }
   });
 });

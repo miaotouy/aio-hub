@@ -1,29 +1,47 @@
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
-import ModelRoutingEditor from "../ModelRoutingEditor.vue";
+import { DOMWrapper, enableAutoUnmount, mount } from "@vue/test-utils";
+import ElementPlus from "element-plus";
+import { afterEach, describe, expect, it } from "vitest";
 import type { LlmModelRouting } from "@aiohub/llm-core";
+import ModelRoutingEditor from "../ModelRoutingEditor.vue";
 
-const stubs = {
-  ElSelect: { template: "<div><slot /></div>" },
-  ElOption: { template: "<div><slot /></div>" },
-  ElInput: { template: "<input />" },
-  ElButton: { template: "<button><slot /></button>" },
-  ElTag: { template: '<span class="route-tag-stub"><slot /></span>' },
-};
+enableAutoUnmount(afterEach);
 
-function mountEditor(overrides: Record<string, unknown> = {}) {
+type EditorProps = InstanceType<typeof ModelRoutingEditor>["$props"];
+
+function mountEditor(props: EditorProps = {}) {
   return mount(ModelRoutingEditor, {
-    props: {
-      modelValue: undefined,
-      providerType: "openai",
-      ...overrides,
-    },
-    global: { stubs },
+    attachTo: document.body,
+    props: { providerType: "openai", ...props },
+    global: { plugins: [ElementPlus] },
   });
 }
 
-function stateOf(wrapper: ReturnType<typeof mountEditor>) {
-  return (wrapper.vm.$ as any).setupState;
+async function chooseProtocol(
+  wrapper: ReturnType<typeof mountEditor>,
+  control: string,
+  label: string
+) {
+  const select = wrapper.get(`[role="combobox"][aria-label="${control}"]`);
+  if (select.attributes("aria-expanded") !== "true") {
+    await select.trigger("click");
+  }
+  const list = document.getElementById(select.attributes("aria-controls")!);
+  const option = [
+    ...list!.querySelectorAll<HTMLElement>('[role="option"]'),
+  ].find((item) => item.textContent?.trim() === label);
+  expect(option, label).toBeDefined();
+  await new DOMWrapper(option!).trigger("click");
+}
+
+async function acceptUpdate(
+  wrapper: ReturnType<typeof mountEditor>,
+  expected: LlmModelRouting,
+  index = 0
+) {
+  const update =
+    wrapper.emitted<[LlmModelRouting]>("update:modelValue")?.[index];
+  expect(update).toEqual([expected]);
+  await wrapper.setProps({ modelValue: update![0] });
 }
 
 describe("ModelRoutingEditor", () => {
@@ -32,11 +50,12 @@ describe("ModelRoutingEditor", () => {
       providerType: "new-api",
       profileOptions: { routingDefaults: { chat: "openai-responses" } },
     });
-    expect(stateOf(wrapper).effectiveExecution("chat")).toMatchObject({
-      adapterId: "openai-responses",
-      routeSource: "profile-default",
-    });
+
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "OpenAI Responses（渠道默认）"
+    );
   });
+
   it("changes ordered preferences without replacing explicit bindings or discovered endpoints", async () => {
     const routing: LlmModelRouting = {
       bindings: {
@@ -48,78 +67,77 @@ describe("ModelRoutingEditor", () => {
       providerType: "new-api",
       modelValue: routing,
     });
-    const state = stateOf(wrapper);
-    state.onPreferencesChange({
-      chat: ["anthropic-messages", "openai-chat-completions"],
-    });
-    const updated = wrapper.emitted(
-      "update:modelValue"
-    )![0][0] as LlmModelRouting;
-    expect(updated).toEqual({
+
+    await chooseProtocol(wrapper, "对话协议偏好", "Anthropic Messages");
+    await acceptUpdate(wrapper, {
       ...routing,
-      preferences: { chat: ["anthropic-messages", "openai-chat-completions"] },
+      preferences: { chat: ["anthropic-messages"] },
     });
-    await wrapper.setProps({ modelValue: updated });
-    expect(state.effectiveExecution("chat").adapterId).toBe(
-      "openai-chat-completions"
+
+    await chooseProtocol(wrapper, "对话协议偏好", "OpenAI Chat Completions");
+    const preferences = {
+      chat: ["anthropic-messages", "openai-chat-completions"],
+    } satisfies LlmModelRouting["preferences"];
+    await acceptUpdate(wrapper, { ...routing, preferences }, 1);
+    expect(wrapper.get(".preference-order").text()).toBe(
+      "Anthropic Messages → OpenAI Chat Completions"
     );
-    state.clearBinding("chat");
-    await wrapper.setProps({
-      modelValue: wrapper.emitted("update:modelValue")![1][0] as LlmModelRouting,
-    });
-    expect(state.effectiveExecution("chat")).toMatchObject({
-      adapterId: "anthropic-messages",
-      routeSource: "model-preference",
-    });
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "OpenAI Chat Completions（手动设置）"
+    );
+
+    await wrapper.get('button[title="恢复自动选择"]').trigger("click");
+    await acceptUpdate(wrapper, { ...routing, preferences, bindings: {} }, 2);
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "Anthropic Messages（模型协议偏好）"
+    );
   });
+
   it("shows the channel default as the effective route when no routing exists", () => {
     const wrapper = mountEditor();
-    const hint = wrapper.find(".route-hint").text();
-    expect(hint).toContain("OpenAI Chat Completions");
-    expect(hint).toContain("渠道默认");
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "OpenAI Chat Completions（渠道默认）"
+    );
   });
 
   it("writes a manual chat binding and reports it as effective", async () => {
     const wrapper = mountEditor({ providerType: "openai-compatible" });
-    const state = stateOf(wrapper);
 
-    state.onAdapterChange("chat", "anthropic-messages");
-    expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([
-      {
-        bindings: {
-          chat: { adapterId: "anthropic-messages", source: "manual" },
-        },
-      },
-    ]);
-
-    await wrapper.setProps({
-      modelValue: {
-        bindings: {
-          chat: { adapterId: "anthropic-messages", source: "manual" },
-        },
-      },
+    await chooseProtocol(wrapper, "对话请求协议", "Anthropic Messages");
+    await acceptUpdate(wrapper, {
+      bindings: { chat: { adapterId: "anthropic-messages", source: "manual" } },
     });
-    const hint = wrapper.find(".route-hint").text();
-    expect(hint).toContain("Anthropic Messages");
-    expect(hint).toContain("手动设置");
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "Anthropic Messages（手动设置）"
+    );
   });
 
-  it("keeps an explicit endpoint when the adapter changes", async () => {
+  it("keeps the edited endpoint when the adapter changes", async () => {
     const wrapper = mountEditor({
       modelValue: {
         bindings: {
-          chat: {
-            adapterId: "anthropic-messages",
-            endpoint: "/v1/messages",
-            source: "manual",
-          },
+          chat: { adapterId: "anthropic-messages", source: "manual" },
         },
       },
     });
-    const state = stateOf(wrapper);
+    const endpoint = wrapper.get<HTMLInputElement>(
+      'input[aria-label="对话接口路径"]'
+    );
 
-    state.onAdapterChange("chat", "openai-responses");
-    expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([
+    await endpoint.setValue(" /v1/messages ");
+    await acceptUpdate(wrapper, {
+      bindings: {
+        chat: {
+          adapterId: "anthropic-messages",
+          endpoint: "/v1/messages",
+          source: "manual",
+        },
+      },
+    });
+
+    await chooseProtocol(wrapper, "对话请求协议", "OpenAI Responses");
+    await acceptUpdate(
+      wrapper,
       {
         bindings: {
           chat: {
@@ -129,10 +147,13 @@ describe("ModelRoutingEditor", () => {
           },
         },
       },
-    ]);
+      1
+    );
+    expect(endpoint.element.value).toBe("/v1/messages");
+    expect(wrapper.get(".route-hint").text()).toContain("OpenAI Responses");
   });
 
-  it("clears a binding back to the channel default", () => {
+  it("clears a binding back to the channel default", async () => {
     const wrapper = mountEditor({
       modelValue: {
         bindings: {
@@ -140,15 +161,15 @@ describe("ModelRoutingEditor", () => {
         },
       },
     });
-    const state = stateOf(wrapper);
 
-    state.clearBinding("chat");
-    expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([
-      { bindings: {} },
-    ]);
+    await wrapper.get('button[title="恢复自动选择"]').trigger("click");
+    await acceptUpdate(wrapper, { bindings: {} });
+    expect(wrapper.get(".route-hint").text()).toContain(
+      "OpenAI Chat Completions（渠道默认）"
+    );
   });
 
-  it("renders the server-declared endpoint set without mutating it", () => {
+  it("renders the server-declared endpoint set", () => {
     const wrapper = mountEditor({
       modelValue: {
         supportedEndpointTypes: ["openai", "future-protocol"],
@@ -157,7 +178,7 @@ describe("ModelRoutingEditor", () => {
         },
       },
     });
-    const tags = wrapper.findAll(".supported-endpoints .route-tag-stub");
+    const tags = wrapper.findAll(".supported-endpoints .el-tag");
     expect(tags.map((tag) => tag.text())).toEqual([
       "openai",
       "future-protocol",

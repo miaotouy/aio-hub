@@ -3,15 +3,17 @@
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 
-import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
-import { defineComponent, nextTick } from "vue";
-import { flushPromises } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import ElementPlus from "element-plus";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineComponent } from "vue";
 import ConfigImportPanel from "../ConfigImportPanel.vue";
 import CreateProfileDialog from "../CreateProfileDialog.vue";
 import LlmProfileExportDialog from "../LlmProfileExportDialog.vue";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
+
+enableAutoUnmount(afterEach);
 
 vi.mock("@/composables/useModelMetadata", () => ({
   useModelMetadata: () => ({
@@ -177,43 +179,47 @@ describe("ConfigImportPanel", () => {
 describe("CreateProfileDialog", () => {
   it("opens on presets, preserves the active session, and resets after reopen", async () => {
     const wrapper = mount(CreateProfileDialog, {
+      attachTo: document.body,
       props: { visible: true },
       global: {
+        plugins: [ElementPlus],
         stubs: {
-          ...commonStubs,
           BaseDialog: {
             template: '<div class="dialog-stub"><slot name="content" /></div>',
           },
-          ConfigImportPanel: { template: '<div class="config-panel-stub" />' },
           DynamicIcon: { template: "<span />" },
         },
       },
     });
 
-    expect(
-      wrapper.find(".preset-options").attributes("style") || ""
-    ).not.toContain("display: none");
-    expect(wrapper.find(".config-panel-stub").attributes("style")).toContain(
-      "display: none"
-    );
+    const presetPanel = () => wrapper.get(".preset-options");
+    const importField = () => wrapper.get<HTMLTextAreaElement>("textarea");
+    const switchMode = async (label: "渠道预设" | "粘贴导入") => {
+      const option = wrapper
+        .findAll(".creation-mode-segmented label")
+        .find((item) => item.text() === label);
+      expect(option, label).toBeDefined();
+      await option!.get('input[type="radio"]').setValue(true);
+    };
 
-    (wrapper.vm.$ as any).setupState.creationMode = "import";
-    await nextTick();
-    expect(wrapper.find(".preset-options").attributes("style")).toContain(
-      "display: none"
-    );
-    expect(
-      wrapper.find(".config-panel-stub").attributes("style") || ""
-    ).not.toContain("display: none");
+    expect(presetPanel().isVisible()).toBe(true);
+    expect(importField().isVisible()).toBe(false);
+
+    await switchMode("粘贴导入");
+    expect(presetPanel().isVisible()).toBe(false);
+    expect(importField().isVisible()).toBe(true);
+    const draft = "OPENAI_BASE_URL=https://example.com/v1";
+    await importField().setValue(draft);
+    await switchMode("渠道预设");
+    await switchMode("粘贴导入");
+    expect(importField().element.value).toBe(draft);
 
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
-    expect(
-      wrapper.find(".preset-options").attributes("style") || ""
-    ).not.toContain("display: none");
-    expect(wrapper.find(".config-panel-stub").attributes("style")).toContain(
-      "display: none"
-    );
+    expect(presetPanel().isVisible()).toBe(true);
+    expect(importField().isVisible()).toBe(false);
+    await switchMode("粘贴导入");
+    expect(importField().element.value).toBe("");
   });
 
   it("can open directly on file import", () => {

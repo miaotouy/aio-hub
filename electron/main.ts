@@ -128,7 +128,6 @@ import {
 import { FFmpegProcesses } from "./ffmpeg";
 import { GitCommands } from "./git";
 import { gitNetworkOptions } from "./git-network";
-import { searchMediaGeneratorData } from "./media-search";
 import type { LlmKeyState } from "../src/llm-apis/configuration/keyStateRuntime";
 import { CHAT_CONTEXT_PROGRESS } from "../src/shared/runtime/chat-context";
 import { LLM_KEY_STATE_EVENT } from "../src/llm-apis/configuration/keyProtocol";
@@ -1528,8 +1527,6 @@ async function command(
       return normalizeFontFamilies(
         await contents.executeJavaScript(FONT_FAMILIES_SCRIPT, true)
       );
-    case "search_media_generator_data":
-      return searchMediaGeneratorData(app.getPath("userData"), args);
     case "set_show_tray_icon":
       return desktopControls.setShowTrayIcon(bool(args.show));
     case "update_tray_setting":

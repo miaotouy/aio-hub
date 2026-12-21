@@ -36,7 +36,6 @@ pub mod font_list;
 pub mod git_analyzer;
 pub mod git_committer;
 pub mod llm_inspector;
-pub mod media_generator_search;
 #[cfg(target_os = "linux")]
 pub mod media_stream;
 pub mod ocr;
@@ -77,7 +76,6 @@ pub use font_list::*;
 pub use git_analyzer::*;
 pub use git_committer::*;
 pub use llm_inspector::*;
-pub use media_generator_search::*;
 pub use ocr::*;
 pub use system::*;
 pub use system_pulse::*;
@@ -341,8 +339,6 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         dir_replace_preview,
         dir_search_copy_files,
         dir_search_move_files,
-        // LLM 搜索命令
-        search_media_generator_data,
         // 基于 rdev 的拖拽会话命令 (仅在非 macOS 上注册)
         #[cfg(not(target_os = "macos"))]
         start_drag_session,

@@ -369,3 +369,32 @@ it("expands every historical output before pagination, and repairs only proven o
   runtime = start();
   expect((await list({ sourceModule: comfy })).totalItems).toBe(0);
 });
+
+it("finds literal punctuation in historical prompts from a mounted sessions directory", async () => {
+  const asset = await add(media);
+  const mounted = path.join(root, "mounted-sessions");
+  await fs.mkdir(mounted);
+  await fs.mkdir(path.join(root, "media-generator"), { recursive: true });
+  await fs.symlink(
+    mounted,
+    path.join(root, "media-generator/sessions"),
+    process.platform === "win32" ? "junction" : "dir"
+  );
+  await fs.writeFile(path.join(mounted, "damaged.json"), "{unfinished");
+  await fs.writeFile(
+    path.join(mounted, "history.json"),
+    JSON.stringify({
+      nodes: {
+        user: {
+          content: "中文 A+B.1",
+          metadata: { taskSnapshot: { resultAssetId: asset.id } },
+        },
+      },
+    })
+  );
+
+  expect(
+    (await list({ searchQuery: "a+b.1" })).items.map((item) => item.id)
+  ).toEqual([asset.id]);
+  expect((await list({ searchQuery: "a.b" })).totalItems).toBe(0);
+});

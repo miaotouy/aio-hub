@@ -11,12 +11,9 @@ import { knowledgeMigrationService } from "./knowledgeMigrationService";
 import {
   createRecallMigrationFlowDefinition,
   detectRecallMigration,
-  isRecallMigrationPending,
   type RecallMigrationDetection,
 } from "./recallMigrationFlow";
 import { RECALL_MIGRATION_FLOW_ID } from "./types";
-
-let initializationPromise: Promise<void> | null = null;
 
 function registerRecallMigrationFlow(
   detection: RecallMigrationDetection
@@ -29,29 +26,13 @@ function registerRecallMigrationFlow(
   }
 }
 
-export async function refreshRecallMigrationFlow(options?: {
-  trigger?: boolean;
-}): Promise<RecallMigrationDetection | null> {
+async function refreshRecallMigrationFlow(): Promise<RecallMigrationDetection | null> {
   await guidedFlowManager.initialize();
   const detection = await detectRecallMigration();
   if (!detection) return null;
 
   registerRecallMigrationFlow(detection);
-  if (options?.trigger && isRecallMigrationPending(detection)) {
-    await guidedFlowManager.trigger(RECALL_MIGRATION_FLOW_ID);
-  }
   return detection;
-}
-
-export async function initializeRecallMigrationFlow(): Promise<void> {
-  if (!initializationPromise) {
-    initializationPromise = refreshRecallMigrationFlow({ trigger: true })
-      .then(() => undefined)
-      .finally(() => {
-        initializationPromise = null;
-      });
-  }
-  await initializationPromise;
 }
 
 export async function openRecallMigrationFlow(

@@ -8,10 +8,7 @@ import {
   createRecallMigrationFlowDefinition,
   detectRecallMigration,
 } from "../recallMigrationFlow";
-import {
-  initializeRecallMigrationFlow,
-  openRecallMigrationFlow,
-} from "../recallMigrationCoordinator";
+import { openRecallMigrationFlow } from "../recallMigrationCoordinator";
 import {
   RECALL_MIGRATION_FLOW_ID,
   type RecallMigrationPreview,
@@ -24,7 +21,6 @@ const guidedFlowMocks = vi.hoisted(() => {
   return {
     definitions,
     initialize: vi.fn(),
-    trigger: vi.fn(),
     open: vi.fn(),
     get: vi.fn((id: string) => definitions.get(id)),
     register: vi.fn((definition: { id: string }) => {
@@ -40,7 +36,6 @@ vi.mock("@/platform/native/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@/services/guided-flow", () => ({
   guidedFlowManager: {
     initialize: guidedFlowMocks.initialize,
-    trigger: guidedFlowMocks.trigger,
     open: guidedFlowMocks.open,
   },
   guidedFlowRegistry: {
@@ -94,7 +89,6 @@ const completeReport: RecallMigrationReport = {
 beforeEach(() => {
   tauriMocks.invoke.mockReset();
   guidedFlowMocks.initialize.mockReset();
-  guidedFlowMocks.trigger.mockReset();
   guidedFlowMocks.open.mockReset();
   guidedFlowMocks.get.mockClear();
   guidedFlowMocks.register.mockClear();
@@ -112,36 +106,19 @@ describe("Recall migration GuidedFlow", () => {
     );
   });
 
-  it("defines and triggers a Recall-owned pending-migration flow", async () => {
-    tauriMocks.invoke.mockResolvedValueOnce(preview);
-
-    await initializeRecallMigrationFlow();
-
-    expect(guidedFlowMocks.initialize).toHaveBeenCalledOnce();
-    expect(guidedFlowMocks.register).toHaveBeenCalledOnce();
-    expect(guidedFlowMocks.trigger).toHaveBeenCalledWith(
-      RECALL_MIGRATION_FLOW_ID
-    );
-
-    const definition = guidedFlowMocks.definitions.get(
-      RECALL_MIGRATION_FLOW_ID
-    ) as ReturnType<typeof createRecallMigrationFlowDefinition>;
-    expect(definition.trigger).toBe("pending-migration");
-    expect(definition.blockingScope).toBe("module");
-    expect(definition.steps).toHaveLength(1);
-
-    const context = await definition.createContext!();
-    expect(context.migration.preview.sourceFingerprint).toBe(
-      preview.sourceFingerprint
-    );
-    expect(await definition.steps[0].validate?.(context)).toBe(false);
-  });
-
   it("opens the standalone Recall flow from the module entry point", async () => {
     tauriMocks.invoke.mockResolvedValueOnce(preview);
 
     await openRecallMigrationFlow();
 
+    const definition = guidedFlowMocks.definitions.get(
+      RECALL_MIGRATION_FLOW_ID
+    ) as ReturnType<typeof createRecallMigrationFlowDefinition>;
+    const context = await definition.createContext!();
+    expect(context.migration.preview.sourceFingerprint).toBe(
+      preview.sourceFingerprint
+    );
+    expect(await definition.steps[0].validate?.(context)).toBe(false);
     expect(guidedFlowMocks.open).toHaveBeenCalledWith(
       RECALL_MIGRATION_FLOW_ID,
       { mode: "resume" }

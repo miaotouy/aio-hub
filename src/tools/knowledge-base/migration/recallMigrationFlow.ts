@@ -53,12 +53,6 @@ export async function detectRecallMigration(): Promise<RecallMigrationDetection 
   };
 }
 
-export function isRecallMigrationPending(
-  detection: RecallMigrationDetection
-): boolean {
-  return !isKnowledgeMigrationReportComplete(detection.report);
-}
-
 function buildFlowVersion(detection: RecallMigrationDetection): string {
   const { preview } = detection;
   return [

@@ -22,9 +22,6 @@
 export type { ToolRegistry } from "./types";
 export type { ToolCall, ServiceResult } from "./executor";
 
-// 导出工具注册表单例
-export { toolRegistryManager } from "./registry";
-
 // 导出自动注册函数
 export { autoRegisterServices } from "./auto-register";
 

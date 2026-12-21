@@ -20,18 +20,9 @@ vi.mock(
   "@/services/file-operator-settings-client",
   async () => import("@/test/file-operator-settings-fixture")
 );
-import {
-  describe,
-  it,
-  expect,
-  beforeAll,
-  afterAll,
-  beforeEach,
-  vi,
-} from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { AioFileOperatorRegistry } from "../aio-file-operator.registry";
 import * as actions from "../actions";
-import { toolRegistryManager } from "@/services/registry";
 
 // ==================== Mock Tauri invoke ====================
 // 使用 vi.hoisted 确保 mock 在 vi.mock 工厂之前初始化
@@ -71,16 +62,7 @@ function resetInvokeMock() {
 // ==================== 测试套件 ====================
 
 describe("AioFileOperator Registry", () => {
-  let registry: AioFileOperatorRegistry;
-
-  beforeAll(async () => {
-    registry = new AioFileOperatorRegistry();
-    await toolRegistryManager.register(registry);
-  });
-
-  afterAll(async () => {
-    await toolRegistryManager.unregister(registry.id);
-  });
+  const registry = new AioFileOperatorRegistry();
 
   // ==================== writeFile ====================
 

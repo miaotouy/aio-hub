@@ -55,73 +55,9 @@
 > 悬浮窗容器 [`DetachedComponentContainer.vue`](../../src/views/DetachedComponentContainer.vue) 默认是完全透明且无边框的。你的组件应该根据业务需求决定自己的背景色和毛玻璃效果。
 > 推荐使用项目的主题变量（如 `background-color: var(--card-bg); backdrop-filter: blur(var(--ui-blur));`）以完美适配用户的主题外观设置。
 
-### 第二步：在工具注册表（Registry）中注册组件
+### 第二步：在工具展示模块中注册组件
 
-在你的工具注册文件 `*.registry.ts` 中，通过实现 `ToolRegistry` 接口的类中的 `detachableComponents` 属性注册你的可分离组件。
-
-```typescript
-import type { ToolRegistry, ToolConfig } from "@/services/types";
-import type { DetachableComponentRegistration } from "@/types/detachable";
-import { markRaw, ref } from "vue";
-import { Activity } from "lucide-vue-next";
-
-// 1. 定义或引入你的共享状态/Store
-const sharedText = ref("初始文本");
-const sharedOpacity = ref(0.8);
-
-// 2. 编写 logicHook
-// 该钩子必须返回 props (Ref 包装) 和 listeners
-const myComponentLogicHook = () => {
-  return {
-    props: ref({
-      text: sharedText.value,
-      opacity: sharedOpacity.value,
-    }),
-    listeners: {
-      "update:text": (newText: string) => {
-        sharedText.value = newText;
-      },
-      "change-opacity": (val: number) => {
-        sharedOpacity.value = val;
-      },
-    },
-  };
-};
-
-// 3. 声明 Registry 类并注册可分离组件
-export default class MyAwesomeToolRegistry implements ToolRegistry {
-  public readonly id = "my-awesome-tool";
-  public readonly name = "我的酷炫工具";
-  public readonly description = "这是一个酷炫的工具示例";
-
-  public readonly detachableComponents: Record<
-    string,
-    DetachableComponentRegistration
-  > = {
-    // 键名即为组件的唯一 ID，推荐使用 "工具ID:组件名" 的命名空间格式
-    "my-awesome-tool:overlay-box": {
-      component: () => import("./components/MyOverlayBox.vue"), // 异步导入你的组件
-      logicHook: myComponentLogicHook, // 绑定逻辑钩子
-      disableNativeResize: false, // 可选配置：是否禁用原生窗口边缘的拖拽缩放
-      initializeEnvironment: () => {
-        // 可选配置：初始化环境回调
-        console.log("悬浮窗环境已初始化");
-      },
-    },
-  };
-}
-
-// 4. 声明 UI 工具配置
-export const toolConfig: ToolConfig = {
-  name: "我的酷炫工具",
-  path: "/my-awesome-tool",
-  icon: markRaw(Activity),
-  component: () => import("./MyAwesomeTool.vue"),
-  description: "这是一个酷炫的工具示例",
-  category: ["开发工具"],
-  version: "1.0.0",
-};
-```
+在工具的 `.presentation.ts` 中声明 `detachableComponents`。用 `工具ID:组件名` 作为组件 ID，在 `component` 中加载 Vue 组件，用 `logicHook` 提供 `props` 和 `listeners`。参见[展示注册](./tool-registry-guide.md#2-展示注册)和[实时字幕 OCR 的注册示例](../../src/tools/realtime-subtitle-ocr/realtime-subtitle-ocr.presentation.ts)。
 
 ### 第三步：在 UI 中触发分离
 

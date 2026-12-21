@@ -53,7 +53,7 @@
 src/tools/{toolId}/
 ├── __tests__/
 │   └── {toolId}.test.ts      # 核心测试用例文件
-├── {toolId}.registry.ts      # 工具注册文件
+├── {toolId}.presentation.ts  # 桌面展示注册
 └── ...
 ```
 
@@ -85,51 +85,9 @@ describe("MyDirectoryTool 基础方法测试", () => {
 
 ### 4.2. 场景 B：通过 Tool Calling 框架集成测试
 
-如果你的工具包含复杂的**参数类型适配**、**安全策略（`checkSecurityPolicy`）**或**异步任务上报**，建议将其注册到 `toolRegistryManager` 中，模拟真实的 Agent 调用流。
+要验证桌面 Agent 的参数校验、审批或任务状态，可用 [后台工具测试夹具](../../src/backend/tools/__tests__/fixture.ts)。`createToolFixture(...tools)` 接收 `ToolService`，为测试创建独立的后台注册表和工具运行时。用夹具保存测试 Agent，提交工具调用并检查任务结果，结束时调用 `runtime.shutdown()`。
 
-```typescript
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { toolRegistryManager } from "@/services/registry";
-import { executeToolRequests } from "@/tools/tool-calling/core/executor";
-import { MySecurityTool } from "../my-security-tool";
-
-describe("MySecurityTool 安全策略集成测试", () => {
-  beforeAll(async () => {
-    // 注册工具到全局管理器
-    await toolRegistryManager.register(new MySecurityTool());
-  });
-
-  afterAll(async () => {
-    await toolRegistryManager.dispose();
-  });
-
-  it("危险写入操作应该触发审批拦截", async () => {
-    // 模拟 ParsedToolRequest
-    const requests = [
-      {
-        requestId: "req-1",
-        toolName: "my-security-tool",
-        command: "dangerousWrite",
-        rawBlock: "",
-        args: { path: "/etc/hosts", content: "127.0.0.1 localhost" },
-      },
-    ];
-
-    const results = await executeToolRequests(requests, {
-      config: {
-        enabled: true,
-        mode: "manual", // 手动审批模式
-        autoApproveTools: {},
-        // ... 其他默认配置
-      },
-      // 模拟用户在 UI 上点击了“拒绝”
-      onBeforeExecute: async () => "rejected" as const,
-    });
-
-    expect(results[0].status).toBe("denied");
-  });
-});
-```
+用法见 [Agent 工具运行测试](../../src/backend/tools/__tests__/agent-runtime.test.ts) 和 [审批运行测试](../../src/backend/tools/__tests__/approval-runtime.test.ts)。
 
 ---
 
@@ -221,7 +179,7 @@ describe("MyTool 输入契约", () => {
 });
 ```
 
-只有在确实要验证 Registry 参数适配、安全审批或任务上报链路时，才升级为框架集成测试；不要让所有单元测试注册全局管理器。
+直接测试业务方法即可覆盖独立的输入输出行为。参数校验、审批和任务回执可用后台工具集成测试覆盖。
 
 ---
 

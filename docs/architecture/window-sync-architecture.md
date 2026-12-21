@@ -80,24 +80,11 @@ AIO Hub 采用了**基于事件总线 (Event Bus)** 的架构，实现了松耦�
 
 ### 6.1 注册可分离组件
 
-可分离组件通过工具注册表 (`ToolRegistry`) 进行动态注册。
+可分离组件由工具展示模块注册。
 
 1.  **定义组件**: 在工具目录中创建你的 Vue 组件。
 2.  **实现逻辑钩子**: 创建一个适配器或钩子，返回 `{ props, listeners }`，用于在分离窗口中连接状态。
-3.  **在 Registry 中注册**:
-    在你的工具注册类（例如 `LlmChatRegistry`）中，实现 `detachableComponents` 属性：
-
-    ```typescript
-    // src/tools/your-tool/your.registry.ts
-    public readonly detachableComponents: Record<string, DetachableComponentRegistration> = {
-      // 使用命名空间 ID: 'tool-id:component-name'
-      'your-tool:component-name': {
-        component: () => import('./components/YourComponent.vue'),
-        logicHook: useYourDetachedLogic, // 或适配器函数
-        initializeEnvironment: () => { /* 初始化逻辑，如状态同步 */ },
-      },
-    };
-    ```
+3.  在工具的 `.presentation.ts` 中声明 `detachableComponents`，见[展示注册](../guide/tool-registry-guide.md#2-展示注册)。
 
 ### 6.2 在 UI 中使用
 

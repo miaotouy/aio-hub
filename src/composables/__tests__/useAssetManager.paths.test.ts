@@ -9,7 +9,6 @@ vi.mock("@/platform/native/core", () => ({
     `${protocol}://localhost/${encodeURIComponent(path)}`,
 }));
 vi.mock("@/platform/native/events", () => ({ listen: vi.fn(), emit: vi.fn() }));
-vi.mock("@/services/registry", () => ({ toolRegistryManager: {} }));
 vi.mock("@/utils/audioSampler", () => ({
   sampleAudioWaveform: vi.fn(),
   needsWaveformSampling: vi.fn(),

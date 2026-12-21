@@ -1,7 +1,7 @@
 # Agent、工具调用与技能系统：集成架构文档
 
 > **状态**: 后台迁移中 | **执行入口更新**: 2026-11-08
-> 当前聊天生成由 Bun 后台持有，窗口提交命令并观察快照／事件；共享编排与单节点核心接收后台服务。下文的 Skill 工厂、旧工具注册与窗口审批描述保留原实现背景，当前交接进度见[后台工具服务](../../src/backend/README.md#工具服务)。
+> 当前聊天生成由 Bun 后台持有，窗口提交命令并观察快照／事件；共享编排与单节点核心接收后台服务。下文的 Skill 工厂、`toolRegistryManager`、`ToolRegistryFactory` 与窗口审批描述记录后台迁移前的实现。现行契约见[后台工具服务](../../src/backend/README.md#工具服务)。
 
 本文档解释了 AIO Hub 中 **Agent 系统**、**工具调用系统** 和 **技能系统** 是如何串联运作的，包括完整的请求循环体系、用户控制机制以及它们之间的数据流。同时涵盖后台任务与子智能体系统 (`sub-agent` / `background-runtime`) 的异步长效运行机制。
 
@@ -468,7 +468,7 @@ graph TD
 | Skill 工厂 | [`src/tools/skill-manager/services/SkillBridgeFactory.ts`](src/tools/skill-manager/services/SkillBridgeFactory.ts)                                 | 注册为 ToolRegistryFactory   |
 | Skill 代理 | [`src/tools/skill-manager/services/SkillManagerProxy.ts`](src/tools/skill-manager/services/SkillManagerProxy.ts)                                   | 承载所有 Skill 方法          |
 | Skill 加载 | [`src/tools/skill-manager/services/SkillLoader.ts`](src/tools/skill-manager/services/SkillLoader.ts)                                               | 调用 Rust 扫描 Skill         |
-| 工具注册   | [`src/services/registry.ts`](src/services/registry.ts)                                                                                             | toolRegistryManager 统一管理 |
+| 旧工具注册 | `src/services/registry.ts`（历史路径） | toolRegistryManager 统一管理 |
 
 ---
 

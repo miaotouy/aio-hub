@@ -163,6 +163,8 @@ Bun 的 `VcpSettingsRepository` 持有 `vcp-connector/config.json` 与 `distribu
 
 ### 2.8. 启动连接
 
+[后台服务装配](../../backend/services.ts)登记 `vcp-connector` 启动项，在 VCP 运行时初始化后由启动管理器调用 `VcpRuntime.connectAtStartup`。`vcp-connector.presentation.ts` 注册连接页面、分离监控面板和 Agent 配置区。
+
 自动连接由共享后台启动任务管理，保存到 `backend/startup/tasks.json` 的 `vcp-connector` 任务。全局启动设置与 VCP 页面通过 `useStartupStore` 读取同一后台投影，保存使用任务修订与操作身份；冲突或未确认回执保留到重试或显式重新加载。首次迁移旧 `app-settings/settings.json` 中的 `startupTasks`，备份原字节并保留源文件。旧 `config.json` 的 `autoConnect` 兼容字段继续保留，执行策略统一从后台任务读取。
 
 应用后台初始化后每代执行一次已开启的任务，所选端点全部连通后结算。启动超时发出取消信号并排空所属连接，连续三次启动失败自动关闭；手动开启重置计数。保存开关供下次启动及异常重连读取，手动连接先排空连接草稿再发后台命令。手动连接、断开或切换连接配置接管旧启动意图，旧启动记录按取消结算；当前手动连接保持。显式断开可撤销仍在等待保存回执的手动连接。

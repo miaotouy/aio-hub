@@ -91,24 +91,32 @@ afterEach(() => {
 });
 it("delivers parameter progress without text events and clears it at completion", async () => {
   const { client, ports, observer } = fixture();
-  const preview = (text: string) => ({
+  const samples = ["write", "create"].map(
+    (name) =>
+      `{"Content":"首-${name}`.padEnd(8191, "文") +
+      '🪶中\\n\\"'.padEnd(8300, "字") +
+      `尾-${name}"}`
+  );
+  const frames = [8191, 8192, 8193, 8195, 8197, Infinity].map((end) => ({
     nodeId: "assistant",
-    calls: [{ index: 0, name: "write", text, length: text.length }],
-  });
-  client.read
-    .mockResolvedValueOnce(read("running", { nativeToolPreview: preview("{") }))
-    .mockResolvedValueOnce(
+    calls: samples.map((sample, index) => ({
+      index,
+      name: index ? "create" : "write",
+      text: sample.slice(0, end),
+      length: Math.min(end, sample.length),
+    })),
+  }));
+  for (const [i, nativeToolPreview] of frames.entries())
+    client.read.mockResolvedValueOnce(
       read("running", {
-        reconcile: false,
-        projection: undefined,
-        nativeToolPreview: preview('{"file":'),
+        ...(i && { reconcile: false, projection: undefined }),
+        nativeToolPreview,
       })
-    )
-    .mockResolvedValueOnce(read("completed"));
+    );
+  client.read.mockResolvedValueOnce(read("completed"));
   await observer.watch("run");
   expect(ports.nativeToolPreview.mock.calls.map((call) => call[1])).toEqual([
-    preview("{"),
-    preview('{"file":'),
+    ...frames,
     undefined,
   ]);
 });

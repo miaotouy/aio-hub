@@ -38,6 +38,7 @@ import type {
   SingleNodeExecuteParams,
   SingleNodeExecuteResult,
 } from "./types";
+import type { LlmToolCall } from "@aiohub/llm-core";
 import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
 import { resultMedia } from "../image-references";
@@ -143,10 +144,13 @@ export interface ChatOrchestrationResult {
 }
 
 function nativeFields(request: ParsedToolRequest, call?: NonNullable<LlmResponse["toolCalls"]>[number]) {
-  if (!call) return { args: request.args };
-  return {
+  const fields = {
     args: request.args,
     ...(request.toolId && { toolId: request.toolId, methodName: request.methodName }),
+  };
+  if (!call) return fields;
+  return {
+    ...fields,
     nativeFunctionName: call.function.name,
     nativeArguments: call.function.arguments,
   };
@@ -725,7 +729,7 @@ export async function runChatOrchestration(
 
       abortController.signal.throwIfAborted();
       // 3. 工具调用检测与执行
-      const nativeCalls = nativeResponse?.toolCalls ?? [];
+      const nativeCalls: LlmToolCall[] = nativeResponse?.toolCalls ?? [];
       if (!replyOnly && (nativePlan ? nativeCalls.length > 0 : consumeTextCallsLocally))
         toolConfig = await readToolConfig();
       abortController.signal.throwIfAborted();
@@ -761,12 +765,16 @@ export async function runChatOrchestration(
           currentAssistantNode.metadata = {
             ...currentAssistantNode.metadata,
             ...(nativePlan ? { toolCallFormat: "native" as const } : {}),
-            toolCallsRequested: parsedRequests.map((req) => ({
-              requestId: req.requestId,
-              toolName: req.toolName,
-              ...nativeFields(req, nativeCalls.find((call) => call.id === req.requestId)),
-              status: "pending",
-            })),
+            toolCallsRequested: parsedRequests.map((req) => {
+              const call = nativeCalls.find((item) => item.id === req.requestId);
+              return {
+                requestId: req.requestId,
+                toolName: req.toolName,
+                ...nativeFields(req, call),
+                ...(call?.previewIndex !== undefined && { previewIndex: call.previewIndex }),
+                status: "pending",
+              };
+            }),
           };
           if (reparseNative) {
             currentAssistantNode.status = "complete";

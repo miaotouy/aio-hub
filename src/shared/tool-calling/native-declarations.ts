@@ -14,7 +14,10 @@ export interface NativeToolMethodSource {
   name: string;
   toolId: string;
   toolName: string;
+  /** Display label used in declaration details. */
   methodName: string;
+  /** Registry key for declarations targeting a single method. */
+  registeredMethodName?: string;
 }
 
 export function nativeMethodSource(
@@ -27,6 +30,7 @@ export function nativeMethodSource(
     toolId: tool.toolId,
     toolName: tool.toolName,
     methodName: method.displayName || method.name,
+    registeredMethodName: method.name,
   };
 }
 

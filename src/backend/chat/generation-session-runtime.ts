@@ -473,6 +473,14 @@ export class ChatGenerationSessionRuntime {
         ...(replaceOutputNodes === undefined ? {} : { replaceOutputNodes }),
       });
       lane.run = accepted.snapshot;
+      // The same checkpoint publishes the assistant requests and their tool child.
+      const preview = lane.nativeToolPreview;
+      if (
+        preview &&
+        lane.run.nodeIds.at(-1) !== preview.nodeId &&
+        accepted.session!.nodes[preview.nodeId]?.metadata?.toolCallsRequested?.length
+      )
+        lane.nativeToolPreview = undefined;
       lane.base = normalizeDocument(draft);
       for (const id of lane.run.nodeIds) {
         const node = accepted.session!.nodes[id];
@@ -727,16 +735,29 @@ export class ChatGenerationSessionRuntime {
   }
   async read(id: string, cursor?: ChatGenerationCursor) {
     await this.ready();
+    // A read already in flight may return the revision just before handoff.
+    const previousLane = this.lanes.get(id);
+    const previousPreview = previousLane?.nativeToolPreview;
     const read = await this.repository.generations.read(id, cursor);
     const lane = this.lanes.get(id);
     if (lane && !lane.ending && lane.preparation)
       read.preparation = lane.preparation;
     if (lane && !lane.ending && lane.contextUsage)
       read.contextUsage = structuredClone(lane.contextUsage);
+    if (!terminal(read.snapshot)) {
+      const tail = read.snapshot.nodeIds.at(-1);
+      const current = lane?.nativeToolPreview;
+      if (current && current.nodeId === tail)
+        read.nativeToolPreview = structuredClone(current);
+      else if (
+        previousPreview &&
+        previousPreview.nodeId === tail &&
+        previousLane &&
+        read.snapshot.revision < previousLane.run.revision
+      )
+        read.nativeToolPreview = structuredClone(previousPreview);
+    }
     if (lane && !lane.ending) {
-      const preview = lane.nativeToolPreview;
-      if (preview && read.snapshot.nodeIds[read.snapshot.nodeIds.length - 1] === preview.nodeId)
-        read.nativeToolPreview = structuredClone(preview);
       read.usage = read.snapshot.nodeIds.flatMap((nodeId) => {
         const metadata = lane.session.nodes[nodeId]?.metadata;
         return metadata?.providerUsage && metadata.usageIncomplete === true

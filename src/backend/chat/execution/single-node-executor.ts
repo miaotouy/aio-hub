@@ -601,6 +601,8 @@ export async function executeSingleNode(
     ports.getSettings().uiPreferences.isStreaming
       ? new HostedVcpObserver()
       : undefined;
+  // Keep partial output until the owner publishes the tool child or settles.
+  // Provider retries reset the current attempt in onRequest.
   const nativePreview =
     params.nativeTools?.declarations.length && !hosted && isStreaming
       ? new NativeToolPreviewBuffer(params.nativeTools.methodSources)
@@ -1323,8 +1325,6 @@ export async function executeSingleNode(
       mediaScope: extendMediaScope(mediaScope, vcpMedia, executionAgent.id),
     };
   } finally {
-    if (nativePreview && !response?.toolCalls?.length)
-      ports.reportNativeToolPreview?.();
     await Promise.allSettled(
       [...segmentUsageUpdates.values()].map((update) => update.promise)
     );

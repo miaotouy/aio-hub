@@ -4,11 +4,8 @@ import type { LlmResponseChunk } from "@aiohub/llm-core";
 import type { NativeToolPreview } from "../../../shared/runtime/chat-generation";
 import type { NativeToolMethodSource } from "../../../shared/tool-calling/native-declarations";
 
-// A long file write can span many screenfuls. Only its latest portion travels
-// with generation reads; the provider decoder owns the full arguments.
-const PREVIEW_LIMIT = 8192;
 export class NativeToolPreviewBuffer {
-  private readonly names = new Map<string, string>();
+  private readonly sources = new Map<string, NativeToolMethodSource>();
   private readonly calls = new Map<
     number,
     Omit<NativeToolPreview["calls"][number], "index">
@@ -16,8 +13,7 @@ export class NativeToolPreviewBuffer {
   private owner?: string;
 
   constructor(sources: NativeToolMethodSource[] = []) {
-    for (const source of sources)
-      this.names.set(source.name, source.methodName);
+    for (const source of sources) this.sources.set(source.name, source);
   }
 
   reset() {
@@ -42,21 +38,30 @@ export class NativeToolPreviewBuffer {
       call.name += delta.name ?? "";
       const fragment = delta.arguments ?? delta.argumentPreview ?? "";
       if (delta.argumentPreview !== undefined) call.pathBased = true;
-      call.length += fragment.length;
-      call.text = (call.text + fragment)
-        .slice(-PREVIEW_LIMIT)
-        .replace(/^[\uDC00-\uDFFF]/, "");
+      call.text += fragment;
+      call.length = call.text.length;
+      if (delta.fields) {
+        call.fields = delta.fields;
+        call.activeField = delta.activeField;
+      }
       this.calls.set(delta.index, call);
     }
     return {
       nodeId,
       calls: [...this.calls]
         .sort(([a], [b]) => a - b)
-        .map(([index, call]) => ({
-          index,
-          ...call,
-          name: this.names.get(call.name) ?? call.name,
-        })),
+        .map(([index, call]) => {
+          const source = this.sources.get(call.name);
+          return {
+            index,
+            ...call,
+            name: source?.methodName ?? call.name,
+            ...(source?.registeredMethodName && {
+              toolId: source.toolId,
+              methodName: source.registeredMethodName,
+            }),
+          };
+        }),
     };
   }
 }

@@ -132,15 +132,22 @@ export interface ChatGenerationCursor {
   ownerId: string;
   sequence: number;
 }
-/** Display-only tail of each pending invocation; execution consumes the final provider response. */
+/** Full display-only arguments received so far; execution consumes the final provider response. */
 export interface NativeToolPreview {
   nodeId: string;
   calls: Array<{
     index: number;
     name: string;
+    toolId?: string;
+    methodName?: string;
     text: string;
+    /** Length of text in UTF-16 code units, including split surrogate pairs. */
     length: number;
     pathBased?: boolean;
+    /** Typed argument snapshot from a path-based provider. */
+    fields?: Record<string, unknown>;
+    /** Top-level key currently being written, cleared when the path-based call closes. */
+    activeField?: string;
   }>;
 }
 export interface ChatGenerationRead {

@@ -477,6 +477,8 @@ export interface ChatMessageNode {
     toolCallFormat?: "native";
     nativeToolExchange?: NativeToolExchange;
     toolCallsRequested?: Array<NativeToolCallFields & {
+      /** Index of this call in the generating assistant node's live preview. */
+      previewIndex?: number;
       requestId: string;
       toolName: string;
       args: Record<string, string>;

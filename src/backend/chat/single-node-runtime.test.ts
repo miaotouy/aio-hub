@@ -2484,6 +2484,7 @@ it.each([
 ] as const)(
   "runs the %s native path with %s handling",
   async (protocol, decision) => {
+    const longPreview = protocol === "Chat Completions" && decision === "approved";
     const mixed = decision === "mixed" || decision === "mixed-split";
     const split = decision === "mixed-split";
     const receipt = "<<<[VCP_TOOL_BATCH_START:fixture]>>>server calculator result 42<<<[VCP_TOOL_BATCH_END:fixture]>>>";
@@ -2499,9 +2500,13 @@ it.each([
       methods: ["read", "hidden"].map((name) => ({
         metadata: {
           name,
+          displayName: "Read fixture",
           returnType: "string",
           agentCallable: true,
-          parameters: [{ name: "count", type: "number", required: true }],
+          parameters: [
+            { name: "count", type: "number", required: true },
+            { name: "note", type: "string", required: false },
+          ],
         },
         invoke,
       })),
@@ -2574,8 +2579,10 @@ it.each([
     });
     let round = 0;
     let declaredName: string | undefined;
-    const rawArgs = '{ "count": 3 }';
-    let duringCall: Awaited<ReturnType<typeof backend.chatSessions.read>> | undefined;
+    let previewNodeId: string | undefined;
+    const rawArgs = longPreview
+      ? '{"count":3,"note":"HEAD'.padEnd(8191, "a") + '🪶MID\\n\\"'.padEnd(8300, "b") + 'TAIL"}'
+      : '{ "count": 3 }';
     let firstOutput: object[] = [];
     const sse = (payload: object) => `data: ${JSON.stringify(payload)}\n\n`;
     const geminiFrame = (parts: object[]) =>
@@ -2629,6 +2636,8 @@ it.each([
               status: "completed",
             })),
           ];
+          // The second call arrives only in the completed response.
+          yield sse({ type: "response.output_item.added", output_index: 2, item: firstOutput[2] });
           yield responseFrame("resp_1", firstOutput);
         } else {
           yield responseFrame("resp_2", [
@@ -2683,7 +2692,7 @@ it.each([
           ...(useDeepSeek && { reasoning_content: "Reason before calling the tool." }),
           tool_calls: [
             {
-              index: 0,
+              index: 7,
               id: "call-original",
               type: "function",
               function: {
@@ -2693,19 +2702,32 @@ it.each([
             },
           ],
         });
-        if (protocol === "Chat Completions" && decision === "approved") {
-          duringCall = await backend.chatSessions.read(owner.receipt.id);
-          expect(invoke).not.toHaveBeenCalled();
+        if (longPreview || split) {
+          await vi.waitFor(async () => {
+            const read = await backend.chatSessions.read(owner.receipt.id);
+            expect(read.nativeToolPreview?.calls[0].index).toBe(7);
+            previewNodeId = read.nativeToolPreview!.nodeId;
+          });
         }
-        yield frame(
-          "native-first",
-          {
-            tool_calls: [
-              { index: 0, function: { arguments: rawArgs.slice(6) } },
-            ],
-          },
-          "tool_calls"
-        );
+        let offset = 6;
+        for (const end of longPreview ? [8191, 8192, 8193, rawArgs.length] : [rawArgs.length]) {
+          yield frame("native-first", {
+            tool_calls: [{ index: 7, function: { arguments: rawArgs.slice(offset, end) } }],
+          });
+          offset = end;
+          if (longPreview) {
+            const read = await backend.chatSessions.read(owner.receipt.id);
+            expect(read.nativeToolPreview).toEqual({
+              nodeId: "answer",
+              calls: [{
+                index: 7, name: "Read fixture", toolId: "native-fixture", methodName: "read",
+                text: rawArgs.slice(0, end), length: end,
+              }],
+            });
+            expect(invoke).not.toHaveBeenCalled();
+          }
+        }
+        yield frame("native-first", {}, "tool_calls");
       } else {
         yield frame(
           "native-followup",
@@ -2720,10 +2742,20 @@ it.each([
     };
     const { owner, executor, pipeline } = await scope();
     if (mixed) pipeline.settings.uiPreferences.splitVcpResponses = split;
-    const approve = vi.fn(async () =>
-      decision === "approved" || decision === "auto" || decision === "legacy" || mixed
-        ? ("approved" as const) : ("rejected" as const)
-    );
+    const approve = vi.fn(async () => {
+      if (longPreview || split) {
+        const read = await backend.chatSessions.read(owner.receipt.id);
+        const saved = (await backend.sessions.get("session"))!.detail;
+        const tool = saved.nodes[read.snapshot.nodeIds.at(-1)!];
+        expect(read.nativeToolPreview).toBeUndefined();
+        expect(tool.parentId).toBe(previewNodeId);
+        expect(saved.nodes[tool.parentId!].metadata?.toolCallsRequested?.[0]).toMatchObject({
+          requestId: "call-original", previewIndex: 7, nativeArguments: rawArgs,
+        });
+      }
+      return decision === "approved" || decision === "auto" || decision === "legacy" || mixed
+        ? ("approved" as const) : ("rejected" as const);
+    });
     const result = await executor.orchestrate(
       {
         session: owner.session,
@@ -2745,11 +2777,21 @@ it.each([
       expect(invoke).not.toHaveBeenCalled();
       return;
     }
-    if (protocol === "Chat Completions" && decision === "approved") {
-      expect(duringCall?.nativeToolPreview).toEqual({
-        nodeId: "answer",
-        calls: [{ index: 0, name: "read", text: rawArgs.slice(0, 6), length: 6 }],
-      });
+    const requestNode = Object.values(owner.session.nodes).find((node) => node.metadata?.toolCallsRequested?.length);
+    expect(requestNode?.metadata?.toolCallsRequested?.map((call) => [call.requestId, call.previewIndex])).toEqual(
+      useResponses ? [["call_0", 2], ["call_1", undefined]]
+        : useAnthropic ? [["toolu_3", 2], ["toolu_4", 3]]
+          : useGemini ? [["call_real", 0], ["call_1", 1]]
+            : [["call-original", 7]]
+    );
+    if (split) {
+      expect(previewNodeId).not.toBe("answer");
+      expect(requestNode?.id).toBe(previewNodeId);
+    }
+    if (longPreview) {
+      expect(requestNode?.id).toBe("answer");
+      expect(requestNode?.metadata?.toolCallsRequested?.[0].nativeArguments).toBe(rawArgs);
+      expect(invoke.mock.calls[0]?.[0]).toEqual(JSON.parse(rawArgs));
       expect((await backend.chatSessions.read(owner.receipt.id)).nativeToolPreview).toBeUndefined();
     }
     expect(declaredName).toMatch(/^native-fixture__read/);

@@ -116,6 +116,36 @@ it("projects preparation without changing stored conversation and clears it when
   expect((await runtime.read(receipt.id)).preparation).toBeUndefined();
 });
 
+it("keeps previews readable after assistant finalization until the tool checkpoint is published", async () => {
+  const { scope, receipt } = await accept("answer");
+  await scope.start();
+  const read = () => runtime.read(receipt.id);
+  const preview = { nodeId: "answer", calls: [{ index: 3, name: "read", text: "{}", length: 2 }] };
+  scope.reportNativeToolPreview(preview);
+  const answer = scope.session.nodes.answer;
+  answer.status = "complete";
+  await scope.persistSession(scope.session);
+  const before = await read();
+  expect(before.nativeToolPreview).toEqual(preview);
+
+  const request = { requestId: "call", toolName: "read", args: {}, status: "pending" as const };
+  answer.metadata = { toolCallsRequested: [{ ...request, previewIndex: 3 }] };
+  answer.childrenIds.push("tool");
+  scope.session.nodes.tool = {
+    id: "tool", parentId: answer.id, childrenIds: [], role: "tool", content: [], status: "generating",
+    metadata: { toolCalls: [request] },
+  };
+  expect((await runtime.read(receipt.id, before.cursor)).nativeToolPreview).toEqual(preview);
+  await scope.persistSession(scope.session);
+  const after = await runtime.read(receipt.id, before.cursor);
+  expect(after.nativeToolPreview).toBeUndefined();
+  const detail = await saved();
+  expect(detail.nodes.tool.parentId).toBe(preview.nodeId);
+  expect(detail.nodes.answer.metadata?.toolCallsRequested?.[0]).toMatchObject({
+    previewIndex: 3, requestId: "call",
+  });
+});
+
 it("keeps concurrently admitted children under a new checkpoint and accepts the continuing reply", async () => {
   const { scope } = await accept("answer");
   await scope.start();

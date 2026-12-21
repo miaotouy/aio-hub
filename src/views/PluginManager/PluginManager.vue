@@ -18,7 +18,6 @@
 import { ref, onMounted, onUnmounted, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import InstalledPlugins from "./InstalledPlugins.vue";
-import PluginMarket from "./PluginMarket.vue";
 import PluginDetailPanel from "./components/PluginDetailPanel.vue";
 import type { PluginProxy } from "@/services/plugin-types";
 import { pluginManager } from "@/services/plugin-manager";
@@ -28,9 +27,6 @@ import { useAppSettingsStore } from "@/stores/appSettingsStore";
 
 const errorHandler = createModuleErrorHandler("PluginManager");
 const appSettingsStore = useAppSettingsStore();
-
-// 当前激活的标签页
-const activeTab = ref<"installed" | "market">("installed");
 
 // 右侧面板状态
 const isPanelCollapsed = ref(true);
@@ -176,15 +172,7 @@ const handleUninstallPlugin = async () => {
     <div class="plugin-manager-container">
       <!-- 主内容区域 -->
       <div class="main-content">
-        <el-tabs v-model="activeTab" class="plugin-tabs">
-          <el-tab-pane label="已安装" name="installed">
-            <InstalledPlugins @select-plugin="handlePluginSelect" />
-          </el-tab-pane>
-
-          <el-tab-pane label="发现" name="market">
-            <PluginMarket />
-          </el-tab-pane>
-        </el-tabs>
+        <InstalledPlugins @select-plugin="handlePluginSelect" />
       </div>
 
       <!-- 右侧面板 -->
@@ -239,24 +227,6 @@ const handleUninstallPlugin = async () => {
   overflow: hidden;
   min-width: 0;
   position: relative;
-}
-
-.plugin-tabs {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* 让标签页内容可滚动 */
-.plugin-tabs :deep(.el-tabs__content) {
-  flex: 1;
-  overflow: hidden;
-}
-
-.plugin-tabs :deep(.el-tab-pane) {
-  height: 100%;
-  overflow-y: auto;
 }
 
 /* 右侧面板 */

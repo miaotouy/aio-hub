@@ -546,8 +546,7 @@ onUnmounted(() => {
             <p class="drop-text">释放以安装插件</p>
           </div>
           <div v-else>
-            <p class="empty-hint">前往"发现"标签页浏览并安装插件</p>
-            <p class="empty-hint-secondary">或将插件 ZIP 文件拖放到此处</p>
+            <p class="empty-hint">点击“导入”或将插件 ZIP 文件拖到这里</p>
           </div>
         </template>
       </el-empty>
@@ -714,12 +713,6 @@ onUnmounted(() => {
   font-weight: 500;
   color: var(--el-text-color-primary);
   margin: 0;
-}
-
-.empty-hint-secondary {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--el-text-color-placeholder);
 }
 
 .empty-drop-zone-wrapper {

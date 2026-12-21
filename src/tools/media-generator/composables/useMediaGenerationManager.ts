@@ -934,7 +934,8 @@ export function useMediaGenerationManager() {
    * 构造任务对象 (纯函数，无副作用)
    */
   const buildTask = (
-    options: MediaGenerationOptions & {
+    options: Omit<MediaGenerationOptions, "inputAttachments"> & {
+      inputAttachments?: MediaGenerationOptions["inputAttachments"] | Asset[];
       sheetPlan?: SheetPlan;
       contextMessageIds?: string[];
       includeContext?: boolean;
@@ -987,6 +988,7 @@ export function useMediaGenerationManager() {
 
     return {
       id: taskId,
+      sessionId: null,
       type,
       status: "pending",
       input: {
@@ -1005,17 +1007,6 @@ export function useMediaGenerationManager() {
       progress: 0,
       createdAt: Date.now(),
     };
-  };
-
-  /**
-   * 直接通过 Task 启动生成 (重试/外部调用专用)
-   */
-  const startGenerationWithTask = async (
-    task: MediaTask,
-    contextMessages?: MediaMessage[],
-    config?: MediaGenerationConfig
-  ) => {
-    await executeGeneration(task, contextMessages, config);
   };
 
   // 回退路径也交由资产目录在覆盖前合并历次提示词。
@@ -1196,7 +1187,6 @@ export function useMediaGenerationManager() {
     buildTask,
     executeGeneration,
     retryAssetImport,
-    startGenerationWithTask,
     abort,
     abortTask,
     abortAll,

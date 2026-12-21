@@ -30,7 +30,6 @@ import {
 import { join } from "@/platform/native/path";
 import { getAppConfigDir } from "@/utils/appPath";
 import { createConfigManager } from "@/utils/configManager";
-import { debounce } from "lodash-es";
 import type {
   GenerationSession,
   GenerationSessionDetail,
@@ -117,24 +116,31 @@ const generationConfigManager = createConfigManager<MediaGenerationConfig>({
   }),
 });
 
+// All storage instances share the session files and index in this process.
+let sessionOperation = Promise.resolve();
+const deletedSessionIds = new Set<string>();
+const savedHashes = new Map<string, string>();
+
+function queueSessionOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = sessionOperation.then(operation);
+  sessionOperation = result.then(
+    () => undefined,
+    () => undefined
+  );
+  return result;
+}
+
+function rememberHash(path: string, hash: string): void {
+  savedHashes.delete(path);
+  savedHashes.set(path, hash);
+  if (savedHashes.size > 128)
+    savedHashes.delete(savedHashes.keys().next().value!);
+}
+
 /**
  * 媒体生成器存储 Composable
  */
 export function useMediaStorage() {
-  // Keep compact fingerprints rather than another copy of every loaded session.
-  const savedHashes = new Map<string, string>();
-  async function rememberContent(
-    path: string,
-    content: string
-  ): Promise<string> {
-    const { calculateHash } = await import("@/utils/hash");
-    const hash = await calculateHash(content);
-    savedHashes.delete(path);
-    savedHashes.set(path, hash);
-    if (savedHashes.size > 128)
-      savedHashes.delete(savedHashes.keys().next().value!);
-    return hash;
-  }
   /**
    * 获取会话文件路径
    */
@@ -177,7 +183,7 @@ export function useMediaStorage() {
   /**
    * 加载单个会话完整数据
    */
-  async function loadSession(
+  async function readSession(
     sessionId: string
   ): Promise<GenerationSession | null> {
     try {
@@ -191,7 +197,8 @@ export function useMediaStorage() {
 
       const content = await readTextFile(sessionPath);
       const session: GenerationSession = JSON.parse(content);
-      await rememberContent(sessionPath, content);
+      const { calculateHash } = await import("@/utils/hash");
+      rememberHash(sessionPath, await calculateHash(content));
       visitSessionMessageNodes(session, normalizeMessageNodeContent);
       session.messages?.forEach(normalizeMessageNodeContent);
       return session;
@@ -203,6 +210,10 @@ export function useMediaStorage() {
       });
       return null;
     }
+  }
+
+  function loadSession(sessionId: string): Promise<GenerationSession | null> {
+    return queueSessionOperation(() => readSession(sessionId));
   }
 
   /**
@@ -233,42 +244,53 @@ export function useMediaStorage() {
   /**
    * 保存单个会话（仅在内容变化时写入）
    */
-  async function saveSession(
-    session: GenerationSession,
-    forceWrite: boolean = false
+  async function writeSession(
+    sessionId: string,
+    content: string,
+    forceWrite = false
   ): Promise<void> {
+    if (deletedSessionIds.has(sessionId)) {
+      throw new Error("会话已删除");
+    }
+
     try {
       await indexManager.ensureModuleDir();
       await ensureSessionsDir();
-      const sessionPath = await getSessionPath(session.id);
+      const sessionPath = await getSessionPath(sessionId);
 
-      const newContent = JSON.stringify(session, null, 2);
       const { calculateHash } = await import("@/utils/hash");
-      const hash = await calculateHash(newContent);
+      const hash = await calculateHash(content);
       if (
         !forceWrite &&
         savedHashes.get(sessionPath) === hash &&
         (await exists(sessionPath))
       )
         return;
-      await writeTextFile(sessionPath, newContent);
+      // A failed write may have modified the file.
       savedHashes.delete(sessionPath);
-      savedHashes.set(sessionPath, hash);
-      if (savedHashes.size > 128)
-        savedHashes.delete(savedHashes.keys().next().value!);
+      await writeTextFile(sessionPath, content);
+      rememberHash(sessionPath, hash);
 
-      logger.debug("生成会话保存成功", {
-        sessionId: session.id,
-        nodeCount: Object.keys(session.nodes || {}).length,
-      });
+      logger.debug("生成会话保存成功", { sessionId });
     } catch (error) {
       errorHandler.handle(error as Error, {
         userMessage: "保存生成会话失败",
         showToUser: false,
-        context: { sessionId: session.id },
+        context: { sessionId },
       });
       throw error;
     }
+  }
+
+  async function saveSession(
+    session: GenerationSession,
+    forceWrite = false
+  ): Promise<void> {
+    const sessionId = session.id;
+    const content = JSON.stringify(session, null, 2);
+    await queueSessionOperation(() =>
+      writeSession(sessionId, content, forceWrite)
+    );
   }
 
   /**
@@ -327,7 +349,7 @@ export function useMediaStorage() {
     const newItems: MediaSessionIndexItem[] = [];
     for (const id of fileIds) {
       if (!indexMap.has(id)) {
-        const session = await loadSession(id);
+        const session = await readSession(id);
         if (session) newItems.push(createIndexItem(session));
       }
     }
@@ -340,12 +362,12 @@ export function useMediaStorage() {
   /**
    * 加载会话索引（轻量级）
    */
-  async function loadSessionsIndex(): Promise<{
+  async function reconcileSessionsIndex(): Promise<{
     sessions: MediaSessionIndexItem[];
     currentSessionId: string | null;
   }> {
     try {
-      let index = await loadIndex();
+      const index = await loadIndex();
       // 同步索引
       let syncedItems: MediaSessionIndexItem[];
       try {
@@ -385,29 +407,40 @@ export function useMediaStorage() {
    */
   async function persistSession(
     session: GenerationSession,
-    currentSessionId: string | null
+    currentSessionId?: string | null
   ): Promise<void> {
+    // Capture both file and index data before the queued write can yield.
+    const content = JSON.stringify(session, null, 2);
+    const item = createIndexItem(session);
     try {
-      await saveSession(session);
+      await queueSessionOperation(async () => {
+        if (
+          typeof currentSessionId === "string" &&
+          deletedSessionIds.has(currentSessionId)
+        ) {
+          throw new Error("会话已删除");
+        }
+        const index = await loadIndex();
+        await writeSession(item.id, content);
 
-      const index = await loadIndex();
-      index.currentSessionId = currentSessionId;
+        if (currentSessionId !== undefined) {
+          index.currentSessionId = currentSessionId;
+        }
 
-      const sessionIndex = index.sessions.findIndex((s) => s.id === session.id);
-      const newIndexItem = createIndexItem(session);
+        const sessionIndex = index.sessions.findIndex((s) => s.id === item.id);
+        if (sessionIndex >= 0) {
+          index.sessions[sessionIndex] = item;
+        } else {
+          index.sessions.push(item);
+        }
 
-      if (sessionIndex >= 0) {
-        index.sessions[sessionIndex] = newIndexItem;
-      } else {
-        index.sessions.push(newIndexItem);
-      }
-
-      await saveIndex(index);
+        await saveIndex(index);
+      });
     } catch (error) {
       errorHandler.handle(error as Error, {
         userMessage: "持久化生成会话失败",
         showToUser: false,
-        context: { sessionId: session.id },
+        context: { sessionId: item.id },
       });
       throw error;
     }
@@ -418,20 +451,23 @@ export function useMediaStorage() {
    */
   async function deleteSession(sessionId: string): Promise<void> {
     try {
-      const sessionPath = await getSessionPath(sessionId);
-      if (await exists(sessionPath)) {
-        await remove(sessionPath);
-      }
-      savedHashes.delete(sessionPath);
+      await queueSessionOperation(async () => {
+        const index = await loadIndex();
+        const sessionPath = await getSessionPath(sessionId);
+        if (await exists(sessionPath)) {
+          await remove(sessionPath);
+        }
+        savedHashes.delete(sessionPath);
+        deletedSessionIds.add(sessionId);
 
-      const index = await loadIndex();
-      index.sessions = index.sessions.filter((item) => item.id !== sessionId);
+        index.sessions = index.sessions.filter((item) => item.id !== sessionId);
 
-      if (index.currentSessionId === sessionId) {
-        index.currentSessionId = index.sessions[0]?.id || null;
-      }
+        if (index.currentSessionId === sessionId) {
+          index.currentSessionId = index.sessions[0]?.id || null;
+        }
 
-      await saveIndex(index);
+        await saveIndex(index);
+      });
     } catch (error) {
       errorHandler.handle(error as Error, {
         userMessage: "删除生成会话失败",
@@ -441,20 +477,6 @@ export function useMediaStorage() {
       throw error;
     }
   }
-
-  /**
-   * 内部防抖保存会话
-   */
-  const debouncedPersist = debounce(
-    async (session: GenerationSession, currentSessionId: string | null) => {
-      try {
-        await persistSession(session, currentSessionId);
-      } catch (error) {
-        logger.error("防抖保存会话失败", error);
-      }
-    },
-    2000
-  );
 
   /**
    * 加载全局设置
@@ -505,12 +527,15 @@ export function useMediaStorage() {
     sessionId: string | null
   ): Promise<void> {
     try {
-      const index = await loadIndex();
-      if (index.currentSessionId === sessionId) return;
+      await queueSessionOperation(async () => {
+        if (sessionId !== null && deletedSessionIds.has(sessionId)) return;
+        const index = await loadIndex();
+        if (index.currentSessionId === sessionId) return;
 
-      index.currentSessionId = sessionId;
-      await saveIndex(index);
-      logger.debug("当前活跃会话 ID 已更新", { sessionId });
+        index.currentSessionId = sessionId;
+        await saveIndex(index);
+        logger.debug("当前活跃会话 ID 已更新", { sessionId });
+      });
     } catch (error) {
       errorHandler.handle(error as Error, {
         userMessage: "更新当前会话 ID 失败",
@@ -521,9 +546,9 @@ export function useMediaStorage() {
   }
 
   return {
-    loadSessionsIndex,
+    loadSessionsIndex: () => queueSessionOperation(reconcileSessionsIndex),
+    scanSessionDirectory: () => queueSessionOperation(scanSessionDirectory),
     persistSession,
-    persistSessionDebounced: debouncedPersist,
     deleteSession,
     loadSession,
     loadSessionDetail,

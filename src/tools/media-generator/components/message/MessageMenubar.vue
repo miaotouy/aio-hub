@@ -253,7 +253,7 @@ const handleSwitchToBranch = (nodeId: string) => {
     </el-tooltip>
 
     <!-- 删除 -->
-    <el-tooltip content="移除" placement="top" :show-after="500">
+    <el-tooltip content="删除消息及后续分支" placement="top" :show-after="500">
       <button
         class="menu-btn menu-btn-danger"
         @click.stop="emit('delete', message.id)"

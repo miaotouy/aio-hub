@@ -82,7 +82,7 @@ export interface MediaMessage extends ChatMessageNode {
     isMediaTask?: boolean;
     /** 该节点生成时是否携带了上下文 (用于多轮对话) */
     includeContext?: boolean;
-    /** 媒体任务快照 (用于 UI 快速访问，实际状态应通过 store 获取) */
+    /** 媒体任务快照（保存请求参数和最终结果，运行中优先显示任务池进度） */
     taskSnapshot?: MediaTask;
     /** 翻译后的内容 (用于发送给模型的译文) */
     translatedContent?: string;
@@ -103,8 +103,8 @@ export interface MediaTask {
   backendTaskId?: string;
   /** Complete generation metadata is available for restoring the composer. */
   inputComplete?: boolean;
-  /** 关联的会话ID */
-  sessionId?: string;
+  /** 会话任务记录所属会话，快速任务为 null。旧记录可能缺少此字段。 */
+  sessionId?: string | null;
   /** 媒体类型 */
   type: MediaTaskType;
   /** 当前状态 */
@@ -179,7 +179,7 @@ export interface MediaTypeConfig {
     steps: number;
     cfgScale: number;
     background: string;
-    inputFidelity: string;
+    inputFidelity: "low" | "high";
     /** 流式预览图数量 (gpt-image-1/2 partial_images 参数，0 表示不预览) */
     partialImages?: number;
     duration: number; // 视频时长 (默认 5)

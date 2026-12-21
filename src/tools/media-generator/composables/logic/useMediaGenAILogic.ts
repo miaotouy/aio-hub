@@ -16,11 +16,7 @@ import { getMessageText } from "../../../../shared/chat/content";
 import { ref } from "vue";
 import { limitOutputTokens } from "@aiohub/llm-core";
 import { normalizeTopicNamingConfig } from "../../config";
-import type {
-  MediaMessage,
-  MediaGeneratorSettings,
-  GenerationSession,
-} from "../../types";
+import type { GenerationSession, MediaGeneratorSettings } from "../../types";
 import { createModuleLogger } from "@/utils/logger";
 import { useLlmRequest } from "@/composables/useLlmRequest";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -43,38 +39,61 @@ const unsupportedStructuredOutputModelKeys = new Set<string>();
 
 export function useMediaGenAILogic(options: {
   settings: { value: MediaGeneratorSettings };
-  nodes: { value: Record<string, MediaMessage> };
-  activeLeafId: { value: string };
-  updateSessionName: (sessionId: string, name: string) => Promise<void>;
+  getSession: (id: string) => Promise<GenerationSession | null>;
+  updateSessionName: (
+    id: string,
+    name: string,
+    expectedName: string
+  ) => Promise<boolean>;
 }) {
-  const { settings, nodes, activeLeafId, updateSessionName } = options;
+  const { settings, getSession, updateSessionName } = options;
   const { sendRequest } = useLlmRequest();
   const nodeManager = useNodeManager();
 
   const isNaming = ref(false);
-  const generatingSessionIds = ref<Set<string>>(new Set());
 
-  /**
-   * AI 自动命名会话
-   */
-  const generateSessionName = async (
+  const canAutoName = (name: string, userMessageCount: number) => {
+    const { enableAutoNaming, topicNaming } = settings.value;
+    return (
+      enableAutoNaming &&
+      name.startsWith("新生成会话") &&
+      !!topicNaming.modelCombo &&
+      userMessageCount >= (topicNaming.autoTriggerThreshold || 1)
+    );
+  };
+
+  const nameSession = async (
     sessionId: string,
-    currentName: string
-  ) => {
-    if (isNaming.value || generatingSessionIds.value.has(sessionId)) return;
+    currentName: string,
+    automatic = false
+  ): Promise<boolean> => {
+    if (isNaming.value) return false;
 
-    const namingConfig = normalizeTopicNamingConfig(settings.value.topicNaming);
-    if (!namingConfig.modelCombo) {
-      logger.warn("未配置话题命名模型，跳过自动命名");
-      return;
-    }
-
-    // LlmModelSelector 返回的格式通常是 profileId:modelId
-    const [profileId, modelId] = parseModelCombo(namingConfig.modelCombo);
-
+    isNaming.value = true;
     try {
-      isNaming.value = true;
-      generatingSessionIds.value.add(sessionId);
+      const session = await getSession(sessionId);
+      if (!session || session.name !== currentName) return false;
+
+      const activePath = nodeManager.getNodePath(session, session.activeLeafId);
+      if (
+        automatic &&
+        !canAutoName(
+          currentName,
+          activePath.filter((node) => node.role === "user").length
+        )
+      ) {
+        return false;
+      }
+
+      const namingConfig = normalizeTopicNamingConfig(
+        settings.value.topicNaming
+      );
+      if (!namingConfig.modelCombo) {
+        logger.warn("未配置话题命名模型，跳过命名");
+        return false;
+      }
+
+      const [profileId, modelId] = parseModelCombo(namingConfig.modelCombo);
 
       const {
         getProfileById,
@@ -109,17 +128,6 @@ export function useMediaGenAILogic(options: {
         .map((rule) => rule.tagName)
         .filter(Boolean);
 
-      // 提取当前活跃路径作为上下文
-      const tempSession = {
-        nodes: nodes.value,
-        activeLeafId: activeLeafId.value,
-      } as GenerationSession;
-
-      const activePath = nodeManager.getNodePath(
-        tempSession,
-        tempSession.activeLeafId
-      );
-
       const context = activePath
         .filter(
           (n) =>
@@ -146,7 +154,7 @@ export function useMediaGenAILogic(options: {
 
       if (!context) {
         logger.warn("提取上下文为空，跳过命名", { sessionId });
-        return;
+        return false;
       }
 
       const prompt = namingConfig.prompt.replace("{context}", context);
@@ -266,22 +274,40 @@ export function useMediaGenAILogic(options: {
         }
       }
 
-      if (newName && newName !== currentName) {
-        await updateSessionName(sessionId, newName);
-        logger.info("AI 命名成功", { sessionId, newName });
-      } else if (!newName) {
+      if (!newName) {
         logger.warn("AI 命名结果为空或包含脏内容，放弃更新", { sessionId });
+        return false;
       }
-    } catch (error) {
-      logger.error("AI 命名失败", error);
+      if (newName === currentName) return false;
+
+      const saved = await updateSessionName(sessionId, newName, currentName);
+      if (saved) logger.info("AI 命名成功", { sessionId, newName });
+      return saved;
     } finally {
       isNaming.value = false;
-      generatingSessionIds.value.delete(sessionId);
     }
+  };
+
+  const generateSessionName = (sessionId: string, currentName: string) =>
+    nameSession(sessionId, currentName);
+
+  const scheduleAutoNaming = (
+    id: string,
+    name: string,
+    userMessageCount: number
+  ) => {
+    if (isNaming.value || !canAutoName(name, userMessageCount)) return;
+
+    setTimeout(() => {
+      void nameSession(id, name, true).catch((error) => {
+        logger.error("自动命名失败", error, { sessionId: id });
+      });
+    }, 1500);
   };
 
   return {
     isNaming,
     generateSessionName,
+    scheduleAutoNaming,
   };
 }

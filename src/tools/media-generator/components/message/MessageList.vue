@@ -28,7 +28,6 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
-  (e: "remove-task", taskId: string): void;
   (e: "download-task", task: MediaTask): void;
   (e: "retry", messageId: string): void;
 }>();

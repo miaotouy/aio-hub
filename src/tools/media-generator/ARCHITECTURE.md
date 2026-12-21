@@ -33,7 +33,7 @@
 ```
 
 - **为什么解耦？** 一个任务可能对应会话中的一个 Assistant 节点，但任务的状态管理（进度、中止、重试）需要独立于 UI 状态进行。
-- **关联方式**: 通过 `taskSnapshot` 元数据桥接。每次创建任务时，在对应的 Assistant 节点上保存 `metadata.taskSnapshot`（任务参数快照），用于重试时恢复参数。
+- **关联方式**: 通过 `taskSnapshot` 元数据桥接。会话任务用 `sessionId` 和助手节点 ID 定位。创建时在 `metadata.taskSnapshot` 保存请求；任务结束时追加最终状态、结果资产或失败原因。任务池提供运行进度，历史浏览、导出与重试可直接使用快照。
 
 ### 1.2. 树形分支结构 (Branch Tree)
 
@@ -63,7 +63,7 @@ Agent 任务以后台记录为准，列表挂载后分页加载历史并定时�
 
 以下持久化与自动清理规则适用于工作台：
 
-- **持久化**: 任务列表自动保存到 `{appDataDir}/media-generator/tasks.json`，通过 `watch` 监听变化自动防抖保存。
+- **持久化**: 单例在任务增删、状态更新和归属补齐时调度 `tasks.json` 防抖保存。
 - **状态转换**: `pending → processing → completed | error | cancelled`
 - **生命周期**: 从提交生成开始，到生成完成/失败/取消结束。任务完成后保留在池中供 UI 展示，可通过 `autoCleanCompleted` 配置自动清理。
 
@@ -105,32 +105,14 @@ MiniMax 两步翻唱的 `useMiniMaxCoverWorkflow` 使用 `useLlmRequest` 提交�
 
 视频由后台持有创建、轮询和下载，进度与上游任务 ID 回传工具。虚拟视频创建前的明确可重试失败可转备，上游接受任务后固定物理渠道；轮询/下载失败保留停止归因。取消与期限覆盖本地等待和传输，远端作业终止取决于 Provider 能力。
 
-当用户在工作台点击"生成"时：
+会话模式下点击「生成」时，Store 依次执行：
 
-```
-1. 翻译 (可选)
-   └─ useMediaGenAILogic.translatePrompt — 将中文提示词翻译为目标语言
+1. `buildTask` 收集参数，记录发起会话的 ID。
+2. `addTaskNode` 创建或复用用户节点，追加助手节点和请求快照。
+3. `scheduleAutoNaming` 在达到阈值时安排命名。提交时清空已使用的参考图，等待出图期间可以准备下一轮草稿。
+4. `runSessionTask` 将任务加入全局池，保存分支并执行生成，结束后由 `useMediaTaskHistory` 按原会话写回。
 
-2. 构建任务
-   └─ useMediaGenerationManager.buildTask — 创建 MediaTask 对象
-       ├─ 生成 UUID 作为 taskId
-       ├─ 打包所有参数（提示词、模型、尺寸、seed 等）
-       └─ 确定是否包含上下文（根据模型能力自动判断）
-
-3. 注册任务
-   └─ useMediaTaskManager.addTask — 加入全局任务池
-
-4. 创建节点
-   └─ useTaskActionManager.addTaskNode — 在会话树中创建节点
-       ├─ 创建/复用 User 节点
-       └─ 创建 Assistant 节点（设置 metadata.taskSnapshot）
-
-5. 自动命名 (条件触发)
-   └─ useMediaGenAILogic.generateSessionName — 达到阈值后自动生成标题
-
-6. 执行生成
-   └─ useMediaGenerationManager.executeGeneration
-```
+快速模式直接提交任务，`sessionId` 为 `null`。输入组件发出请求参数后清空本轮附件。
 
 ### 2.2. 生成执行流程
 
@@ -158,7 +140,9 @@ sequenceDiagram
     LLM ->> Asset: 导入文件并关联生成参数
     Asset -->> LLM: Asset 对象
     LLM -->> Manager: generatedAssets { assets, assetIds }
-    Manager ->> Store: updateTaskStatus(taskId, "completed", { resultAssets })
+    Manager ->> TaskMgr: updateTaskStatus(taskId, "completed", { resultAssets })
+    Manager -->> Store: 请求完成
+    Store ->> History: finish(taskId) 写回所属会话
 ```
 
 **关键子流程**:
@@ -216,43 +200,21 @@ sequenceDiagram
 
 ```
 regenerateFromNode(messageId, temporaryModel?)
-  ├─ nodeManager.createRegenerateBranch(session, targetNodeId)
-  │   ├─ 找到目标节点
-  │   ├─ 如果目标是 Assistant → 找到其父 User 节点
-  │   ├─ 如果目标是 User → 直接使用该节点
-  │   └─ 在用户节点下创建新的 Assistant 节点 (status: "generating")
-  │
-  ├─ taskActionManager.getRetryParams(messageId)
-  │   └─ 从 taskSnapshot 恢复参数
-  │
-  ├─ mediaGenerationManager.buildTask(options, type)
-  │   └─ 复用参数，但 taskId = assistantNode.id
-  │
-  └─ mediaGenerationManager.startGenerationWithTask(task)
-      └─ 直接调用 executeGeneration(task)
+  ├─ getRetryParams 读取提示词、参考图和生成配置
+  ├─ buildTask 校验参数并绑定原会话
+  ├─ createRegenerateBranch 在用户节点下创建助手分支，使用新节点 ID 作为任务 ID
+  └─ runSessionTask 复用提交、执行和结果写回流程
 ```
 
-### 2.5. 会话切换流程
+### 2.5. 会话切换
 
-```
-switchSession(sessionId)
-  ├─ 检查 sessionDetailMap，如果详情未加载
-  │   └─ storage.loadSessionDetail(sessionId) — 按需加载
-  ├─ 填充：nodes / rootNodeId / activeLeafId / inputPrompt / currentConfig
-  ├─ 不自动持久化（仅更新索引中的当前会话 ID）
-  └─ 触发 UI 重渲染
-```
+`switchSession` 按需读取目标详情、核对历史结果，等待上一会话的草稿写入完成，再恢复目标的分支、正文、宫格和附件。生成配置沿用工作台全局设置。只有切换和新建会话设置当前选择，其他会话的后台写入保留这一选择。
 
-### 2.6. 初始化与自愈 (Self-Healing)
+### 2.6. 历史恢复与任务清理
 
-初始化时，`useMediaGenPersistence.init()` 执行以下自愈逻辑：
+启动时按索引加载当前会话、修复根节点和选中分支，恢复任务池。`useMediaTaskHistory` 在打开会话时按任务 ID 补齐快照；缺少可恢复结果的中断任务显示失败。任务完成、取消、失败以及重试入库都写回所属会话。流式预览留在任务池。
 
-1. **Stale Generating 节点修复**: 加载时如果检测到 `status === "generating"` 的节点（上次应用崩溃/重启遗留），自动将其标记为 `error`。
-2. **ActiveLeaf 修复**: 如果 `activeLeafId` 指向中间节点（有子节点的节点），自动修复为最深叶子节点。
-3. **根节点自愈**: 如果没有根节点，自动创建一个。
-4. **索引同步**: 扫描物理目录与索引文件比对，修复不一致。
-
-运行时，Store 通过 `watch` 持续监控 `generatingNodes` 与 `nodes` 的对应关系，一旦检测到任务已完成但节点仍处于 "generating" 状态的"僵死节点"，自动修复其状态。
+手动移除和自动清理共用同一出口。清理遇到缺少 `sessionId` 的旧记录时，按需逐个检查会话文件，按助手节点关联任务，同一会话的多个结果一起写回。未打开的会话用完即释放。读取异常时保留归属待查的记录，结果保存失败时保留相关任务供重试。显式删除消息才会移除其后续分支。
 
 ## 3. 架构概览
 
@@ -347,9 +309,9 @@ graph TD
   - `attachments`: 输入框附件（通过 `useAttachmentManager` 委托暴露，Store 自身不持独立的附件 ref；随会话详情 `inputAttachments` 持久化）
 
 - **职责**:
-  - 协调 `useMediaPersistence`、`useSessionManager`、`useNodeManager`、`useTaskActionManager` 等模块
+  - 协调 `useMediaGenPersistence`、`useSessionManager`、`useNodeManager`、`useTaskActionManager` 等模块
   - 提供高级操作 API（`submitTaskInSession`、`regenerateFromNode`、`switchSession`、`saveToBranch` 等）
-  - 维护状态自愈 (watch 僵死节点修复)
+  - 通过 `useMediaTaskHistory` 将任务结果写回原会话，管理任务卡和消息分支各自的移除入口
 
 #### 3.2.2. `useNodeManager` (节点管理器)
 
@@ -376,9 +338,8 @@ graph TD
 **媒体生成的核心业务引擎**。负责任务构建、参数处理、请求发送和结果处理。
 
 - **能力**:
-  - `buildTask(options, type, translatedPrompt?)`: 构建任务对象（纯函数）
+  - `buildTask(options, type)`: 构建任务对象（纯函数）
   - `executeGeneration(task, contextMessages?, config?)`: 准备请求并提交后台；浏览器使用本地队列
-  - `startGenerationWithTask(task)`: 直接从现有 Task 启动（用于重试）
   - `abortTask(taskId)` / `abortAll()`: 取消排队任务或中止运行中任务
   - 以后台返回的资产引用更新任务结果
 
@@ -389,8 +350,8 @@ graph TD
 **全局任务池的单例管理器**。所有任务的生命周期统一在此管理。
 
 - **全局单例**: `globalTasks` 是一个模块级 `ref`，确保跨组件共享
-- **自动持久化**: 通过 `watch(globalTasks, ...)` 自动触发防抖保存
-- **能力**: 添加/更新/移除/获取任务、统计信息
+- **自动持久化**: 任务池的写操作统一触发防抖保存
+- **能力**: 添加、更新、移除和查询工作台任务
 - **运行时控制**: 为浏览器回退同步最大并发数；完成任务按 5 分钟延迟自动清理；重启时将未恢复的 pending/processing 任务落为 error
 
 #### 3.2.6. `useMediaGenInputManager` (输入管理器)
@@ -440,25 +401,23 @@ graph TD
 
 #### 3.2.9. `useTaskActionManager` (任务-节点关联器)
 
-**任务与节点的桥接层**。负责创建任务节点（同时操作任务池和会话树），以及提取重试参数。
+**任务与节点的桥接层**。负责创建会话节点和提取重试参数。
 
 - **能力**:
-  - `addTaskNode(task, attachments)`: 在会话树中创建 User 和 Assistant 节点，同时注册任务
+  - `addTaskNode(task, attachments)`: 在会话树中创建或复用 User 节点，添加 Assistant 节点
   - `getRetryParams(messageId)`: 从现有节点的 `taskSnapshot` 恢复重试参数
 
 #### 3.2.10. AI 辅助逻辑 (`useMediaGenAILogic`)
 
-**AI 辅助功能的封装**。包括会话自动命名和提示词翻译。
-
-- `generateSessionName(sessionId, currentName)`: 提取活跃路径的上下文，调用 LLM 生成标题
-- `translatePrompt(text, targetLang?)`: 调用 LLM 翻译提示词（失败回退到原文）
+- `generateSessionName(sessionId, currentName)` 读取目标会话的选中分支；保存前核对原标题，保留用户在请求期间手改的标题。
+- `scheduleAutoNaming` 记录触发时的会话 ID 和标题，1.5 秒后复核设置和消息数。
 
 #### 3.2.11. 持久化编排 (`useMediaGenPersistence`)
 
 **持久化逻辑的编排者**。负责初始化加载、手动触发持久化、以及通过 `watch` 自动监听保存。
 
-- **初始化自愈**: `init()` 方法中包含完整的自愈逻辑
-- **防抖保存**: 输入和配置变化通过 `watch` 自动触发 `debouncedPersist`（Store 层 1 秒防抖）。注意 `useMediaStorage` 内部还有一层独立的 2 秒防抖（`debouncedPersist`），形成双层防抖设计。
+- **初始化**：加载索引、当前会话、任务池和全局配置。
+- **防抖保存**：草稿关联会话 ID，1 秒后保存，切换前通过 `flushDraft` 提交。会话文件和索引读写在当前窗口内串行执行。
 - **设置自动保存**: 设置变化通过独立的 `watch` 自动保存
 
 ### 3.3. Agent 集成
@@ -621,7 +580,7 @@ interface GenerationSession {
   - `isSelected`: 批量模式选中状态
   - `metadata.taskId?`: 关联的任务 ID
   - `metadata.isMediaTask?`: 是否为媒体生成任务节点
-  - `metadata.taskSnapshot?`: 任务快照（用于重试）
+  - `metadata.taskSnapshot?`: 任务快照（请求与最终结果）
   - `metadata.translatedContent?`: 翻译后的提示词
 
 ### 6.3. 任务相关
@@ -676,23 +635,18 @@ sequenceDiagram
     User ->> UI: 输入提示词 + 调整参数 + 点击生成
     UI ->> Store: submitTaskInSession(options, type)
 
-    alt 翻译已启用
-        Store ->> AI: translatePrompt(options.prompt)
-        AI -->> Store: translatedPrompt
-    end
-
-    Store ->> Manager: buildTask(options, type, translatedPrompt)
+    Store ->> Manager: buildTask(options, type)
     Manager -->> Store: task: MediaTask
-
-    Store ->> TaskMgr: addTask(task)
+    Store ->> Store: 绑定 sessionId
     Store ->> TAM: addTaskNode(task, attachments)
     TAM ->> TAM: 创建/复用 User 节点
     TAM ->> TAM: 创建 Assistant 节点 (status=generating, metadata.taskSnapshot)
 
     alt 自动命名条件满足
-        Store ->> AI: generateSessionName(sessionId, currentName)
+        Store ->> AI: scheduleAutoNaming(sessionId, currentName, userMessageCount)
     end
 
+    Store ->> TaskMgr: addTask(task)
     Store ->> Manager: executeGeneration(task, contextMessages, config)
 ```
 
@@ -729,6 +683,8 @@ sequenceDiagram
     LLM -->> Manager: generatedAssets { assets, assetIds }
 
     Manager ->> TaskMgr: updateTaskStatus(taskId, "completed", { resultAssets, resultAssetIds })
+    Manager -->> Store: 执行结束
+    Store ->> History: finish(taskId) 保存结果快照
 ```
 
 ### 7.3. 会话切换与初始化流
@@ -757,14 +713,14 @@ sequenceDiagram
         Persistence ->> Storage: persistSession(newSession)
     end
 
-    Persistence ->> Persistence: 自愈 generating 节点 → error
     Persistence ->> Persistence: 修复 activeLeafId → 最深叶子
     Persistence ->> Persistence: 创建根节点（如果没有）
     Persistence ->> Persistence: 填充 nodes, rootNodeId, activeLeafId, inputPrompt, currentConfig
 
     Persistence ->> Storage: taskManager.init() 加载全局任务池
 
-    Store -->> UI: isInitialized = true
+    Store ->> History: restore(currentSession) 核对已有结果
+    Store -->> UI: 初始化完成
 ```
 
 ### 7.4. 跨窗口同步流

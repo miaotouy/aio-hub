@@ -91,7 +91,17 @@ const openRenameDialog = (sessionId: string, currentName: string) => {
 
 const handleRename = async () => {
   if (!renamingId.value || !newName.value.trim()) return;
-  await store.updateSessionName(renamingId.value, newName.value.trim());
+  try {
+    if (
+      !(await store.updateSessionName(renamingId.value, newName.value.trim()))
+    ) {
+      customMessage.warning("会话加载失败，请重新打开会话");
+      return;
+    }
+  } catch {
+    customMessage.error("名称保存失败，请重试");
+    return;
+  }
   renameDialogVisible.value = false;
   renamingId.value = null;
   newName.value = "";
@@ -104,10 +114,13 @@ const handleDelete = (sessionId: string, name: string) => {
     cancelButtonText: "取消",
     type: "warning",
     lockScroll: false,
-  }).then(() => {
-    store.deleteSession(sessionId);
-    customMessage.success("会话已删除");
-  });
+  }).then(
+    async () => {
+      if (await store.deleteSession(sessionId))
+        customMessage.success("会话已删除");
+    },
+    () => {}
+  );
 };
 
 const handleSwitch = (sessionId: string) => {
@@ -127,11 +140,15 @@ const handleAiNaming = async (sessionId: string) => {
 
   try {
     namingSessionId.value = sessionId;
-    await store.generateSessionName(sessionId, session.name);
-    customMessage.success("AI 命名完成");
-  } catch (error: any) {
-    // 错误处理已在 store 中记录，这里只需提示用户
-    customMessage.error(error.message || "AI 命名失败");
+    const saved = await store.generateSessionName(sessionId, session.name);
+    if (saved) {
+      customMessage.success("AI 命名完成");
+    } else {
+      customMessage.info("会话名称未变更");
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    customMessage.error(message || "AI 命名失败");
   } finally {
     namingSessionId.value = null;
   }

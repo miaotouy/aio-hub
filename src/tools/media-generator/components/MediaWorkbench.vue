@@ -87,18 +87,11 @@ const handleSendQuick = async (options: any, mediaType: any) => {
   }
 };
 
-const clearFinished = () => {
-  const finishedIds = taskManager.tasks.value
-    .filter((t) => ["completed", "error", "cancelled"].includes(t.status))
-    .map((t) => t.id);
-
-  if (finishedIds.length === 0) {
+const clearFinished = async () => {
+  const count = await store.clearFinishedTasks();
+  if (count) customMessage.success(`已清理 ${count} 个已结束任务`);
+  else if (!store.tasks.some(taskManager.isFinished))
     customMessage.info("没有可清理的任务");
-    return;
-  }
-
-  finishedIds.forEach((id) => store.removeTask(id));
-  customMessage.success(`已清理 ${finishedIds.length} 个已完成任务`);
 };
 
 const stopAll = () => {
@@ -131,7 +124,13 @@ const saveEdit = async () => {
     newName !== currentSessionName.value &&
     store.currentSessionId
   ) {
-    await store.updateSessionName(store.currentSessionId, newName);
+    try {
+      if (!(await store.updateSessionName(store.currentSessionId, newName)))
+        return;
+    } catch {
+      customMessage.error("名称保存失败，请重试");
+      return;
+    }
   }
   isEditingName.value = false;
 };
@@ -147,7 +146,7 @@ const handleBatchDelete = async () => {
 
   try {
     await elMessageBox.confirm(
-      `确定要删除选中的 ${selectedCount} 条消息吗？`,
+      `确定删除选中的 ${selectedCount} 条消息及其后续分支吗？`,
       "批量删除",
       {
         confirmButtonText: "确定",

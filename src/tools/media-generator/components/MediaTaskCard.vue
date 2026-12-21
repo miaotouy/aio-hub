@@ -332,32 +332,8 @@ const loadAudioWaveform = async () => {
       localWaveformCache.set(asset.id, updatedAsset.metadata.audioWaveform);
       audioWaveform.value = updatedAsset.metadata.audioWaveform;
 
-      // 4. 将更新后的资产写回到全局任务状态和会话节点中，实现状态自愈与持久化闭环
-      try {
-        // 更新全局任务池状态
-        store.updateTaskStatus(props.task.id, props.task.status, {
-          resultAsset: updatedAsset,
-          resultAssets: [updatedAsset],
-        });
-
-        // 如果关联了会话节点，同步更新节点快照以持久化到本地 JSON
-        const node = store.nodes[props.task.id];
-        if (node) {
-          const updatedTask = {
-            ...props.task,
-            resultAsset: updatedAsset,
-            resultAssets: [updatedAsset],
-          };
-          store.updateNodeData(props.task.id, {
-            metadata: {
-              ...node.metadata,
-              taskSnapshot: updatedTask,
-            },
-          });
-        }
-      } catch (err) {
-        console.error("同步更新音频波形任务状态失败", err);
-      }
+      // 只替换采样的那一项，其余音轨和快照都由任务所属会话保留。
+      await store.updateTaskAsset(props.task.id, updatedAsset);
     }
   } finally {
     samplingAssetIds.delete(asset.id);
@@ -930,8 +906,13 @@ const openFileDirectory = async () => {
           @open-directory="openFileDirectory"
         />
         <el-tooltip
-          v-if="!task.comfy || task.status !== 'processing'"
-          :content="task.comfy ? '从列表移除' : '删除'"
+          v-if="
+            task.comfy
+              ? task.status !== 'processing'
+              : task.backendTaskId ||
+                (task.status !== 'processing' && task.status !== 'pending')
+          "
+          content="从列表移除"
           placement="top"
           :show-after="500"
         >

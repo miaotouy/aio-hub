@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ref, computed, watch } from "vue";
+import { ref } from "vue";
 import type { MediaTask, MediaTaskStatus, MediaTaskType } from "../types";
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaStorage } from "./useMediaStorage";
@@ -48,7 +48,7 @@ const logger = createModuleLogger("media-generator/task-manager");
 
 // 这是一个全局单例，确保任务在不同组件间共享
 const globalTasks = ref<MediaTask[]>([]);
-const isInitialized = ref(false);
+let initialized = false;
 
 const normalizeTaskType = (task: MediaTask): MediaTaskType => {
   const type = task.type as string;
@@ -81,14 +81,23 @@ const clearCleanupTimer = (taskId: string) => {
   }
 };
 
+let manager: ReturnType<typeof createMediaTaskManager> | undefined;
 export function useMediaTaskManager() {
+  return (manager ??= createMediaTaskManager());
+}
+
+function createMediaTaskManager() {
   const storage = useMediaStorage();
+  const saveTasks = () => {
+    if (initialized) storage.saveTasksDebounced(globalTasks.value);
+  };
+  let beforeRemove: ((task: MediaTask) => Promise<boolean>) | undefined;
 
   /**
    * 初始化任务池
    */
   const init = async () => {
-    if (isInitialized.value) return;
+    if (initialized) return;
     try {
       const tasks = await storage.loadTasks();
       let recoveredCount = 0;
@@ -118,7 +127,7 @@ export function useMediaTaskManager() {
             return normalizedTask;
           })
         : [];
-      isInitialized.value = true;
+      initialized = true;
       if (recoveredCount > 0) {
         await storage.saveTasks(globalTasks.value);
       }
@@ -137,28 +146,6 @@ export function useMediaTaskManager() {
   };
 
   /**
-   * 保存任务池
-   */
-  const save = async () => {
-    if (!isInitialized.value) return;
-    try {
-      await storage.saveTasks(globalTasks.value);
-    } catch (error) {
-      logger.error("全局任务池保存失败", error);
-    }
-  };
-
-  // 监听任务变化自动保存
-  watch(
-    globalTasks,
-    (newTasks) => {
-      if (!isInitialized.value) return;
-      storage.saveTasksDebounced(newTasks);
-    },
-    { deep: true }
-  );
-
-  /**
    * 应用设置页中的任务运行时配置。
    * 任务池是全局单例，因此配置也必须在各个工作区实例之间共享。
    */
@@ -169,10 +156,13 @@ export function useMediaTaskManager() {
       settings.maxConcurrentTasks,
       runtimeSettings.maxConcurrentTasks
     );
-    if (settings.autoCleanCompleted !== undefined) {
-      runtimeSettings.autoCleanCompleted = settings.autoCleanCompleted === true;
-    }
-
+    runtimeSettingsListener?.();
+    if (
+      settings.autoCleanCompleted === undefined ||
+      settings.autoCleanCompleted === runtimeSettings.autoCleanCompleted
+    )
+      return;
+    runtimeSettings.autoCleanCompleted = settings.autoCleanCompleted;
     if (runtimeSettings.autoCleanCompleted) {
       globalTasks.value
         .filter((task) => task.status === "completed")
@@ -180,7 +170,6 @@ export function useMediaTaskManager() {
     } else {
       cleanupTimers.forEach((_, taskId) => clearCleanupTimer(taskId));
     }
-    runtimeSettingsListener?.();
   };
 
   const scheduleCompletedCleanup = (taskId: string) => {
@@ -195,39 +184,18 @@ export function useMediaTaskManager() {
           task?.status === "completed" &&
           runtimeSettings.autoCleanCompleted
         ) {
-          globalTasks.value = globalTasks.value.filter(
-            (item) => item.id !== taskId
-          );
-          logger.debug("自动清理已完成媒体任务", { taskId });
+          void removeTask(taskId, true);
         }
       }, MEDIA_TASK_AUTO_CLEAN_DELAY_MS)
     );
   };
 
-  /**
-   * 汇总任务 (旧版兼容，现在主要用于合并)
-   */
-  const syncTasks = (tasks: MediaTask[]) => {
-    // 合并新任务，避免重复
-    const existingIds = new Set(globalTasks.value.map((t) => t.id));
-    const newTasks = tasks
-      .filter((t) => !existingIds.has(t.id))
-      .map(normalizeTask);
-    if (newTasks.length > 0) {
-      globalTasks.value = [...globalTasks.value, ...newTasks];
-    }
-  };
-
-  /**
-   * 添加任务
-   * 注意：现在推荐使用 useTaskActionManager 中的 addTaskNode
-   * 它会处理树形结构的关联。这里的全局任务池仅负责存储和状态同步。
-   */
   const addTask = (task: MediaTask) => {
     const normalizedTask = normalizeTask(task);
     // 检查是否已经存在
     if (!globalTasks.value.find((t) => t.id === normalizedTask.id)) {
       globalTasks.value.unshift(normalizedTask);
+      saveTasks();
       logger.debug("已添加全局任务到任务池", { taskId: normalizedTask.id });
     }
   };
@@ -242,27 +210,38 @@ export function useMediaTaskManager() {
   ) => {
     const task = globalTasks.value.find((t) => t.id === taskId);
     if (task) {
+      const completed = task.status === "completed";
       task.status = status;
       if (updates) {
         Object.assign(task, updates);
       }
       if (status === "completed") {
-        task.completedAt = Date.now();
+        if (!completed) task.completedAt = Date.now();
         scheduleCompletedCleanup(taskId);
       } else {
         clearCleanupTimer(taskId);
       }
+      saveTasks();
       logger.debug("全局任务状态更新", { taskId, status });
     }
   };
 
-  /**
-   * 移除任务
-   */
-  const removeTask = (taskId: string) => {
+  // 自动和手动清理共用同一出口；会话结果先落盘，失败时保留任务。
+  const removeTask = async (taskId: string, automatic = false) => {
+    const task = getTask(taskId);
+    if (!task || !isFinished(task)) return false;
+    if (beforeRemove && !(await beforeRemove(task))) return false;
+    if (
+      automatic &&
+      (!runtimeSettings.autoCleanCompleted || task.status !== "completed")
+    )
+      return false;
+    const index = globalTasks.value.indexOf(task);
+    if (index < 0 || !isFinished(task)) return false;
     clearCleanupTimer(taskId);
-    globalTasks.value = globalTasks.value.filter((t) => t.id !== taskId);
-    logger.debug("全局任务已移除", { taskId });
+    globalTasks.value.splice(index, 1);
+    saveTasks();
+    return true;
   };
 
   /**
@@ -272,28 +251,23 @@ export function useMediaTaskManager() {
     return globalTasks.value.find((t) => t.id === taskId);
   };
 
-  // 统计信息
-  // 统计信息
-  const stats = computed(() => {
-    const list = Array.isArray(globalTasks.value) ? globalTasks.value : [];
-    const total = list.length;
-    const processing = list.filter((t) => t?.status === "processing").length;
-    const completed = list.filter((t) => t?.status === "completed").length;
-    const error = list.filter((t) => t?.status === "error").length;
-    const pending = list.filter((t) => t?.status === "pending").length;
-    return { total, processing, completed, error, pending };
-  });
+  const isFinished = (task: MediaTask) =>
+    task.status === "completed" ||
+    task.status === "error" ||
+    task.status === "cancelled";
+
   return {
     tasks: globalTasks,
-    stats,
     init,
-    save,
+    setBeforeRemove(handler: NonNullable<typeof beforeRemove>) {
+      beforeRemove = handler;
+    },
+    saveTasks,
+    isFinished,
     addTask,
     updateTaskStatus,
     removeTask,
     getTask,
-    syncTasks,
     configureRuntimeSettings,
-    getRuntimeSettings: getMediaTaskRuntimeSettings,
   };
 }

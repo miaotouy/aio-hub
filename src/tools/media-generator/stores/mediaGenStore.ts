@@ -18,7 +18,6 @@ import { defineStore } from "pinia";
 import { ref, computed, watch } from "vue";
 import type {
   MediaTask,
-  MediaTaskStatus,
   MediaTaskType,
   MediaMessage,
   GenerationSession,
@@ -37,6 +36,9 @@ import { useBranchManager } from "../composables/useBranchManager";
 import { useSessionManager } from "../composables/useSessionManager";
 import { useAttachmentManager } from "../composables/useAttachmentManager";
 import { useTaskActionManager } from "../composables/useTaskActionManager";
+import { useMediaGenerationManager } from "../composables/useMediaGenerationManager";
+import { useMediaStorage } from "../composables/useMediaStorage";
+import { useMediaTaskHistory } from "../composables/useMediaTaskHistory";
 import { useMediaTaskManager } from "../composables/useMediaTaskManager";
 
 // 逻辑拆分导入
@@ -52,6 +54,8 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   const sessionManager = useSessionManager();
   const attachmentManager = useAttachmentManager();
   const taskManager = useMediaTaskManager();
+  const generation = useMediaGenerationManager();
+  const storage = useMediaStorage();
   const { showResults, showMedia } = useGalleryPreview();
 
   // --- 核心状态 ---
@@ -61,9 +65,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   const rootNodeId = ref("");
   const activeLeafId = ref("");
   const { tasks } = taskManager; // 使用全局任务池
-  const generatingNodes = ref(new Set<string>()); // 正在生成的节点集合
   const retryingSourceMessageIds = ref(new Set<string>());
-  const activeTaskId = ref<string | null>(null);
   const currentSessionId = ref<string | null>(null);
   const inputPrompt = ref("");
   const sheetDraft = ref<SheetDraft>();
@@ -107,12 +109,9 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     return sessionDetailMap.value.get(currentSessionId.value) || null;
   });
 
-  const currentFullSession = computed((): GenerationSession | null => {
-    const index = currentSession.value;
-    const detail = currentSessionDetail.value;
-    if (!index || !detail) return null;
-    return { ...index, ...detail };
-  });
+  const currentFullSession = computed(() =>
+    currentSessionId.value ? loadedSession(currentSessionId.value) : null
+  );
 
   const messages = computed(() => {
     if (!currentSessionId.value || !activeLeafId.value) return [];
@@ -131,7 +130,6 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   // --- 业务逻辑管理封装 ---
   const taskActionManager = useTaskActionManager({
     nodes,
-    tasks,
     activeLeafId,
     rootNodeId,
     currentConfig,
@@ -152,34 +150,71 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     inputAttachments: attachmentManager.attachments,
     currentConfig,
     settings,
-    tasks,
+    taskManager,
   });
 
   // 2. 批量模式逻辑
   const batchMode = useMediaGenBatchMode({ nodes, messages });
 
-  // 3. AI 业务逻辑
+  function loadedSession(id: string): GenerationSession | null {
+    const index = sessionIndexMap.value.get(id);
+    const detail = sessionDetailMap.value.get(id);
+    return index && detail ? { ...index, ...detail } : null;
+  }
+
+  const history = useMediaTaskHistory(taskManager, loadedSession);
+  async function init() {
+    if (persistence.isInitialized.value) return;
+    await persistence.init();
+    if (currentFullSession.value)
+      await history.restore(currentFullSession.value);
+  }
+
+  async function getSession(id: string) {
+    if (!sessionIndexMap.value.has(id)) return null;
+    if (!sessionDetailMap.value.has(id)) {
+      const detail = await storage.loadSessionDetail(id);
+      if (!detail || !sessionIndexMap.value.has(id)) return null;
+      if (!sessionDetailMap.value.has(id))
+        sessionDetailMap.value.set(id, detail);
+    }
+    return loadedSession(id);
+  }
+
+  async function updateSessionName(
+    id: string,
+    name: string,
+    expectedName?: string
+  ) {
+    await getSession(id);
+    const index = sessionIndexMap.value.get(id);
+    const detail = sessionDetailMap.value.get(id);
+    if (
+      !index ||
+      !detail ||
+      (expectedName !== undefined && index.name !== expectedName)
+    )
+      return false;
+    const previous = { name: index.name, updatedAt: index.updatedAt };
+    index.name = name;
+    detail.updatedAt = index.updatedAt = new Date().toISOString();
+    try {
+      await sessionManager.persistSession({ ...index, ...detail });
+      return true;
+    } catch (error) {
+      if (index.name === name) {
+        Object.assign(index, previous);
+        detail.updatedAt = previous.updatedAt;
+      }
+      throw error;
+    }
+  }
+
   const aiLogic = useMediaGenAILogic({
     settings,
-    nodes,
-    activeLeafId,
-    updateSessionName: async (id, name) => {
-      const index = sessionIndexMap.value.get(id);
-      const detail = sessionDetailMap.value.get(id);
-      if (index && detail) {
-        index.name = name;
-        index.updatedAt = new Date().toISOString();
-        detail.updatedAt = index.updatedAt;
-        // 重新 set 以触发 Map 的响应式更新
-        sessionIndexMap.value.set(id, { ...index });
-        if (detail) sessionDetailMap.value.set(id, { ...detail });
-
-        await sessionManager.persistSession({ ...index, ...detail });
-      }
-    },
+    getSession,
+    updateSessionName,
   });
-
-  // --- Actions ---
 
   const openTaskResult = async (taskId: string) => {
     const task = taskManager.getTask(taskId);
@@ -206,128 +241,117 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     }
   };
 
-  /**
-   * 会话模式下提交任务
-   * 职责：编排任务构造、节点创建、执行启动
-   */
-  const submitTaskInSession = async (options: any, type: MediaTaskType) => {
-    const { useMediaGenerationManager } =
-      await import("../composables/useMediaGenerationManager");
-    const genManager = useMediaGenerationManager();
-
-    // 1. 构造任务
-    const task = genManager.buildTask(options, type);
-
-    // 2. 注册到任务池
+  async function runSessionTask(task: MediaTask) {
     taskManager.addTask(task);
+    const context = messages.value;
+    // 提交时先记录分支；生成期间用户可切换到其他会话。
+    void persistence
+      .persist(true)
+      .catch((error) => logger.error("保存生成请求失败", error));
+    const {
+      requestSettings,
+      metadataWrite,
+      maxConcurrentTasks,
+      autoCleanCompleted,
+    } = settings.value;
+    await generation.executeGeneration(task, context, {
+      timeout: requestSettings?.timeout,
+      maxRetries: requestSettings?.maxRetries,
+      assetDownloadTimeout: requestSettings?.assetDownloadTimeout,
+      metadataWrite,
+      maxConcurrentTasks,
+      autoCleanCompleted,
+    });
+    await history.finish(task.id);
+  }
 
-    // 3. 追踪生成状态
-    generatingNodes.value.add(task.id);
-
-    // 4. 在会话树中创建节点
+  const submitTaskInSession = async (
+    options: Parameters<typeof generation.buildTask>[0],
+    type: MediaTaskType
+  ) => {
+    const session = currentSession.value;
+    if (!session) return;
+    const task = generation.buildTask(options, type);
+    task.sessionId = session.id;
     taskActionManager.addTaskNode(task, attachmentManager.attachments.value);
-
-    // 5. 自动命名逻辑
-    const namingConfig = settings.value.topicNaming;
-    const userMessageCount = messages.value.filter(
-      (m) => m.role === "user"
-    ).length;
-
-    if (
-      settings.value.enableAutoNaming &&
-      !aiLogic.isNaming.value &&
-      currentSession.value &&
-      currentSession.value.name.startsWith("新生成会话") &&
-      namingConfig.modelCombo &&
-      userMessageCount >= (namingConfig.autoTriggerThreshold || 1)
-    ) {
-      setTimeout(() => {
-        aiLogic
-          .generateSessionName(
-            currentSessionId.value!,
-            currentSession.value!.name
-          )
-          .catch((err) => {
-            logger.error("自动命名失败", err);
-          });
-      }, 1500);
-    }
-
-    // 6. 清理输入状态
+    aiLogic.scheduleAutoNaming(
+      session.id,
+      session.name,
+      messages.value.filter((m) => m.role === "user").length
+    );
     attachmentManager.clearAttachments();
-    persistence.persist(true);
-
-    // 7. 启动执行
-    const config = {
-      timeout: settings.value.requestSettings?.timeout,
-      maxRetries: settings.value.requestSettings?.maxRetries,
-      assetDownloadTimeout:
-        settings.value.requestSettings?.assetDownloadTimeout,
-      metadataWrite: settings.value.metadataWrite,
-      maxConcurrentTasks: settings.value.maxConcurrentTasks,
-      autoCleanCompleted: settings.value.autoCleanCompleted,
-    };
-
-    await genManager.executeGeneration(task, messages.value, config);
-    if (settings.value.autoOpenAsset) {
-      await openTaskResult(task.id);
-    }
+    await runSessionTask(task);
+    if (settings.value.autoOpenAsset) await openTaskResult(task.id);
   };
 
   const retryTaskAssetImport = async (taskId: string) => {
-    const { useMediaGenerationManager } =
-      await import("../composables/useMediaGenerationManager");
-    await useMediaGenerationManager().retryAssetImport(taskId, {
+    // 历史消息仍提供“重试入库”，按原任务恢复下载，避免重新请求生成。
+    if (!taskManager.getTask(taskId)) {
+      const snapshot = nodes.value[taskId]?.metadata?.taskSnapshot;
+      if (
+        !currentSessionId.value ||
+        snapshot?.status !== "error" ||
+        !snapshot.mediaAssetRetry
+      )
+        return;
+      taskManager.addTask({ ...snapshot, sessionId: currentSessionId.value });
+    }
+    await generation.retryAssetImport(taskId, {
       assetDownloadTimeout:
         settings.value.requestSettings?.assetDownloadTimeout,
       metadataWrite: settings.value.metadataWrite,
     });
+    await history.finish(taskId);
   };
 
-  /**
-   * 添加新任务 (仅用于节点追踪，不再负责创建节点)
-   * @deprecated 推荐使用 submitTaskInSession 或直接操作 TaskManager
-   */
-  const addTask = (task: MediaTask) => {
-    generatingNodes.value.add(task.id);
+  async function updateTaskAsset(id: string, asset: Asset) {
+    const task = taskManager.getTask(id);
+    if (!task) return;
+    const assets = task.resultAssets?.length
+      ? task.resultAssets
+      : task.resultAsset
+        ? [task.resultAsset]
+        : [];
+    const resultAssets = assets.map((item) =>
+      item.id === asset.id ? asset : item
+    );
+    taskManager.updateTaskStatus(id, task.status, {
+      resultAssets,
+      resultAsset: resultAssets[0],
+    });
+    await history.finish(id);
+  }
+
+  const removeTask = async (id: string) => {
+    if (!(await taskManager.removeTask(id)))
+      customMessage.warning("任务仍在执行或结果尚未保存，已保留任务");
   };
 
-  /**
-   * 更新任务状态
-   */
-  const updateTaskStatus = (
-    taskId: string,
-    status: MediaTaskStatus,
-    updates?: Partial<MediaTask>
-  ) => {
-    taskManager.updateTaskStatus(taskId, status, updates);
+  async function clearFinishedTasks() {
+    const finished = tasks.value.filter(taskManager.isFinished);
+    const removed = await Promise.all(
+      finished.map((task) => taskManager.removeTask(task.id))
+    );
+    const count = removed.filter(Boolean).length;
+    if (count < finished.length)
+      customMessage.warning(
+        `有 ${finished.length - count} 个任务尚未保存，已保留`
+      );
+    return count;
+  }
 
-    // 仅处理生成追踪状态
-    if (
-      status === "completed" ||
-      status === "error" ||
-      status === "cancelled"
-    ) {
-      generatingNodes.value.delete(taskId);
-    }
-  };
-
-  /**
-   * 删除任务/消息
-   */
-  const removeTask = (taskId: string) => {
-    // 1. 始终从任务池移除 (修复 bug)
-    taskManager.removeTask(taskId);
-    generatingNodes.value.delete(taskId);
-
-    // 2. 如果有会话上下文，同步清理节点
-    const fullSession = currentFullSession.value;
-    if (fullSession) {
-      const result = branchManager.deleteMessage(fullSession, taskId);
-      if (result.success) {
-        activeLeafId.value = fullSession.activeLeafId || "";
-        persistence.persist(true);
+  const deleteMessage = (id: string) => {
+    const session = currentFullSession.value;
+    if (!session) return;
+    const { success, deletedNodes } = branchManager.deleteMessage(session, id);
+    if (success) {
+      for (const node of deletedNodes) {
+        const task = taskManager.getTask(node.metadata?.taskId ?? node.id);
+        if (task?.sessionId === session.id) task.sessionId = null;
       }
+      taskManager.saveTasks();
+      activeLeafId.value = session.activeLeafId || "";
+      persistence.persist(true);
     }
   };
 
@@ -352,60 +376,24 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     }
   };
 
-  // --- 状态自愈 Watcher ---
-  // 这个 Watch 负责监控"僵死节点"。
-  // 如果任务池里的任务结束了，但节点还卡在 generating，我们会自动把它修好。
-  watch(
-    () => generatingNodes.value.size,
-    (newSize, oldSize) => {
-      if (newSize < (oldSize || 0)) {
-        // 任务减少了，检查是否有漏网之鱼
-        Object.values(nodes.value).forEach((node) => {
-          if (
-            node.status === "generating" &&
-            !generatingNodes.value.has(node.id)
-          ) {
-            const task = taskManager.getTask(node.id);
-            if (
-              !task ||
-              task.status === "completed" ||
-              task.status === "error"
-            ) {
-              logger.warn("检测到僵死节点，正在自动修复状态", {
-                nodeId: node.id,
-              });
-              node.status = task?.status === "completed" ? "complete" : "error";
-            }
-          }
-        });
-      }
-    },
-    { flush: "post" }
-  );
+  const flushDraft = async () => {
+    try {
+      await persistence.flushDraft();
+      return true;
+    } catch (error) {
+      logger.error("保存媒体草稿失败", error);
+      customMessage.error("草稿保存失败，请检查存储空间后重试");
+      return false;
+    }
+  };
 
-  /**
-   * 切换会话
-   */
   const switchSession = async (sessionId: string) => {
     if (sessionId === currentSessionId.value) return;
-
-    const index = sessionIndexMap.value.get(sessionId);
-    if (!index) return;
-
-    // 按需加载详情
-    let detail = sessionDetailMap.value.get(sessionId);
-    if (!detail) {
-      const { useMediaStorage } =
-        await import("../composables/useMediaStorage");
-      const storage = useMediaStorage();
-      const loadedDetail = await storage.loadSessionDetail(sessionId);
-      if (loadedDetail) {
-        sessionDetailMap.value.set(sessionId, loadedDetail);
-        detail = loadedDetail;
-      }
-    }
-
+    const detail = await getSession(sessionId);
     if (detail) {
+      await history.restore(detail);
+      if (!(await flushDraft()) || !sessionIndexMap.value.has(sessionId))
+        return;
       currentSessionId.value = sessionId;
       nodes.value = detail.nodes || {};
       rootNodeId.value = detail.rootNodeId || "";
@@ -426,7 +414,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
    * 创建新会话
    */
   const createNewSession = async () => {
-    await persistence.persist();
+    if (!(await flushDraft())) return;
     const { index, detail } = sessionManager.createSessionObject(
       `新生成会话 ${sessionIndexMap.value.size + 1}`
     );
@@ -441,38 +429,11 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     sheetDraft.value = undefined;
     inputPrompt.value = "";
     attachmentManager.clearAttachments();
-    await sessionManager.persistSession({ ...index, ...detail });
-  };
-
-  /**
-   * 更新会话名称
-   */
-  const updateSessionName = async (sessionId: string, name: string) => {
-    const index = sessionIndexMap.value.get(sessionId);
-    const detail = sessionDetailMap.value.get(sessionId);
-    if (index) {
-      index.name = name;
-      index.updatedAt = new Date().toISOString();
-      // 重新 set 以触发 Map 的响应式更新
-      sessionIndexMap.value.set(sessionId, { ...index });
-
-      if (detail) {
-        detail.updatedAt = index.updatedAt;
-        sessionDetailMap.value.set(sessionId, { ...detail });
-        await sessionManager.persistSession({ ...index, ...detail });
-      } else {
-        // 如果详情没加载，可能需要特殊的持久化逻辑，或者先加载详情
-        // 这里简单处理：如果详情没加载，只更新索引（假设存储层支持）
-        const { useMediaStorage } =
-          await import("../composables/useMediaStorage");
-        const storage = useMediaStorage();
-        const fullSession = await storage.loadSession(sessionId);
-        if (fullSession) {
-          fullSession.name = name;
-          fullSession.updatedAt = index.updatedAt;
-          await sessionManager.persistSession(fullSession);
-        }
-      }
+    try {
+      await sessionManager.persistSession({ ...index, ...detail }, index.id);
+    } catch (error) {
+      logger.error("新会话保存失败", error);
+      customMessage.error("新会话尚未保存，请检查存储空间");
     }
   };
 
@@ -480,9 +441,13 @@ export const useMediaGenStore = defineStore("media-generator", () => {
    * 删除会话
    */
   const deleteSession = async (sessionId: string) => {
+    if (!(await flushDraft())) return false;
     const success = await sessionManager.deleteSession(sessionId);
-    if (!success) return;
-
+    if (!success) return false;
+    for (const task of tasks.value) {
+      if (task.sessionId === sessionId) task.sessionId = null;
+    }
+    taskManager.saveTasks();
     sessionIndexMap.value.delete(sessionId);
     sessionDetailMap.value.delete(sessionId);
 
@@ -494,6 +459,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         await createNewSession();
       }
     }
+    return true;
   };
   /**
    * 切换分支
@@ -559,13 +525,10 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         currentConfig.value.activeType
       );
 
-      const { useMediaGenerationManager } =
-        await import("../composables/useMediaGenerationManager");
-      const mediaGenManager = useMediaGenerationManager();
-
       let task: MediaTask;
       try {
-        task = mediaGenManager.buildTask(generationOptions, type);
+        task = generation.buildTask(generationOptions, type);
+        task.sessionId = fullSession.id;
       } catch (error) {
         customMessage.warning(
           error instanceof Error ? error.message : "请检查模型和生成参数"
@@ -589,23 +552,8 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         taskSnapshot: JSON.parse(JSON.stringify(task)),
       };
 
-      // 5. 加入任务池并追踪
-      tasks.value.unshift(task);
-      generatingNodes.value.add(task.id);
       activeLeafId.value = task.id;
-
-      persistence.persist(true);
-
-      // 6. 启动生成
-      await mediaGenManager.startGenerationWithTask(task, messages.value, {
-        timeout: settings.value.requestSettings?.timeout,
-        maxRetries: settings.value.requestSettings?.maxRetries,
-        assetDownloadTimeout:
-          settings.value.requestSettings?.assetDownloadTimeout,
-        metadataWrite: settings.value.metadataWrite,
-        maxConcurrentTasks: settings.value.maxConcurrentTasks,
-        autoCleanCompleted: settings.value.autoCleanCompleted,
-      });
+      await runSessionTask(task);
     } finally {
       retryingSourceMessageIds.value.delete(messageId);
     }
@@ -622,7 +570,6 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     activeLeafId,
     tasks,
     settings,
-    activeTaskId,
     currentConfig,
     currentSessionId,
     isInitialized: persistence.isInitialized,
@@ -638,16 +585,16 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     isAttachmentsFull: attachmentManager.isAttachmentsFull,
 
     // 核心 Actions
-    init: persistence.init,
+    init,
     persist: persistence.persist,
     submitTaskInSession,
     openTaskResult,
-    addTask,
-    updateTaskStatus,
+    updateTaskAsset,
+    clearFinishedTasks,
     retryTaskAssetImport,
     getTask: taskManager.getTask,
     removeTask,
-    deleteMessage: (id: string) => removeTask(id),
+    deleteMessage,
     editMessage,
     saveToBranch: (
       messageId: string,
@@ -732,7 +679,10 @@ export const useMediaGenStore = defineStore("media-generator", () => {
         taskManager.updateTaskStatus(
           sanitizedData.metadata.taskId,
           sanitizedData.metadata.taskSnapshot.status,
-          sanitizedData.metadata.taskSnapshot
+          {
+            ...sanitizedData.metadata.taskSnapshot,
+            sessionId: currentSessionId.value,
+          }
         );
       }
       persistence.persist(true);

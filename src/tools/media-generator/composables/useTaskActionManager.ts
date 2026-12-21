@@ -29,7 +29,6 @@ const logger = createModuleLogger("media-generator/task-action-manager");
  */
 export function useTaskActionManager(context: {
   nodes: Ref<Record<string, MediaMessage>>;
-  tasks: Ref<MediaTask[]>;
   activeLeafId: Ref<string>;
   rootNodeId: Ref<string>;
   currentConfig: Ref<{
@@ -82,18 +81,13 @@ export function useTaskActionManager(context: {
    * 如果当前活跃节点是同内容的 User 节点，则合并。
    */
   const addTaskNode = (task: MediaTask, attachments: Asset[]) => {
-    const { nodes, tasks, activeLeafId, rootNodeId } = context;
+    const { nodes, activeLeafId, rootNodeId } = context;
     const sessionContext = getSessionContext();
-
-    // 1. 记录任务。会话提交路径会先写入全局任务池，这里只补漏，避免任务列表重复。
-    if (!tasks.value.some((item) => item.id === task.id)) {
-      tasks.value.unshift(task);
-    }
 
     let parentUserNodeId: string;
     const currentNode = nodes.value[activeLeafId.value];
 
-    // 2. 挂载点判断
+    // 挂载点判断
     // 移除复杂的重试挂载逻辑，新消息始终挂在当前活跃节点下
     if (
       currentNode?.role === "user" &&
@@ -120,7 +114,7 @@ export function useTaskActionManager(context: {
       });
     }
 
-    // 3. 创建助手消息节点（绑定任务）
+    // 创建助手消息节点（绑定任务）
     const assistantNode = nodeManager.createNode({
       role: "assistant",
       content: "",
@@ -257,7 +251,7 @@ export function useTaskActionManager(context: {
         type: mediaType,
         options: {
           ...params,
-          prompt: node.content,
+          prompt: getMessageText(node),
           modelId,
           profileId,
           inputAttachments: node.attachments || [],

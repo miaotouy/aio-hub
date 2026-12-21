@@ -213,7 +213,6 @@ const handleDownloadTask = async (task: MediaTask) => {
         <MessageList
           :messages="store.messages.filter((m: any) => m.role !== 'system')"
           :is-batch-mode="store.isBatchMode"
-          @remove-task="(taskId) => store.removeTask(taskId)"
           @download-task="handleDownloadTask"
           @retry="handleRetry"
         />

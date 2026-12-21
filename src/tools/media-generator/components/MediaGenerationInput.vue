@@ -565,12 +565,10 @@ const handleSend = async (e?: KeyboardEvent | MouseEvent, raw = false) => {
 
   if (props.mode === "quick") {
     emit("send", options, mediaType);
+    store.clearAttachments();
   } else {
     await store.submitTaskInSession(options, mediaType);
   }
-
-  // 清空附件
-  store.clearAttachments();
 
   // 重置高度
   adjustHeight();

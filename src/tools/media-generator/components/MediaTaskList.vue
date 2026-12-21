@@ -222,7 +222,7 @@ const handleRemoveTask = async (taskId: string) => {
   try {
     const task = allTasks.value.find((task) => task.id === taskId);
     if (task?.comfy || task?.backendTaskId) await agentTasks.remove([taskId]);
-    else store.removeTask(taskId);
+    else await store.removeTask(taskId);
   } catch (cause) {
     errorHandler.handle(cause, { userMessage: "任务移除失败，请重试" });
   }
@@ -273,10 +273,10 @@ const clearFinishedTasks = async () => {
     const receiptIds = finished
       .filter((task) => task.comfy || task.backendTaskId)
       .map((task) => task.id);
-    if (receiptIds.length) await agentTasks.remove(receiptIds);
-    finished
-      .filter((task) => !task.comfy && !task.backendTaskId)
-      .forEach((task) => store.removeTask(task.id));
+    await Promise.all([
+      receiptIds.length ? agentTasks.remove(receiptIds) : undefined,
+      store.clearFinishedTasks(),
+    ]);
   } catch (cause) {
     errorHandler.handle(cause, { userMessage: "任务清理失败，请重试" });
   }

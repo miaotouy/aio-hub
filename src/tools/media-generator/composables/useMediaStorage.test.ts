@@ -1,6 +1,17 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, expect, it, vi } from "vitest";
+import { effectScope, nextTick, ref } from "vue";
+import type { Asset } from "@/types/asset-management";
+import type { SheetDraft } from "../sheetPresets";
+import type {
+  GenerationSession,
+  GenerationSessionDetail,
+  MediaMessage,
+  MediaSessionIndexItem,
+  MediaTask,
+} from "../types";
+
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   scanFails: false,
@@ -33,9 +44,11 @@ vi.mock("@/platform/native/fs", () => ({
     disk.writes++;
     disk.files.set(path, content);
   },
-  readDir: async () => {
+  readDir: async (path: string) => {
     if (disk.scanFails) throw Error("directory temporarily unreadable");
-    return [];
+    return [...disk.files.keys()]
+      .filter((file) => file.startsWith(path + "/"))
+      .map((file) => ({ name: file.slice(path.length + 1) }));
   },
   remove: async (path: string) => {
     disk.files.delete(path);
@@ -56,11 +69,20 @@ vi.mock("@/utils/logger", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ handle: vi.fn(), error: vi.fn() }),
 }));
-vi.mock("@/tools/media-generator/config", () => ({
-  DEFAULT_MEDIA_GENERATOR_SETTINGS: {},
+vi.mock("@/components/common/LlmModelSelector.vue", () => ({ default: {} }));
+vi.mock("@/utils/outputTokenLimits", () => ({
+  getModelOutputTokenInputMax: () => 8192,
 }));
+import { DEFAULT_MEDIA_GENERATOR_SETTINGS } from "../config";
+import { useMediaGenPersistence } from "./logic/useMediaGenPersistence";
 import { useMediaStorage } from "./useMediaStorage";
-import type { GenerationSession } from "../types";
+import { useSessionManager } from "./useSessionManager";
+import {
+  useMediaTaskManager,
+  MEDIA_TASK_AUTO_CLEAN_DELAY_MS,
+} from "./useMediaTaskManager";
+import { useMediaTaskHistory } from "./useMediaTaskHistory";
+import { useNodeManager } from "./useNodeManager";
 
 beforeEach(() => {
   disk.files.clear();
@@ -131,11 +153,208 @@ it("keeps the accepted index visible and unchanged after a failed directory scan
 it("preserves a corrupt index when persisting the next session", async () => {
   const filename = "C:/audit/media-generator/sessions-index.json";
   disk.files.set(filename, "{corrupt original");
+  disk.files.set("C:/audit/media-generator/sessions/existing.json", "{}");
+  const storage = useMediaStorage();
+  await expect(storage.scanSessionDirectory()).resolves.toEqual(["existing"]);
   await expect(
-    useMediaStorage().persistSession(
+    storage.persistSession(
       { id: "s2", nodes: {} } as unknown as GenerationSession,
       "s2"
     )
   ).rejects.toThrow();
   expect(disk.files.get(filename)).toBe("{corrupt original");
+});
+
+it("keeps concurrent session writes and selection changes in order", async () => {
+  const storage = useMediaStorage();
+  const background = useSessionManager();
+  const first = background.createSessionObject("First");
+  const second = background.createSessionObject("Second");
+  const sessionA = { ...first.index, ...first.detail };
+  const sessionB = { ...second.index, ...second.detail };
+
+  await Promise.all([
+    storage.persistSession(sessionA, sessionA.id),
+    storage.persistSession(sessionB, sessionB.id),
+    background.persistSession({ ...sessionA, name: "Renamed" }),
+  ]);
+  const indexPath = "C:/audit/media-generator/sessions-index.json";
+  expect(JSON.parse(disk.files.get(indexPath)!)).toMatchObject({
+    currentSessionId: sessionB.id,
+    sessions: [
+      { id: sessionA.id, name: "Renamed" },
+      { id: sessionB.id, name: "Second" },
+    ],
+  });
+  await expect(
+    useMediaStorage().loadSession(sessionA.id)
+  ).resolves.toMatchObject({
+    name: "Renamed",
+  });
+
+  // The first writer must see the new hash after the second changes the file.
+  await Promise.all([
+    storage.updateCurrentSessionId(sessionA.id),
+    storage.persistSession(sessionA),
+  ]);
+  await expect(storage.loadSession(sessionA.id)).resolves.toMatchObject({
+    name: "First",
+  });
+  expect(JSON.parse(disk.files.get(indexPath)!).currentSessionId).toBe(
+    sessionA.id
+  );
+
+  await background.persistSession(sessionB, null);
+  expect(JSON.parse(disk.files.get(indexPath)!).currentSessionId).toBeNull();
+});
+
+it("rejects a save queued after deletion and keeps later operations usable", async () => {
+  const storage = useMediaStorage();
+  const background = useSessionManager();
+  const { index, detail } = background.createSessionObject("Delete me");
+  const session = { ...index, ...detail };
+  await background.persistSession(session, session.id);
+  const writing = storage.persistSession({ ...session, inputPrompt: "draft" });
+  const deleting = storage.deleteSession(session.id);
+  const lateSave = background.persistSession(session, session.id);
+  await expect(lateSave).rejects.toThrow("会话已删除");
+  await Promise.all([writing, deleting]);
+  await expect(storage.scanSessionDirectory()).resolves.toEqual([]);
+  const indexPath = "C:/audit/media-generator/sessions-index.json";
+  expect(JSON.parse(disk.files.get(indexPath)!)).toMatchObject({
+    currentSessionId: null,
+    sessions: [],
+  });
+});
+
+it("flushes same-tick draft edits before switching and retries a failed flush", async () => {
+  const scope = effectScope();
+  const manager = useSessionManager();
+  const storage = useMediaStorage();
+  const state = {
+    sessionIndexMap: ref(new Map<string, MediaSessionIndexItem>()),
+    sessionDetailMap: ref(new Map<string, GenerationSessionDetail>()),
+    nodes: ref<Record<string, MediaMessage>>({}),
+    rootNodeId: ref(""),
+    activeLeafId: ref(""),
+    currentSessionId: ref<string | null>(null),
+    sheetDraft: ref<SheetDraft>(),
+    inputPrompt: ref(""),
+    inputAttachments: ref<Asset[]>([]),
+    currentConfig: ref(manager.normalizeGenerationConfig()),
+    settings: ref(DEFAULT_MEDIA_GENERATOR_SETTINGS),
+    taskManager: { init: vi.fn(async () => {}), tasks: ref<MediaTask[]>([]) },
+  };
+  const persistence = scope.run(() => useMediaGenPersistence(state))!;
+  vi.useFakeTimers();
+  try {
+    await persistence.init();
+    expect(state.taskManager.init).toHaveBeenCalledOnce();
+    const firstId = state.currentSessionId.value!;
+    expect((await storage.loadSessionsIndex()).currentSessionId).toBe(firstId);
+    const second = manager.createSessionObject("Second");
+    await manager.persistSession({ ...second.index, ...second.detail });
+    state.sessionIndexMap.value.set(second.index.id, second.index);
+    state.sessionDetailMap.value.set(second.index.id, second.detail);
+
+    const attachment = { id: "draft-attachment" } as Asset;
+    state.inputPrompt.value = "Save before switching";
+    state.inputAttachments.value = [attachment];
+    disk.writeFails = true;
+    await expect(persistence.flushDraft()).rejects.toThrow("write failed");
+    disk.writeFails = false;
+    await persistence.flushDraft();
+    await expect(storage.loadSession(firstId)).resolves.toMatchObject({
+      inputPrompt: "Save before switching",
+      inputAttachments: [attachment],
+    });
+
+    // Leave A's debounce pending, then restore B's live inputs.
+    state.inputPrompt.value = "A's pending draft";
+    await nextTick();
+    state.currentSessionId.value = second.index.id;
+    state.nodes.value = second.detail.nodes;
+    state.rootNodeId.value = second.detail.rootNodeId;
+    state.activeLeafId.value = second.detail.activeLeafId;
+    state.inputPrompt.value = "B's draft";
+    state.inputAttachments.value = [];
+    await persistence.updateCurrentSessionIdInStorage(second.index.id);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await expect(storage.loadSession(firstId)).resolves.toMatchObject({
+      inputPrompt: "A's pending draft",
+      inputAttachments: [attachment],
+    });
+    await expect(storage.loadSession(second.index.id)).resolves.toMatchObject({
+      inputPrompt: "B's draft",
+    });
+    expect((await storage.loadSessionsIndex()).currentSessionId).toBe(
+      second.index.id
+    );
+  } finally {
+    scope.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps every result from an unopened legacy session when completed tasks expire together", async () => {
+  const storage = useMediaStorage();
+  const { index, detail } = useSessionManager().createSessionObject("Archive");
+  const session = { ...index, ...detail };
+  const nodes = useNodeManager();
+  const tasks: MediaTask[] = [];
+  for (const prompt of ["sunrise", "sunset"]) {
+    const node = nodes.createNode({
+      role: "assistant",
+      parentId: session.activeLeafId,
+      content: "",
+      status: "generating",
+    });
+    const task: MediaTask = {
+      id: node.id,
+      type: "image",
+      status: "pending",
+      progress: 0,
+      createdAt: 1,
+      input: { prompt, profileId: "p", modelId: "m", params: {} },
+    };
+    node.metadata = { taskId: node.id, isMediaTask: true, taskSnapshot: task };
+    nodes.addNodeToSession(session, node);
+    tasks.push({
+      ...task,
+      status: "completed",
+      resultAssetIds: [prompt],
+      resultAssets: [{ id: prompt } as Asset],
+    });
+  }
+  await storage.persistSession(session, "other");
+  await storage.saveTasks(tasks);
+  vi.useFakeTimers();
+  const pool = useMediaTaskManager();
+  try {
+    useMediaTaskHistory(pool, () => null);
+    await pool.init();
+    disk.scanFails = true;
+    expect(await pool.removeTask(tasks[0].id)).toBe(false);
+    expect(pool.tasks.value).toHaveLength(2);
+    disk.scanFails = false;
+    pool.configureRuntimeSettings({ autoCleanCompleted: true });
+    await vi.advanceTimersByTimeAsync(MEDIA_TASK_AUTO_CLEAN_DELAY_MS);
+    await vi.waitFor(() => expect(pool.tasks.value).toHaveLength(0));
+    const restored = await storage.loadSession(session.id);
+    for (const task of tasks)
+      expect(restored?.nodes[task.id]).toMatchObject({
+        status: "complete",
+        metadata: {
+          taskSnapshot: {
+            status: "completed",
+            resultAssets: task.resultAssets,
+          },
+        },
+      });
+    expect((await storage.loadSessionsIndex()).currentSessionId).toBe("other");
+  } finally {
+    pool.configureRuntimeSettings({ autoCleanCompleted: false });
+    vi.useRealTimers();
+  }
 });

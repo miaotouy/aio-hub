@@ -209,16 +209,12 @@ export function useSessionManager() {
   /**
    * 持久化会话
    */
-  const persistSession = async (session: GenerationSession) => {
-    try {
-      await storage.persistSession(session, session.id);
-      logger.debug("会话已持久化", { sessionId: session.id });
-    } catch (error) {
-      errorHandler.handle(error as Error, {
-        userMessage: "保存会话失败",
-        context: { sessionId: session.id },
-      });
-    }
+  const persistSession = async (
+    session: GenerationSession,
+    currentSessionId?: string | null
+  ) => {
+    await storage.persistSession(session, currentSessionId);
+    logger.debug("会话已持久化", { sessionId: session.id });
   };
 
   /**

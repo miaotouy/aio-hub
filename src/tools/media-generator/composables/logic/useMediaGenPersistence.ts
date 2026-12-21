@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { SheetDraft } from "../../sheetPresets";
-import { ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import { debounce } from "lodash-es";
 import type { Asset } from "@/types/asset-management";
 import type {
@@ -22,7 +22,6 @@ import type {
   MediaSessionIndexItem,
   MediaMessage,
   MediaGeneratorSettings,
-  MediaTask,
   MediaTaskType,
 } from "../../types";
 import {
@@ -34,7 +33,7 @@ import {
 import { createModuleLogger } from "@/utils/logger";
 import { useMediaStorage } from "../useMediaStorage";
 import { useSessionManager } from "../useSessionManager";
-import { useMediaTaskManager } from "../useMediaTaskManager";
+import type { useMediaTaskManager } from "../useMediaTaskManager";
 import { useNodeManager } from "../useNodeManager";
 
 const logger = createModuleLogger("media-generator/persistence");
@@ -53,7 +52,7 @@ export function useMediaGenPersistence(options: {
     value: { activeType: MediaTaskType; includeContext: boolean; types: any };
   };
   settings: { value: MediaGeneratorSettings };
-  tasks: { value: MediaTask[] };
+  taskManager: Pick<ReturnType<typeof useMediaTaskManager>, "init" | "tasks">;
 }) {
   const {
     sessionIndexMap,
@@ -67,12 +66,11 @@ export function useMediaGenPersistence(options: {
     inputAttachments,
     currentConfig,
     settings,
-    tasks,
+    taskManager,
   } = options;
 
   const storage = useMediaStorage();
   const sessionManager = useSessionManager();
-  const taskManager = useMediaTaskManager();
   const nodeManager = useNodeManager();
 
   const isInitialized = ref(false);
@@ -156,7 +154,7 @@ export function useMediaGenPersistence(options: {
           sessionIndexMap.value.set(index.id, index);
           sessionDetailMap.value.set(detail.id, detail);
           session = { ...index, ...detail };
-          await sessionManager.persistSession(session);
+          await sessionManager.persistSession(session, session.id);
         }
       }
 
@@ -189,22 +187,6 @@ export function useMediaGenPersistence(options: {
 
       // 初始化节点树
       nodes.value = session.nodes || {};
-
-      // 自愈逻辑：处理加载时处于 generating 状态的节点
-      // 媒体生成任务通常无法跨进程恢复，所以加载时如果是生成中，会把它修成 error
-      Object.values(nodes.value).forEach((node) => {
-        if (node.status === "generating") {
-          // 检查是否有关联的任务且任务已完成
-          const task = taskManager.getTask(node.id);
-          if (task && task.status === "completed") {
-            node.status = "complete";
-          } else {
-            node.status = "error";
-            if (!node.metadata) node.metadata = {};
-            node.metadata.error = "应用重启，生成中断";
-          }
-        }
-      });
 
       rootNodeId.value = session.rootNodeId || "";
       activeLeafId.value = session.activeLeafId || "";
@@ -261,30 +243,14 @@ export function useMediaGenPersistence(options: {
       isInitialized.value = true;
       logger.info("Store 初始化完成", {
         sessionId: session.id,
-        taskCount: tasks.value.length,
+        taskCount: taskManager.tasks.value.length,
       });
     } catch (error) {
       logger.error("Store 初始化失败", error);
     }
   };
 
-  /**
-   * 持久化当前状态
-   * @param updateTime 是否更新会话的最后修改时间（默认不更新，由业务逻辑显式触发）
-   */
-  const persist = async (updateTime = false) => {
-    if (!currentSessionId.value) return;
-
-    const index = sessionIndexMap.value.get(currentSessionId.value);
-    const detail = sessionDetailMap.value.get(currentSessionId.value);
-    if (!index || !detail) return;
-
-    // 更新当前会话的状态
-    if (updateTime) {
-      const now = new Date().toISOString();
-      index.updatedAt = now;
-      detail.updatedAt = now;
-    }
+  const syncDraft = (detail: GenerationSessionDetail) => {
     detail.inputPrompt = inputPrompt.value;
     detail.sheetDraft = sheetDraft.value;
     detail.inputAttachments = inputAttachments.value.length
@@ -295,50 +261,86 @@ export function useMediaGenPersistence(options: {
       includeContext: currentConfig.value.includeContext,
       types: JSON.parse(JSON.stringify(currentConfig.value.types)),
     };
-    detail.nodes = nodes.value;
-    detail.rootNodeId = rootNodeId.value;
-    detail.activeLeafId = activeLeafId.value;
-
-    // 更新任务计数
-    sessionManager.updateTaskCount(
-      currentSessionId.value,
-      nodes.value,
-      sessionIndexMap.value
-    );
-
-    await storage.persistSession(
-      { ...index, ...detail },
-      currentSessionId.value
-    );
   };
 
-  // 创建 Store 级防抖保存
-  const debouncedPersist = debounce(async () => {
-    await persist();
+  const persistById = async (sessionId: string, updateTime = false) => {
+    const index = sessionIndexMap.value.get(sessionId);
+    const detail = sessionDetailMap.value.get(sessionId);
+    if (!index || !detail) return;
+
+    if (updateTime) {
+      const now = new Date().toISOString();
+      index.updatedAt = now;
+      detail.updatedAt = now;
+    }
+
+    if (sessionId === currentSessionId.value) {
+      syncDraft(detail);
+      detail.nodes = nodes.value;
+      detail.rootNodeId = rootNodeId.value;
+      detail.activeLeafId = activeLeafId.value;
+      sessionManager.updateTaskCount(
+        sessionId,
+        nodes.value,
+        sessionIndexMap.value
+      );
+    }
+
+    await storage.persistSession({ ...index, ...detail });
+  };
+
+  /**
+   * 持久化当前状态，业务操作可同时更新最后修改时间。
+   */
+  const persist = async (updateTime = false) => {
+    const sessionId = currentSessionId.value;
+    if (sessionId) await persistById(sessionId, updateTime);
+  };
+
+  const pendingDrafts = new Set<string>();
+  let draftWrite: Promise<void> | undefined;
+
+  async function writeDrafts(): Promise<void> {
+    // Include edits made in the same tick as a switch or delete.
+    await nextTick();
+    debouncedFlush.cancel();
+    for (const sessionId of pendingDrafts) {
+      pendingDrafts.delete(sessionId);
+      try {
+        await persistById(sessionId);
+      } catch (error) {
+        pendingDrafts.add(sessionId);
+        throw error;
+      }
+    }
+  }
+
+  function flushDraft(): Promise<void> {
+    draftWrite ??= writeDrafts().finally(() => {
+      draftWrite = undefined;
+    });
+    return draftWrite;
+  }
+
+  const debouncedFlush = debounce(() => {
+    void flushDraft().catch((error) => {
+      logger.error("自动保存草稿失败", error);
+    });
   }, 1000);
 
   // 仅监听输入和配置的防抖保存（不更新 updatedAt）
   watch(
     [inputPrompt, sheetDraft, inputAttachments, currentConfig],
     () => {
-      if (!isInitialized.value || !currentSessionId.value) return;
+      const sessionId = currentSessionId.value;
+      if (!isInitialized.value || !sessionId) return;
 
-      const detail = sessionDetailMap.value.get(currentSessionId.value);
+      const detail = sessionDetailMap.value.get(sessionId);
       if (!detail) return;
 
-      // 仅同步配置类状态
-      detail.inputPrompt = inputPrompt.value;
-      detail.sheetDraft = sheetDraft.value;
-      detail.inputAttachments = inputAttachments.value.length
-        ? JSON.parse(JSON.stringify(inputAttachments.value))
-        : undefined;
-      detail.generationConfig = {
-        activeType: currentConfig.value.activeType,
-        includeContext: currentConfig.value.includeContext,
-        types: JSON.parse(JSON.stringify(currentConfig.value.types)),
-      };
-
-      debouncedPersist();
+      syncDraft(detail);
+      pendingDrafts.add(sessionId);
+      debouncedFlush();
     },
     { deep: true }
   );
@@ -374,7 +376,7 @@ export function useMediaGenPersistence(options: {
     isInitialized,
     init,
     persist,
-    debouncedPersist,
+    flushDraft,
     updateCurrentSessionIdInStorage,
   };
 }

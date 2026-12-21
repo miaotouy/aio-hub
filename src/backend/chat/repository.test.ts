@@ -361,12 +361,42 @@ describe("backend session repository", () => {
       first.revision
     );
   });
+  it("leaves the saved SQLite message available for reload when only the legacy JSON remains", async () => {
+    const source = sessionFixture("legacy-reload");
+    source.nodes.root.content = textMessageParts("Legacy message");
+    const original = JSON.stringify(source);
+    const filename = await put(`llm-chat/sessions/${source.id}.json`, original);
+    const owner = repository();
+    const migrated = (await owner.get(source.id))!;
+    expect(migrated.detail.nodes.root.content).toEqual(
+      textMessageParts("Legacy message")
+    );
+    const latest = { ...migrated.index, ...migrated.detail };
+    const savedContent = textMessageParts("Saved SQLite message");
+    latest.nodes.root.content = savedContent;
+    const saved = await save(owner, latest, migrated.index.repositoryRevision!);
+
+    await expect(
+      owner.refreshFile({
+        id: source.id,
+        operationId: "reload-without-edit-file",
+        expectedRevision: saved.revision,
+      })
+    ).rejects.toMatchObject({ code: "SESSION_FILE_MISSING" });
+    expect(await owner.get(source.id)).toMatchObject({
+      index: { repositoryRevision: saved.revision },
+      detail: { nodes: { root: { content: savedContent } } },
+    });
+    expect(await fs.readFile(filename, "utf8")).toBe(original);
+  });
+
   it("imports explicit versioned external edits, preserves unimported files and rejects old file baselines", async () => {
     const owner = repository();
     const first = await save(owner, sessionFixture());
     const filename = await owner.materialize(first.id);
     const raw = JSON.parse(await fs.readFile(filename, "utf8"));
     raw.name = "External";
+    raw.nodes.root.content = textMessageParts("Edited outside the app");
     await fs.writeFile(filename, JSON.stringify(raw), "utf8");
     expect((await owner.get(first.id))!.index.name).toBe("Session");
     expect(await owner.materialize(first.id)).toBe(filename);
@@ -379,9 +409,9 @@ describe("backend session repository", () => {
       expectedRevision: first.revision,
     };
     const accepted = await owner.refreshFile(command);
-    expect((await owner.get(first.id))!.index).toMatchObject({
-      name: "External",
-      repositoryRevision: accepted.revision,
+    expect(await owner.get(first.id)).toMatchObject({
+      index: { name: "External", repositoryRevision: accepted.revision },
+      detail: { nodes: { root: { content: raw.nodes.root.content } } },
     });
     await expect(
       owner.refreshFile({
@@ -399,6 +429,36 @@ describe("backend session repository", () => {
     expect(JSON.parse(await fs.readFile(filename, "utf8")).name).toBe(
       "External"
     );
+  });
+
+  it("preserves both the SQLite edit and the external file when their revisions conflict", async () => {
+    const owner = repository();
+    const source = sessionFixture();
+    const first = await save(owner, source);
+    const filename = await owner.materialize(first.id);
+    const external = JSON.parse(await fs.readFile(filename, "utf8"));
+    external.nodes.root.content = textMessageParts("External edit");
+    const externalRaw = JSON.stringify(external, null, 2);
+    await fs.writeFile(filename, externalRaw, "utf8");
+    const liveEdit = textMessageParts("SQLite edit");
+    source.nodes.root.content = liveEdit;
+    const latest = await save(owner, source, first.revision);
+    await owner.close();
+
+    const restarted = repository();
+    await expect(
+      restarted.refreshFile({
+        id: first.id,
+        operationId: "refresh-stale-export",
+        expectedRevision: first.revision,
+      })
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    expect(await restarted.get(first.id)).toMatchObject({
+      index: { repositoryRevision: latest.revision },
+      detail: { nodes: { root: { content: liveEdit } } },
+    });
+    expect(await restarted.materialize(first.id)).toBe(filename);
+    expect(await fs.readFile(filename, "utf8")).toBe(externalRaw);
   });
 });
 

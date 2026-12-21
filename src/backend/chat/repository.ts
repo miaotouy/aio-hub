@@ -1353,11 +1353,11 @@ export class SessionRepository {
         fail("SESSION_OPERATION_CONFLICT", "同一操作标识已用于其他会话操作");
       return JSON.parse(String(prior.receipt_json)) as SessionWriteReceipt;
     }
-    const exported = await this.optional(
+    // The legacy sessions directory is a migration source. Reload can import
+    // only an editable export carrying the SQLite revision it was based on.
+    const raw = await this.optional(
       `llm-chat/session-exports/${input.id}.json`
     );
-    const raw =
-      exported ?? (await this.optional(`llm-chat/sessions/${input.id}.json`));
     if (raw === null)
       fail("SESSION_FILE_MISSING", "会话编辑文件不存在，请先打开会话文件");
     let value: SessionDocument;
@@ -1367,7 +1367,6 @@ export class SessionRepository {
       fail("INVALID_SESSION_FILE", "会话文件无法解析，请修正 JSON 后重试");
     }
     if (
-      exported !== null &&
       (value as unknown as { _repositoryRevision?: unknown })
         ._repositoryRevision !== input.expectedRevision
     )
@@ -1383,10 +1382,9 @@ export class SessionRepository {
         retainImageAuthors(node, accepted.nodes[node.id])
       );
       const receipt = this.put(document, Number(previous.revision) + 1);
-      if (exported !== null)
-        this.database
-          .prepare("UPDATE exports SET content_hash=? WHERE id=?")
-          .run(fingerprint(raw), input.id);
+      this.database
+        .prepare("UPDATE exports SET content_hash=? WHERE id=?")
+        .run(fingerprint(raw), input.id);
       return receipt;
     });
   }

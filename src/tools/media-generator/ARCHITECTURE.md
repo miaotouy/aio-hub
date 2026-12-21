@@ -489,7 +489,7 @@ graph TD
 
 「查询媒体文件路径」(`get_media_path`) 按本轮聊天的 `asset_id` 返回原文件的本机绝对路径，供脚本或 `copy_file` 使用；角色需显式开启，VCP 使用受信角色回调上下文。读取和复制路径继续由相应工具校验权限。编辑与交付使用工作目录中的副本。
 
-此外，通过 `getAssetSidecarActions` 在资产管理器中注册了"查看生成参数"的右键操作：
+[展示入口](./media-generator.presentation.ts)通过 `getAssetSidecarActions` 向资产管理器提供「查看生成参数」菜单操作：
 
 1. 从 `asset.metadata.derived["generation"]` 获取生成数据（优先）
 2. 如果无衍生数据，尝试从文件内嵌元数据中提取（通过 `extractMetadata`）

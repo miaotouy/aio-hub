@@ -132,23 +132,3 @@ export interface ValidateFileOptions {
   targetDir: string;
   linkType: LinkType;
 }
-
-/**
- * 格式化的日志摘要
- */
-export interface FormattedLogSummary {
-  time: string;
-  operationType: string;
-  linkType: string;
-  status: "success" | "partial" | "failed";
-  summary: string;
-  details: {
-    totalFiles: number;
-    successFiles: number;
-    failedFiles: number;
-    totalSize: string;
-    duration: string;
-    targetDirectory: string;
-  };
-  errors?: string[];
-}

@@ -97,15 +97,6 @@
 
 ## 高级用法
 
-### 通过 LLM 调用
-
-该工具已注册为系统服务，LLM 可以根据上下文自动调用。支持以下操作：
-
-- `moveAndLink()` — 执行搬家操作
-- `createLinksOnly()` — 仅创建链接
-- `getLatestOperationSummary()` — 获取最近一次操作摘要
-- `getOperationHistory(limit?)` — 获取操作历史
-
 ### 批量处理大型文件夹
 
 处理包含数百个文件的大型目录时，工具提供：

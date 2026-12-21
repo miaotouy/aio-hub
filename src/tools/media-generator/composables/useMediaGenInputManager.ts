@@ -289,21 +289,6 @@ export function useMediaGenInputManager() {
   };
 
   /**
-   * 设置输入框内容（完全覆盖）
-   */
-  const setContent = (content: string) => {
-    store.inputPrompt = content;
-    logger.info("设置输入框内容", { contentLength: content.length });
-  };
-
-  /**
-   * 获取输入框内容
-   */
-  const getContent = () => {
-    return store.inputPrompt;
-  };
-
-  /**
    * 清空输入框和附件
    */
   const clear = () => {
@@ -318,23 +303,6 @@ export function useMediaGenInputManager() {
    */
   const addAsset = (asset: Asset) => {
     return store.addAsset(asset);
-  };
-
-  /**
-   * 批量添加资产
-   */
-  const addAssets = (assets: Asset[]) => {
-    let successCount = 0;
-    for (const asset of assets) {
-      if (store.addAsset(asset)) {
-        successCount++;
-      }
-    }
-    logger.info("批量添加资产", {
-      count: assets.length,
-      success: successCount,
-    });
-    return successCount;
   };
 
   /**
@@ -369,11 +337,8 @@ export function useMediaGenInputManager() {
 
     // 方法
     addContent,
-    setContent,
-    getContent,
     clear,
     addAsset,
-    addAssets,
     removeAttachment,
     clearAttachments,
     getAttachments,

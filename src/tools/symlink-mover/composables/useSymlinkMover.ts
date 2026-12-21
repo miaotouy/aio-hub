@@ -27,7 +27,6 @@ import type {
   MoveAndLinkOptions,
   CreateLinksOnlyOptions,
   ValidateFileOptions,
-  FormattedLogSummary,
   SymlinkOperationPreflight,
 } from "../types";
 
@@ -516,70 +515,6 @@ export function useSymlinkMoverLogic() {
     return `${opType} · ${linkType} · ${status} ${log.successCount}/${log.sourceCount} · ${formatBytes(log.totalSize)} · ${formatDuration(log.durationMs)}`;
   };
 
-  // ==================== 高级封装方法（对外接口）====================
-
-  /**
-   * 获取最新操作摘要（格式化）
-   */
-  const getLatestOperationSummary =
-    async (): Promise<FormattedLogSummary | null> => {
-      const log = await getLatestLog();
-      if (!log) return null;
-
-      return {
-        time: formatTimestamp(log.timestamp),
-        operationType: getOperationTypeLabel(log.operationType),
-        linkType: getLinkTypeLabel(log.linkType),
-        status:
-          log.errorCount > 0
-            ? log.successCount > 0
-              ? "partial"
-              : "failed"
-            : "success",
-        summary: formatLogTicker(log),
-        details: {
-          totalFiles: log.sourceCount,
-          successFiles: log.successCount,
-          failedFiles: log.errorCount,
-          totalSize: formatBytes(log.totalSize),
-          duration: formatDuration(log.durationMs),
-          targetDirectory: log.targetDirectory,
-        },
-        errors: log.errors.length > 0 ? log.errors : undefined,
-      };
-    };
-
-  /**
-   * 获取操作历史（格式化）
-   */
-  const getOperationHistory = async (
-    limit?: number
-  ): Promise<FormattedLogSummary[]> => {
-    const logs = await getAllLogs();
-    const formattedLogs = logs.map((log) => ({
-      time: formatTimestamp(log.timestamp),
-      operationType: getOperationTypeLabel(log.operationType),
-      linkType: getLinkTypeLabel(log.linkType),
-      status: (log.errorCount > 0
-        ? log.successCount > 0
-          ? "partial"
-          : "failed"
-        : "success") as "success" | "partial" | "failed",
-      summary: formatLogTicker(log),
-      details: {
-        totalFiles: log.sourceCount,
-        successFiles: log.successCount,
-        failedFiles: log.errorCount,
-        totalSize: formatBytes(log.totalSize),
-        duration: formatDuration(log.durationMs),
-        targetDirectory: log.targetDirectory,
-      },
-      errors: log.errors.length > 0 ? log.errors : undefined,
-    }));
-
-    return limit ? formattedLogs.slice(0, limit) : formattedLogs;
-  };
-
   return {
     dispose,
     validateFile,
@@ -602,7 +537,5 @@ export function useSymlinkMoverLogic() {
     getOperationTypeLabel,
     getLinkTypeLabel,
     formatLogTicker,
-    getLatestOperationSummary,
-    getOperationHistory,
   };
 }

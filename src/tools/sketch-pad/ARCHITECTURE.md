@@ -90,7 +90,7 @@ appDataDir/sketch-pad/
 ```
 src/tools/sketch-pad/
 ├── SketchPad.vue                        # 主入口组件（Session 组装器）
-├── sketch-pad.registry.ts               # 工具注册配置
+├── sketch-pad.presentation.ts           # 工作台展示入口
 ├── constants.ts                         # 常量定义（颜色预设、工具类型、字体预设）
 ├── types/
 │   └── index.ts                         # 完整类型定义

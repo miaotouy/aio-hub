@@ -11,7 +11,7 @@
 - `src/shared/runtime/user-profiles.ts` 定义两种桌面宿主共用的 RPC、客户端与变更事件。
 - `src/backend/services.ts` 按进程装配仓储；后台读取生效身份通过 `userProfiles.resolve()`，无需加载页面。
 - 页面通过 `backend-user-profiles-client.ts` 和 storage 适配器提交命令，Pinia Store 保存已接受投影；编辑表单保存各自的草稿及版本。
-- `.presentation.ts` 负责页面展示；旧 `.registry.ts` 保留为迁移来源。工具路由为 `/user-profile-manager`。
+- [展示入口](./user-profile-manager.presentation.ts)加载用户档案中心，路由为 `/user-profile-manager`。
 
 ## 2. 数据与文件
 

@@ -1,5 +1,6 @@
 import { computed, effectScope, nextTick, ref } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createLlmKeyManagerRuntime } from "@/llm-apis/configuration/keyManager";
 import type { ChannelProbeResult } from "../../probe/types";
 import type { LlmProfile } from "@/types/llm-profiles";
 
@@ -7,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   probe: vi.fn(),
   probeBatch: vi.fn(),
   probeKeyBatch: vi.fn(),
+  useLlmKeyManager: vi.fn(),
   syncKeyStates: vi.fn(),
   reportSuccess: vi.fn(),
   reportFailure: vi.fn(),
@@ -24,11 +26,7 @@ vi.mock("../../probe/channel-probe-service", () => ({
 }));
 
 vi.mock("@/composables/useLlmKeyManager", () => ({
-  useLlmKeyManager: () => ({
-    syncKeyStates: mocks.syncKeyStates,
-    reportSuccess: mocks.reportSuccess,
-    reportFailure: mocks.reportFailure,
-  }),
+  useLlmKeyManager: mocks.useLlmKeyManager,
 }));
 
 vi.mock("@/utils/customMessage", () => ({
@@ -64,9 +62,16 @@ function result(values: Partial<ChannelProbeResult> = {}): ChannelProbeResult {
   };
 }
 
-describe("useConnectionTest", () => {
-  beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.useLlmKeyManager.mockReturnValue({
+    syncKeyStates: mocks.syncKeyStates,
+    reportSuccess: mocks.reportSuccess,
+    reportFailure: mocks.reportFailure,
+  });
+});
 
+describe("useConnectionTest", () => {
   it("reports one success for a key probe", async () => {
     mocks.probe.mockResolvedValue(result());
     const composable = useConnectionTest(
@@ -93,7 +98,12 @@ describe("useConnectionTest", () => {
     );
     await composable.handleTestKey({ key: "key-1", modelId: "model-1" });
     expect(mocks.reportFailure).toHaveBeenCalledTimes(1);
-    expect(mocks.reportFailure.mock.calls[0][3]).toEqual({ forceBroken: true });
+    expect(mocks.reportFailure).toHaveBeenCalledWith(
+      source.id,
+      "key-1",
+      expect.objectContaining({ status: 401 }),
+      { forceBroken: true }
+    );
     expect(mocks.reportSuccess).not.toHaveBeenCalled();
   });
 
@@ -110,10 +120,12 @@ describe("useConnectionTest", () => {
       computed(() => source)
     );
     await composable.handleTestKey({ key: "key-1", modelId: "model-1" });
-    expect(mocks.reportFailure.mock.calls[0][3]).toEqual({
-      allowAutoDisable: false,
-      countTowardThreshold: false,
-    });
+    expect(mocks.reportFailure).toHaveBeenCalledWith(
+      source.id,
+      "key-1",
+      expect.any(Error),
+      { allowAutoDisable: false, countTowardThreshold: false }
+    );
     expect(mocks.reportSuccess).not.toHaveBeenCalled();
   });
 
@@ -131,29 +143,58 @@ describe("useConnectionTest", () => {
       computed(() => source)
     );
     await composable.handleTestKey({ key: "key-1", modelId: "model-1" });
-    expect(mocks.reportFailure.mock.calls[0][3]).toEqual({
-      allowAutoDisable: false,
-      countTowardThreshold: false,
-    });
+    expect(mocks.reportFailure).toHaveBeenCalledWith(
+      source.id,
+      "key-1",
+      expect.objectContaining({ status: 400 }),
+      { allowAutoDisable: false, countTowardThreshold: false }
+    );
     expect(mocks.reportSuccess).not.toHaveBeenCalled();
   });
 
-  it("lets rate limits trigger the breaker when it is enabled", async () => {
-    mocks.probe.mockResolvedValue(
-      result({
-        success: false,
-        category: "rate-limit",
-        status: 429,
-        errorMessage: "rate limited",
-      })
-    );
-    const composable = useConnectionTest(
-      ref(source),
-      computed(() => source)
-    );
-    await composable.handleTestKey({ key: "key-1", modelId: "model-1" });
-    expect(mocks.reportFailure.mock.calls[0][3]).toBeUndefined();
-  });
+  it.each([
+    { apiKeys: ["key-1", "backup-key"], nextKey: "backup-key", broken: true },
+    { apiKeys: ["key-1"], nextKey: "key-1", broken: false },
+  ])(
+    "selects $nextKey after probing a 429 with keys $apiKeys",
+    async ({ apiKeys, nextKey, broken }) => {
+      const profile = { ...source, apiKeys };
+      const state = { states: {}, lastUsedIndices: {}, profileSettings: {} };
+      const manager = createLlmKeyManagerRuntime({
+        state: { value: state },
+        loaded: { value: true },
+        storage: {
+          load: async () => state,
+          save: vi.fn(),
+          saveDebounced: vi.fn(),
+        },
+        logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        errors: { handle: vi.fn() },
+      });
+      manager.setEnableAutoDisable(profile.id, true);
+      mocks.useLlmKeyManager.mockReturnValueOnce(manager);
+      mocks.probe.mockResolvedValueOnce(
+        result({
+          success: false,
+          category: "rate-limit",
+          status: 429,
+          errorMessage: "request rejected",
+        })
+      );
+      const composable = useConnectionTest(
+        ref(profile),
+        computed(() => profile)
+      );
+
+      await composable.handleTestKey({ key: "key-1", modelId: "model-1" });
+
+      expect(manager.getKeyStatus(profile.id, "key-1")).toMatchObject({
+        isBroken: broken,
+        lastErrorMessage: "request rejected",
+      });
+      expect(manager.pickKey(profile)).toBe(nextKey);
+    }
+  );
 
   it("passes explicit endpoint options to a single model probe", async () => {
     mocks.probe.mockResolvedValue(

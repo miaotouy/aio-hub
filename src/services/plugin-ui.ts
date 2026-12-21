@@ -19,13 +19,9 @@
  */
 
 import { defineAsyncComponent, type Component } from "vue";
+import type { ToolPresentation } from "@/presentation/tools";
 
 type ComponentModule = { default: Component };
-type ToolRegistryModule = {
-  toolConfig?: {
-    component?: () => Promise<ComponentModule | Component>;
-  };
-};
 
 const unwrapComponent = (moduleOrComponent: ComponentModule | Component) =>
   "default" in moduleOrComponent
@@ -47,13 +43,13 @@ for (const path in commonModules) {
   }
 }
 
-// --- 2. 自动扫描工具组件 (通过 registry.ts 注册的组件) ---
-const toolRegistryModules = import.meta.glob<ToolRegistryModule>(
-  "../tools/**/*.registry.ts"
+// --- 2. 从桌面展示声明按需加载工具组件 ---
+const toolPresentationModules = import.meta.glob<{ default: ToolPresentation }>(
+  "../tools/**/*.presentation.ts"
 );
 const toolComponents: Record<string, Component> = {};
 
-for (const path in toolRegistryModules) {
+for (const path in toolPresentationModules) {
   // 从目录名推断组件名称 (例如 rich-text-renderer -> RichTextRenderer)
   const dirName = path.split("/").slice(-2, -1)[0];
   const componentName = dirName
@@ -62,10 +58,10 @@ for (const path in toolRegistryModules) {
     .join("");
 
   toolComponents[componentName] = defineAsyncComponent(async () => {
-    const module = await toolRegistryModules[path]();
-    const componentLoader = module.toolConfig?.component;
+    const { default: presentation } = await toolPresentationModules[path]();
+    const componentLoader = presentation.toolConfig?.component;
     if (!componentLoader) {
-      throw new Error(`Tool registry has no component export: ${path}`);
+      throw new Error(`Tool presentation has no component loader: ${path}`);
     }
 
     return unwrapComponent(await componentLoader());
@@ -74,7 +70,7 @@ for (const path in toolRegistryModules) {
 
 // --- 3. 手动补充或重写 ---
 const manualComponents: Record<string, Component> = {
-  // 修正 RichTextRenderer 的指向，registry 中注册的是测试器，插件需要的是渲染器本体
+  // 插件使用渲染器本体，工具页面使用测试器。
   RichTextRenderer: defineAsyncComponent(
     () => import("../tools/rich-text-renderer/RichTextRenderer.vue")
   ),

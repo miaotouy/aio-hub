@@ -112,7 +112,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch } from "vue";
 import { useThrottleFn } from "@vueuse/core";
 import { Copy, Check, Code2, ChevronRight } from "lucide-vue-next";
 import { customMessage } from "@/utils/customMessage";
-import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
+import { calculateTextTokens } from "@/tools/token-calculator/services/tokenCalculator";
 
 interface Props {
   nodeId?: string;
@@ -238,10 +238,7 @@ const calculateEstimatedTime = async () => {
   if (!tps || !modelId || !props.rawContent) return;
 
   try {
-    const result = await tokenCalculatorService.calculateTokens(
-      props.rawContent,
-      modelId
-    );
+    const result = await calculateTextTokens(props.rawContent, modelId);
     const tokenCount = result.count;
 
     if (tokenCount > 0) {

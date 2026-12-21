@@ -17,7 +17,7 @@ import { defineStore } from "pinia";
 import { ElMessageBox } from "element-plus";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { createModuleLogger } from "@/utils/logger";
-import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
+import { calculateTextTokens } from "@/tools/token-calculator/services/tokenCalculator";
 import type {
   ChannelEstimation,
   ChannelOverflowReason,
@@ -107,10 +107,7 @@ export const useTranslatorStore = defineStore("translator", () => {
       const firstChannel = presetsModule.activeChannels.value[0];
       if (!firstChannel) return;
       try {
-        const result = await tokenCalculatorService.calculateTokens(
-          text,
-          firstChannel.modelId
-        );
+        const result = await calculateTextTokens(text, firstChannel.modelId);
         // 仅在文本未变时更新（避免快速输入时缓存旧值）
         if (inputText.value === text) {
           engineModule.setExactInputTokens(text, result.count);

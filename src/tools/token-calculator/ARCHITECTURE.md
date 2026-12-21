@@ -81,11 +81,11 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 - **固定成本法**（Claude 3）
 - **时长 × 单价**（视频 / 音频）
 
-### 1.7. Electron Agent 的 Node 执行端口
+### 1.7. 桌面聊天后台的计数
 
-`electron/token-calculator.ts` 复用同一个 `TokenCalculatorEngine`，以按上下文固定的注册表和模型快照提供 `createScope()`。它直接读取 Vite 构建的 gzip 内置资产及应用目录中的本地/远端缓存，与 Renderer / Worker 共用解析与回退行为。Renderer 的 Pinia/Web Worker 路径继续服务现有界面与生产聊天。
+桌面聊天后台的 [`NodeTokenCalculator`](../../background-runtime/context/token-calculator.ts) 复用 `TokenCalculatorEngine`，通过 `createScope()` 使用当前上下文的注册表和模型快照。它直接读取内置 gzip 资产及应用目录中的本地和远端缓存，与界面 Worker 共用解析与回退行为。
 
-`core/messageTokenCalculator.ts` 承接文本结果与媒体成本合并，`core/registrySnapshot.ts` 承接内置覆盖；这两处由 Renderer 与 Node 共用。纯尺寸缩放算法位于 `src/utils/imageDimensions.ts`，原 `imageProcessor` 继续重导出。Node 服务覆盖文本、图片尺寸计费及音视频时长计费。`electron/context-images.ts` 的任务 scope 复用原生像素分析及共享切点算法，按真实切片尺寸包装消息计费；实际图片发送复用相同的字节快照与计划。PDF/Office 与转写转换继续接线。
+共享的 [`message-token-calculator.ts`](../../shared/tokenizers/message-token-calculator.ts) 合并文本与媒体成本，[`registry-snapshot.ts`](../../shared/tokenizers/registry-snapshot.ts) 处理内置分词器覆盖。后台的 [`images.ts`](../../background-runtime/context/images.ts) 按实际切片尺寸计算图片成本，发送复用同一份图片快照与切片计划。
 
 ## 2. 架构概览
 
@@ -98,7 +98,7 @@ Worker 内部对已实例化的 tokenizer 做 LRU 缓存。
 | **Proxy**   | [`calculator.proxy.ts`](./worker/calculator.proxy.ts)                    | Worker 通信代理 + 启动握手 + 重启         |
 | **Worker**  | [`calculator.worker.ts`](./worker/calculator.worker.ts)                  | 后台计算节点                              |
 | **Engine**  | [`tokenCalculatorEngine.ts`](../../shared/tokenizers/token-calculator-engine.ts)            | 纯逻辑计算引擎（无 UI 依赖）              |
-| **Service** | [`token-calculator.registry.ts`](./token-calculator.registry.ts)         | 跨模块服务外壳                            |
+| **Service** | [`tokenCalculator.ts`](./services/tokenCalculator.ts)                   | 界面模块共用的文本计数与分词器列表        |
 
 ## 3. 数据流：计算一段文本
 
@@ -168,21 +168,17 @@ count = round(rawCount * multiplier + fixedOverhead)
 
 ## 5. 跨模块调用
 
-LLM Chat 等模块通过 [`tokenCalculatorService`](./token-calculator.registry.ts) 调用：
+翻译器用 [`calculateTextTokens`](./services/tokenCalculator.ts) 更新输入 token 数，富文本思考节点用它估算耗时。服务先触发分词器资产加载，再把模型 ID 和已保存的 `tokenizerProfileId` 交给 Worker。
 
 ```ts
-import { tokenCalculatorService } from "@/tools/token-calculator/token-calculator.registry";
+import { calculateTextTokens } from "@/tools/token-calculator/services/tokenCalculator";
 
-const result = await tokenCalculatorService.calculateMessageTokens(
-  text,
-  modelId,
-  attachments
-);
+const result = await calculateTextTokens(text, modelId);
 // result.count: 已应用 calibration 的最终值
 // result.tokenizerConfidence: "exact" | "close" | "estimated"
 ```
 
-调用方**只关心 `count`**，新增字段是 optional。
+富文本测试页通过同一模块的 `getAvailableTokenizers()` 读取已启用的内置和导入分词器。资产加载前使用本地引擎的列表，加载完成后随资产配置刷新。
 
 ## 6. 匹配规则（Phase 4 已实现）
 

@@ -586,7 +586,7 @@ import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUt
 import { resolveProfileAvatarPath } from "@/tools/user-profile-manager/utils/profileAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
 import type { UserProfile } from "@/shared/user-profiles/types";
-import { tokenCalculatorRegistry } from "@/tools/token-calculator/token-calculator.registry";
+import { getAvailableTokenizers } from "@/tools/token-calculator/services/tokenCalculator";
 import Avatar from "@/components/common/Avatar.vue";
 import InfoCard from "@/components/common/InfoCard.vue";
 import LlmThinkRulesEditor from "../../components/LlmThinkRulesEditor.vue";
@@ -639,7 +639,7 @@ const {
 const enabledVersions = computed(() =>
   availableVersions.filter((v: any) => v.enabled)
 );
-const availableTokenizers = tokenCalculatorRegistry.getAvailableTokenizers();
+const availableTokenizers = computed(getAvailableTokenizers);
 
 // Methods
 const loadPreset = () => {

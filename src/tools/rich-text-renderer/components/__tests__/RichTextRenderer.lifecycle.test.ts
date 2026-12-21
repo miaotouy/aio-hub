@@ -51,14 +51,8 @@ vi.mock("../../parser/tokenizerService", () => ({
   },
 }));
 
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: { calculate: vi.fn() },
-}));
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-}));
-vi.mock("@/tools/token-calculator/worker/calculator.proxy", () => ({
-  calculatorProxy: { calculate: vi.fn() },
 }));
 let wrapper: ReturnType<typeof mount>;
 afterEach(() => {

@@ -78,11 +78,6 @@ vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
     template: '<div class="test-prose">{{ content }}<slot name="after-content" /></div>',
   },
 }));
-vi.mock("@/tools/token-calculator/token-calculator.registry", () => ({
-  tokenCalculatorService: {
-    calculateTokens: vi.fn(async () => ({ count: 120 })),
-  },
-}));
 vi.mock("@/tools/rich-text-renderer/components/nodes/VcpToolNode.vue", () => ({
   default: {},
 }));

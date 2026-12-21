@@ -562,7 +562,7 @@ getModelIconPath(rules, modelId, provider):
 | [`src/llm-apis/request-builder.ts`](../../src/llm-apis/request-builder.ts)                                                                     | `getActiveModelProperties()`                | 判断模型家族（Claude/Gemini/OpenAI）以选择正确的请求构建器     |
 | [后台上下文预览](../../src/backend/chat/context-utils/preview-runtime.ts) | `buildPreviewDataFromContext()` | 从保存的模型配置读取预览所需的模型信息 |
 | [`src/tools/token-calculator/composables/useTokenCalculatorState.ts`](../../src/tools/token-calculator/composables/useTokenCalculatorState.ts) | `getActiveModelProperties()`                | 匹配 `tokenizer` 字段选择计算策略                              |
-| [`src/tools/token-calculator/token-calculator.registry.ts`](../../src/tools/token-calculator/token-calculator.registry.ts)                     | `getActiveModelProperties()`                | 提供跨模块 Token 计算服务时匹配分词器                          |
+| [`src/tools/token-calculator/services/tokenCalculator.ts`](../../src/tools/token-calculator/services/tokenCalculator.ts)                     | `calculateTextTokens()`                | 提供跨模块 Token 计算服务时匹配分词器                          |
 | [`src/views/Settings/llm-service/components/ModelEditDialog.vue`](../../src/views/Settings/llm-service/components/ModelEditDialog.vue)         | `useModelMetadata().materializeModel()`   | 在编辑草稿中补齐预设元数据，按住 Shift 点击可覆盖匹配字段      |
 | [`src/tools/media-generator/`](../../src/tools/media-generator/)                                                                               | 运行时读取具体模型对象的 `mediaGenParams`   | 渲染参数控件并在请求前清理不支持的参数；全局规则只用于诊断对照 |
 

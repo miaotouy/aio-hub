@@ -24,6 +24,8 @@ export interface TokenUsage {
 }
 
 export interface LlmToolCall {
+  /** Stream-local index used by the corresponding tool-call-delta events. */
+  previewIndex?: number;
   id: string;
   syntheticId?: true;
   type: "function";

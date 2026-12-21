@@ -374,6 +374,7 @@ export class CohereChatStreamDecoder implements ProviderStreamDecoder {
     if (!pending) return [];
     this.pendingTools.delete(index);
     const toolCall: LlmToolCall = {
+      previewIndex: index,
       id: pending.id,
       type: "function",
       function: {

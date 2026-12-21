@@ -501,7 +501,8 @@ export class OpenAiCompatibleStreamDecoder implements ProviderStreamDecoder {
         : [...this.toolCalls.entries()];
     const toolCalls = calls
       .sort(([left], [right]) => left - right)
-      .map(([, call], index): LlmToolCall => ({
+      .map(([previewIndex, call], index): LlmToolCall => ({
+        previewIndex,
         id: call.id || `tool-call-${index}`,
         type: "function",
         function: { name: call.name, arguments: call.arguments },

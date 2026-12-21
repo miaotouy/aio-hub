@@ -590,6 +590,8 @@ describe("Google GenerateContent provider adapter", () => {
         index: 0,
         name: "lookup",
         argumentPreview: "$.items[0]['query.name']: ai",
+        fields: { items: [{ "query.name": "ai" }] },
+        activeField: "items",
       },
     });
     const last = send(
@@ -610,6 +612,7 @@ describe("Google GenerateContent provider adapter", () => {
       delta: expect.objectContaining({
         index: 0,
         argumentPreview: "ohub\n$.items[0].exact: false",
+        fields: { items: [{ "query.name": "aiohub", exact: false }] },
       }),
     });
     const args = { items: [{ "query.name": "aiohub", exact: false }] };
@@ -618,6 +621,7 @@ describe("Google GenerateContent provider adapter", () => {
         type: "tool-call",
         toolCall: {
           id: "call-1",
+          previewIndex: 0,
           type: "function",
           function: { name: "lookup", arguments: JSON.stringify(args) },
         },

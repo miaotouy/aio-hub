@@ -542,6 +542,24 @@ describe("OpenAI Responses provider adapter", () => {
     ).toEqual(parts);
   });
 
+  it("correlates final calls with streamed output items even when their positions change", () => {
+    const call = (id: string) => ({
+      type: "function_call", id: `fc_${id}`, call_id: id, name: "create", arguments: "{}",
+    });
+    const decoder = new OpenAiResponsesStreamDecoder();
+    const events = [
+      { type: "response.output_item.added", output_index: 1, item: call("a") },
+      { type: "response.function_call_arguments.delta", output_index: 7, item_id: "fc_b", delta: "{" },
+      { type: "response.completed", response: { status: "completed", output: [
+        call("b"), call("final-only"), call("a"),
+      ] } },
+    ].flatMap((event) => decoder.push(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)));
+    const indices = events.flatMap((event) =>
+      event.type === "tool-call" ? [[event.toolCall.id, event.toolCall.previewIndex]] : []
+    );
+    expect(indices).toEqual([["b", 7], ["final-only", undefined], ["a", 1]]);
+  });
+
   it("preserves GPT reasoning summary part boundaries while streaming", () => {
     const completed = {
       id: "resp_reasoning_parts",

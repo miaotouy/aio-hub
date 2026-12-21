@@ -252,7 +252,13 @@ function countReasoningRemovals(value: unknown) {
   };
 }
 
-export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
+export function parseOpenAiResponsesResponseValue(
+  value: unknown,
+  previewIndexFor?: (
+    item: JsonObject,
+    outputIndex: number
+  ) => number | undefined
+): LlmResponse {
   const root = asObject(value);
   if (!root) throw new Error("OpenAI Responses response is not a JSON object");
 
@@ -275,7 +281,7 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
       ? readString(asObject(root.incomplete_details)?.reason)
       : undefined;
 
-  for (const rawItem of output) {
+  for (const [outputIndex, rawItem] of output.entries()) {
     const item = asObject(rawItem);
     if (!item) continue;
 
@@ -299,6 +305,8 @@ export function parseOpenAiResponsesResponseValue(value: unknown): LlmResponse {
       ) {
         const toolCall = parseResponsesToolCall(item);
         if (toolCall) {
+          const index = previewIndexFor?.(item, outputIndex);
+          if (index !== undefined) toolCall.previewIndex = index;
           toolCalls.push(toolCall);
           continue;
         }
@@ -412,6 +420,11 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
   private readonly ordered = new IndexedResponseParts(false);
   private legacyPart: { id: string; type: MessagePart["type"] } | undefined;
   private nextLegacyPart = 0;
+  private readonly previewIndexes = new Map<
+    number,
+    { callId?: string; itemId?: string }
+  >();
+  private readonly callIndexes = new Map<string, number>();
   private readonly outputIndexes = new Map<string, number>();
   private legacyReasoning = "";
   private reasoningPartKey: string | undefined;
@@ -471,7 +484,13 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
           events.push({ type: "tool-output" });
         const index = this.outputIndex(event, item);
         if (index !== undefined) {
-          if (item?.type === "function_call" && type.endsWith(".added"))
+          if (item?.type === "function_call" && type.endsWith(".added")) {
+            const callId = readString(item.call_id);
+            this.previewIndexes.set(index, {
+              callId,
+              itemId: readString(item.id),
+            });
+            if (callId) this.callIndexes.set(callId, index);
             events.push({
               type: "tool-call-delta",
               delta: {
@@ -481,6 +500,7 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
                 arguments: readString(item.arguments),
               },
             });
+          }
           for (const definition of responsesItemParts(item, index)) {
             this.applyNativePart(definition, type.endsWith(".done"), events);
           }
@@ -491,11 +511,16 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
       ) {
         events.push({ type: "tool-output" });
         const index = this.outputIndex(event);
-        if (index !== undefined)
+        if (index !== undefined) {
+          if (!this.previewIndexes.has(index))
+            this.previewIndexes.set(index, {
+              itemId: readString(event.item_id),
+            });
           events.push({
             type: "tool-call-delta",
             delta: { index, arguments: readString(event.delta) },
           });
+        }
       } else if (type === "response.refusal.delta") {
         this.refusal = `${this.refusal ?? ""}${readString(event.delta) ?? ""}`;
       } else if (
@@ -520,7 +545,23 @@ export class OpenAiResponsesStreamDecoder implements ProviderStreamDecoder {
         const response = parseOpenAiResponsesResponseValue(
           type === "response.incomplete"
             ? { ...body, status: "incomplete" }
-            : body
+            : body,
+          (item, position) => {
+            const callId = readString(item.call_id);
+            const itemId = readString(item.id);
+            const index =
+              this.callIndexes.get(callId ?? "") ??
+              this.outputIndexes.get(itemId ?? "") ??
+              position;
+            const slot = this.previewIndexes.get(index);
+            if (
+              !slot ||
+              (slot.callId && callId && slot.callId !== callId) ||
+              (slot.itemId && itemId && slot.itemId !== itemId)
+            )
+              return undefined;
+            return index;
+          }
         );
         const output =
           readArray(

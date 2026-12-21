@@ -468,6 +468,7 @@ export class AnthropicMessagesStreamDecoder implements ProviderStreamDecoder {
     }
     if (block?.type === "server_tool_use") return;
     this.toolCalls.push({
+      previewIndex: index,
       id: pending.id,
       type: "function",
       function: { name: pending.name, arguments: pending.input || "{}" },

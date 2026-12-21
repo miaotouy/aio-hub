@@ -475,7 +475,8 @@ function parseGoogleParts(
   parts: JsonValue[],
   ordered: ContinuousResponseParts,
   events?: LlmStreamEvent[],
-  toolCallOffset = 0
+  toolCallOffset = 0,
+  previewIndexes?: Map<JsonObject, number>
 ): ParsedGoogleParts {
   const toolCalls: LlmToolCall[] = [];
   const images: MediaAssetRef[] = [];
@@ -508,7 +509,9 @@ function parseGoogleParts(
     const name = readString(functionCall?.name);
     if (functionCall && name) {
       const id = readString(functionCall.id);
+      const previewIndex = previewIndexes?.get(part);
       const toolCall: LlmToolCall = {
+        ...(previewIndex !== undefined && { previewIndex }),
         id: id ?? `call_${toolCallOffset + toolCalls.length}`,
         ...(id === undefined ? { syntheticId: true } : {}),
         type: "function",
@@ -589,6 +592,7 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
   private readonly functionCalls = new GeminiFunctionCallStream();
   private previewIndex = 0;
   private previewPath?: string;
+  private previewName?: string;
   constructor(private readonly previewTools = false) {}
   private terminalReason: string | undefined;
   private usage: TokenUsage | undefined;
@@ -649,14 +653,29 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
       this.terminalReason = finishReason;
     const annotations = parseGroundingAnnotations(candidate.groundingMetadata);
     if (annotations.length) this.annotations = annotations;
+    const previewIndexes = this.previewTools
+      ? new Map<JsonObject, number>()
+      : undefined;
     const parts = (readArray(asObject(candidate.content)?.parts) ?? []).flatMap(
       (value) => {
         const part = asObject(value);
         const call = asObject(part?.functionCall);
         if (!part || !call) return [value];
         const continuing = this.functionCalls.hasPending;
-        const complete = this.functionCalls.consume(part, call);
-        if (this.previewTools) {
+        let fields: JsonObject | undefined;
+        let activeField: string | undefined;
+        const complete = this.functionCalls.consume(
+          part,
+          call,
+          this.previewTools
+            ? (args, key) => {
+                // A subsequent part in the same SSE read may extend nested values.
+                fields = structuredClone(args);
+                activeField = key;
+              }
+            : undefined
+        );
+        if (previewIndexes) {
           // Gemini sends typed values at JSON paths rather than JSON substrings.
           let argumentPreview = "";
           for (const value of readArray(call.partialArgs) ?? []) {
@@ -672,19 +691,24 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
                 (arg && "nullValue" in arg ? "null" : "")
             );
           }
+          const name = readString(call.name);
           events.push({
             type: "tool-call-delta",
             delta: {
               index: this.previewIndex,
               id: readString(call.id),
-              name: continuing ? undefined : readString(call.name),
+              name: this.previewName ? undefined : name,
+              ...(fields && { fields }),
+              ...(!complete && activeField !== undefined && { activeField }),
               argumentPreview:
                 argumentPreview ||
                 (!continuing && call.args ? JSON.stringify(call.args) : ""),
             },
           });
+          this.previewName ||= name;
           if (complete) {
-            this.previewIndex++;
+            previewIndexes.set(complete, this.previewIndex++);
+            this.previewName = undefined;
             this.previewPath = undefined;
           }
         }
@@ -698,7 +722,8 @@ export class GoogleGenerateContentStreamDecoder implements ProviderStreamDecoder
       parts,
       this.ordered,
       events,
-      this.toolCalls.length
+      this.toolCalls.length,
+      previewIndexes
     );
     this.toolCalls.push(...parsed.toolCalls);
     this.images.push(...parsed.images);

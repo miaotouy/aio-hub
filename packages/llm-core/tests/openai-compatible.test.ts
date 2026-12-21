@@ -350,6 +350,7 @@ describe("OpenAI-compatible provider adapter", () => {
       {
         type: "tool-call",
         toolCall: {
+          previewIndex: 0,
           id: "call-1",
           type: "function",
           function: { name: "lookup", arguments: '{"q":"aio"}' },
@@ -378,6 +379,7 @@ describe("OpenAI-compatible provider adapter", () => {
           },
           toolCalls: [
             {
+              previewIndex: 0,
               id: "call-1",
               type: "function",
               function: { name: "lookup", arguments: '{"q":"aio"}' },

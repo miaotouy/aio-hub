@@ -15,9 +15,20 @@ export class GeminiFunctionCallStream {
     return this.pending !== undefined;
   }
 
-  consume(part: JsonObject, call: JsonObject): JsonObject | undefined {
-    if (!this.pending && !("willContinue" in call) && !("partialArgs" in call))
+  consume(
+    part: JsonObject,
+    call: JsonObject,
+    preview?: (fields: JsonObject, activeField?: string) => void
+  ): JsonObject | undefined {
+    if (
+      !this.pending &&
+      !("willContinue" in call) &&
+      !("partialArgs" in call)
+    ) {
+      const args = asObject(call.args);
+      if (args) preview?.(args);
       return part;
+    }
 
     const pending = (this.pending ??= {
       part: {},
@@ -35,27 +46,35 @@ export class GeminiFunctionCallStream {
     if (name) pending.name = name;
     pending.part = { ...pending.part, ...part };
 
+    let activeField: string | undefined;
     if (Array.isArray(call.partialArgs)) {
       for (const value of call.partialArgs) {
         const arg = asObject(value);
         if (!arg) throw new Error("Invalid Gemini partial function argument");
         const fragment = readValue(arg);
         if (fragment !== undefined) {
-          setArgument(pending.args, parsePath(arg.jsonPath), fragment);
+          const path = parsePath(arg.jsonPath);
+          setArgument(pending.args, path, fragment);
+          activeField = String(path[0]);
         }
       }
     }
-    if (call.willContinue === true) return undefined;
+    if (call.willContinue === true) {
+      preview?.(pending.args, activeField);
+      return undefined;
+    }
     if (!pending.name) throw new Error("Gemini function call has no name");
 
     const args = asObject(call.args);
+    const finalArgs = args && Object.keys(args).length ? args : pending.args;
+    preview?.(finalArgs, activeField);
     this.pending = undefined;
     return {
       ...pending.part,
       functionCall: {
         ...(pending.id ? { id: pending.id } : {}),
         name: pending.name,
-        args: args && Object.keys(args).length ? args : pending.args,
+        args: finalArgs,
       },
     };
   }

@@ -30,6 +30,9 @@ export interface LlmResponseChunk {
     arguments?: string;
     /** Display-only fragments for path-based providers, never raw JSON input. */
     argumentPreview?: string;
+    /** Typed snapshot for display, including the latest top-level field written. */
+    fields?: Record<string, JsonValue>;
+    activeField?: string;
   }>;
   responseId?: string;
   content?: string;

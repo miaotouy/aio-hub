@@ -928,6 +928,7 @@ describe("OpenAI Adapter - Chat", () => {
         toolCalls: [
           {
             id: "call-1",
+            previewIndex: 0,
             type: "function",
             function: { name: "lookup", arguments: '{"q":"aio"}' },
           },

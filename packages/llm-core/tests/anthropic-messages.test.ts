@@ -503,6 +503,7 @@ describe("Anthropic Messages provider adapter", () => {
       {
         type: "tool-call",
         toolCall: {
+          previewIndex: 3,
           id: "tool_2",
           type: "function",
           function: { name: "search", arguments: '{"q":"hub"}' },
@@ -511,6 +512,7 @@ describe("Anthropic Messages provider adapter", () => {
       {
         type: "tool-call",
         toolCall: {
+          previewIndex: 2,
           id: "tool_1",
           type: "function",
           function: { name: "lookup", arguments: '{"q":"aio"}' },
@@ -556,11 +558,13 @@ describe("Anthropic Messages provider adapter", () => {
           },
           toolCalls: [
             {
+              previewIndex: 3,
               id: "tool_2",
               type: "function",
               function: { name: "search", arguments: '{"q":"hub"}' },
             },
             {
+              previewIndex: 2,
               id: "tool_1",
               type: "function",
               function: { name: "lookup", arguments: '{"q":"aio"}' },

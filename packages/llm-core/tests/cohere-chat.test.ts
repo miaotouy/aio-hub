@@ -338,6 +338,7 @@ describe("Cohere Chat provider adapter", () => {
       {
         type: "tool-call",
         toolCall: {
+          previewIndex: 0,
           id: "tool_1",
           type: "function",
           function: { name: "lookup", arguments: '{"q":"aio"}' },
@@ -372,6 +373,7 @@ describe("Cohere Chat provider adapter", () => {
           },
           toolCalls: [
             {
+              previewIndex: 0,
               id: "tool_1",
               type: "function",
               function: { name: "lookup", arguments: '{"q":"aio"}' },

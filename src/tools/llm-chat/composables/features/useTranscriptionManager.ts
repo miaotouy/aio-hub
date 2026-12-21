@@ -18,12 +18,12 @@ import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiS
 import { watch, computed } from "vue";
 import { listen, type UnlistenFn } from "@/platform/native/events";
 import { createModuleLogger } from "@/utils/logger";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatInputManager } from "../input/useChatInputManager";
 import { useChatSettings } from "../settings/useChatSettings";
-import { transcriptionRegistry } from "@/tools/transcription/transcription.registry";
 import { useTranscriptionStore } from "@/tools/transcription/stores/transcriptionStore";
 import { openTranscriptionResult } from "@/tools/transcription/result-state";
 import { parseModelCombo } from "@/utils/modelIdUtils";
@@ -36,9 +36,9 @@ import {
 } from "../../../../shared/chat/transcription-policy";
 import type { Asset } from "@/types/asset-management";
 import { createChatTranscriptionConfig } from "../../../../shared/chat/transcription-config";
-import { shouldAutoCreateTranscriptionTask } from "../../../../shared/chat/transcription-retry-policy";
 
 const logger = createModuleLogger("useTranscriptionManager");
+const errorHandler = createModuleErrorHandler("useTranscriptionManager");
 
 // 使用全局状态来追踪已处理的资产，防止在组件生命周期内重复触发
 const processedAssetIds = new Set<string>();
@@ -244,7 +244,10 @@ export function useTranscriptionManager() {
       options
     );
 
-    return transcriptionRegistry.addTask(asset, overrideConfig);
+    return errorHandler.wrapAsync(
+      () => transcriptionStore.submitTask(asset, overrideConfig),
+      { userMessage: "添加转写任务失败", context: { assetId: asset.id } }
+    );
   };
 
   /**
@@ -282,7 +285,10 @@ export function useTranscriptionManager() {
    * 取消
    */
   const cancelTranscription = (assetId: string) => {
-    transcriptionRegistry.cancelTask(assetId);
+    void errorHandler.wrapAsync(
+      () => transcriptionStore.cancelTask(assetId),
+      { userMessage: "取消转写任务失败", context: { assetId } }
+    );
   };
 
   /**
@@ -292,13 +298,6 @@ export function useTranscriptionManager() {
     assetId: string,
     draft?: TranscriptionResultDraft
   ) => useSharedTranscriptionManager().deleteTranscription(assetId, draft);
-
-  /**
-   * 获取转写文本
-   */
-  const getTranscriptionText = (asset: Asset) => {
-    return transcriptionRegistry.getTranscriptionText(asset);
-  };
 
   /**
    * 检查必要性 (业务逻辑：检查模型是否具备原生处理能力)
@@ -354,126 +353,20 @@ export function useTranscriptionManager() {
     );
   };
 
-  /**
-   * 确保转写完成（发送前等待）
-   */
-  const ensureTranscriptions = async (
-    assets: Asset[],
-    modelId: string,
-    profileId: string,
-    forceAssetIds?: Set<string>
-  ): Promise<Map<string, Asset>> => {
-    const updatedAssets = new Map<string, Asset>();
-    for (const asset of assets) {
-      updatedAssets.set(asset.id, asset);
-    }
-
-    // 上下文预处理器会在多条路径中调用本方法；在这里防御性短路，
-    // 避免关闭总开关后仍创建任务、等待在途任务或触发远程转写请求。
-    if (!settings.value.transcription.enabled) return updatedAssets;
-
-    const assetsToTranscribe = assets.filter((asset) => {
-      const status = getTranscriptionStatus(asset);
-      const hasActiveTask = status === "pending" || status === "processing";
-
-      // 只要资产已经有正在运行的转写任务，就必须等待它结束。
-      // 不能先用模型原生能力过滤：Vision/Audio 模型虽然可以直接接收原文件，
-      // 但此时转写结果仍可能是当前消息需要注入的内容。
-      if (hasActiveTask) return true;
-
-      const isForced = forceAssetIds?.has(asset.id) ?? false;
-      if (isForced) {
-        return isSupportedTranscriptionType(asset);
-      }
-      return checkTranscriptionNecessity(asset, modelId, profileId);
-    });
-
-    if (assetsToTranscribe.length === 0) return updatedAssets;
-
-    for (const asset of assetsToTranscribe) {
-      const latestAsset = await assetManagerEngine.getAssetById(asset.id);
-      const assetToCheck = latestAsset || asset;
-      updatedAssets.set(asset.id, assetToCheck);
-
-      const status = getTranscriptionStatus(assetToCheck);
-      if (shouldAutoCreateTranscriptionTask(status)) {
-        // 确定执行转写的模型
-        const agentStore = useAgentStore();
-        const currentAgent = currentAgentId.value
-          ? agentStore.getAgentById(currentAgentId.value)
-          : null;
-        const transcribeModelId = getTranscribeModelIdentifier(
-          assetToCheck,
-          currentAgent
-        );
-
-        if (transcribeModelId) {
-          logger.debug("发送前补齐转写任务", {
-            assetId: asset.id,
-            usingModel: transcribeModelId,
-          });
-          addTask(assetToCheck, { modelId: transcribeModelId });
-        } else {
-          logger.warn("需要转写但未找到可用模型，跳过任务创建", {
-            assetId: asset.id,
-          });
-        }
-      }
-    }
-
-    const timeoutMs = (settings.value.transcription.timeout || 120) * 1000;
-
-    return new Promise((resolve, reject) => {
-      let isSettled = false;
-      const timeoutTimer = setTimeout(() => {
-        if (isSettled) return;
-        isSettled = true;
-        clearInterval(checkInterval);
-        reject(new Error("等待转写超时"));
-      }, timeoutMs);
-
-      const checkInterval = setInterval(async () => {
-        if (isSettled) return;
-        let allFinished = true;
-        for (const asset of assetsToTranscribe) {
-          const latestAsset = await assetManagerEngine.getAssetById(asset.id);
-          const assetToCheck = latestAsset || asset;
-          updatedAssets.set(asset.id, assetToCheck);
-          const status = getTranscriptionStatus(assetToCheck);
-          if (status === "pending" || status === "processing") {
-            allFinished = false;
-            break;
-          }
-        }
-        if (allFinished) {
-          isSettled = true;
-          clearInterval(checkInterval);
-          clearTimeout(timeoutTimer);
-          resolve(updatedAssets);
-        }
-      }, 500);
-    });
-  };
-
   // 注意：不再在 Composable 顶层直接注册 onUnmounted，
   // 因为这个 Composable 经常在非组件上下文（如 resolveAttachmentContent）中被调用。
   // 监听器的清理应该由显式调用 init 的组件负责，或者采用全局单例模式不清理。
 
   return {
     tasks: computed(() => transcriptionStore.tasks),
-    processingCount: computed(() => transcriptionStore.processingCount),
     init,
     markAsProcessed,
-    handleAssetImport,
     addTask,
     retryTranscription,
     cancelTranscription,
     deleteTranscription,
     openTranscriptionResult,
     getTranscriptionStatus,
-    getTranscriptionText,
-    checkTranscriptionNecessity,
     computeWillUseTranscription,
-    ensureTranscriptions,
   };
 }

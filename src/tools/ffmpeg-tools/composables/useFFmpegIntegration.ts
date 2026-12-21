@@ -14,7 +14,7 @@
 
 import { useRouter } from "vue-router";
 import { llmChatRegistry } from "@/tools/llm-chat/llm-chat.registry";
-import { transcriptionRegistry } from "@/tools/transcription/transcription.registry";
+import { useTranscriptionStore } from "@/tools/transcription/stores/transcriptionStore";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
@@ -63,12 +63,9 @@ export function useFFmpegIntegration() {
       const asset = await assetManager.importAssetFromPath(path);
       if (!asset) throw new Error("资产导入失败");
 
-      // 2. 添加转写任务，并请求激活工作台
-      const submitted = await transcriptionRegistry.addTask(asset, undefined, {
-        activateWorkbench: true,
-      });
-
-      if (!submitted) return;
+      const transcriptionStore = useTranscriptionStore();
+      await transcriptionStore.submitTask(asset);
+      transcriptionStore.pendingWorkbenchAssetId = asset.id;
       router.push("/transcription");
       customMessage.success("已发送至转写工具");
     } catch (error) {

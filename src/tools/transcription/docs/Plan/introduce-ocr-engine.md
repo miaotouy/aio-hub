@@ -1,6 +1,6 @@
 # 计划：在多模态转写中引入本地 OCR 引擎支持
 
-> 状态：主体代码已实施，OCR/VLM 行为验证待补
+> 历史方案。当前图片与 PDF 的 OCR 由 [Bun 转写运行时](../../../../backend/chat/transcription-runtime.ts) 装配，执行和验证入口见[转写架构](../../ARCHITECTURE.md)。
 
 本计划旨在为 `transcription`（多模态转写）工具的图片转写模块引入本地/轻量级 OCR 引擎支持，作为原有 VLM（视觉大模型）转写方案的平替。
 
@@ -45,7 +45,7 @@ export interface ImageSpecificConfig extends TypeSpecificConfig {
 
 - **`vlm` 模式**：执行原有的 VLM 视觉转写逻辑。
 - **`ocr` 模式**：
-  1. **实例化注册表**：静态导入并实例化 [`SmartOcrRegistry`](../../../smart-ocr/smart-ocr.registry.ts)。
+  1. **实例化注册表**：静态导入并实例化当时的 `SmartOcrRegistry`。
   2. **智能切图与单图兼容**：
      - 调用 `ocrRegistry.sliceImage(img, slicerConfig, task.assetId)`。
      - _优雅设计_：若 `config.enableImageSlicer` 为 `false`，则将 `aspectRatioThreshold` 临时设为 `99999` 传给 `sliceImage`，使其自动跳过切图，直接返回整张图的单个 `ImageBlock`。

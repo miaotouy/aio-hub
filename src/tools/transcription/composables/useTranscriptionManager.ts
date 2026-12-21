@@ -29,7 +29,6 @@ export function useTranscriptionManager() {
   return {
     addTask,
     openTranscriptionResult,
-    retryTask: addTask,
     cancelTask: store.cancelTask,
     getTranscriptionText,
     deleteTranscription,

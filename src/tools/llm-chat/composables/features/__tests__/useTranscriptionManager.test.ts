@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from "@/shared/chat/default-settings";
 import { normalizeTranscriptionSettings } from "@/shared/transcription/settings";
 
 const mocks = vi.hoisted(() => ({
-  addTask: vi.fn(),
+  submitTask: vi.fn(),
   deleteTranscription: vi.fn(),
   getAssetById: vi.fn(),
   getProfileById: vi.fn(),
@@ -54,16 +54,11 @@ vi.mock("@/tools/transcription/composables/useTranscriptionManager", () => ({
   }),
 }));
 
-vi.mock("@/tools/transcription/transcription.registry", () => ({
-  transcriptionRegistry: {
-    addTask: mocks.addTask,
-    getTranscriptionText: vi.fn(),
-    cancelTask: vi.fn(),
-  },
-}));
-
 vi.mock("@/tools/transcription/stores/transcriptionStore", () => ({
-  useTranscriptionStore: () => ({ getTaskByAssetId: mocks.getTaskByAssetId }),
+  useTranscriptionStore: () => ({
+    submitTask: mocks.submitTask,
+    getTaskByAssetId: mocks.getTaskByAssetId,
+  }),
 }));
 
 vi.mock("@/tools/transcription/result-state", () => ({
@@ -81,10 +76,6 @@ vi.mock("@/utils/logger", () => ({
     warn: vi.fn(),
     error: vi.fn(),
   }),
-}));
-
-vi.mock("@/utils/errorHandler", () => ({
-  createModuleErrorHandler: () => ({ handle: vi.fn() }),
 }));
 
 vi.mock("@/platform/native/events", () => ({ listen: vi.fn() }));
@@ -124,25 +115,6 @@ describe("useTranscriptionManager - total enable switch", () => {
     expect(
       manager.computeWillUseTranscription(imageAsset, "model-1", "profile-1")
     ).toBe(false);
-    expect(
-      manager.checkTranscriptionNecessity(imageAsset, "model-1", "profile-1")
-    ).toBe(false);
-  });
-
-  it("does not create or wait for transcription tasks when disabled", async () => {
-    const manager = useTranscriptionManager();
-    const assets = [imageAsset];
-
-    const updatedAssets = await manager.ensureTranscriptions(
-      assets,
-      "model-1",
-      "profile-1",
-      new Set([imageAsset.id])
-    );
-
-    expect(updatedAssets).toEqual(new Map([[imageAsset.id, imageAsset]]));
-    expect(mocks.getAssetById).not.toHaveBeenCalled();
-    expect(mocks.addTask).not.toHaveBeenCalled();
   });
 });
 
@@ -172,9 +144,6 @@ it("uses the configured reference model when no explicit chat model is supplied"
     id: "profile",
     models: [{ id: "model", capabilities: { vision: true } }],
   });
-  expect(
-    useTranscriptionManager().checkTranscriptionNecessity(imageAsset)
-  ).toBe(false);
   expect(
     useTranscriptionManager().computeWillUseTranscription(
       { ...imageAsset, metadata: {} },
@@ -211,13 +180,13 @@ it.each(["image", "audio", "video", "document"] as const)(
       slicerConfig: { minCutHeight: 480 },
     });
     Object.assign(mocks.settings, { value: settings });
-    mocks.addTask.mockResolvedValueOnce({ id: "accepted" });
+    mocks.submitTask.mockResolvedValueOnce({ id: "accepted" });
     const asset = { ...imageAsset, id: `reactive-${kind}`, type: kind };
     await expect(useTranscriptionManager().addTask(asset)).resolves.toEqual({
       id: "accepted",
     });
-    const config = mocks.addTask.mock.lastCall![1];
-    expect(mocks.addTask.mock.lastCall![0]).toBe(asset);
+    const config = mocks.submitTask.mock.lastCall![1];
+    expect(mocks.submitTask.mock.lastCall![0]).toBe(asset);
     expect(normalizeTranscriptionSettings(config, true)).toEqual(config);
     expect(structuredClone(config)).toEqual(config);
     expect(config[kind].modelIdentifier).toBe("saved:chosen");
@@ -232,7 +201,7 @@ it.each(["image", "audio", "video", "document"] as const)(
       additionalPrompt: "extra instructions",
       enableRepetitionDetection: false,
     });
-    expect(mocks.addTask.mock.lastCall![1]).toMatchObject({
+    expect(mocks.submitTask.mock.lastCall![1]).toMatchObject({
       [kind]: { modelIdentifier: "explicit:chosen" },
       additionalPrompt: "extra instructions",
       enableRepetitionDetection: false,

@@ -14,9 +14,9 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { Asset, AssetSidecarAction } from "@/types/asset-management";
 
-const errorHandler = createModuleErrorHandler("transcription/registry");
+const errorHandler = createModuleErrorHandler("transcription/presentation");
 
-const logger = createModuleLogger("transcription/registry");
+const logger = createModuleLogger("transcription/presentation");
 
 export async function openTranscriptionViewer(asset: Asset): Promise<void> {
   const derived = asset.metadata?.derived?.transcription;

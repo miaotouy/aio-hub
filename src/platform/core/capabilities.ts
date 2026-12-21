@@ -18,7 +18,6 @@ import { platform } from "../native/os";
 const definitions = {
   backgroundJsRuntime: { label: "后台 JavaScript 运行时", windowsOnly: false },
   systemCodeFormatting: { label: "系统代码格式化", windowsOnly: false },
-  windowAutomation: { label: "窗口绑定和方案执行", windowsOnly: true },
   screenCapture: { label: "屏幕监控", windowsOnly: true },
   externalPlayerOverlay: { label: "外部播放器弹幕覆盖", windowsOnly: true },
 } as const;

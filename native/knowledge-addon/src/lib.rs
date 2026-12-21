@@ -13,8 +13,6 @@ mod symlink_mover;
 #[cfg(feature = "electron-host")]
 mod system_pulse;
 #[cfg(feature = "electron-host")]
-mod window_automation;
-#[cfg(feature = "electron-host")]
 mod external_player;
 #[cfg(feature = "electron-host")]
 mod system_wallpaper;

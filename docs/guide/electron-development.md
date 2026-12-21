@@ -246,7 +246,7 @@ Linux 的 agent 启动先复用现有当前用户桌面会话，补齐运行目�
 
 `scripts/prepare-background-runtime.ts` 供 Tauri 与 Electron 共用，从根 `packageManager` 读取 Bun 版本，校验官方归档 SHA-256，并生成同一 `worker.cjs`。已安装的相同可执行文件会复用，便于 Windows 多实例继续运行。
 
-开发态资源位于 `.dev-data/electron/app/background-runtime/`，原生模块和 `renderer/tokenizers/` 位于宿主根；HMR 启动复用 Vite 资产生成器准备 gzip tokenizer。目录/安装包中，Bun 与 Worker 位于 `resources/background-runtime/`，原生模块与 tokenizer 通过 ASAR 解包规则落入 `resources/app.asar.unpacked/`，后台 OCR 的 Worker、WASM 和语言包位于同级 `ocr-runtime/` 子目录。Main 将 `app.asar.unpacked` 作为上下文资源根。代码格式化与窗口自动化的 Electron Worker 随主进程放在 `app.asar`。打包后的前台 OCR 通过应用协议加载随包的浏览器 Worker，并与后台共用 WASM 和语言包。Vite 开发服务继续直接提供 `public/tesseract-lang/`。
+开发态资源位于 `.dev-data/electron/app/background-runtime/`，原生模块和 `renderer/tokenizers/` 位于宿主根；HMR 启动复用 Vite 资产生成器准备 gzip tokenizer。目录/安装包中，Bun 与 Worker 位于 `resources/background-runtime/`，原生模块与 tokenizer 通过 ASAR 解包规则落入 `resources/app.asar.unpacked/`，后台 OCR 的 Worker、WASM 和语言包位于同级 `ocr-runtime/` 子目录。Main 将 `app.asar.unpacked` 作为上下文资源根。代码格式化的 Electron Worker 随主进程放在 `app.asar`。打包后的前台 OCR 通过应用协议加载随包的浏览器 Worker，并与后台共用 WASM 和语言包。Vite 开发服务继续直接提供 `public/tesseract-lang/`。
 
 Windows 真实 Tauri / Electron Bun 已验证流式、取消与刷新后进程保持；Electron 目录分发包通过真实启动、模型请求与正常退出检查，随包 Bun 另使用实际解包原生模块及 tokenizer 完成长图切片和精确计费验证。Worker 异常退出后的请求失败与配置重新加载也已由真实子进程集成覆盖；持久任务中断记录已在 Windows 双桌面验证。
 
@@ -532,7 +532,9 @@ Windows 生产资源已验证硬链接、文件/目录符号链接、镜像结�
 
 ## 屏幕采集与原生 OCR
 
-Windows Electron 接通 `capture_screen_rect`、`check_native_ocr_availability`、`native_ocr`。`electron/image-capture.ts` 通过 `ImageCaptureRuntime` 复用共享 Rust GDI/WinRT 核心。`screenCapture` 能力在 Windows 开放；窗口自动化也已接通，播放器覆盖层按后续进度接续。
+Windows Electron 通过独立的 `capture_screen_rect` 命令采集屏幕，并提供 `check_native_ocr_availability` 和 `native_ocr`。`electron/image-capture.ts` 通过 `ImageCaptureRuntime` 复用共享 Rust GDI/WinRT 核心。`screenCapture` 能力在 Windows 开放。
+
+`wa_get_self_pid` 由宿主直接返回自身进程 ID，供开发控制核对原生文件对话框所属的应用实例。
 
 采集使用物理像素和每显示器 DPI 环境，保留原 aHash 与变化帧 PNG 契约。监控框上报物理边界及自身缩放，内容区按逻辑边框/标题栏内收；Electron 坐标转换考虑显示器原点。首次打开位于主窗口内，既有位置通过保存配置恢复。
 
@@ -541,12 +543,6 @@ Windows Electron 接通 `capture_screen_rect`、`check_native_ocr_availability`�
 透明组件窗口应用主题时保留透明底色，跳过 DWM 背景材质；包括 `none` 在内的材质调用也会使其内容区变为不透明。此规则同时用于初次加载、刷新和主题重应用。
 
 Windows 生产资源已验证合成中英文图片识别、Smart OCR 导入/结果/历史、物理截图像素与去重、监控框预览/字幕以及缓存导航、停止、刷新和关窗。证据与后续验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
-
-## Windows 窗口自动化
-
-八个 `wa_*` 命令通过 `electron/window-automation.ts` 和独立原生辅助进程复用共享 Rust Windows 核心。支持真实窗口选择、客户区截图/取色、后台子窗口消息，以及临时切换焦点的 SendInput 前台输入。截图返回 ArrayBuffer，工作台的取点、颜色判断与 OCR 沿用既有前端流程。
-
-动作全局串行，窗口/文档拥有各自队列。刷新与关窗取消排队动作，已开始的输入完成按键释放与焦点/光标恢复；目标调用超过 5 秒则回收辅助进程。退出等待清理完成，进程清理失败时停止接受新动作。Windows 已验证实际动作流、截图取点、后台/前台输入、真实辅助进程超时和双窗口生命周期，具体证据见执行待办。
 
 ## 系统代码格式化与环境检测
 

@@ -30,7 +30,6 @@
 | 文件与 Git 工作台 | 各平台真实文件、仓库和外部认证 | 文件读取／编辑／保存；目录搜索、清理、查重、符号链接移动；旧 Office 的可用转换引擎；Git 提交、改写、stash 往返和认证；画布差异／提交。 | [Electron 领域接线](../guide/electron-development.md)、[文件操作器](../../src/tools/aio-file-operator/ARCHITECTURE.md)、[画布](../../src/tools/web-canvas/ARCHITECTURE.md) |
 | 系统与受管网页 | macOS／Linux 对应桌面环境 | 系统指标、可选 GPU 降级、格式化引擎查找与退出；macOS 受管浏览能力、系统代理及凭据服务，Linux 按实际问题复验。macOS 受管页面能力当前保持关闭，开放前先确认实现范围。 | [系统脉搏](../../src/tools/system-pulse/ARCHITECTURE.md)、[网页蒸馏室](../../src/tools/web-distillery/ARCHITECTURE.md) |
 | 壁纸探测 | macOS、GNOME、KDE | 系统 API 返回路径、多屏结果、文件定位、预览失败；macOS 自动化权限拒绝；GNOME 明暗主题；KDE 配置与第三方壁纸差异。 | [壁纸探测架构](../../src/tools/wallpaper-detector/ARCHITECTURE.md) |
-| 中心坐标取点 | Windows 真实 Tauri 与目标窗口 | 标定原点，分别验证四象限及极坐标点击；前台／后台各执行一次，缩放窗口后核对原点跟随。雷达预览仍为后续功能候选。 | [窗口自动化架构](../../src/tools/window-automator/ARCHITECTURE.md) |
 | 原生窗口与媒体 | 实际打包窗口与多显示器环境 | 本地音视频分段读取和进度拖动；标题栏拖动、窗口缩放、外部文件落点、原生选择／另存为／取消；分离输入窗操作面板的替换、折叠、关闭与滚动。 | [本地媒体](../architecture/local-media-playback.md)、[聊天界面](../../src/tools/llm-chat/docs/architecture/chat-area-ui.md) |
 | 其余工作台交互 | 桌面隔离实例 | Key 慢请求停止／关闭后的归属；OCR 保存失败重试；Agent 覆盖导入、拖放与取消；分支导出和导出取消；工具启停、任务中心审批／取消、子 Agent 完整派发与父会话投递；素材重入／删除、Skill／用户档案二次编辑、世界书条目编辑和语义检索、网页抓取中取消。 | [开发控制指南](../guide/dev-control.md)、[工具总览](../architecture/tools-architecture-overview.md) |
 

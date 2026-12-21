@@ -47,7 +47,6 @@ module.exports = {
     "main.cjs",
     "preload.cjs",
     "code-formatter-worker.cjs",
-    "window-automation-worker.cjs",
     "icon.png",
     "package.json",
     "renderer/**/*",

@@ -17,7 +17,6 @@ import { getHostCapability } from "../core/capabilities";
 /** 与各宿主当前接通的业务后端保持一致。 */
 export function getNativeDesktopCapabilities() {
   return {
-    windowAutomation: getHostCapability("windowAutomation").available,
     screenCapture: getHostCapability("screenCapture").available,
     externalPlayerOverlay: getHostCapability("externalPlayerOverlay").available,
   };

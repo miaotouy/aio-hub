@@ -136,7 +136,6 @@ windows = { version = "0.58", features = [
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
-    "Win32_Storage_Xps",
     "Win32_Storage_FileSystem",
     "Globalization",
     "Win32_System_Threading",

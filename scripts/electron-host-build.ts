@@ -8,12 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Compile every host entrypoint before publishing any output. */
 export async function compileElectronHost() {
   const results = [];
-  for (const name of [
-    "main",
-    "preload",
-    "window-automation-worker",
-    "code-formatter-worker",
-  ]) {
+  for (const name of ["main", "preload", "code-formatter-worker"]) {
     const result = await Bun.build({
       entrypoints: [path.join(root, "electron", name + ".ts")],
       naming: name + ".cjs",

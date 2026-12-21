@@ -101,9 +101,9 @@
 
 #### 4. Rust 后端原生能力层 (Rust Backend Layer)
 
-- Windows 专属的 `capture_screen_rect` 由 `src-tauri/src/screen_capture.rs` 共享实现；Tauri 的 `commands/window_automator.rs` 保留薄 command，Electron 通过 `ImageCaptureRuntime` 适配，复用 GDI 采集、aHash 与 PNG 编码。
+- Windows 专属的 `capture_screen_rect` 由 `src-tauri/src/screen_capture.rs` 共享实现；Tauri 的 `commands/ocr.rs` 保留薄 command，Electron 通过 `ImageCaptureRuntime` 适配，复用 GDI 采集、aHash 与 PNG 编码。
 - 利用 Windows GDI API 直接抓取指定绝对坐标区域的屏幕像素，线程临时进入 per-monitor-v2 DPI 环境，退出时恢复。尺寸、面积、坐标溢出和虚拟桌面边界在分配前校验，DC、位图与选择对象按作用域回收。
-- Electron Windows 开放 `screenCapture` 能力；窗口自动化与外部播放器覆盖层各自保持独立能力状态。透明组件窗口应用主题时保留透明底色，跳过会覆盖 alpha 的 DWM 背景材质，确保初次加载、主题变更和刷新时内容区可透视。
+- Electron Windows 开放 `screenCapture` 能力。透明组件窗口应用主题时保留透明底色，跳过会覆盖 alpha 的 DWM 背景材质，确保初次加载、主题变更和刷新时内容区可透视。
 - 监控框复用保存配置和窗口定位接口，首次放在主窗口内。Electron 使用显示器原点感知的 DIP/物理坐标转换，避免直接按缩放乘除虚拟桌面原点。
 - 空闲预览随工作台可见性启停；显式启动的 OCR 监控在缓存页面切换时持续运行，用户停止或实际卸载时结束。
 

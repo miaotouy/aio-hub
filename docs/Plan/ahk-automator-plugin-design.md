@@ -2,7 +2,7 @@
 
 > 状态：独立 Windows Sidecar 已实施。脚本执行与暂停、视觉资产拾取、基础录制与拖拽回放、AI 精炼和 OCR 后处理已有实现。详细进展见插件 [README](../../plugins/aiohub-ahk-automator/README.md)。
 > **核心理念**: 录制 → AI 精炼 → 人微调
-> **定位**: 独立 AHK 自动化插件（与主应用内置的 Window Automator 并存）
+> **定位**: 独立 AHK 自动化插件（设计时与主应用内置的 Window Automator 并存）
 
 ---
 
@@ -18,7 +18,7 @@
 | 模式识别和抽象         | 慢          | ✅ 极强         |
 | 写 AHK 脚本            | 需要学习    | ✅ 训练数据充足 |
 
-**结论**：以 AHK v2 为编排语言，利用 AI 对 AHK 的天然熟悉度，通过"操作录制"解决坐标来源问题，形成三阶段渐进精炼流水线。作为独立插件（`ahk-automator`）发布，不影响主应用内置的 `window-automator`。
+**结论**：以 AHK v2 为编排语言，利用 AI 对 AHK 的天然熟悉度，通过"操作录制"解决坐标来源问题，形成三阶段渐进精炼流水线。原方案将 `ahk-automator` 作为独立插件发布，同时保留当时内置的 `window-automator`。
 
 ### 1.1 立项时的基础架构依赖
 
@@ -26,9 +26,9 @@
 
 - **插件侧独立 Sidecar**：AHK Automator 作为独立插件拥有自己的 Rust Sidecar 进程，由主应用通过 [`sidecar_plugin_manager.rs`](../../src-tauri/src/commands/sidecar_plugin_manager.rs) 的 `sidecar_spawn_resident` spawn。该 Sidecar 负责与 Windows API 交互、OCR 调用中转、全局输入 hook、AHK 进程管理。前端通过 JSON-RPC 与 Sidecar 通信。
 - **OCR 多引擎能力**：集成 Windows OCR（系统级，代码在 [`ocr.rs`](../../src-tauri/src/commands/ocr.rs) 可直接搬入插件侧）和 PaddleOCR（已是完整独立 Sidecar 插件，见 [`plugins/aiohub-paddle-ocr/`](../../plugins/aiohub-paddle-ocr/manifest.json)，通过 Broker 转发协议调用），供运行时脚本或截图拾取器调用。
-- **原子操作层**：插件 Sidecar 暴露一组底层 Windows 操作。现有 7 个命令（`get_windows` / `get_pixel` / `capture_window` / `send_click` / `send_key` 等）已在 [`window_automator.rs`](../../src-tauri/src/commands/window_automator.rs) 实现，将整体搬入插件侧，不再走 Tauri invoke，改为 Sidecar 内部直接调用。
+- **原子操作层**：插件 Sidecar 暴露一组底层 Windows 操作。现有 7 个命令（`get_windows` / `get_pixel` / `capture_window` / `send_click` / `send_key` 等）已在 [`window_automator.rs`](https://github.com/miaotouy/aio-hub/blob/023bc63ac10201bf0f663bf49d642fd55c29a3d0/src-tauri/src/commands/window_automator.rs) 实现，将整体搬入插件侧，不再走 Tauri invoke，改为 Sidecar 内部直接调用。
 - **插件化发布路径**：遵循 [`paddle-ocr`](../../plugins/aiohub-paddle-ocr/manifest.json) 已踩通的完整模式——`manifest.json` + `sidecar.resident` + `methods` + `contributions` + `ui.component`。AHK Automator 的 manifest 对外暴露管家式方法（第 7.2 节），贡献点注册为自动化引擎。
-- **现有可复用资产**：截图拾取器前端交互（[`useScreenshotPicker.ts`](../../src/tools/window-automator/composables/useScreenshotPicker.ts)）、窗口绑定逻辑（[`useWindowBinding.ts`](../../src/tools/window-automator/composables/useWindowBinding.ts)）、方案持久化（`useFlowPersistence.ts`）均可直接复用。
+- **现有可复用资产**：截图拾取器前端交互（[`useScreenshotPicker.ts`](https://github.com/miaotouy/aio-hub/blob/023bc63ac10201bf0f663bf49d642fd55c29a3d0/src/tools/window-automator/composables/useScreenshotPicker.ts)）、窗口绑定逻辑（[`useWindowBinding.ts`](https://github.com/miaotouy/aio-hub/blob/023bc63ac10201bf0f663bf49d642fd55c29a3d0/src/tools/window-automator/composables/useWindowBinding.ts)）、方案持久化（`useFlowPersistence.ts`）均可直接复用。
 
 ---
 

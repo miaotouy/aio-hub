@@ -388,7 +388,7 @@ interface PluginOcrEngineConfig {
 
 - `name`、`method` 和 capabilities 每次从当前 manifest 解析；找不到显式 `contributionId` 时直接失败，不按方法名回退。
 - 旧配置仅在已知映射、唯一匹配方法的 contribution 或唯一 OCR contribution 时自动迁移（见 `platform/config-migration.ts`）；有歧义时要求用户重新选择。
-- Smart OCR、实时字幕和窗口自动化共用该迁移器。
+- Smart OCR 和实时字幕共用该迁移器。
 
 ---
 

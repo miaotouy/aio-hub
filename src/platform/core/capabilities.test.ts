@@ -33,7 +33,6 @@ vi.mock("./env", () => ({
 }));
 vi.mock("../native/os", () => ({ platform: vi.fn(() => host.os) }));
 const windowsFeatures: HostCapability[] = [
-  "windowAutomation",
   "screenCapture",
   "externalPlayerOverlay",
 ];
@@ -61,7 +60,6 @@ describe("宿主业务能力契约", () => {
       expect(() => requireHostCapability(capability)).not.toThrow();
     }
     expect(getNativeDesktopCapabilities()).toEqual({
-      windowAutomation: true,
       screenCapture: true,
       externalPlayerOverlay: true,
     });
@@ -84,7 +82,6 @@ describe("宿主业务能力契约", () => {
       expect(() => requireHostCapability(capability)).not.toThrow();
     }
     expect(getNativeDesktopCapabilities()).toEqual({
-      windowAutomation: true,
       screenCapture: true,
       externalPlayerOverlay: true,
     });

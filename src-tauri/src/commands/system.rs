@@ -24,6 +24,13 @@ pub struct AppState {
     pub minimize_to_tray: Mutex<bool>,
 }
 
+/// 供 Windows 原生对话框自动化定位当前应用实例。
+#[cfg(windows)]
+#[tauri::command]
+pub fn wa_get_self_pid() -> u32 {
+    std::process::id()
+}
+
 // 简单的 greet 命令
 #[tauri::command]
 pub fn greet(name: &str) -> String {

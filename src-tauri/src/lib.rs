@@ -24,8 +24,6 @@ mod symlink_mover;
 mod system_pulse;
 mod ocr;
 mod screen_capture;
-#[cfg(windows)]
-mod window_automation;
 mod events;
 mod frontend_monitor;
 #[cfg(desktop)]

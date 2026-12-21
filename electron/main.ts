@@ -100,7 +100,6 @@ import { SymlinkMover } from "./symlink-mover";
 import { SystemPulse } from "./system-pulse";
 import { WebDistillery, distilleryNetworkOptions } from "./web-distillery";
 import { ImageCapture } from "./image-capture";
-import { WindowAutomation } from "./window-automation";
 import { CodeFormatter } from "./code-formatter";
 import { BackgroundRuntime } from "./background-runtime";
 import { spawnBackgroundBun } from "./background-bun-process";
@@ -345,13 +344,6 @@ const codeFormatter = new CodeFormatter({
     { stdio: "pipe", execArgv: [], serviceName: "AIO Hub Code Formatter" }
   ),
 });
-const windowAutomation = new WindowAutomation({
-  spawnWorker: () => utilityProcess.fork(
-    path.join(hostRoot, "window-automation-worker.cjs"),
-    [path.join(hostRoot, "native-runtime/knowledge-addon.node")],
-    { stdio: "pipe", execArgv: [], serviceName: "AIO Hub Window Automation" }
-  ),
-});
 const webDistillery = new WebDistillery(app.getAppPath(), { networkOptions: () => distilleryNetworkOptions(app.getPath("userData")) });
 const contentDeduplicator = new ContentDeduplicator(app.getAppPath(), { trashItem: file => shell.trashItem(file), emit: publishOwned });
 const fileWatches = new FileWatches((owner, message) => {
@@ -567,7 +559,6 @@ function disposeDocument(contentsId: number) {
   systemPulse.disposeOwner(contentsId);
   webDistillery.disposeOwner(contentsId);
   imageCapture.disposeOwner(contentsId);
-  windowAutomation.disposeOwner(contentsId);
   externalPlayer.disposeOwner(contentsId);
   shellProcesses.disposeOwner(contentsId);
   colorPicker.disposeOwner(contentsId);
@@ -1151,7 +1142,7 @@ const hostShutdown = new HostShutdown({
       () => directoryJanitor.shutdown(), () => contentDeduplicator.shutdown(),
       () => directorySearch.shutdown(), () => symlinkMover.shutdown(),
       () => systemPulse.shutdown(), () => webDistillery.shutdown(),
-      () => imageCapture.shutdown(), () => windowAutomation.shutdown(),
+      () => imageCapture.shutdown(),
       () => codeFormatter.shutdown(),
        () => externalPlayer.shutdown(),
       () => shellProcesses.shutdown(),
@@ -1479,15 +1470,8 @@ async function command(
     case "format_code":
     case "code_formatter_status":
       return codeFormatter.runCommand(contents.id, name, args);
-    case "wa_get_windows":
     case "wa_get_self_pid":
-    case "wa_get_pixel":
-    case "wa_capture_window":
-    case "wa_send_click":
-    case "wa_send_keypress":
-    case "wa_get_client_rect":
-    case "wa_is_window_valid":
-      return windowAutomation.runCommand(contents.id, name, args);
+      return process.pid;
     case "capture_screen_rect":
     case "check_native_ocr_availability":
     case "native_ocr":

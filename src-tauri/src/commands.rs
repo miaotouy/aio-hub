@@ -49,8 +49,6 @@ pub mod system_pulse;
 pub mod vcp_admin_panel;
 pub(crate) mod visual_preview;
 mod web_panel;
-#[cfg(windows)]
-pub mod window_automator;
 pub mod window_config;
 pub mod window_effects;
 pub mod window_manager;
@@ -88,9 +86,6 @@ pub use sidecar_plugin::*;
 pub use sidecar_plugin_manager::*;
 pub use system::*;
 pub use system_pulse::*;
-
-#[cfg(windows)]
-pub use window_automator::*;
 pub use window_config::*;
 pub use window_effects::*;
 pub use window_manager::*;
@@ -257,23 +252,8 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         bring_danmaku_overlay_to_top,
         #[cfg(windows)]
         set_danmaku_overlay_zorder,
-        // 窗口自动化助手 (Window Automator) 命令
-        #[cfg(windows)]
-        wa_capture_window,
-        #[cfg(windows)]
-        wa_get_client_rect,
-        #[cfg(windows)]
-        wa_get_pixel,
         #[cfg(windows)]
         wa_get_self_pid,
-        #[cfg(windows)]
-        wa_get_windows,
-        #[cfg(windows)]
-        wa_is_window_valid,
-        #[cfg(windows)]
-        wa_send_click,
-        #[cfg(windows)]
-        wa_send_keypress,
         // 实时字幕 OCR - 屏幕区域截屏
         #[cfg(windows)]
         capture_screen_rect,

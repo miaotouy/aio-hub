@@ -61,9 +61,6 @@ export const DEFAULT_TOOLS_ORDER = [
   "/content-deduplicator",
   "/wallpaper-detector",
 
-  // 自动化
-  "/window-automator",
-
   // 开发工具
   "/api-tester",
   "/llm-call-log",

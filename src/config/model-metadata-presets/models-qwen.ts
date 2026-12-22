@@ -66,9 +66,44 @@ const qwenFlagshipCapabilities = {
 export const qwenModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
     // === 通义千问系列模型 ===
-    // 官方模型页与缓存价格，2026-12-02 核对：
+    // 官方模型页与缓存价格，2026-12-21 核对：
+    // https://help.aliyun.com/zh/model-studio/qwen4-35b-a3b
     // https://help.aliyun.com/zh/model-studio/qwen4-max
     // https://help.aliyun.com/zh/model-studio/explicit-cache-qwen4
+    {
+      id: "model-qwen4-35b-a3b",
+      matchType: "model",
+      matchValue: "(?:^|/)qwen4-35b-a3b(?::[\\w.-]+)?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/qwen-color.svg",
+        group: "Qwen4",
+        tokenizer: "gpt4o",
+        contextLength: 1000000,
+        maxInputTokens: 983616,
+        maxOutputTokens: 262144,
+        capabilities: {
+          ...qwenVisionVideoCapabilities,
+          ...qwenBaseCapabilities,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["off", "low", "high", "xhigh"],
+          webSearch: true,
+        },
+        pricing: {
+          input: 0.4,
+          output: 2.4,
+          cacheHitInput: 0.02,
+          unit: "CNY",
+          note: "百炼北京每百万 token；5 分钟/1 小时显式缓存创建 ¥0.5/¥0.8。新加坡输入 ¥0.438、缓存命中 ¥0.022、输出 ¥2.625。",
+        },
+        description:
+          "Qwen4-35B-A3B：开源多模态 MoE，百炼支持 1M 上下文、图像和视频输入；思考模式最高输出 256K，关闭思考后为 128K。",
+      },
+      priority: 32,
+      enabled: true,
+      description: "Qwen4-35B-A3B 百炼规格与价格",
+    },
     {
       id: "model-qwen4-max",
       matchType: "model",

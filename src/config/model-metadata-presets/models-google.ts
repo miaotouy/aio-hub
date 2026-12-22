@@ -100,6 +100,19 @@ const geminiFlashIntroPricing = {
   note: "每百万 token，Google Cloud 全球端点优惠价，非全球端点加价 10%；输出含思考 token。优惠至 2026-12-31，2027-01-01 起输入/输出/缓存恢复 $1.50/$7.50/$0.15",
 };
 
+export const nanoBananaModels = ["2.1", "3"].map((version) => ({
+  version,
+  id: `gemini-nano-banana-${version}`,
+  matchValue: `(?:^|/)gemini-nano-banana-${version.replace(".", "\\.")}(?::[\\w.-]+)?$`,
+}));
+
+// 专用 API 使用独立能力，避免继承 Gemini 聊天模型的工具调用和输入模态。
+const geminiSpecialized = {
+  icon: "/model-icons/gemini-color.svg",
+  group: "Gemini",
+  tokenizer: "gemini",
+};
+
 export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
     // === Gemini 当前具体模型信息 ===
@@ -136,12 +149,40 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       description: `模型 ${model.id} 元数据规则`,
     })),
     {
-      id: "model-gemini-nano-banana-2.1",
+      id: "model-gemini-helium",
       matchType: "model",
-      matchValue: "gemini-nano-banana-2.1",
+      matchValue: "(?:^|/)gemini-helium(?:-latest)?(?::[\\w.-]+)?$",
+      useRegex: true,
+      properties: {
+        capabilities: {
+          ...gemini4ArgonCapabilities,
+          reasoningEffortOptions: ["minimal", "low", "medium", "high", "xhigh"],
+        },
+        contextLength: 1048576,
+        maxOutputTokens: 65536,
+        pricing: {
+          input: 1.5,
+          output: 7.5,
+          cacheHitInput: 0.075,
+          unit: "USD",
+          note: "每百万 token，Google Cloud 全球端点标准价；非全球端点加价 10%，输出含思考 token。",
+        },
+        releaseDate: "2026-12-18",
+        description:
+          "Gemini Helium：多模态推理与工具调用，默认思考强度 high。输入、思考与输出共享 1M 上下文，单段输出最高 65,536 token。",
+      },
+      priority: 36,
+      enabled: true,
+      description: "Gemini Helium 与 latest 别名",
+    },
+    ...nanoBananaModels.map(({ id, matchValue, version }) => ({
+      id: `model-${id}`,
+      matchType: "model" as const,
+      matchValue,
+      useRegex: true,
       properties: {
         contextLength: 131072,
-        maxOutputTokens: 32768,
+        maxOutputTokens: version === "3" ? 65536 : 32768,
         capabilities: {
           vision: true,
           video: true,
@@ -150,7 +191,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
           imageGeneration: true,
           iterativeRefinement: true,
           thinking: true,
-          thinkingConfigType: "none",
+          thinkingConfigType: "none" as const,
           toolUse: false,
           jsonOutput: false,
           prefixCompletion: false,
@@ -163,16 +204,176 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
           output: 7.5,
           cacheHitInput: 0.15,
           unit: "USD",
-          note: "每百万 token，Google Cloud 全球端点标准价；output 为文本与思考输出，图片输出 $30/百万 image tokens，1K/2K/4K 每张约 $0.034/$0.050/$0.113",
+          note: `每百万 token，Google Cloud 全球端点标准价；output 为文本与思考输出，图片输出 $30/百万 image tokens，1K/2K/4K 每张约 $0.034/$0.050/$0.113${version === "3" ? "，8K 约 $0.34，图层单独计费" : ""}`,
         },
-        releaseDate: "2026-10-06",
+        releaseDate: version === "3" ? "2026-12-08" : "2026-10-06",
         description:
-          "Nano Banana 2.1：图像生成与多轮编辑，支持视频参考、最多 14 张参考图、14 种宽高比和 1K/2K/4K 输出；temperature/topP/topK/seed/logprobs 参数会被 API 拒绝",
+          version === "3"
+            ? "Nano Banana 3：支持视频参考、多轮编辑、透明背景与图层拆分，14 种宽高比，最高 8K 输出。"
+            : "Nano Banana 2.1：图像生成与多轮编辑，支持视频参考、最多 14 张参考图、14 种宽高比和 1K/2K/4K 输出；temperature/topP/topK/seed/logprobs 参数会被 API 拒绝",
         recommendedFor: ["图像生成", "多轮图像编辑", "角色一致性"],
       },
       priority: 36,
       enabled: true,
-      description: "模型 gemini-nano-banana-2.1 元数据规则",
+      description: `模型 ${id} 元数据规则`,
+    })),
+    {
+      id: "model-gemini-decision-2",
+      matchType: "model",
+      matchValue: "(?:^|/)gemini-decision-2$",
+      useRegex: true,
+      properties: {
+        ...geminiSpecialized,
+        contextLength: 262144,
+        capabilities: {
+          decision: true,
+          vision: true,
+          video: true,
+          audio: true,
+          document: true,
+        },
+        pricing: {
+          input: 0.1,
+          output: 0,
+          unit: "USD",
+          note: "每百万输入 token，按输入计费",
+        },
+        releaseDate: "2026-12-15",
+        description:
+          "Gemini Decision 2：通过 Decisions API 对多模态输入做判断、选择和评分，每次最多 1000 个问题，返回校准概率。",
+      },
+      priority: 36,
+      enabled: true,
+      exclusive: true,
+      description: "Gemini Decision 2 多模态决策",
+    },
+    {
+      id: "model-lyria-4",
+      matchType: "model",
+      matchValue: "(?:^|/)lyria-4$",
+      useRegex: true,
+      properties: {
+        ...geminiSpecialized,
+        group: "Lyria",
+        contextLength: 1048576,
+        maxOutputTokens: 65536,
+        capabilities: { audio: true, musicGeneration: true },
+        releaseDate: "2026-12-15",
+        description:
+          "Lyria 4：通过 Gemini API 从文本或纯器乐音频生成与编辑歌曲，输出 48 kHz 立体声 MP3 或 WAV。每次生成或编辑 $0.10。",
+      },
+      priority: 36,
+      enabled: true,
+      exclusive: true,
+      description: "Lyria 4 音乐生成",
+    },
+    ...[
+      {
+        id: "gemini-transcribe-1",
+        contextLength: 1048576,
+        maxOutputTokens: 262144,
+        input: 1.25,
+        output: 7.5,
+        description:
+          "Gemini Transcribe 1：单次可转写 8 小时音频，支持逐词时间戳，15 分钟以内可区分说话人。",
+      },
+      {
+        id: "gemini-transcribe-live-1",
+        contextLength: 32768,
+        maxOutputTokens: 8192,
+        input: 2.5,
+        output: 15,
+        description:
+          "Gemini Transcribe Live 1：实时 PCM 音频转文字，返回中间与最终结果，每段连续会话最长 10 分钟。",
+      },
+    ].map(
+      ({ id, contextLength, maxOutputTokens, input, output, description }) => ({
+        id: `model-${id}`,
+        matchType: "model" as const,
+        matchValue: `(?:^|/)${id}$`,
+        useRegex: true,
+        properties: {
+          ...geminiSpecialized,
+          contextLength,
+          maxOutputTokens,
+          capabilities: { audio: true, asr: true },
+          features: { audio: true, streaming: id.includes("live") },
+          pricing: {
+            input,
+            output,
+            unit: "USD",
+            note: "每百万 token，音频输入、文本输出",
+          },
+          releaseDate: "2026-12-10",
+          description,
+        },
+        priority: 36,
+        enabled: true,
+        exclusive: true,
+        description: `${id} 语音转写`,
+      })
+    ),
+    {
+      id: "model-gemini-live-1",
+      matchType: "model",
+      matchValue: "(?:^|/)gemini-live-1$",
+      useRegex: true,
+      properties: {
+        ...geminiSpecialized,
+        contextLength: 131072,
+        maxOutputTokens: 65536,
+        capabilities: {
+          vision: true,
+          audio: true,
+          video: true,
+          audioGeneration: true,
+          toolUse: true,
+          webSearch: true,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["minimal", "low", "medium", "high"],
+        },
+        pricing: {
+          input: 0.75,
+          output: 4.5,
+          cacheHitInput: 0.0375,
+          unit: "USD",
+          note: "每百万 token，数值为文本价格；音频输入 $3、输出 $12，图像与视频输入 $1。",
+        },
+        releaseDate: "2026-12-16",
+        description:
+          "Gemini Live 1：通过 Live API 进行实时多模态对话，输出语音和转写，支持推理、搜索与函数调用。",
+      },
+      priority: 36,
+      enabled: true,
+      exclusive: true,
+      description: "Gemini Live 1 实时语音对话",
+    },
+    {
+      id: "model-gemini-live-duplex-1",
+      matchType: "model",
+      matchValue: "(?:^|/)gemini-live-duplex-1$",
+      useRegex: true,
+      properties: {
+        ...geminiSpecialized,
+        capabilities: {
+          audio: true,
+          video: true,
+          audioGeneration: true,
+          toolUse: true,
+          webSearch: true,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high"],
+        },
+        releaseDate: "2026-12-16",
+        description:
+          "Gemini Live Duplex 1：通过 Live Interactions API 进行全双工语音对话，支持实时视频与异步工具调用。音频 $0.09/分钟，音视频 $0.105/分钟，按秒计费。",
+      },
+      priority: 36,
+      enabled: true,
+      exclusive: true,
+      description: "Gemini Live Duplex 1 全双工语音对话",
     },
     {
       id: "model-gemini-3.8-live",
@@ -271,6 +472,13 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
         seconds: 15,
       },
       {
+        id: "gemini-omni-1.1-flash",
+        output: 260640,
+        videoPrice: 12,
+        deprecated: true,
+        seconds: 15,
+      },
+      {
         id: "gemini-omni-1.1-flash-preview",
         output: 57920,
         videoPrice: 17.5,
@@ -281,7 +489,8 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
     ].map((model) => ({
       id: `model-${model.id}`,
       matchType: "model" as const,
-      matchValue: model.id,
+      matchValue: `(?:^|/)${model.id.replace(".", "\\.")}$`,
+      useRegex: true,
       properties: {
         contextLength: 131072,
         maxOutputTokens: model.output,
@@ -308,7 +517,7 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
           note: `每百万 token，Google Cloud 标准价；output 为文本与思考输出，带同步音频的视频输出 $${model.videoPrice}/百万 video tokens，分辨率影响每秒 token 数；通过 Interactions API 使用`,
         },
         deprecated: model.deprecated,
-        releaseDate: model.release,
+        ...(model.release && { releaseDate: model.release }),
         description: `${model.id}：视频生成、编辑与延长，最长 ${model.seconds} 秒，支持同步音轨与 360p/720p/1080p/4K 输出${model.deprecated ? "；已废弃，建议迁移至 gemini-omni-1.2-flash" : "，支持独立视频超分辨率"}`,
       },
       priority: 36,
@@ -341,8 +550,10 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
     {
       id: "model-gemini-4-argon",
       matchType: "model",
-      matchValue: "gemini-4-argon",
+      matchValue: "(?:^|/)gemini-4-argon$",
+      useRegex: true,
       properties: {
+        group: "Gemini 4",
         capabilities: gemini4ArgonCapabilities,
         contextLength: 1048576,
         maxOutputTokens: 65536,
@@ -354,8 +565,9 @@ export const googleModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
           note: "每百万 token，Google Cloud 全球端点标准价，非全球端点加价 10%；2026-12-01 起恢复常规定价，输出含思考 token，仅支持隐式缓存",
         },
         releaseDate: "2026-10",
+        deprecated: true,
         description:
-          "Gemini 4 Argon：面向复杂软件工程、数学、科学与多步智能体任务；输入、思考与输出共享 1M 上下文，默认同步输出上限 65K，长解码最高 1M（扣除输入）",
+          "Gemini 4 Argon：自 2026-12-15 起，Gemini API 旧项目请求转至 Gemini 4 Carbon 并按 Carbon 计费，建议使用 gemini-4-carbon。",
         recommendedFor: [
           "复杂编码",
           "数学与科学推理",

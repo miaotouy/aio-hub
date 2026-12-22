@@ -55,7 +55,8 @@ export const videoGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
     {
       id: "media-params-gemini-omni-1.2-flash",
       matchType: "model",
-      matchValue: "gemini-omni-1.2-flash",
+      matchValue: "(?:^|/)gemini-omni-1[.][12]-flash$",
+      useRegex: true,
       properties: {
         mediaGenParams: {
           aspectRatioMode: {
@@ -465,6 +466,38 @@ export const videoGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
       enabled: true,
       description: "ByteDance Seedance / Doubao 视频生成参数规则",
     },
+
+    ...[
+      { version: "2-6", resolutions: ["720p", "1080p", "4k"] },
+      { version: "2-5", resolutions: ["480p", "720p", "1080p", "4k"] },
+      { version: "2-5-flash", resolutions: ["480p", "720p"] },
+    ].map(({ version, resolutions }) => ({
+      id: `media-params-seedance-${version}`,
+      matchType: "model" as const,
+      matchValue: `(?:^|/)(?:doubao-)?seedance-${version.replace("-", "[.-]")}(?:-\\d{6})?$`,
+      useRegex: true,
+      properties: {
+        mediaGenParams: {
+          aspectRatioMode: {
+            ratios: [
+              { label: "自适应", value: "adaptive" },
+              ...commonVideoAspectRatios,
+              { label: "21:9", value: "21:9" },
+            ],
+            resolutions: resolutions.map((value) => ({
+              label: value === "4k" ? "4K" : value,
+              value,
+            })),
+            defaultRatio: "adaptive",
+            defaultResolution: "720p",
+          },
+          duration: { supported: true, min: 4, max: 30, step: 1, default: 5 },
+        },
+      },
+      priority: 17,
+      enabled: true,
+      description: `Seedance ${version.replace("-", ".")} 分辨率与时长`,
+    })),
 
     // === Agnes Video 2.5 / V2.0 ===
     {

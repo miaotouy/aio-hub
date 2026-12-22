@@ -104,7 +104,8 @@ export const gpt6ModelDefinitions = [
   {
     id: "gpt-6.3-astra",
     name: "GPT-6.3 Astra",
-    matchValue: "^gpt-6\\.3-astra(?:-\\d{4}-\\d{2}-\\d{2})?$",
+    matchValue:
+      "(?:^|/)gpt-6\\.3-astra(?:-\\d{4}-\\d{2}-\\d{2})?(?::[\\w.-]+)?$",
     capabilities: { ...gpt61SolCapabilities, audio: true, video: true },
     pricing: { input: 8, output: 40, cacheHitInput: 0.4 },
     pricingNote:
@@ -295,6 +296,39 @@ export const openaiModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[
       priority: 31,
       enabled: true,
       description: "GPT-6.3 Astra Healthcare 模型元数据规则",
+    },
+    {
+      id: "model-gpt-6.2-cyber",
+      matchType: "model",
+      matchValue: "(?:^|/)gpt-6\\.2-cyber$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/openai.svg",
+        group: "OpenAI",
+        tokenizer: "gpt4o",
+        protocolPreferences: { chat: ["openai-responses"] },
+        contextLength: 1050000,
+        maxInputTokens: 922000,
+        maxOutputTokens: 128000,
+        capabilities: {
+          thinking: true,
+          thinkingConfigType: "none",
+          jsonOutput: true,
+        },
+        pricing: {
+          input: 40,
+          output: 200,
+          cacheHitInput: 2,
+          unit: "USD",
+          note: "每百万 token；输入超过 272K 时输入 $80、缓存命中 $4、输出 $300。",
+        },
+        description:
+          "GPT-6.2 Cyber：受限访问的纯文本推理模型，通过 Responses API 使用，需组织单独获批。",
+      },
+      priority: 31,
+      exclusive: true,
+      enabled: true,
+      description: "GPT-6.2 Cyber 文本能力与价格",
     },
     {
       id: "model-regex-gpt-6",

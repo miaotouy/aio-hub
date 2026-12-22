@@ -65,11 +65,37 @@ export const claudeOpus55Capabilities = {
 
 export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
-    // 官方模型页与价格页，2026-12-02 核对：
+    // 官方模型页与价格页，2026-12-21 核对：
     // https://platform.claude.com/docs/en/about-claude/models/overview
     // https://platform.claude.com/docs/en/about-claude/pricing
     // https://platform.claude.com/docs/en/models/haiku-5-5/overview
     ...[
+      {
+        id: "claude-opus-5-6",
+        name: "Claude Opus 5.6",
+        input: 4,
+        output: 20,
+        cacheHitInput: 0.2,
+        releaseDate: "2026-12-21",
+        knowledgeCutoff: "2026-10",
+        notBeforeRetirementDate: "2027-12-21",
+        note: "每百万 token；5 分钟缓存写入 $5，1 小时缓存写入 $8；Batch 半价",
+        description:
+          "Claude Opus 5.6：长程编程与知识工作，1M 上下文、128K 输出，自适应思考默认 medium。",
+      },
+      {
+        id: "claude-sonnet-5-6",
+        name: "Claude Sonnet 5.6",
+        input: 2,
+        output: 10,
+        cacheHitInput: 0.1,
+        releaseDate: "2026-12-21",
+        knowledgeCutoff: "2026-10",
+        notBeforeRetirementDate: "2027-12-21",
+        note: "每百万 token；5 分钟缓存写入 $2.50，1 小时缓存写入 $4；Batch 半价",
+        description:
+          "Claude Sonnet 5.6：兼顾响应速度与推理能力，1M 上下文、128K 输出，自适应思考默认 medium。",
+      },
       {
         id: "claude-fable-5-2",
         name: "Claude Fable 5.2",
@@ -112,7 +138,7 @@ export const anthropicModelRules: LegacyModelMetadataRule<ModelMetadataPropertie
     ].map((model) => ({
       id: `model-${model.id}`,
       matchType: "modelPrefix" as const,
-      matchValue: `^${model.id}(?:-|$)`,
+      matchValue: `(?:^|/|(?:^|[./])anthropic\\.)${model.id.replace(/-(\d)$/, "[.-]$1")}(?:[-@:]|$)`,
       useRegex: true,
       properties: {
         icon: "/model-icons/claude-color.svg",

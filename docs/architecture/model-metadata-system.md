@@ -1,7 +1,7 @@
 # 模型元数据系统架构
 
 > **状态**: Stable（v3 分层目录与跨端物化已落地）
-> **最后更新**: 2026-12-04
+> **最后更新**: 2026-12-21
 
 ---
 
@@ -73,6 +73,17 @@
 - 桌面设置页提供来源筛选、启停、手动更新、许可与状态查看。真实桌面操作验收集中见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)；移动端目录管理仍按[跨端计划](../Plan/model-metadata-system-optimization-plan.md)推进。
 
 服务商推荐 API 的结构化导入、逐 API 能力与网关原生转发描述留作后续候选，结合实际渠道的数据契约单独安排。模型协议偏好与固定绑定的选择顺序见[执行路由](./llm-execution-routing.md)。
+
+### 2026-12-21 目录更新
+
+本轮按厂商文档核对模型 ID、输入模态、输出上限、思考等级和价格。带渠道前缀的 ID 也可匹配厂商规格。价格采用规则注明的地区和标准档位，聚合渠道的实际费用以渠道账单为准。已保存模型在“设置 → 模型元数据 → 刷新模型配置”中预览并应用变更。
+
+- [Claude Opus / Sonnet 5.6](https://platform.claude.com/docs/en/models/overview) 支持官方、Bedrock 和聚合渠道的版本号写法。两款模型都提供五档思考强度，分别记录[缓存读写价格](https://platform.claude.com/docs/en/about-claude/pricing)。[GPT-6.2 Cyber](https://developers.openai.com/api/docs/models/gpt-6.2-cyber) 单独标注纯文本输入和访问条件，GPT-6.3 Astra 补充带渠道前缀的 ID。
+- [Google 更新日志](https://aistudio.google.com/docs/changelog)：新增 [Helium](https://docs.cloud.google.com/gemini/platform/models/gemini/helium)、Live 1、Live Duplex 1、Transcribe 1、Transcribe Live 1、Decision 2 和 Lyria 4。实时对话、转写、决策与音乐生成各用独立的能力集。Argon 和 Omni 1.1 Flash 标为弃用，原有请求分别转至 Carbon 和 Omni 1.2 Flash。
+- [DeepSeek Flash](https://api-docs.deepseek.com/zh-cn/updates/) 跟随官方 1214 版本，固定的 1017 快照仍按原版本识别。[GLM-5.4](https://docs.bigmodel.cn/cn/guide/models/glm-5.4) 增加图像、视频和文件输入，价格见[智谱定价](https://docs.bigmodel.cn/cn/guide/start/pricing)。[Qwen4-35B-A3B](https://help.aliyun.com/zh/model-studio/qwen4-35b-a3b) 采用百炼北京规格和价格。[MiniMax M4 与 Highspeed](https://platform.minimaxi.com/docs/guides/text-models-matrix) 共享五档思考能力，[价格](https://platform.minimaxi.com/docs/pricing/overview)分开维护。
+- 火山方舟：[Seed Evolving](https://docs.volcengine.com/docs/ark/latest-model?lang=zh) 和 [Seed / Coze 2.2 Turbo](https://docs.volcengine.com/docs/ark/coze-seed-2-2-turbo?lang=zh) 按各自支持的思考等级展示，音频与非音频价格见[模型价格](https://docs.volcengine.com/docs/ark/model-pricing?lang=zh)。
+- [Mistral 5 Flash](https://docs.mistral.ai/models/mistral-5-flash) 和 [Nano](https://docs.mistral.ai/models/mistral-5-nano) 同时识别 `5` 和 `5-0` 写法。[Muse Ember 1.1](https://dev.meta.ai/docs/muse-ember) 采用[全上下文统一价格](https://dev.meta.ai/docs/pricing-rate-limits)，[Glimmer 1.5](https://dev.meta.ai/docs/muse-glimmer) 增加视频输入、1M 上下文和量化版本 ID。
+- 媒体参数：[Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) 增加 8K 输出，与 [Seedream 5.5](https://docs.volcengine.com/docs/ark/seedream-5-5?lang=zh) 均标注透明 PNG 参数。[Seedance 2.6、2.5 和 2.5 Flash](https://docs.volcengine.com/docs/ark/seedance-2-5-and-2-6?lang=zh) 的时长范围为 4–30 秒，分辨率按型号区分。专用 API 和媒体参数的实际调用支持取决于渠道适配器。
 
 ### 2026-12-12 GPT-6.3 Astra
 

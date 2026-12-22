@@ -277,7 +277,7 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
     {
       id: "model-muse-wonder-ember",
       matchType: "model",
-      matchValue: "(?:^|/)(?:muse-wonder-1\\.0|muse-ember-1\\.0)$",
+      matchValue: "(?:^|/)(?:muse-wonder-1\\.0|muse-ember-1\\.[01])$",
       useRegex: true,
       properties: {
         icon: "/model-icons/meta-color.svg",
@@ -338,6 +338,27 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       description: "Muse Wonder 1.0 价格",
     },
     {
+      id: "model-muse-ember-1.1",
+      matchType: "model",
+      matchValue: "(?:^|/)muse-ember-1\\.1$",
+      useRegex: true,
+      properties: {
+        maxOutputTokens: 524288,
+        pricing: {
+          input: 0.07,
+          output: 0.35,
+          cacheHitInput: 0.002,
+          unit: "USD",
+          note: "Meta Model API Standard，每百万 token，所有上下文长度同价",
+        },
+        description:
+          "Muse Ember 1.1：面向批量多模态处理与智能体子任务，1M 上下文、512K 输出，支持 minimal 至 max 推理。",
+      },
+      priority: 39,
+      enabled: true,
+      description: "Muse Ember 1.1 价格与输出限制",
+    },
+    {
       id: "model-muse-ember-1.0",
       matchType: "model",
       matchValue: "(?:^|/)muse-ember-1\\.0$",
@@ -385,6 +406,32 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       priority: 38,
       enabled: true,
       description: "Muse Spark Open 模型与权重 ID",
+    },
+    {
+      id: "model-muse-glimmer-1.5",
+      matchType: "model",
+      matchValue:
+        "(?:^|/)muse-glimmer-1\\.5(?:-30b(?:-(?:bf16|nvfp4|gguf|int4))?)?(?::[\\w.-]+)?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/meta-color.svg",
+        group: "Meta",
+        tokenizer: "gpt4o",
+        contextLength: 1048576,
+        capabilities: {
+          vision: true,
+          video: true,
+          toolUse: true,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh"],
+        },
+        description:
+          "Muse Glimmer 1.5：30B 开放权重模型，支持图像与视频输入、并行工具调用和 1M 上下文，默认思考强度 xhigh。",
+      },
+      priority: 38,
+      enabled: true,
+      description: "Muse Glimmer 1.5 与 30B 量化版本",
     },
     {
       id: "model-muse-glimmer",
@@ -451,6 +498,39 @@ export const internationalModelRules: LegacyModelMetadataRule<ModelMetadataPrope
       enabled: true,
       description: "Ergo 1.0、Bedrock 原始与跨区域 ID",
     },
+    ...[
+      { variant: "flash", input: 0.21, output: 0.6, cacheHitInput: 0.025 },
+      { variant: "nano", input: 0.105, output: 0.3, cacheHitInput: 0.0125 },
+    ].map(({ variant, ...pricing }) => ({
+      id: `model-mistral-5-${variant}`,
+      matchType: "model" as const,
+      matchValue: `(?:^|/)mistral-5(?:-0)?-${variant}(?::[\\w.-]+)?$`,
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/mistral-color.svg",
+        group: "Mistral",
+        tokenizer: "gpt4o",
+        contextLength: 1048576,
+        maxOutputTokens: 256000,
+        capabilities: {
+          vision: true,
+          thinking: true,
+          toolUse: true,
+          jsonOutput: true,
+          prefixCompletion: true,
+        },
+        pricing: {
+          ...pricing,
+          unit: "USD",
+          note: "Mistral 官方每百万 token 标准价",
+        },
+        releaseDate: "2026-12-17",
+        description: `Mistral 5 ${variant === "flash" ? "Flash" : "Nano"} 公开预览：支持图文输入、推理、工具调用与结构化输出，1M 上下文、256K 输出。`,
+      },
+      priority: 38,
+      enabled: true,
+      description: `Mistral 5 ${variant} 与 5-0 别名`,
+    })),
     {
       id: "model-mistral-large-4",
       matchType: "model",

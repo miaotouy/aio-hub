@@ -53,7 +53,43 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       priority: 37,
       enabled: true,
       description:
-        "模型正则 GLM-5 系列（含渠道、量化和免费后缀）元数据规则；GLM-5.2 / GLM-5.3 由专用规则覆盖",
+        "模型正则 GLM-5 系列（含渠道、量化和免费后缀）元数据规则；GLM-5.2 至 GLM-5.4 由专用规则覆盖",
+    },
+    {
+      id: "model-glm-5.4",
+      matchType: "model",
+      matchValue: "(?:^|/)glm-5[.-]4(?:[-:]\\d{6,8})?(?::[\\w.-]+)?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/zai.svg",
+        group: "Z AI",
+        tokenizer: "gpt4o",
+        contextLength: 1000000,
+        maxOutputTokens: 131072,
+        pricing: {
+          input: 8,
+          output: 28,
+          cacheHitInput: 2,
+          unit: "CNY",
+          note: "智谱开放平台每百万 token；缓存存储限时免费",
+        },
+        capabilities: {
+          vision: true,
+          video: true,
+          document: true,
+          toolUse: true,
+          thinking: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high", "max"],
+          jsonOutput: true,
+        },
+        features: { streaming: true, functionCalling: true, vision: true },
+        description:
+          "GLM-5.4：支持图片、视频与文件输入，适合视觉编程和长程工具调用。1M 上下文、128K 输出，思考强度默认 max。",
+      },
+      priority: 38,
+      enabled: true,
+      description: "GLM-5.4 多模态模型规则",
     },
     {
       id: "model-glm-5.3",
@@ -477,10 +513,33 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       enabled: true,
       description: "豆包系列模型图标",
     },
-    {
-      id: "model-doubao-seed-evolving",
-      matchType: "model",
-      matchValue: "(?:^|/)doubao-seed-evolving(?:[-:.][\\w.-]+)?$",
+    ...[
+      {
+        id: "model-doubao-seed-evolving",
+        name: "Doubao Seed Evolving",
+        matchValue: "(?:^|/)doubao-seed-evolving(?:[-:.][\\w.-]+)?$",
+        efforts: [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max",
+          "ultra",
+        ],
+      },
+      {
+        id: "model-doubao-seed-2-2-turbo",
+        name: "Doubao Seed / Coze 2.2 Turbo",
+        matchValue:
+          "(?:^|/)(?:doubao-seed|coze)-2[.-]2-turbo(?:-\\d{6})?(?::[\\w.-]+)?$",
+        efforts: ["none", "low", "high", "max"],
+      },
+    ].map(({ id, name, matchValue, efforts }) => ({
+      id,
+      matchType: "model" as const,
+      matchValue,
       useRegex: true,
       properties: {
         icon: `/model-icons/doubao-color.svg`,
@@ -489,18 +548,22 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
         contextLength: 1048576,
         maxOutputTokens: 262144,
         pricing: {
-          input: 6,
-          output: 30,
-          cacheHitInput: 1.2,
+          input: 3,
+          output: 15,
+          cacheHitInput: 0.15,
           unit: "CNY",
-          note: "每百万 token；缓存存储 0.017 元/百万 token/小时",
+          note: "每百万 token，输入与缓存命中按非音频计；音频输入 ¥45、缓存命中 ¥2.25；缓存存储 ¥0.017/百万 token/小时",
         },
         capabilities: {
           vision: true,
           video: true,
+          audio: true,
+          document: true,
+          prefixCompletion: true,
           toolUse: true,
           thinking: true,
-          thinkingConfigType: "switch",
+          thinkingConfigType: "effort" as const,
+          reasoningEffortOptions: efforts,
           jsonOutput: true,
           computerUse: true,
         },
@@ -508,8 +571,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
           streaming: true,
           functionCalling: true,
         },
-        description:
-          "Doubao Seed Evolving：豆包周级迭代的 Coding 与 Agent 模型，1M 上下文 / 256K 输出，支持多模态理解、GUI 任务处理、工具调用、结构化输出与深度思考。",
+        description: `${name}：1M 上下文、256K 输出，支持图像、视频、音频与 PDF 理解，可处理 GUI 任务、工具调用与结构化输出。`,
         recommendedFor: [
           "Agent 工作流",
           "代码生成",
@@ -519,8 +581,8 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       },
       priority: 36,
       enabled: true,
-      description: "模型正则 Doubao Seed Evolving（含渠道后缀）元数据规则",
-    },
+      description: `${name} 模型元数据规则`,
+    })),
     {
       id: "model-doubao-seed-2-1-pro",
       matchType: "model",
@@ -936,6 +998,26 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       description: "模型正则 Doubao Embedding Vision（含渠道后缀）元数据规则",
     },
     {
+      id: "model-doubao-seedream-5-5",
+      matchType: "model",
+      matchValue: "(?:^|/)(?:doubao-)?seedream-5[.-]5(?:-\\d{6})?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/doubao-color.svg",
+        group: "ByteDance",
+        capabilities: {
+          imageGeneration: true,
+          vision: true,
+          iterativeRefinement: true,
+        },
+        description:
+          "Doubao Seedream 5.5：支持多轮图像编辑、参考图生成、图层拆分与透明 PNG 输出。输入图 ¥0.05/张，输出图 ¥0.13/张，图层按张计费。",
+      },
+      priority: 36,
+      enabled: true,
+      description: "Doubao Seedream 5.5 图像生成与编辑",
+    },
+    {
       id: "model-doubao-seedream-5-0",
       matchType: "model",
       matchValue: "(?:^|/)doubao-seedream-5[.-]0(?:[-:.][\\w.-]+)?$",
@@ -993,6 +1075,27 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
       description: "模型正则 Doubao Seedream 4.x 系列（含渠道后缀）元数据规则",
     },
     {
+      id: "model-doubao-seedance-2-6",
+      matchType: "model",
+      matchValue: "(?:^|/)(?:doubao-)?seedance-2[.-]6(?:-\\d{6})?$",
+      useRegex: true,
+      properties: {
+        icon: "/model-icons/doubao-color.svg",
+        group: "ByteDance",
+        capabilities: {
+          videoGeneration: true,
+          vision: true,
+          video: true,
+          audio: true,
+        },
+        description:
+          "Doubao Seedance 2.6：支持图片、视频与音频参考，生成、编辑或延长 4–30 秒视频，可选 720p、1080p 和 4K。",
+      },
+      priority: 36,
+      enabled: true,
+      description: "Doubao Seedance 2.6 视频生成与编辑",
+    },
+    {
       id: "model-doubao-seedance-2-5",
       matchType: "model",
       matchValue: "(?:^|/)doubao-seedance-2[.-]5(?:[-:.][\\w.-]+)?$",
@@ -1006,7 +1109,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
         },
         releaseDate: "2026-06-28",
         description:
-          "Doubao Seedance 2.5：豆包旗舰视频生成模型，支持全模态参考、首尾帧、文生视频、编辑与延长视频，480p/720p/1080p、4~30 秒。",
+          "Doubao Seedance 2.5：豆包旗舰视频生成模型，支持全模态参考、首尾帧、文生视频、编辑与延长视频，4–30 秒，标准版最高 4K，Flash 版最高 720p。",
         recommendedFor: ["视频生成", "多模态参考生视频", "视频编辑"],
       },
       priority: 36,
@@ -1330,20 +1433,40 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
     },
 
     // === MiniMax 系列模型 ===
-    {
-      id: "model-minimax-m4",
-      matchType: "model",
-      matchValue: "(?:^|/)MiniMax-M4$",
+    ...[
+      { id: "minimax-m4", input: 5, output: 20, cacheHitInput: 0.3 },
+      { id: "minimax-m4-highspeed", input: 10, output: 40, cacheHitInput: 0.6 },
+    ].map(({ id, ...pricing }) => ({
+      id: `model-${id}`,
+      matchType: "model" as const,
+      matchValue: `(?:^|/)${id}(?::[\\w.-]+)?$`,
       useRegex: true,
       properties: {
         icon: "/model-icons/minimax-color.svg",
         group: "MiniMax",
-        capabilities: { vision: true, toolUse: true },
+        tokenizer: "gpt4o",
+        contextLength: 1000000,
+        maxOutputTokens: 262144,
+        pricing: {
+          ...pricing,
+          unit: "CNY",
+          note: "MiniMax 国内按量计费，每百万 token",
+        },
+        capabilities: {
+          vision: true,
+          video: true,
+          toolUse: true,
+          thinking: true,
+          thinkingConfigType: "effort" as const,
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh", "max"],
+        },
+        adaptiveThinking: true,
+        description: `MiniMax M4${id.endsWith("highspeed") ? " 高速版" : ""}：支持图像和视频理解、工具调用与自适应思考，1M 上下文、256K 输出，默认思考强度 max。`,
       },
       priority: 37,
       enabled: true,
-      description: "MiniMax M4 图片输入与工具调用",
-    },
+      description: `${id} 多模态能力与价格`,
+    })),
     {
       id: "model-minimax-m3",
       matchType: "model",
@@ -1366,7 +1489,7 @@ export const chineseModelRules: LegacyModelMetadataRule<ModelMetadataProperties>
           "merge-consecutive-roles",
         ],
         description:
-          "MiniMax-M3：MiniMax 最新 M 系列语言模型，原生多模态、1M 上下文，面向 Agent 推理、工具调用、代码和长上下文任务。",
+          "MiniMax-M3：MiniMax M 系列语言模型，原生多模态、1M 上下文，面向 Agent 推理、工具调用、代码和长上下文任务。",
         recommendedFor: [
           "Agent 工作流",
           "代码生成",

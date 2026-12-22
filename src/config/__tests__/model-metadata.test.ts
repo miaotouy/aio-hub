@@ -189,6 +189,94 @@ describe("model-metadata presets", () => {
       capabilities: { videoGeneration: true, vision: true },
     });
   });
+  it.each([
+    ["claude-opus-5-6", 4, 0.2],
+    ["anthropic/claude-sonnet-5.6", 2, 0.1],
+    ["global.anthropic.claude-opus-5-6", 4, 0.2],
+  ] as const)(
+    "resolves Claude 5.6 pricing and effort through %s",
+    (id, input, cacheHitInput) => {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({
+        group: "Claude 5",
+        knowledgeCutoff: "2026-10",
+        pricing: { input, cacheHitInput },
+        capabilities: {
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "medium", "high", "xhigh", "max"],
+        },
+      });
+    }
+  );
+
+  it.each([
+    ["minimax/MiniMax-M4", 5, 20],
+    ["MiniMax-M4-Highspeed", 10, 40],
+    ["mistralai/mistral-5-flash", 0.21, 0.6],
+    ["mistral-5-0-nano", 0.105, 0.3],
+    ["z-ai/glm-5.4", 8, 28],
+    ["qwen/qwen4-35b-a3b:tee", 0.4, 2.4],
+    ["volcengine/doubao-seed-2-2-turbo-261215", 3, 15],
+    ["coze-2.2-turbo", 3, 15],
+  ] as const)(
+    "applies the specific multimodal variant and price to %s",
+    (id, input, output) => {
+      expect(
+        getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "openai")
+      ).toMatchObject({
+        capabilities: { vision: true, toolUse: true, thinking: true },
+        pricing: { input, output },
+      });
+    }
+  );
+
+  it("distinguishes specialized Gemini endpoints from general chat", () => {
+    const resolve = (id: string) =>
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, id, "google");
+    const file = resolve("google/gemini-transcribe-1");
+    expect(file).toMatchObject({
+      maxOutputTokens: 262144,
+      capabilities: { audio: true, asr: true },
+    });
+    expect(file?.capabilities?.toolUse).toBeFalsy();
+    expect(resolve("gemini-transcribe-live-1")).toMatchObject({
+      maxOutputTokens: 8192,
+      capabilities: { audio: true, asr: true },
+    });
+    expect(resolve("gemini-live-duplex-1")?.capabilities).toMatchObject({
+      audioGeneration: true,
+      toolUse: true,
+      reasoningEffortOptions: ["low", "medium", "high"],
+    });
+    expect(resolve("google/gemini-helium")?.capabilities).toMatchObject({
+      toolUse: true,
+      reasoningEffortOptions: ["minimal", "low", "medium", "high", "xhigh"],
+    });
+  });
+
+  it("limits image sizes and video durations by generation model version", () => {
+    const params = (id: string) =>
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, id)?.mediaGenParams;
+    const banana = params("google/gemini-nano-banana-3")?.geminiImageConfig;
+    expect(banana?.imageSizes?.map(({ value }) => value)).toEqual([
+      "1K",
+      "2K",
+      "4K",
+      "8K",
+    ]);
+    const seedance = params("doubao-seedance-2-6-261215");
+    expect(seedance?.duration).toMatchObject({ min: 4, max: 30 });
+    expect(
+      seedance?.aspectRatioMode?.resolutions?.map(({ value }) => value)
+    ).toEqual(["720p", "1080p", "4k"]);
+    expect(
+      params(
+        "doubao-seedance-2-5-flash-261115"
+      )?.aspectRatioMode?.resolutions?.map(({ value }) => value)
+    ).toEqual(["480p", "720p"]);
+  });
+
   it("provides explicit metadata for the current Doubao Seed models", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "doubao-seed-evolving")
@@ -197,13 +285,15 @@ describe("model-metadata presets", () => {
       group: "ByteDance",
       contextLength: 1048576,
       maxOutputTokens: 262144,
-      pricing: { input: 6, output: 30, cacheHitInput: 1.2, unit: "CNY" },
+      pricing: { input: 3, output: 15, cacheHitInput: 0.15, unit: "CNY" },
       capabilities: {
         vision: true,
         video: true,
         toolUse: true,
         thinking: true,
-        thinkingConfigType: "switch",
+        thinkingConfigType: "effort",
+        audio: true,
+        reasoningEffortOptions: expect.arrayContaining(["minimal", "ultra"]),
         jsonOutput: true,
         computerUse: true,
       },
@@ -420,6 +510,8 @@ describe("model-metadata presets", () => {
     ["ideogram-3-transparent", "native"],
     ["ideogram-4-6", "parameter"],
     ["ideogram/v4.5", "parameter"],
+    ["google/gemini-nano-banana-3", "parameter"],
+    ["doubao-seedream-5-5-261028", "parameter"],
     ["dall-e-3", "unsupported"],
   ] as const)("resolves transparent image output for %s", (id, expected) => {
     const rules = getMatchedModelProperties(
@@ -494,7 +586,7 @@ describe("model-metadata presets", () => {
     ).toMatchObject({
       contextLength: 1024000,
       maxOutputTokens: 384000,
-      version: "DeepSeek-V4.1-Flash-1017",
+      version: "DeepSeek-V4.1-Flash-1214",
       pricing: {
         input: 2,
         output: 8,
@@ -513,7 +605,7 @@ describe("model-metadata presets", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "deepseek-v4-flash")
     ).toMatchObject({
-      version: "DeepSeek-V4.1-Flash-1017",
+      version: "DeepSeek-V4.1-Flash-1214",
       deprecated: true,
       pricing: {
         input: 2,
@@ -531,7 +623,7 @@ describe("model-metadata presets", () => {
     ).toMatchObject({
       contextLength: 1024000,
       maxOutputTokens: 384000,
-      version: "DeepSeek-V4.1-Flash-1017",
+      version: "DeepSeek-V4.1-Flash-1214",
       deprecated: true,
       pricing: {
         input: 2,
@@ -554,6 +646,22 @@ describe("model-metadata presets", () => {
     expect(
       getMatchedModelProperties(DEFAULT_METADATA_RULES, "deepseek-reasoner")
     ).toMatchObject({ deprecated: true });
+  });
+
+  it("keeps pinned Flash snapshots distinct from the rolling alias", () => {
+    const resolve = (id: string) =>
+      getMatchedModelProperties(DEFAULT_METADATA_RULES, id);
+    expect(resolve("deepseek/deepseek-v4.1-flash-1214:batch")).toMatchObject({
+      version: "DeepSeek-V4.1-Flash-1214",
+      capabilities: {
+        vision: true,
+        toolUse: true,
+        thinkingConfigType: "effort",
+      },
+    });
+    expect(resolve("deepseek-v4.1-flash-1017")?.version).not.toBe(
+      "DeepSeek-V4.1-Flash-1214"
+    );
   });
 
   it("applies predictive DeepSeek V4.1 Pro capability metadata", () => {
@@ -1356,6 +1464,7 @@ describe("decision model metadata coverage", () => {
       "semif-1",
       "julia-1",
       "supersonic/julia-1",
+      "google/gemini-decision-2",
     ]) {
       expect(
         getMatchedModelProperties(DEFAULT_METADATA_RULES, id)?.capabilities

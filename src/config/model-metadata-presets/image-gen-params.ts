@@ -19,6 +19,19 @@
  */
 import type { LegacyModelMetadataRule } from "@aiohub/model-metadata-core";
 import type { ModelMetadataProperties } from "../../types/model-metadata";
+import { nanoBananaModels } from "./models-google";
+
+const transparentPng = {
+  transparency: "parameter" as const,
+  background: {
+    supported: true,
+    options: [
+      { label: "不透明", value: "opaque" },
+      { label: "透明 (PNG)", value: "transparent" },
+    ],
+    default: "opaque",
+  },
+};
 
 export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataProperties>[] =
   [
@@ -592,6 +605,40 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
     },
 
     // === ByteDance Seedream ===
+    {
+      id: "media-params-seedream-5-5",
+      matchType: "model",
+      matchValue: "(?:^|/)(?:doubao-)?seedream-5[.-]5(?:-\\d{6})?$",
+      useRegex: true,
+      properties: {
+        capabilities: { imageGeneration: true, vision: true },
+        mediaGenParams: {
+          ...transparentPng,
+          size: {
+            mode: "preset",
+            presets: ["1K", "1.5K", "2K"].map((value) => ({
+              label: value,
+              value,
+            })),
+            default: "2K",
+          },
+          quality: { supported: false },
+          seed: { supported: false },
+          guidanceScale: { supported: false },
+          outputFormat: {
+            supported: true,
+            options: [
+              { label: "PNG", value: "png" },
+              { label: "JPEG", value: "jpeg" },
+            ],
+            default: "png",
+          },
+        },
+      },
+      priority: 17,
+      enabled: true,
+      description: "Seedream 5.5 分辨率与透明 PNG 参数",
+    },
     {
       id: "media-params-seedream",
       matchType: "modelPrefix",
@@ -1217,49 +1264,56 @@ export const imageGenParamsRules: LegacyModelMetadataRule<ModelMetadataPropertie
     },
 
     // === Gemini 图像模型 ===
-    {
-      id: "media-params-gemini-nano-banana-2.1",
-      matchType: "model",
-      matchValue: "gemini-nano-banana-2.1",
-      properties: {
-        capabilities: { imageGeneration: true },
-        mediaGenParams: {
-          geminiImageConfig: {
-            aspectRatios: [
-              "1:1",
-              "16:9",
-              "9:16",
-              "4:3",
-              "3:4",
-              "3:2",
-              "2:3",
-              "4:5",
-              "5:4",
-              "21:9",
-              "1:4",
-              "4:1",
-              "1:8",
-              "8:1",
-            ].map((value) => ({ label: value, value })),
-            imageSizes: ["1K", "2K", "4K"].map((value) => ({
-              label: value,
-              value,
-            })),
-            defaultAspectRatio: "1:1",
-            defaultImageSize: "1K",
+    ...nanoBananaModels.map<LegacyModelMetadataRule<ModelMetadataProperties>>(
+      ({ version, id, matchValue }) => ({
+        id: `media-params-${id}`,
+        matchType: "model" as const,
+        matchValue,
+        useRegex: true,
+        properties: {
+          capabilities: { imageGeneration: true },
+          mediaGenParams: {
+            ...(version === "3" && transparentPng),
+            geminiImageConfig: {
+              aspectRatios: [
+                "1:1",
+                "16:9",
+                "9:16",
+                "4:3",
+                "3:4",
+                "3:2",
+                "2:3",
+                "4:5",
+                "5:4",
+                "21:9",
+                "1:4",
+                "4:1",
+                "1:8",
+                "8:1",
+              ].map((value) => ({ label: value, value })),
+              imageSizes: (version === "3"
+                ? ["1K", "2K", "4K", "8K"]
+                : ["1K", "2K", "4K"]
+              ).map((value) => ({
+                label: value,
+                value,
+              })),
+              defaultAspectRatio: "1:1",
+              defaultImageSize: "1K",
+            },
+            negativePrompt: { supported: false },
+            seed: { supported: false },
+            steps: { supported: false },
+            guidanceScale: { supported: false },
+            quality: { supported: false },
+            batchSize: { supported: false },
           },
-          negativePrompt: { supported: false },
-          seed: { supported: false },
-          steps: { supported: false },
-          guidanceScale: { supported: false },
-          quality: { supported: false },
-          batchSize: { supported: false },
         },
-      },
-      priority: 15,
-      enabled: true,
-      description: "Nano Banana 2.1 图像参数：14 种宽高比与 1K/2K/4K 输出",
-    },
+        priority: 15,
+        enabled: true,
+        description: `Nano Banana ${version} 图像比例与尺寸`,
+      })
+    ),
     {
       id: "media-params-gemini-2.5-flash-image",
       matchType: "modelPrefix",

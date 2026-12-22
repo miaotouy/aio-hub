@@ -123,16 +123,40 @@ function loadImage(img: HTMLImageElement, resources: MessageResources) {
     img.src = url;
   }, fail);
 }
+function markExplicitImageWidth(img: HTMLImageElement) {
+  const { style } = img;
+  img.toggleAttribute(
+    "data-explicit-image-width",
+    !!(
+      style.width ||
+      style.minWidth ||
+      style.maxWidth ||
+      style.inlineSize ||
+      style.minInlineSize ||
+      style.maxInlineSize
+    )
+  );
+}
+
 export const vResourceMedia: Directive<
   HTMLElement,
   MessageResources | undefined
 > = (element, binding) => {
   const resources = binding.value;
-  if (!resources) return;
   if (binding.modifiers.single) {
-    if (element instanceof HTMLImageElement) loadImage(element, resources);
+    if (element instanceof HTMLImageElement) {
+      markExplicitImageWidth(element);
+      if (resources) loadImage(element, resources);
+    }
     return;
   }
+  for (const img of element.querySelectorAll<HTMLImageElement>(
+    "img[style], img[data-explicit-image-width], img[data-message-resource]"
+  )) {
+    markExplicitImageWidth(img);
+    if (resources) loadImage(img, resources);
+  }
+  if (!resources) return;
   for (const media of element.querySelectorAll<
     HTMLMediaElement | HTMLSourceElement
   >(
@@ -161,8 +185,4 @@ export const vResourceMedia: Directive<
       }
     );
   }
-  for (const img of element.querySelectorAll<HTMLImageElement>(
-    "img[data-message-resource]"
-  ))
-    loadImage(img, resources);
 };

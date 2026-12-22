@@ -40,6 +40,7 @@ export function buildRichTextRendererSettings(
   };
   return {
     version: uiPreferences.rendererVersion,
+    imageMaxWidth: uiPreferences.messageImageMaxWidth,
     defaultRenderHtml: uiPreferences.defaultRenderHtml,
     seamlessMode: uiPreferences.seamlessMode,
     defaultCodeBlockExpanded: uiPreferences.defaultCodeBlockExpanded,

@@ -809,6 +809,15 @@ export const settingsConfig: SettingsSection[] = [
         ...when(needs.width),
       },
       {
+        id: "messageImageMaxWidth",
+        label: "图片宽度上限（px）",
+        component: "ElInputNumber",
+        modelPath: "uiPreferences.messageImageMaxWidth",
+        props: { min: 0, max: 4000, step: 40 },
+        hint: "适用于正文中未指定宽度的图片。设为 0 时随消息宽度显示。",
+        keywords: "image max width 图片 宽度 尺寸 QQ 粘贴",
+      },
+      {
         id: "bubbleUserAlign",
         groupCollapsible: { name: "bubble", title: "对齐、宽度与圆角" },
         label: "用户消息对齐",

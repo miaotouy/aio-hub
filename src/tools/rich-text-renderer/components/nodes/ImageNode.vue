@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-block;
   vertical-align: middle;
-  max-width: 100%;
+  max-width: min(100%, var(--rich-text-image-max-width, 100%));
   line-height: 0; /* 避免图片下方出现额外空隙 */
   user-select: none; /* 防止选中图片 */
 }

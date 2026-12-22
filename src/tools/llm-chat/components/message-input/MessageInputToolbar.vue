@@ -29,6 +29,7 @@ import MacroInputPanel from "./MacroInputPanel.vue";
 import MiniCanvasControl from "./MiniCanvasControl.vue";
 import MiniSessionList from "./MiniSessionList.vue";
 import MiniToolCallingSettings from "./MiniToolCallingSettings.vue";
+import VcpConnectionWarning from "./toolbar/VcpConnectionWarning.vue";
 import GenerationPreparationStatus from "./GenerationPreparationStatus.vue";
 import QuickActionsBar from "./toolbar/QuickActionsBar.vue";
 import ToolbarMoreMenu from "./toolbar/ToolbarMoreMenu.vue";
@@ -145,22 +146,21 @@ const toolbarErrorHandler = createModuleErrorHandler("InputToolbar");
 const bus = useWindowSyncBus();
 const { settings: chatSettings } = useChatSettings();
 
-const isToolCallingEnabled = computed(() => {
-  const agent = currentAgentId.value
+const currentAgent = computed(() =>
+  currentAgentId.value
     ? agentStore.getAgentById(currentAgentId.value)
-    : null;
-  return agent?.toolCallConfig?.enabled ?? false;
-});
+    : undefined
+);
+const isToolCallingEnabled = computed(
+  () => currentAgent.value?.toolCallConfig?.enabled ?? false
+);
 
-const isContextCompressionEnabled = computed(() => {
-  const agent = currentAgentId.value
-    ? agentStore.getAgentById(currentAgentId.value)
-    : null;
-  return agent?.parameters?.contextCompression?.enabled ?? false;
-});
+const isContextCompressionEnabled = computed(
+  () => currentAgent.value?.parameters?.contextCompression?.enabled ?? false
+);
 
 const effectiveProfileId = computed(() => inputStore.temporaryModel?.profileId);
-const { isVcpChannel } = useIsVcpChannel(effectiveProfileId);
+const { isVcpChannel, usesVcpChannel } = useIsVcpChannel(effectiveProfileId);
 
 onMounted(() => {
   void quickActionStore.loadQuickActions().catch(() => {});
@@ -564,6 +564,11 @@ onBeforeUnmount(closePanels);
         </span>
       </div>
       <div class="input-actions">
+        <VcpConnectionWarning
+          :agent="currentAgent"
+          :vcp-channel="usesVcpChannel"
+          :is-detached="props.isDetached"
+        />
         <div
           class="toolbar-statuses"
           :style="{ maxWidth: Math.max(80, bottomWidth * 0.42) + 'px' }"

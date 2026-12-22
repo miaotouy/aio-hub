@@ -142,6 +142,7 @@ import { TOOL_RUNTIME_METHODS } from "../shared/runtime/tools";
 import type { ToolRuntimeRpc, ToolTaskCursor } from "../shared/runtime/tools";
 import type { ContextFilePolicy } from "../background-runtime/host/context-file-policy";
 import { createModuleLogger } from "./logging";
+import { createStartupTiming } from "../shared/runtime/startup-timing";
 import { BackendToolRegistry } from "./tools/registry";
 import { BackendToolRuntime } from "./tools/runtime";
 import { NodeToolRuntimeStorage } from "./tools/node-storage";
@@ -678,19 +679,28 @@ export class BackendServices {
       (paths) => this.fileSettings.validateArchive(paths)
     );
     this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
-    const filePreparation = (this.filePreparation = repositoryFiles
-      .initialize()
+    const startupTiming = createStartupTiming();
+    const startupLogger = createModuleLogger("backend/startup");
+    const filePreparation = (this.filePreparation = startupTiming
+      .measure("configurationFileRecovery", () => repositoryFiles.initialize())
       .catch((error) => {
         this.fileStartupFailed = true;
         throw error;
       }));
     this.ready = (async () => {
       await filePreparation;
-      await plugins.packageStore.initialize();
-      await sessions.generations.recover();
+      await startupTiming.measure("pluginPackageRecovery", () =>
+        plugins.packageStore.initialize()
+      );
+      await startupTiming.measure("chatRepositoryAndGenerationRecovery", () =>
+        sessions.generations.recover()
+      );
       const replacementJournals = (this.fileReplacements =
         new FileReplacementJournals(root));
-      const fileRecoveries = await replacementJournals.recover();
+      const fileRecoveries = await startupTiming.measure(
+        "fileTaskRecovery",
+        () => replacementJournals.recover()
+      );
       const summarizeFile = async (args: Readonly<ToolArguments>) =>
         (await this.fileSettings.read()).config.enableAuditLog
           ? summarizeFileRequest(args)
@@ -700,7 +710,9 @@ export class BackendServices {
         agentAssetPorts,
         replacementJournals
       );
-      await privateAssets.initializeInputs();
+      await startupTiming.measure("agentAssetStaging", () =>
+        privateAssets.initializeInputs()
+      );
       const images = createAgentImageAccess(
         (id) => agents.get(id),
         privateAssets
@@ -779,9 +791,11 @@ export class BackendServices {
       );
       const imports = new AgentImports(agents, privateAssets, importWorldbooks);
       const chatOutputs = new ChatOutputFiles(root, sessions);
-      await chatOutputs.initializeInputs();
+      await startupTiming.measure("chatOutputStaging", () =>
+        chatOutputs.initializeInputs()
+      );
       const processExecution = new ProcessExecutionService();
-      await registry.register(
+      const definitions = [
         new BranchExports(root, sessions, {
           getAgent: (id) => this.agents.get(id),
           getUser: (id) => this.userProfiles.get(id),
@@ -978,9 +992,14 @@ export class BackendServices {
                 listLibraries: listKnowledgeLibraries,
               }),
             ]
-          : [])
+          : []),
+      ];
+      await startupTiming.measure("toolRegistration", () =>
+        registry.register(...definitions)
       );
-      await tools.initialize();
+      await startupTiming.measure("toolRuntimeRecovery", () =>
+        tools.initialize()
+      );
       if (skills) {
         const legacy = new SkillSettingsRepository(root);
         try {
@@ -1014,15 +1033,27 @@ export class BackendServices {
         if (await tools.recordFileRecovery(recovery.taskId, recovery.error))
           await replacementJournals.acknowledge(recovery.id);
       }
-      await repositoryArchives.initialize();
-      await repositoryInputs.initialize();
+      await startupTiming.measure("configurationSnapshotCleanup", () =>
+        repositoryArchives.initialize()
+      );
+      await startupTiming.measure("configurationImportCleanup", () =>
+        repositoryInputs.initialize()
+      );
       // Core APIs become available while plugin initialization runs under its own lifetime.
       this.pluginPreparation = pluginRuntime.refresh().then(
         () => {},
         () => {}
       );
     })();
-    void this.ready.catch(() => {});
+    const logStartupTiming = (status: "ready" | "failed") =>
+      startupLogger.info(
+        "后台服务启动耗时",
+        JSON.stringify({ status, ...startupTiming.summary() })
+      );
+    void this.ready.then(
+      () => logStartupTiming("ready"),
+      () => logStartupTiming("failed")
+    );
     this.chatTools = new ChatToolCycleRuntime(
       tools,
       registry,
@@ -1041,9 +1072,7 @@ export class BackendServices {
         await this.vcpRuntime.start();
         await this.startup.start();
       })
-      .catch((error) =>
-        createModuleLogger("backend/startup").error("启动项执行未完成", error)
-      );
+      .catch((error) => startupLogger.error("启动项执行未完成", error));
     void this.ready.then(() => this.vcpEmoticons.start()).catch(() => {});
     this.chatSessions = new ChatGenerationSessionRuntime(
       sessions,

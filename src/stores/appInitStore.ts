@@ -30,6 +30,7 @@ import { runMetadataSourceAutoUpdate } from "@/services/modelMetadataSourceServi
 import { initAppContext } from "@/config/appContext";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { backendAgentsClient } from "@/services/backend-agents-client";
+import { createStartupTiming } from "@/shared/runtime/startup-timing";
 
 const logger = createModuleLogger("stores/appInitStore");
 const errorHandler = createModuleErrorHandler("stores/appInitStore");
@@ -80,6 +81,7 @@ export const useAppInitStore = defineStore("appInit", () => {
    * 初始化主应用
    */
   const initMainApp = async () => {
+    const timing = createStartupTiming();
     try {
       isReady.value = false;
       error.value = null;
@@ -91,16 +93,19 @@ export const useAppInitStore = defineStore("appInit", () => {
       // 1. 加载应用设置
       setProgress(10, "加载应用设置...");
       const appSettingsStore = useAppSettingsStore();
-      const settings = await appSettingsStore.load();
-      try {
-        await appSettingsStore.migrateHomeTiles();
-      } catch (error) {
-        logger.error("迁移首页快捷栏失败", error);
-      }
-      applyPersistedCssOverrides(settings.cssOverride);
+      const settings = await timing.measure("appSettings", async () => {
+        const settings = await appSettingsStore.load();
+        try {
+          await appSettingsStore.migrateHomeTiles();
+        } catch (error) {
+          logger.error("迁移首页快捷栏失败", error);
+        }
+        applyPersistedCssOverrides(settings.cssOverride);
+        return settings;
+      });
 
       // 1.5 初始化应用上下文（缓存应用名称、版本号等，供请求头模板变量使用）
-      await initAppContext();
+      await timing.measure("appContext", initAppContext);
 
       // 2. 应用日志配置
       setProgress(15, "配置日志系统...");
@@ -109,14 +114,17 @@ export const useAppInitStore = defineStore("appInit", () => {
       // 3. 初始化首帧必需能力
       setProgress(30, "配置界面并扫描工具...");
       // 主窗口不传 priorityToolId，内部会完成全量注册
-      await Promise.all([initTheme(), autoRegisterServices()]);
+      await Promise.all([
+        timing.measure("theme", initTheme),
+        timing.measure("toolRegistration", autoRegisterServices),
+      ]);
 
       // 插件加载后，立即刷新当前路由匹配状态，确保初始进入插件页面能正确加载
       refreshCurrentRoute();
 
       setProgress(100, "启动完成");
       isReady.value = true;
-      logger.info("主应用初始化成功");
+      logger.info("主应用初始化成功", timing.summary());
 
       schedulePostReadyTask("初始化版本升级引导", async () => {
         const { initializeUpgradeFlow } = await import("@/flows/upgrade");
@@ -158,7 +166,7 @@ export const useAppInitStore = defineStore("appInit", () => {
     } catch (err: any) {
       error.value = err;
       statusText.value = `初始化失败: ${err.message || "未知错误"}`;
-      errorHandler.error(err, "主应用初始化失败");
+      errorHandler.error(err, "主应用初始化失败", timing.summary());
     }
   };
 

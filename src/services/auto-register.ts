@@ -9,6 +9,7 @@ import {
   type ToolPresentation,
 } from "@/presentation/tools";
 import { toolCatalog } from "./tool-catalog";
+import { createStartupTiming } from "@/shared/runtime/startup-timing";
 
 const logger = createModuleLogger("services/auto-register");
 const errorHandler = createModuleErrorHandler("services/auto-register");
@@ -56,21 +57,30 @@ export async function autoRegisterServices(
   let remaining: Promise<void> | undefined;
   const loadRemaining = () =>
     (remaining ??= (async () => {
-      await Promise.all(Object.keys(modules).map(loadView));
+      const timing = createStartupTiming();
+      await timing.measure("toolViews", () =>
+        Promise.all(Object.keys(modules).map(loadView))
+      );
       try {
-        await toolCatalog.refresh();
+        await timing.measure("backendToolCatalog", () => toolCatalog.refresh());
       } catch (error) {
         errorHandler.error(error, "连接后台工具失败，请重试");
       }
       try {
-        const { pluginManager } = await import("./plugin-manager");
-        await pluginManager.initialize();
+        await timing.measure("pluginPresentation", async () => {
+          const { pluginManager } = await import("./plugin-manager");
+          await pluginManager.initialize();
+        });
       } catch (error) {
         errorHandler.error(error, "读取插件状态失败，请在插件管理中刷新");
       }
       toolsStore.initializeOrder();
       toolsStore.setReady();
-      logger.info("工具界面加载完成", { views: loaded.size, failed });
+      logger.info("工具界面加载完成", {
+        views: loaded.size,
+        failed,
+        ...timing.summary(),
+      });
     })());
   if (!priorityToolId) {
     await loadRemaining();

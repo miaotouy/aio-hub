@@ -16,6 +16,7 @@ import Konva from "konva";
 import { nanoid } from "nanoid";
 import type { EditorSession } from "./useEditorSession";
 import type { RasterLayer, ObjectLayer } from "../types";
+import { exportLayerToCanvas } from "../core/konva-export";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 
@@ -28,12 +29,21 @@ const logger = createModuleLogger("SketchPad/LayerOperations");
 export function useLayerOperations(session: EditorSession) {
   const { state, runtime, actions } = session;
 
+  // 转换会替换原对象层，加载中的占位图不能成为永久像素。
+  function imagesReady(layer: Konva.Layer) {
+    if (layer.find<Konva.Image>("Image").every((node) => node.image()))
+      return true;
+    customMessage.warning("图层中的图片还在加载，请稍后再试");
+    return false;
+  }
+
   /**
    * 栅格化对象图层为位图图层
    */
   async function rasterizeLayer(id: string): Promise<void> {
     const stage = runtime.capabilities.getStage();
-    if (!stage) return;
+    const project = state.project.value;
+    if (!stage || !project) return;
 
     const layerIndex = state.layers.value.findIndex((l) => l.id === id);
     if (layerIndex === -1) return;
@@ -42,55 +52,57 @@ export function useLayerOperations(session: EditorSession) {
     if (oldLayer.type !== "object") return;
 
     const konvaLayer = stage.findOne(`#${id}`) as Konva.Layer;
-    if (!konvaLayer) return;
+    if (!konvaLayer || !imagesReady(konvaLayer)) return;
 
-    // 1. 导出当前图层为 DataURL
-    const dataUrl = konvaLayer.toDataURL({ pixelRatio: 1 });
+    const rendered = exportLayerToCanvas(
+      stage,
+      konvaLayer,
+      project.width,
+      project.height
+    );
+    const source = rendered.getContext("2d");
+    if (!source) return;
+    const imageData = source.getImageData(
+      0,
+      0,
+      rendered.width,
+      rendered.height
+    );
+    const beforeLayer = {
+      ...oldLayer,
+      objects:
+        runtime.capabilities.collectObjectLayerData().get(id) ??
+        oldLayer.objects,
+    };
 
-    // 2. 创建新的位图图层
+    const rasterId = nanoid();
     const newLayer: RasterLayer = {
-      id: nanoid(),
+      id: rasterId,
       type: "raster",
       name: `${oldLayer.name} (栅格化)`,
       visible: oldLayer.visible,
       locked: oldLayer.locked,
       opacity: oldLayer.opacity,
       blendMode: oldLayer.blendMode,
-      imagePath: `layers/${nanoid()}.png`,
+      imagePath: `layers/${rasterId}.png`,
       imageFormat: "png",
     };
 
-    // 3. 替换图层
-    actions.replaceLayer(id, newLayer);
-
-    // 4. 将导出的图片绘制到新创建的 Canvas 上，并记录历史
-    setTimeout(() => {
-      const canvases = runtime.capabilities.getCanvases();
-      const canvas = canvases.get(newLayer.id);
-      if (canvas) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          const img = new Image();
-          img.onload = () => {
-            ctx.drawImage(img, 0, 0);
-            stage.batchDraw();
-
-            // 获取 ImageData 用于撤销/重做
-            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-            // 5. 记录历史
-            actions.pushHistory({
-              type: "layer-rasterize",
-              layerId: id,
-              beforeLayer: oldLayer as ObjectLayer,
-              afterLayer: newLayer,
-              imageData: imgData,
-            });
-          };
-          img.src = dataUrl;
-        }
-      }
-    }, 50);
+    if (!actions.replaceLayer(id, newLayer)) return;
+    runtime.capabilities.syncLayers();
+    runtime.capabilities
+      .getCanvases()
+      .get(newLayer.id)
+      ?.getContext("2d")
+      ?.putImageData(imageData, 0, 0);
+    stage.batchDraw();
+    actions.pushHistory({
+      type: "layer-rasterize",
+      layerId: id,
+      beforeLayer,
+      afterLayer: newLayer,
+      imageData,
+    });
 
     customMessage.success("图层栅格化成功");
     logger.info("图层已栅格化", { oldId: id, newId: newLayer.id });
@@ -171,6 +183,7 @@ export function useLayerOperations(session: EditorSession) {
 
         // 删除上层
         actions.deleteLayer(upperLayer.id);
+        runtime.capabilities.syncLayers();
         stage.batchDraw();
         customMessage.success("图层合并成功");
       }
@@ -183,30 +196,34 @@ export function useLayerOperations(session: EditorSession) {
     upperKonvaLayer: Konva.Layer,
     stage: Konva.Stage
   ): void {
+    const project = state.project.value;
     const canvases = runtime.capabilities.getCanvases();
     const lowerCanvas = canvases.get(lowerLayer.id);
+    const lowerCtx = lowerCanvas?.getContext("2d");
+    if (!project || !lowerCtx) return;
 
-    if (lowerCanvas) {
-      const lowerCtx = lowerCanvas.getContext("2d");
-      if (lowerCtx) {
-        const dataUrl = upperKonvaLayer.toDataURL({ pixelRatio: 1 });
-        const img = new Image();
-        img.onload = () => {
-          lowerCtx.save();
-          lowerCtx.globalAlpha = upperLayer.opacity;
-          lowerCtx.globalCompositeOperation = upperLayer.blendMode;
-          lowerCtx.drawImage(img, 0, 0);
-          lowerCtx.restore();
-          actions.markRasterDirty(lowerLayer.id);
-
-          // 删除上层
-          actions.deleteLayer(upperLayer.id);
-          stage.batchDraw();
-          customMessage.success("图层合并成功");
-        };
-        img.src = dataUrl;
+    if (!imagesReady(upperKonvaLayer)) return;
+    if (upperLayer.visible) {
+      const rendered = exportLayerToCanvas(
+        stage,
+        upperKonvaLayer,
+        project.width,
+        project.height
+      );
+      lowerCtx.save();
+      try {
+        lowerCtx.globalAlpha = upperLayer.opacity;
+        lowerCtx.globalCompositeOperation = upperLayer.blendMode;
+        lowerCtx.drawImage(rendered, 0, 0);
+      } finally {
+        lowerCtx.restore();
       }
     }
+    actions.deleteLayer(upperLayer.id);
+    runtime.capabilities.syncLayers();
+    actions.markRasterDirty(lowerLayer.id);
+    stage.batchDraw();
+    customMessage.success("图层合并成功");
   }
 
   function mergeObjectToObject(
@@ -230,6 +247,7 @@ export function useLayerOperations(session: EditorSession) {
 
     // 删除上层
     actions.deleteLayer(upperLayer.id);
+    runtime.capabilities.syncLayers();
     stage.batchDraw();
     customMessage.success("图层合并成功");
   }

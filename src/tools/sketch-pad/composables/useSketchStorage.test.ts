@@ -1,7 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { Blob as NodeBlob } from "node:buffer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type Konva from "konva";
 import { createEditorSession } from "./useEditorSession";
 import { useLayerOperations } from "./useLayerOperations";
@@ -74,8 +74,17 @@ const stage = {
     selector === ".overlay"
       ? null
       : {
-          toDataURL: () => "data:image/png;base64,K3VwcGVy",
+          find: () => [],
+          toCanvas: () => canvas("+upper"),
+          visible: () => true,
+          opacity: () => 1,
         },
+  x: () => 0,
+  y: () => 0,
+  scaleX: () => 1,
+  scaleY: () => 1,
+  position: vi.fn(),
+  scale: vi.fn(),
   batchDraw: vi.fn(),
   toDataURL: () => "data:image/png;base64,eA==",
 } as unknown as Konva.Stage;
@@ -87,8 +96,8 @@ function canvas(pixels: string) {
     getContext: () => ({
       save() {},
       restore() {},
-      drawImage(source: { pixels: string }) {
-        value.pixels += source.pixels;
+      drawImage(source: { pixels: string }, x: number, y: number) {
+        if (x === 0 && y === 0) value.pixels += source.pixels;
       },
     }),
     toBlob: (callback: BlobCallback) =>
@@ -101,24 +110,13 @@ beforeEach(() => {
   disk.readFails = false;
   vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 // Save/reload must retain both raster and object content merged into an existing canvas.
 it.each(["raster", "object"] as const)(
   "persists a saved raster after merging an upper %s layer",
   async (upperType) => {
-    let finishImage: (() => void) | undefined;
-    vi.stubGlobal(
-      "Image",
-      class {
-        pixels = "+upper";
-        onload: (() => void) | null = null;
-        set src(_value: string) {
-          finishImage = () => this.onload?.();
-        }
-      }
-    );
     const editor = createEditorSession();
+    editor.state.project.value = project();
     const lower = editor.actions.addLayer("raster", "lower");
     const upper = editor.actions.addLayer(upperType, "upper");
     const canvases = new Map([
@@ -140,7 +138,6 @@ it.each(["raster", "object"] as const)(
     expect(await save()).toBe(true);
     editor.state.isDirty.value = false;
     await useLayerOperations(editor).mergeDown(upper.id);
-    finishImage?.();
     expect(editor.state.isDirty.value).toBe(true);
     expect(await save()).toBe(true);
     const reloaded = await storage.loadProject("project");

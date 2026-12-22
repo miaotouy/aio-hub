@@ -166,8 +166,9 @@ export function useObjectLayer() {
    * 创建图片占位节点（同步版本，用于初始渲染）
    * 实际图片加载由 useImageAsset.loadImageNode 异步完成
    */
-  function createImagePlaceholderNode(obj: ImageObject): Konva.Rect {
-    const placeholder = new Konva.Rect({
+  function createImagePlaceholderNode(obj: ImageObject): Konva.Image {
+    return new Konva.Image({
+      image: undefined,
       id: obj.id,
       name: "object-node",
       x: obj.x,
@@ -175,7 +176,7 @@ export function useObjectLayer() {
       width: obj.width,
       height: obj.height,
       rotation: obj.rotation,
-      opacity: obj.opacity * 0.5,
+      opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
       draggable: !obj.locked,
@@ -183,10 +184,12 @@ export function useObjectLayer() {
       stroke: "#cccccc",
       strokeWidth: 1,
       dash: [4, 4],
+      assetId: obj.assetId,
+      cachedRelativePath: obj.cachedRelativePath,
+      naturalWidth: obj.naturalWidth,
+      naturalHeight: obj.naturalHeight,
+      locked: obj.locked,
     });
-    placeholder.setAttr("assetId", obj.assetId);
-    placeholder.setAttr("isImagePlaceholder", true);
-    return placeholder;
   }
 
   function createKonvaNode(obj: SketchObject): Konva.Node {
@@ -237,6 +240,18 @@ export function useObjectLayer() {
       scaleX,
       scaleY,
     };
+
+    if (node instanceof Konva.Image) {
+      return {
+        ...base,
+        type: "image",
+        locked: node.getAttr("locked") ?? locked,
+        assetId: node.getAttr("assetId") ?? "",
+        cachedRelativePath: node.getAttr("cachedRelativePath"),
+        naturalWidth: node.getAttr("naturalWidth") ?? width,
+        naturalHeight: node.getAttr("naturalHeight") ?? height,
+      };
+    }
 
     if (node instanceof Konva.Rect) {
       return {
@@ -327,25 +342,6 @@ export function useObjectLayer() {
         lineHeight: node.lineHeight(),
         autoSize,
       } as TextObject;
-    }
-
-    // 检查是否为图片节点（Konva.Image 或带 assetId 的占位节点）
-    if (node instanceof Konva.Image || node.getAttr("assetId")) {
-      return {
-        id: node.id(),
-        type: "image",
-        x: node.x(),
-        y: node.y(),
-        width: node.width(),
-        height: node.height(),
-        rotation: node.rotation(),
-        opacity: node.opacity(),
-        locked: !node.draggable(),
-        assetId: node.getAttr("assetId") || "",
-        cachedRelativePath: node.getAttr("cachedRelativePath"),
-        naturalWidth: node.getAttr("naturalWidth") || node.width(),
-        naturalHeight: node.getAttr("naturalHeight") || node.height(),
-      } as ImageObject;
     }
 
     throw new Error(`不支持序列化的节点类型: ${node.className}`);

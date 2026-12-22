@@ -88,6 +88,7 @@ import {
   watch,
   onUnmounted,
   nextTick,
+  toRaw,
 } from "vue";
 import Konva from "konva";
 import { nanoid } from "nanoid";
@@ -1382,7 +1383,7 @@ function syncLayers() {
   }
 
   // 1. 移除已经不存在的 Konva 图层
-  const existingLayers = stage.value.getLayers();
+  const existingLayers = [...stage.value.getLayers()];
   const existingIds = existingLayers
     .map((kl) => kl.id())
     .filter((id) => id !== "overlay" && id !== "border-layer");
@@ -1406,6 +1407,13 @@ function syncLayers() {
       kl.destroy();
       canvases.delete(kl.id());
     }
+  }
+  const attachedSelection = selectedNodes.value.filter((node) =>
+    node.getStage()
+  );
+  if (attachedSelection.length !== selectedNodes.value.length) {
+    selectNodes(attachedSelection);
+    emitSelectionInfo();
   }
 
   // 2. 同步或创建图层
@@ -1451,25 +1459,7 @@ function syncLayers() {
         });
         konvaLayer.add(konvaImage as any);
       } else if (layer.type === "object") {
-        // 对象图层：根据数据创建子节点
-        layer.objects.forEach((obj) => {
-          if (obj.type === "image") {
-            // 图片对象：先放占位节点，异步加载真实图片
-            const placeholder = createKonvaNode(obj);
-            konvaLayer.add(placeholder as any);
-            // 异步加载图片并替换占位节点
-            loadImageNodeAsync(obj as ImageObject, konvaLayer);
-          } else {
-            const node = createKonvaNode(obj);
-            konvaLayer.add(node as any);
-
-            if (obj.type === "text") {
-              node.on("dblclick dbltap", () => {
-                startEditing(node as Konva.Text, stage.value as any);
-              });
-            }
-          }
-        });
+        layer.objects.forEach((obj) => addObjectNode(obj, konvaLayer));
       }
     }
 
@@ -1520,7 +1510,8 @@ function updateLayerInteractivity() {
         ["select", "text"].includes(state.activeTool.value);
       konvaLayer.getChildren().forEach((node) => {
         if (node.name() === "object-node") {
-          node.draggable(allowDrag);
+          const locked = node instanceof Konva.Image && node.getAttr("locked");
+          node.draggable(allowDrag && !locked);
         }
       });
     }
@@ -1552,24 +1543,37 @@ function updateCursor(stageInstance: Konva.Stage, target: Konva.Node) {
   }
 }
 
-/**
- * 异步加载图片对象并替换占位节点
- */
-async function loadImageNodeAsync(
-  imageObj: ImageObject,
-  konvaLayer: Konva.Layer
-) {
-  const imageNode = await loadImageNode(imageObj);
-  if (!imageNode) return;
-
-  // 找到并替换占位节点
-  const placeholder = konvaLayer.findOne(`#${imageObj.id}`);
-  if (placeholder) {
-    placeholder.destroy();
+function addObjectNode(obj: SketchObject, konvaLayer: Konva.Layer): Konva.Node {
+  const node = createKonvaNode(obj);
+  konvaLayer.add(node as Konva.Shape);
+  if (node instanceof Konva.Text) {
+    node.on("dblclick dbltap", () => {
+      const ownerStage = node.getStage();
+      if (ownerStage) startEditing(node, ownerStage);
+    });
+  } else if (node instanceof Konva.Image && obj.type === "image") {
+    void loadImageIntoPlaceholder(obj, node);
   }
+  return node;
+}
 
-  konvaLayer.add(imageNode as any);
-  konvaLayer.batchDraw();
+async function loadImageIntoPlaceholder(
+  imageObj: ImageObject,
+  node: Konva.Image
+) {
+  const ownerStage = node.getStage();
+  const imageNode = await loadImageNode(imageObj);
+  if (!imageNode || !ownerStage || toRaw(node.getStage()) !== toRaw(ownerStage))
+    return;
+
+  // 保留加载期间的移动、排序和选中状态。
+  node.setAttrs({
+    image: imageNode.image(),
+    fill: undefined,
+    stroke: undefined,
+    isBroken: imageNode.getAttr("isBroken"),
+  });
+  node.getLayer()?.batchDraw();
 }
 
 /**
@@ -1597,14 +1601,21 @@ async function addImageToActiveLayer(imageObj: ImageObject) {
     customMessage.error("图片加载失败");
     return;
   }
+  if (
+    !stage.value ||
+    toRaw(konvaLayer.getStage()) !== toRaw(stage.value) ||
+    !state.layers.value.some((layer) => layer.id === activeLayerData.id)
+  )
+    return;
 
-  konvaLayer.add(imageNode as any);
+  konvaLayer.add(imageNode);
+  updateLayerInteractivity();
   konvaLayer.batchDraw();
 
   // 记录历史
   actions.pushHistory({
     type: "object-add",
-    layerId: state.activeLayerId.value,
+    layerId: activeLayerData.id,
     object: imageObj,
   });
 }
@@ -1762,17 +1773,18 @@ function contextPaste() {
   contextMenuVisible.value = false;
 }
 
+function removeObjectNode(node: Konva.Node) {
+  const layerId = node.getLayer()?.id();
+  if (!layerId) return;
+  const object = serializeKonvaNode(node);
+  const index = node.zIndex();
+  node.destroy();
+  actions.pushHistory({ type: "object-remove", layerId, object, index });
+}
+
 function contextDelete() {
   if (contextMenuTarget.value) {
-    const layerId = contextMenuTarget.value.getLayer()?.id();
-    if (layerId) {
-      actions.pushHistory({
-        type: "object-remove",
-        layerId,
-        object: serializeKonvaNode(contextMenuTarget.value),
-      });
-    }
-    contextMenuTarget.value.destroy();
+    removeObjectNode(contextMenuTarget.value);
     stage.value?.batchDraw();
   }
   contextMenuVisible.value = false;
@@ -1864,7 +1876,7 @@ function contextToggleLock() {
   const node = contextMenuTarget.value;
   if (node) {
     const layerId = node.getLayer()?.id();
-    const before = { locked: !node.draggable() };
+    const before = { locked: getNodeAttrValue(node, "locked") as boolean };
     const after = { locked: !before.locked };
     setNodeAttrValue(node, "locked", after.locked);
     if (layerId) {
@@ -1941,7 +1953,7 @@ function getNodeAttrValue(node: Konva.Node, key: string): any {
   } else if (key === "numPoints" && node instanceof Konva.Star) {
     return node.numPoints();
   } else if (key === "locked") {
-    return !node.draggable();
+    return node.getAttr("locked") ?? !node.draggable();
   } else if (key === "dash") {
     return (node as any).dash() || null;
   } else if (key === "fill") {
@@ -1966,6 +1978,7 @@ function setNodeAttrValue(node: Konva.Node, key: string, value: any) {
   } else if (key === "numPoints" && node instanceof Konva.Star) {
     node.numPoints(Math.round(value));
   } else if (key === "locked") {
+    if (node instanceof Konva.Image) node.setAttr("locked", value);
     node.draggable(!value);
   } else if (
     key === "lineCap" &&
@@ -2279,13 +2292,8 @@ function duplicateSelected() {
         serializeKonvaNode(originalNode),
         20
       );
-      const duplicateNode = createKonvaNode(duplicate);
-      layer.add(duplicateNode as any);
+      const duplicateNode = addObjectNode(duplicate, layer);
       duplicatedNodes.push(duplicateNode);
-
-      if (duplicate.type === "image") {
-        loadImageNodeAsync(duplicate as ImageObject, layer);
-      }
 
       actions.pushHistory({
         type: "object-add",
@@ -2310,7 +2318,8 @@ onMounted(() => {
     getStage: () => stage.value as any,
     getCanvases: () => canvases,
     getZoom: () => zoom.value,
-    createKonvaNode,
+    addObjectNode,
+    syncLayers,
     addImageToActiveLayer,
     collectObjectLayerData,
     getSelectionInfo,
@@ -2338,17 +2347,7 @@ onMounted(() => {
     },
     deleteSelected: () => {
       if (selectedNodes.value.length > 0) {
-        selectedNodes.value.forEach((node) => {
-          const layerId = node.getLayer()?.id();
-          if (layerId) {
-            actions.pushHistory({
-              type: "object-remove",
-              layerId,
-              object: serializeKonvaNode(node),
-            });
-          }
-          node.destroy();
-        });
+        selectedNodes.value.forEach(removeObjectNode);
         clearSelection();
         emitSelectionInfo();
         stage.value?.batchDraw();

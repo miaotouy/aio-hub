@@ -268,11 +268,10 @@ const activeLayer = computed(() => {
 });
 
 function handleCreateLayer(type: "background" | "raster" | "object") {
-  actions.addLayer(
-    type,
-    type === "background" ? "填充" : undefined,
-    type === "background" ? { fillColor: "#ffffff" } : undefined
-  );
+  actions.addLayer(type, type === "background" ? "填充" : undefined, {
+    recordHistory: true,
+    fillColor: type === "background" ? "#ffffff" : undefined,
+  });
 }
 
 function selectLayer(id: string) {
@@ -301,7 +300,10 @@ function moveLayer(index: number, direction: number) {
   const [moved] = newLayers.splice(index, 1);
   newLayers.splice(newIndex, 0, moved);
 
-  actions.reorderLayers(newLayers.map((l) => l.id));
+  actions.reorderLayers(
+    newLayers.map((l) => l.id),
+    { recordHistory: true }
+  );
 }
 
 function isMoveLayerDisabled(index: number, direction: number): boolean {
@@ -312,7 +314,7 @@ function isMoveLayerDisabled(index: number, direction: number): boolean {
 
 function deleteActiveLayer() {
   if (activeLayerId.value) {
-    actions.deleteLayer(activeLayerId.value);
+    actions.deleteLayer(activeLayerId.value, { recordHistory: true });
   }
 }
 

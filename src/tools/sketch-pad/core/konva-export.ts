@@ -31,6 +31,33 @@ export function exportStageToCanvas(
   stage: Konva.Stage,
   options: StageImageExportOptions
 ): HTMLCanvasElement {
+  return renderInDocumentSpace(stage, stage, options);
+}
+
+export function exportLayerToCanvas(
+  stage: Konva.Stage,
+  layer: Konva.Layer,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const opacity = layer.opacity();
+  const visible = layer.visible();
+  try {
+    // 图层属性会应用到目标位图，导出时只烘焙对象自身的属性。
+    layer.opacity(1);
+    layer.visible(true);
+    return renderInDocumentSpace(stage, layer, { width, height });
+  } finally {
+    layer.opacity(opacity);
+    layer.visible(visible);
+  }
+}
+
+function renderInDocumentSpace(
+  stage: Konva.Stage,
+  node: Konva.Node,
+  options: StageImageExportOptions
+): HTMLCanvasElement {
   const originalTransform = {
     x: stage.x(),
     y: stage.y(),
@@ -42,7 +69,7 @@ export function exportStageToCanvas(
     stage.position({ x: 0, y: 0 });
     stage.scale({ x: 1, y: 1 });
 
-    return stage.toCanvas({
+    return node.toCanvas({
       x: options.x ?? 0,
       y: options.y ?? 0,
       width: options.width,

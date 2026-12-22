@@ -181,9 +181,15 @@ export function useLayerStack() {
       const layer = map.get(id);
       if (layer) {
         reordered.push(layer);
+        map.delete(id);
       }
     }
+    reordered.push(...map.values());
+    if (reordered.every((layer, index) => layer === layers.value[index])) {
+      return false;
+    }
     layers.value = reordered;
+    return true;
   }
 
   function clearLayers() {

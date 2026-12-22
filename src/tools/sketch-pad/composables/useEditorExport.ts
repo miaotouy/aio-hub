@@ -22,7 +22,11 @@ import { useSketchPadStore } from "../stores/sketchPadStore";
 import { useSendSketchToChat } from "./useSendSketchToChat";
 import { useImageAsset } from "./useImageAsset";
 import { packageSketch } from "../core/sketch-packager";
-import { canvasToBlob, exportStageToCanvas } from "../core/konva-export";
+import {
+  canvasToBlob,
+  exportStageToCanvas,
+  getStageImageExportWarning,
+} from "../core/konva-export";
 import { generateDefaultSketchName } from "../constants";
 import type { SketchProject } from "../types";
 import { customMessage } from "@/utils/customMessage";
@@ -185,6 +189,12 @@ export function useEditorExport(session: EditorSession) {
     stage: Konva.Stage
   ): Promise<void> {
     if (!state.project.value) return;
+
+    const warning = getStageImageExportWarning(stage);
+    if (warning) {
+      customMessage.warning(warning);
+      return;
+    }
 
     // 隐藏 overlay 层（Transformer 等辅助元素）和边界层
     const overlay = stage.findOne(".overlay");

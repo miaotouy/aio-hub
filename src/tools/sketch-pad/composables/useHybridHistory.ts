@@ -62,6 +62,15 @@ export type HistoryEntry =
       activeBefore: string;
       activeAfter: string;
     }
+  | {
+      type: "layer-merge";
+      upper: RasterLayer | ObjectLayer;
+      lowerId: string;
+      activeBefore: string;
+      upperPixels?: ImageData;
+      // 回放时与目标画布交换，历史里只保留另一面的像素。
+      lowerPixels?: ImageData;
+    }
   | { type: "layer-reorder"; before: string[]; after: string[] }
   | {
       type: "layer-modify";

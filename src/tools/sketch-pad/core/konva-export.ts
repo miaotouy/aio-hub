@@ -24,6 +24,24 @@ export interface StageImageExportOptions {
   quality?: number;
 }
 
+export function getStageImageExportWarning(
+  target: Konva.Stage | Konva.Layer
+): string | undefined {
+  // 单层栅格化会临时显示目标层。
+  const visibleOnly = target.getType() === "Stage";
+  let loading = false;
+  for (const node of target.find<Konva.Image>("Image")) {
+    if (visibleOnly && !node.isVisible()) continue;
+    if (node.getAttr("isBroken")) {
+      return visibleOnly
+        ? "有可见图片缺失或无法读取，请替换图片或隐藏所在图层后重试"
+        : "图层中的图片缺失或无法读取，请替换图片后重试";
+    }
+    if (!node.image()) loading = true;
+  }
+  if (loading) return "图片正在加载，请稍后重试";
+}
+
 /**
  * Export document coordinates, not the currently panned/zoomed editor viewport.
  */

@@ -73,6 +73,10 @@ export function useHistoryApplicator(session: EditorSession) {
         applyLayerRemove(entry, direction, canvases, stage);
         break;
 
+      case "layer-merge":
+        applyLayerMerge(entry, direction, canvases, stage);
+        break;
+
       case "layer-reorder":
         applyLayerReorder(entry, direction);
         break;
@@ -173,9 +177,6 @@ export function useHistoryApplicator(session: EditorSession) {
         node.outerRadius(value as number);
       } else if (key === "numPoints" && node instanceof Konva.Star) {
         node.numPoints(Math.round(value as number));
-      } else if (key === "locked") {
-        if (node instanceof Konva.Image) node.setAttr("locked", value);
-        node.draggable(!(value as boolean));
       } else if (
         key === "lineCap" &&
         (node instanceof Konva.Line || node instanceof Konva.Arrow)
@@ -244,6 +245,55 @@ export function useHistoryApplicator(session: EditorSession) {
         runtime.capabilities.syncLayers();
       }
     }
+  }
+
+  function applyLayerMerge(
+    entry: Extract<HistoryEntry, { type: "layer-merge" }>,
+    direction: "undo" | "redo",
+    canvases: Map<string, HTMLCanvasElement>,
+    stage: Konva.Stage
+  ) {
+    const { upper, lowerId } = entry;
+    const undo = direction === "undo";
+    if (entry.lowerPixels) {
+      const canvas = canvases.get(lowerId);
+      const ctx = canvas?.getContext("2d");
+      if (!ctx || !canvas) return;
+      const current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      ctx.putImageData(entry.lowerPixels, 0, 0);
+      entry.lowerPixels = current;
+    }
+    if (undo) {
+      const index = state.layers.value.findIndex(
+        (layer) => layer.id === lowerId
+      );
+      // 对象合并只移动节点，保留已解码的图片和原有的层内顺序。
+      const restored =
+        upper.type === "object" && !entry.lowerPixels
+          ? { ...upper, objects: [] }
+          : { ...upper };
+      state.layers.value.splice(index, 0, restored);
+      state.activeLayerId.value = entry.activeBefore;
+      runtime.capabilities.syncLayers();
+      restoreLayerPixels(upper.id, entry.upperPixels, canvases, stage);
+    }
+    if (!entry.lowerPixels && upper.type === "object") {
+      const top = stage.findOne<Konva.Layer>(`#${upper.id}`)!;
+      const bottom = stage.findOne<Konva.Layer>(`#${lowerId}`)!;
+      const ids = new Set(upper.objects.map((obj) => obj.id));
+      const source = undo ? bottom : top;
+      const moving = source.getChildren((node) => ids.has(node.id()));
+      for (const node of moving) node.moveTo(undo ? top : bottom);
+      syncObjectLayerData(lowerId);
+      if (undo) syncObjectLayerData(upper.id);
+    }
+    if (!undo) {
+      actions.deleteLayer(upper.id);
+      state.activeLayerId.value =
+        entry.activeBefore === upper.id ? lowerId : entry.activeBefore;
+    }
+    runtime.capabilities.syncLayers();
+    stage.batchDraw();
   }
 
   function applyLayerReorder(

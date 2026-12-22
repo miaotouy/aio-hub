@@ -152,7 +152,7 @@
                 >
                   <button
                     class="icon-btn mini"
-                    :disabled="objIndex === getLayerObjects(layer).length - 1"
+                    :disabled="objIndex === 0"
                     @click.stop="moveObject(layer.id, objIndex, 1)"
                   >
                     <ChevronUp :size="11" />
@@ -165,7 +165,7 @@
                 >
                   <button
                     class="icon-btn mini"
-                    :disabled="objIndex === 0"
+                    :disabled="objIndex === layer.objects.length - 1"
                     @click.stop="moveObject(layer.id, objIndex, -1)"
                   >
                     <ChevronDown :size="11" />

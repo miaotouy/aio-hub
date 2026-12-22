@@ -10,6 +10,7 @@ import LayerPanel from "../components/LayerPanel.vue";
 import type { ImageObject, RectObject } from "../types";
 import { createEditorSession, provideEditorSession } from "./useEditorSession";
 import { useHistoryApplicator } from "./useHistoryApplicator";
+import { exportStageToCanvas } from "../core/konva-export";
 import { useLayerOperations } from "./useLayerOperations";
 
 const assets = vi.hoisted(() => ({
@@ -279,4 +280,140 @@ it("keeps image identity during redo and discards loads for removed objects", as
   });
   expect(objects()).toEqual([image]);
   expect(session.state.undoStack.value).toHaveLength(1);
+});
+
+it("whole stage export includes the drawn rectangle and preserves transparent background", () => {
+  const { session, upper, stage } = setup();
+  session.runtime.capabilities.addObjectNode(
+    rect,
+    stage.findOne<Konva.Layer>(`#${upper.id}`)!
+  );
+  stage.position({ x: 80, y: 40 });
+  stage.scale({ x: 0.5, y: 0.5 });
+  stage.findOne("#border-layer")?.hide();
+  stage.findOne(".overlay")?.hide();
+  const canvas = exportStageToCanvas(stage, {
+    width: 32,
+    height: 24,
+    pixelRatio: 2,
+  });
+  expect([canvas.width, canvas.height]).toEqual([64, 48]);
+  expect(pixel(canvas, 42, 30)).toEqual(red);
+  expect(pixel(canvas, 38, 30)).toEqual(transparent);
+});
+
+it("restores merged pixels when undo and redo cross an older brush stroke", async () => {
+  const { session, lower, upper, layerOps, stage, canvas } = setup();
+  const { actions, runtime, state } = session;
+  runtime.capabilities.addObjectNode(
+    rect,
+    stage.findOne<Konva.Layer>(`#${upper.id}`)!
+  );
+  const ctx = canvas(lower.id).getContext("2d")!;
+  const before = ctx.getImageData(0, 0, 32, 24);
+  ctx.fillStyle = "blue";
+  ctx.fillRect(1, 1, 1, 1);
+  actions.pushHistory({
+    type: "raster-pixels",
+    layerId: lower.id,
+    rect: { x: 0, y: 0, width: 32, height: 24 },
+    before,
+    after: ctx.getImageData(0, 0, 32, 24),
+  });
+  await layerOps.mergeDown(upper.id);
+  expect(pixel(canvas(lower.id), 21, 15)).toEqual(red);
+  actions.undo();
+  expect(state.activeLayerId.value).toBe(upper.id);
+  expect(stage.findOne("#red")).toBeDefined();
+  expect(pixel(canvas(lower.id), 21, 15)).toEqual(transparent);
+  expect(pixel(canvas(lower.id), 1, 1)).toEqual([0, 0, 255, 255]);
+  actions.undo();
+  expect(pixel(canvas(lower.id), 1, 1)).toEqual(transparent);
+  actions.redo();
+  actions.redo();
+  expect(state.layers.value.map((l) => l.id)).toEqual([lower.id]);
+  expect(pixel(canvas(lower.id), 21, 15)).toEqual(red);
+  expect(pixel(canvas(lower.id), 1, 1)).toEqual([0, 0, 255, 255]);
+});
+
+it("keeps hidden layers intact and restores each raster's pixels after a merge", async () => {
+  const { session, lower, upper, canvas, layerOps } = setup();
+  const { actions, state } = session;
+  actions.deleteLayer(upper.id);
+  const top = actions.addLayer("raster", "Paint", { recordHistory: true });
+  const ctx = canvas(top.id).getContext("2d")!;
+  ctx.fillStyle = "red";
+  ctx.fillRect(2, 2, 2, 2);
+  actions.toggleVisible(top.id);
+  await layerOps.mergeDown(top.id);
+  expect(state.layers.value).toHaveLength(2);
+  expect(pixel(canvas(lower.id), 2, 2)).toEqual(transparent);
+  actions.toggleVisible(top.id);
+  await layerOps.mergeDown(top.id);
+  expect(pixel(canvas(lower.id), 2, 2)).toEqual(red);
+  actions.undo();
+  expect(pixel(canvas(top.id), 2, 2)).toEqual(red);
+  expect(pixel(canvas(lower.id), 2, 2)).toEqual(transparent);
+  actions.redo();
+  expect(pixel(canvas(lower.id), 2, 2)).toEqual(red);
+});
+
+it("splits merged object layers on undo and keeps the chosen stacking order on redo", async () => {
+  const { session, upper, stage, layerOps } = setup();
+  const { actions, runtime } = session;
+  const add = (layerId: string, id: string) => {
+    const object = { ...rect, id };
+    runtime.capabilities.addObjectNode(
+      object,
+      stage.findOne<Konva.Layer>(`#${layerId}`)!
+    );
+    actions.pushHistory({ type: "object-add", layerId, object });
+  };
+  add(upper.id, "base");
+  const top = actions.addLayer("object", "Top", { recordHistory: true });
+  add(top.id, "one");
+  add(top.id, "two");
+  const order = (id: string) =>
+    runtime.capabilities
+      .collectObjectLayerData()
+      .get(id)
+      ?.map((obj) => obj.id);
+  await mounted.get(".panel-toggle").trigger("click");
+  await mounted.get(".expand-btn").trigger("click");
+  await mounted.get(".object-item").findAll("button")[1].trigger("click");
+  expect(order(top.id)).toEqual(["two", "one"]);
+  await layerOps.mergeDown(top.id);
+  expect(order(upper.id)).toEqual(["base", "two", "one"]);
+  actions.undo();
+  expect(order(upper.id)).toEqual(["base"]);
+  expect(order(top.id)).toEqual(["two", "one"]);
+  actions.redo();
+  expect(order(upper.id)).toEqual(["base", "two", "one"]);
+});
+
+it("preserves object locks through tool changes, serialization and history", async () => {
+  const { session, upper, stage } = setup();
+  const { actions, runtime } = session;
+  const caps = runtime.capabilities;
+  const node = caps.addObjectNode(
+    rect,
+    stage.findOne<Konva.Layer>(`#${upper.id}`)!
+  )!;
+  const saved = () => caps.collectObjectLayerData().get(upper.id)![0];
+  caps.selectObjectById(rect.id);
+  caps.updateSelectionProp("locked", true);
+  caps.syncLayers();
+  expect(saved().locked).toBe(true);
+  expect(node.draggable()).toBe(false);
+  actions.selectTool("hand");
+  await nextTick();
+  actions.undo();
+  expect(node.draggable()).toBe(false);
+  expect(saved().locked).toBe(false);
+  actions.selectTool("select");
+  await nextTick();
+  expect(node.draggable()).toBe(true);
+  actions.redo();
+  expect(node.draggable()).toBe(false);
+  expect(saved().locked).toBe(true);
 });

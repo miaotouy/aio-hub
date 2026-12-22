@@ -62,6 +62,7 @@ appDataDir/sketch-pad/
 | `layer-remove`    | 删除图层       | 图层完整数据 + 位置 + ImageData       |
 | `layer-reorder`   | 图层排序       | 前后的 ID 顺序列表                    |
 | `layer-modify`    | 修改图层属性   | 变更前后的属性差异                    |
+| `layer-merge`     | 向下合并       | 上层快照、下层 ID 和位图交换缓冲      |
 | `layer-rasterize` | 栅格化对象图层 | 原始对象图层 + 新位图图层 + ImageData |
 
 - **最大深度**: 默认保留 80 步历史记录。
@@ -395,7 +396,7 @@ sequenceDiagram
 - `handleSave()`: 同步矢量数据 → 调用 storage.saveProject → 更新索引，返回保存是否完成。保存失败或保存期间继续编辑时保留脏状态，“保存并退出”继续停留在编辑器。
 - `handleIncrementalSave()`: 先保存当前 → 创建副本项目。
 - `handleExport(format)`: 支持 aiosk / png / jpg / webp 文件导出，以及 clipboard-png 图片复制。剪贴板复制沿用 PNG 文件导出的透明背景、完整画布范围和 2x 分辨率，通过系统图片剪贴板写入，成功或失败均显示操作结果。
-- `handleSendToChat()`: 导出 2x PNG → 注册资产 → 添加到 Chat 附件。
+- `handleSendToChat()`: 按画布原始尺寸导出 PNG → 注册资产 → 添加到 Chat 附件。
 - `handleImportImage()`: 从文件对话框导入图片到当前对象图层。
 - `handleAutoSave()`: 静默保存，成功且编辑版本未变化后清除脏状态。手动、自动与副本保存共用保存占用标记，避免交错写入；初次保存失败时中止副本保存。
 - `syncObjectLayersBeforeSave()`: 从 Konva 运行时序列化矢量数据回数据模型。
@@ -428,13 +429,14 @@ sequenceDiagram
 - `object-reorder`: 调整节点 zIndex。
 - `layer-add/remove/reorder/modify`: 面板操作记录前后状态，回放时直接应用到图层栈。撤销删除会在原位置恢复对象或位图像素。
 - `layer-rasterize`: 图层类型替换 + 像素数据恢复。
+- `layer-merge`: 合并记为一步，撤销时在目标层上方恢复原层。目标为位图时，回放将当前像素与历史缓冲交换；上层为位图时另存其删除前的像素。两个对象层之间按对象 ID 移回原节点，保留叠放顺序和已解码图片。
 
 ### 4.8. useLayerOperations
 
 **高级图层操作**（需要操作 Konva 运行时）。
 
 - `rasterizeLayer(id)`: 按文档尺寸渲染对象层，替换为位图层，同步写入像素并记录历史。
-- `mergeDown(id)`: 向下合并，支持三种组合：
+- `mergeDown(id)`: 上下层都可见时才能合并，支持三种组合：
   - Raster + Raster: 直接 drawImage 合并。
   - Object + Raster: 按文档坐标绘入目标位图。图层中有图片正在加载时保留对象层，提示稍后再试。
   - Object + Object: 移动 Konva 节点 + 合并 objects 数组。
@@ -525,7 +527,7 @@ sequenceDiagram
 - `Ctrl` / `Cmd`：临时移除矩形、椭圆和星形的填充，只显示轮廓。
 - 滚轮：拖拽圆角矩形时调整圆角半径；拖拽星形时调整内角半径（尖角程度），并暂停常规视图缩放。
 
-`Ctrl`/`Cmd`+`D` 会在原对象图层创建一个偏移 20px 的副本并选中副本。对象对齐、分布和通过右键菜单锁定/解锁均会记录历史，可撤销。
+`Ctrl`/`Cmd`+`D` 会在原对象图层创建一个偏移 20px 的副本并选中副本。对象对齐、分布和通过右键菜单锁定/解锁均会记录历史，可撤销。节点使用 `locked` 保存锁定意图，当前工具和活动层仅影响拖动与变换。
 
 ### 4.17. useSketchSettings
 
@@ -548,7 +550,7 @@ sequenceDiagram
 
 **跨工具协作桥梁**。
 
-- 将当前画布导出为 2x PNG。
+- 将当前画布按原始尺寸导出为 PNG。
 - 通过 `useAssetManager` 注册为系统资产。
 - 调用 `llmChatRegistry.addAssets()` 添加到 Chat 附件。
 - 自动路由跳转到 `/llm-chat`。
@@ -566,6 +568,7 @@ sequenceDiagram
 
 Konva 舞台导出工具函数。
 
+- `getStageImageExportWarning(target)`: 发送、复制和导出图片前检查可见图片的加载及断链状态。单层栅格化与合并到位图前检查目标对象层，避免把占位图写进成品。
 - `exportStageToCanvas(stage, options)`: 临时重置舞台变换（平移/缩放），以文档坐标导出指定区域为 Canvas 元素。导出后自动恢复原始变换。
 - `exportLayerToCanvas(stage, layer, width, height)`: 与舞台导出共用文档坐标，合并与栅格化只渲染目标图层。
 - `canvasToBlob(canvas, mimeType, quality)`: Canvas → Blob 的 Promise 封装。

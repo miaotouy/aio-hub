@@ -13,23 +13,40 @@
 // limitations under the License.
 
 import { Blob as NodeBlob } from "node:buffer";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createCanvas } from "@napi-rs/canvas";
+import Konva from "konva";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 import { save } from "@/platform/native/dialog";
 import { writeFile } from "@/platform/native/fs";
 import { writeImage } from "@/platform/native/clipboard";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { canvasToBlob, exportStageToCanvas } from "../../core/konva-export";
+import {
+  canvasToBlob,
+  exportStageToCanvas,
+  getStageImageExportWarning,
+} from "../../core/konva-export";
+import { packageSketch } from "../../core/sketch-packager";
 import type { EditorSession } from "../useEditorSession";
 import { useEditorExport } from "../useEditorExport";
 
+const chat = vi.hoisted(() => ({
+  importAssetFromBytes: vi.fn(),
+  addAssets: vi.fn(),
+  push: vi.fn(),
+}));
+vi.mock("@/composables/useAssetManager", () => ({ assetManagerEngine: chat }));
+vi.mock("@/tools/llm-chat/services/llmChatService", () => ({
+  llmChatService: chat,
+}));
+vi.mock("vue-router", () => ({ useRouter: () => chat }));
 vi.mock("@/platform/native/fs", () => ({ writeFile: vi.fn() }));
 vi.mock("@/platform/native/clipboard", () => ({
   writeImage: vi.fn(),
 }));
 vi.mock("@/utils/customMessage", () => ({
-  customMessage: { success: vi.fn() },
+  customMessage: { success: vi.fn(), warning: vi.fn() },
 }));
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: vi.fn(() => ({ error: vi.fn() })),
@@ -37,10 +54,10 @@ vi.mock("@/utils/errorHandler", () => ({
 vi.mock("../../stores/sketchPadStore", () => ({
   useSketchPadStore: () => ({}),
 }));
-vi.mock("../useSendSketchToChat", () => ({ useSendSketchToChat: () => ({}) }));
 vi.mock("../useImageAsset", () => ({ useImageAsset: () => ({}) }));
 vi.mock("../../core/sketch-packager", () => ({ packageSketch: vi.fn() }));
-vi.mock("../../core/konva-export", () => ({
+vi.mock(import("../../core/konva-export"), async (importOriginal) => ({
+  ...(await importOriginal()),
   canvasToBlob: vi.fn(),
   exportStageToCanvas: vi.fn(),
 }));
@@ -61,21 +78,28 @@ function createLayer() {
 function createEditor() {
   const overlay = createLayer();
   const border = createLayer();
+  const content = new Konva.Group();
   const stage = {
+    getType: () => "Stage",
+    find: content.find.bind(content),
     findOne: (selector: string) => (selector === ".overlay" ? overlay : border),
     batchDraw: vi.fn(),
   };
   const session = {
-    state: { project: ref({ name: "Sketch", width: 320, height: 240 }) },
+    state: {
+      project: ref({ name: "Sketch", width: 320, height: 240 }),
+      layers: ref([]),
+    },
     runtime: {
       capabilities: {
         getStage: () => stage,
         getCanvases: () => new Map(),
+        collectObjectLayerData: () => new Map(),
       },
     },
     actions: {},
   } as unknown as EditorSession;
-  return { ...useEditorExport(session), stage, overlay, border };
+  return { ...useEditorExport(session), stage, overlay, border, content };
 }
 
 describe("sketch image export", () => {
@@ -86,11 +110,21 @@ describe("sketch image export", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(Konva.Util, "createCanvasElement").mockImplementation(
+      () =>
+        Object.assign(createCanvas(1, 1), {
+          style: {},
+        }) as unknown as HTMLCanvasElement
+    );
     vi.mocked(writeImage).mockResolvedValue(undefined);
     vi.mocked(exportStageToCanvas).mockReturnValue(canvas);
     vi.mocked(canvasToBlob).mockResolvedValue(
       new NodeBlob([pngBytes], { type: "image/png" }) as unknown as Blob
     );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("copies the full canvas as PNG image data without opening a save dialog", async () => {
@@ -143,8 +177,20 @@ describe("sketch image export", () => {
     }
   );
 
-  it("continues saving PNG exports to the selected file", async () => {
+  it("saves a PNG only after the visible image has loaded and the user retries", async () => {
     const editor = createEditor();
+    const image = new Konva.Image({ image: undefined });
+    editor.content.add(image);
+
+    await editor.handleExport("png");
+
+    expect(customMessage.warning).toHaveBeenCalledWith(
+      expect.stringContaining("加载")
+    );
+    expect(save).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+
+    image.image(document.createElement("canvas"));
     vi.mocked(save).mockResolvedValueOnce("C:/Sketch.png");
 
     await editor.handleExport("png");
@@ -152,5 +198,80 @@ describe("sketch image export", () => {
     expect(canvasToBlob).toHaveBeenCalledWith(canvas, "image/png", undefined);
     expect(writeFile).toHaveBeenCalledWith("C:/Sketch.png", pngBytes);
     expect(writeImage).not.toHaveBeenCalled();
+  });
+
+  it("blocks clipboard export for a missing visible image and skips hidden images", async () => {
+    const editor = createEditor();
+    const layer = new Konva.Group();
+    layer.add(
+      new Konva.Image({
+        image: document.createElement("canvas"),
+        isBroken: true,
+      }),
+      new Konva.Image({ image: undefined })
+    );
+    editor.content.add(layer);
+
+    await editor.handleExport("clipboard-png");
+
+    expect(customMessage.warning).toHaveBeenCalledWith(
+      expect.stringContaining("缺失")
+    );
+    expect(writeImage).not.toHaveBeenCalled();
+
+    layer.hide();
+    await editor.handleExport("clipboard-png");
+
+    expect(writeImage).toHaveBeenCalledWith(pngBytes);
+  });
+
+  it("checks a hidden target layer before rasterizing it", () => {
+    const layer = new Konva.Layer({ visible: false });
+    const image = new Konva.Image({ image: undefined });
+    layer.add(image);
+
+    expect(getStageImageExportWarning(layer)).toContain("加载");
+
+    image.image(document.createElement("canvas"));
+    image.setAttr("isBroken", true);
+    expect(getStageImageExportWarning(layer)).toContain("缺失");
+
+    image.setAttr("isBroken", false);
+    expect(getStageImageExportWarning(layer)).toBeUndefined();
+  });
+
+  it("attaches the PNG to chat only after the visible image finishes loading", async () => {
+    const editor = createEditor();
+    const image = new Konva.Image({ image: undefined });
+    editor.content.add(image);
+
+    await editor.handleSendToChat();
+
+    expect(customMessage.warning).toHaveBeenCalledWith(
+      expect.stringContaining("加载")
+    );
+    expect(chat.importAssetFromBytes).not.toHaveBeenCalled();
+    expect(chat.addAssets).not.toHaveBeenCalled();
+    expect(chat.push).not.toHaveBeenCalled();
+
+    const asset = { id: "sketch-png" };
+    chat.importAssetFromBytes.mockResolvedValueOnce(asset);
+    image.image(document.createElement("canvas"));
+    await editor.handleSendToChat();
+
+    expect(chat.addAssets).toHaveBeenCalledWith([asset]);
+    expect(chat.push).toHaveBeenCalledWith("/llm-chat");
+  });
+
+  it("exports an editable project package while an image preview is still loading", async () => {
+    const editor = createEditor();
+    editor.content.add(new Konva.Image({ image: undefined }));
+    const archive = new Uint8Array([1, 2, 3]);
+    vi.mocked(packageSketch).mockResolvedValueOnce(archive);
+    vi.mocked(save).mockResolvedValueOnce("C:/Sketch.aiosk");
+
+    await editor.handleExport("aiosk");
+
+    expect(writeFile).toHaveBeenCalledWith("C:/Sketch.aiosk", archive);
   });
 });

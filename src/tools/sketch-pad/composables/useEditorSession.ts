@@ -181,7 +181,6 @@ export interface EditorSessionActions {
 
   // 编辑器
   markDirty(): void;
-  markRasterDirty(layerId: string): void;
   applySettingsDefaults(settings: {
     defaultBrushSize: number;
     defaultBrushColor: string;
@@ -363,6 +362,10 @@ export function createEditorSession(): EditorSession {
 
   function markRasterChanged(entry: HistoryEntry) {
     if (entry.type === "raster-pixels") bumpRasterRevision(entry.layerId);
+    if (entry.type === "layer-merge" && entry.lowerPixels) {
+      bumpRasterRevision(entry.lowerId);
+      if (entry.upperPixels) bumpRasterRevision(entry.upper.id);
+    }
     if (entry.type === "layer-rasterize")
       bumpRasterRevision(entry.afterLayer.id);
     if (entry.type === "layer-remove" && entry.imageData) {
@@ -415,7 +418,7 @@ export function createEditorSession(): EditorSession {
         runtime.capabilities.syncLayers();
         actions.pushHistory({
           type: "layer-add",
-          layer,
+          layer: { ...layer },
           index: layerStack.activeLayerIndex.value,
           activeBefore,
         });
@@ -580,11 +583,6 @@ export function createEditorSession(): EditorSession {
     markDirty() {
       state.editRevision.value += 1;
       state.isDirty.value = true;
-    },
-
-    markRasterDirty(layerId) {
-      bumpRasterRevision(layerId);
-      actions.markDirty();
     },
 
     applySettingsDefaults(s) {

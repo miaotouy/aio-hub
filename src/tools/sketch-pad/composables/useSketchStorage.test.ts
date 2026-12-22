@@ -86,6 +86,7 @@ const stage = {
     selector === ".overlay"
       ? null
       : {
+          getType: () => "Layer",
           find: () => [],
           toCanvas: () => canvas("+upper"),
           visible: () => true,
@@ -106,6 +107,7 @@ function canvas(pixels: string) {
     height: 1,
     pixels,
     getContext: () => ({
+      getImageData: () => ({ pixels: value.pixels }),
       save() {},
       restore() {},
       drawImage(source: { pixels: string }, x: number, y: number) {

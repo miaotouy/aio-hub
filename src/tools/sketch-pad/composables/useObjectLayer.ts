@@ -24,6 +24,10 @@ import type {
   ImageObject,
 } from "../types";
 
+export function isObjectLocked(node: Konva.Node): boolean {
+  return node.getAttr("locked") === true;
+}
+
 export function useObjectLayer() {
   function createRectNode(obj: RectObject): Konva.Rect {
     return new Konva.Rect({
@@ -37,6 +41,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       fill: obj.fill || undefined,
       stroke: obj.stroke,
@@ -58,6 +63,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       fill: obj.fill || undefined,
       stroke: obj.stroke,
@@ -80,6 +86,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       fill: obj.fill || undefined,
       stroke: obj.stroke,
@@ -104,6 +111,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       stroke: obj.stroke,
       strokeWidth: obj.strokeWidth,
@@ -128,6 +136,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       stroke: obj.stroke,
       strokeWidth: obj.strokeWidth,
@@ -156,6 +165,7 @@ export function useObjectLayer() {
       opacity: obj.opacity,
       scaleX: obj.scaleX ?? 1,
       scaleY: obj.scaleY ?? 1,
+      locked: obj.locked,
       draggable: !obj.locked,
       width: isAutoSize ? undefined : obj.width > 0 ? obj.width : undefined,
       height: isAutoSize ? undefined : obj.height > 0 ? obj.height : undefined,
@@ -222,7 +232,7 @@ export function useObjectLayer() {
     const height = node.height();
     const rotation = node.rotation();
     const opacity = node.opacity();
-    const locked = !node.draggable();
+    const locked = isObjectLocked(node);
 
     const scaleX = node.scaleX();
     const scaleY = node.scaleY();
@@ -245,7 +255,6 @@ export function useObjectLayer() {
       return {
         ...base,
         type: "image",
-        locked: node.getAttr("locked") ?? locked,
         assetId: node.getAttr("assetId") ?? "",
         cachedRelativePath: node.getAttr("cachedRelativePath"),
         naturalWidth: node.getAttr("naturalWidth") ?? width,

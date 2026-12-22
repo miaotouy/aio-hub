@@ -112,6 +112,21 @@ describe("native record arguments", () => {
     ]);
   });
 
+  it("keeps the exact diary update target when extracting a dated title", () => {
+    const fileName = "2026-12-22-20_35_18-河岸-初雪.txt";
+    const update = (fields: Record<string, string>) =>
+      projectRecordFields("diary", "update", { fields, complete: true });
+    const dated = update({ fileName });
+    expect(dated.fileName).toBe(fileName);
+    expect(dated.title?.text).toContain("河岸-初雪");
+    expect(dated.date?.text).toBe("2026-12-22");
+    expect(update({ fileName, Date: "2026-12-21" }).date?.text).toBe(
+      "2026-12-21"
+    );
+    const custom = "2026-12-22-初雪.txt";
+    expect(update({ fileName: custom }).title?.text).toContain(custom);
+  });
+
   it("keeps empty replacements distinct from missing or still-open values", () => {
     const raw = '{"target":"old","replace":"';
     const open = readRecordArguments(raw);

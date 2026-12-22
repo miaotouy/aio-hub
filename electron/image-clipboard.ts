@@ -13,8 +13,13 @@
 // limitations under the License.
 
 import fs from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { decodeIco, isIco } from "icojs";
 import { filePath } from "./filesystem";
+import {
+  animatedImageMime,
+  type AnimatedImageMime,
+} from "../src/platform/animated-image";
 const MAX_BYTES = 256 * 1024 * 1024;
 const MAX_PIXELS = 64 * 1024 * 1024;
 export interface ClipboardPng {
@@ -22,11 +27,39 @@ export interface ClipboardPng {
   width: number;
   height: number;
 }
+interface OriginalImage {
+  path: string;
+  mime: AnimatedImageMime;
+}
 export interface ImageClipboardHost {
   read: () => Promise<Uint8Array>;
-  write: (png: Uint8Array) => Promise<void>;
+  write: (bytes: Uint8Array, original?: OriginalImage) => Promise<void>;
   decode: (bytes: Uint8Array) => ClipboardPng;
 }
+
+export function imageClipboardFormats(
+  bytes: Uint8Array,
+  original?: OriginalImage
+): Record<string, string | Blob> {
+  const image = new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], {
+    type: original?.mime ?? "image/png",
+  });
+  if (!original) return { "image/png": image };
+
+  // Electron decodes image/* into a bitmap. Use the raw OS format for the animation.
+  const macFormats = {
+    "image/gif": "com.compuserve.gif",
+    "image/webp": "org.webmproject.webp",
+  };
+  const format = process.platform === "darwin"
+    ? macFormats[original.mime]
+    : original.mime;
+  return {
+    "text/uri-list": pathToFileURL(original.path).href,
+    [`electron application/osclipboard;format="${format}"`]: image,
+  };
+}
+
 function bytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -38,7 +71,7 @@ function bytes(value: unknown): Uint8Array {
     return new Uint8Array(value);
   throw new Error("图片数据需为有效的字节数组");
 }
-/** PNG is the IPC format, avoiding platform-dependent BGRA and premultiplied bitmaps. */
+/** The regular image IPC format is PNG, independent of the platform bitmap format. */
 export class ImageClipboard {
   constructor(private readonly host: ImageClipboardHost) {}
   private async decode(value: Uint8Array): Promise<ClipboardPng> {
@@ -75,7 +108,7 @@ export class ImageClipboard {
       throw new Error("图片无法解码或超过 64 百万像素，请缩小后重试");
     return result;
   }
-  async write(value: unknown): Promise<void> {
+  async write(value: unknown, preserveAnimation = false): Promise<void> {
     let buffer: Uint8Array;
     if (typeof value === "string") {
       const target = filePath(value, undefined, {});
@@ -83,6 +116,11 @@ export class ImageClipboard {
       if (!info.isFile() || info.size > MAX_BYTES)
         throw new Error("请选择 256 MiB 以内的图片文件");
       buffer = await fs.readFile(target);
+      const mime = preserveAnimation ? animatedImageMime(buffer) : undefined;
+      if (mime) {
+        await this.host.write(buffer, { path: target, mime });
+        return;
+      }
     } else buffer = bytes(value);
     const image = await this.decode(buffer);
     await this.host.write(image.bytes);

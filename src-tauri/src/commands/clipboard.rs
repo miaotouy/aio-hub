@@ -78,6 +78,21 @@ pub fn get_clipboard_content_type(state: State<ClipboardMonitorState>) -> String
     }
 }
 
+#[cfg(windows)]
+#[tauri::command]
+pub fn copy_animated_image_file(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    let path = path.replace('/', "\\");
+    let file = std::path::Path::new(&path);
+    if !file.is_absolute() || !file.is_file() {
+        return Err("原图片文件不可用".into());
+    }
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let _clipboard = clipboard_win::Clipboard::new_attempts_for(hwnd.0, 10)
+        .map_err(|error| error.to_string())?;
+    clipboard_win::raw::set_file_list_with(&[path], clipboard_win::options::DoClear)
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn has_qq_rich_clipboard() -> bool {
     #[cfg(windows)]

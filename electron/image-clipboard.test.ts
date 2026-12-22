@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { ImageClipboard } from "./image-clipboard";
+import { ImageClipboard, imageClipboardFormats } from "./image-clipboard";
 describe("image clipboard boundary", () => {
   it("accepts binary and file inputs, normalizes to PNG and awaits clipboard completion", async () => {
     const source = new Uint8Array([1, 2, 255]),
@@ -100,6 +100,48 @@ describe("image clipboard boundary", () => {
     await expect(store.read()).rejects.toBe(failure);
     await expect(store.write(new Uint8Array([1]))).rejects.toBe(failure);
   });
+});
+
+it("copies animated WebP and GIF as original file references and bytes while keeping static previews as images", async () => {
+  const fixtures = [
+    ["delivery.webp", "image/webp", "UklGRsQAAABXRUJQVlA4WAoAAAACAAAAAQAAAQAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAEAAAEAAFoAAAJWUDggMgAAADABAJ0BKgIAAgABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkYAAAAAAAAAAAABAAABAABaAAAAVlA4IC4AAAA0AQCdASoCAAIAAAAmJaAAA3AA/vtV4///S4P/+lwf/9Lg/9Lg//rV5Vesq6AA"],
+    ["delivery.gif", "image/gif", "R0lGODlhAgACAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQACQAAACwAAAAAAgACAAAIBgABCAQQEAAh+QQACQAAACwAAAAAAgACAIEAAP8AAAAAAAAAAAAIBgABCAQQEAA7"],
+    ["still.webp", null, "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA="],
+    ["still.gif", null, "R0lGODdhAgACAIEAAP8AAAAAAAAAAAAAACwAAAAAAgACAAAIBgABCAQQEAA7"],
+  ] as const;
+  const png = new Uint8Array([137, 80, 78, 71]);
+  const writes: ReturnType<typeof imageClipboardFormats>[] = [];
+  const store = new ImageClipboard({
+    read: async () => png,
+    write: async (bytes, original) => {
+      writes.push(imageClipboardFormats(bytes, original));
+    },
+    decode: () => ({ bytes: png, width: 2, height: 2 }),
+  });
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-anim-copy-"));
+  try {
+    for (const [name, mime, base64] of fixtures) {
+      const file = path.join(root, `动图 #${name}`);
+      const source = Buffer.from(base64, "base64");
+      await fs.writeFile(file, source);
+      await store.write(file, true);
+      const formats = writes.pop()!;
+      if (mime) {
+        expect(formats["text/uri-list"]).toBe(pathToFileURL(file).href);
+        const original = Object.values(formats).find(
+          (value) => value instanceof Blob
+        );
+        expect(original?.type).toBe(mime);
+        expect(Buffer.from(await original!.arrayBuffer())).toEqual(source);
+      } else {
+        expect(Object.keys(formats)).toEqual(["image/png"]);
+        const bitmap = formats["image/png"] as Blob;
+        expect(new Uint8Array(await bitmap.arrayBuffer())).toEqual(png);
+      }
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
 
 it("normalizes PNG-backed and legacy bitmap ICOs before native decoding", async () => {

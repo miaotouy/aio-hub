@@ -15,7 +15,10 @@
 import * as tauri from "@tauri-apps/plugin-clipboard-manager";
 import * as electron from "../electron/image-clipboard";
 import { getElectronBridge, request } from "../electron/client";
+import { animatedImageMime } from "../animated-image";
 import { invoke } from "./core";
+import { readFile } from "./fs";
+import { platform } from "./os";
 export * from "@tauri-apps/plugin-clipboard-manager";
 
 export const readText: typeof tauri.readText = getElectronBridge()
@@ -27,6 +30,38 @@ export const writeText: typeof tauri.writeText = getElectronBridge()
 export const writeImage: typeof tauri.writeImage = getElectronBridge()
   ? electron.writeImage
   : tauri.writeImage;
+
+/** Copy a preview's original file when its image has multiple frames. */
+export async function writePreviewImage(path: string): Promise<void> {
+  if (getElectronBridge()) {
+    await request("clipboard.writeImage", {
+      image: path,
+      preserveAnimation: true,
+    });
+    return;
+  }
+  if (/\.(gif|webp)$/i.test(path)) {
+    const bytes = await readFile(path);
+    const mime = animatedImageMime(bytes);
+    if (mime) {
+      if (platform() === "windows") {
+        await invoke("copy_animated_image_file", { path });
+        return;
+      }
+      const format = `web ${mime}`;
+      if (
+        typeof ClipboardItem === "undefined" ||
+        !ClipboardItem.supports?.(format)
+      ) {
+        throw new Error("当前系统的剪贴板无法保留动图");
+      }
+      const image = new Blob([new Uint8Array(bytes).buffer], { type: mime });
+      await navigator.clipboard.write([new ClipboardItem({ [format]: image })]);
+      return;
+    }
+  }
+  await writeImage(path);
+}
 export const readImage: typeof tauri.readImage = getElectronBridge()
   ? (electron.readImage as unknown as typeof tauri.readImage)
   : tauri.readImage;

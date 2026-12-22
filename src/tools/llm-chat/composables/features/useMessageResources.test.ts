@@ -9,11 +9,18 @@ import {
 } from "./useMessageResources";
 
 const viewer = vi.hoisted(() => ({ show: vi.fn(), hide: vi.fn() }));
+const copy = vi.hoisted(() => ({
+  workspaceFile: vi.fn(),
+  writePreviewImage: vi.fn(),
+}));
 vi.mock("@/composables/useImageViewer", () => ({
   useImageViewer: () => viewer,
 }));
 vi.mock("@/services/backend-sessions-client", () => ({
-  backendSessionsClient: {},
+  backendSessionsClient: { workspaceFile: copy.workspaceFile },
+}));
+vi.mock("@/platform/native/clipboard", () => ({
+  writePreviewImage: copy.writePreviewImage,
 }));
 vi.mock("@/platform/modules/assets", () => ({
   toLocalAssetUrl: (path: string) => `asset:${path}`,
@@ -94,4 +101,24 @@ it("recovers the same local filename from original and host-converted links", ()
     "/home/demo/a.png"
   );
   expect(() => workspaceDestination("workspace:%2e%2e/outside.txt")).toThrow();
+});
+
+it("copies the original workspace file when the preview toolbar is used", async () => {
+  const path = "C:/workspace/delivery.webp";
+  copy.workspaceFile.mockResolvedValue({ path, size: 500 });
+  const sessionDetail = {
+    id: "session",
+    nodes: { reply: { id: "reply" } },
+  } as unknown as ChatSessionDetail;
+  const scope = effectScope();
+  const { resources } = scope.run(() =>
+    useMessageResources({ message: sessionDetail.nodes.reply, sessionDetail })
+  )!;
+  try {
+    await resources.open("workspace:delivery.webp");
+    await viewer.show.mock.lastCall![2].toolbar.copyImage();
+    expect(copy.writePreviewImage).toHaveBeenCalledWith(path);
+  } finally {
+    scope.stop();
+  }
 });

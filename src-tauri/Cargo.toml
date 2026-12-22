@@ -129,6 +129,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
 
 # OCR 依赖 + DPAPI 加密 + Windows 原生浏览器策略
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4.1"
 webview2-com = "=0.38.2"
 windows-core61 = { package = "windows-core", version = "=0.61.2" }
 winreg = "0.55"

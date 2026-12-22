@@ -18,6 +18,7 @@ const disk = vi.hoisted(() => ({
   reads: 0,
   writes: 0,
   writeFails: false,
+  partialWriteFails: false,
 }));
 vi.mock("@/platform/core/env", () => ({ hasNativeRuntimeMarker: () => true }));
 vi.mock("@/utils/appPath", () => ({ getAppConfigDir: async () => "C:/audit" }));
@@ -41,6 +42,10 @@ vi.mock("@/platform/native/fs", () => ({
   },
   writeTextFile: async (path: string, content: string) => {
     if (disk.writeFails) throw Error("write failed");
+    if (disk.partialWriteFails) {
+      disk.files.set(path, content.slice(0, 12));
+      throw Error("partial write");
+    }
     disk.writes++;
     disk.files.set(path, content);
   },
@@ -89,8 +94,9 @@ beforeEach(() => {
   disk.scanFails = false;
   disk.reads = disk.writes = 0;
   disk.writeFails = false;
+  disk.partialWriteFails = false;
 });
-it("skips unchanged saves without reading the file and retries failed writes", async () => {
+it("skips unchanged saves and preserves the previous session after a partial write", async () => {
   const storage = useMediaStorage();
   const session = {
     id: "s1",
@@ -101,13 +107,19 @@ it("skips unchanged saves without reading the file and retries failed writes", a
   await storage.saveSession(session);
   expect(disk.writes).toBe(1);
   expect(disk.reads).toBe(0);
+  const path = "C:/audit/media-generator/sessions/s1.json";
+  const previous = disk.files.get(path);
   session.inputPrompt = "second";
-  disk.writeFails = true;
-  await expect(storage.saveSession(session)).rejects.toThrow("write failed");
-  disk.writeFails = false;
+  disk.partialWriteFails = true;
+  await expect(storage.saveSession(session)).rejects.toThrow("partial write");
+  expect(disk.files.get(path)).toBe(previous);
+  disk.partialWriteFails = false;
   await storage.saveSession(session);
   expect(disk.writes).toBe(2);
   expect(disk.reads).toBe(0);
+  await expect(storage.loadSession(session.id)).resolves.toMatchObject({
+    inputPrompt: "second",
+  });
 });
 it("preserves input attachments through lazy load and subsequent persistence", async () => {
   const session = {

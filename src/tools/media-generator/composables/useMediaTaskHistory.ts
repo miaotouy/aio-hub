@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createModuleLogger } from "@/utils/logger";
 import type { GenerationSession, MediaTask, MediaMessage } from "../types";
-import type { useMediaTaskManager } from "./useMediaTaskManager";
+import {
+  isRestartInterruptedTask,
+  type useMediaTaskManager,
+} from "./useMediaTaskManager";
 import { useMediaStorage } from "./useMediaStorage";
 
 const logger = createModuleLogger("media-generator/task-history");
@@ -58,9 +61,20 @@ export function useMediaTaskHistory(
           task.sessionId = session.id;
           linked = true;
         }
-        // 任务列表防抖写入前退出时，会话文件可能比任务列表更新。
-        if (snapshot?.status === "completed" && task.status !== "completed") {
-          Object.assign(task, snapshot, { sessionId: session.id });
+        // 会话可能先于任务池落盘。重启补出的中断错误让位于真实终态。
+        if (
+          snapshot &&
+          ((snapshot.status === "completed" && task.status !== "completed") ||
+            (isRestartInterruptedTask(task) &&
+              pool.isFinished(snapshot) &&
+              !isRestartInterruptedTask(snapshot)))
+        ) {
+          Object.assign(task, snapshot, {
+            sessionId: session.id,
+            error: snapshot.error,
+            statusText: snapshot.statusText,
+            mediaAssetRetry: snapshot.mediaAssetRetry,
+          });
           linked = true;
         }
         if (saved.has(task) && snapshot?.status === task.status) continue;
@@ -145,7 +159,7 @@ export function useMediaTaskHistory(
       const session = loadedSession(id);
       if (session) {
         const node = session.nodes[task.id];
-        if (!node) {
+        if (!node || isRestartInterruptedTask(task)) {
           await restore(session);
           return saved.has(task);
         }

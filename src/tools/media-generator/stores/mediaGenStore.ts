@@ -387,34 +387,37 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     }
   };
 
+  let selectionRequest = 0;
   const switchSession = async (sessionId: string) => {
+    const request = ++selectionRequest;
     if (sessionId === currentSessionId.value) return;
     const detail = await getSession(sessionId);
-    if (detail) {
-      await history.restore(detail);
-      if (!(await flushDraft()) || !sessionIndexMap.value.has(sessionId))
-        return;
-      currentSessionId.value = sessionId;
-      nodes.value = detail.nodes || {};
-      rootNodeId.value = detail.rootNodeId || "";
-      activeLeafId.value = detail.activeLeafId || "";
-      sheetDraft.value = detail.sheetDraft;
-      inputPrompt.value = detail.inputPrompt || "";
-      attachmentManager.attachments.value = detail.inputAttachments
-        ? [...detail.inputAttachments]
-        : [];
+    if (!detail || request !== selectionRequest) return;
+    await history.restore(detail);
+    if (request !== selectionRequest || !(await flushDraft())) return;
+    if (request !== selectionRequest || !sessionIndexMap.value.has(sessionId))
+      return;
+    currentSessionId.value = sessionId;
+    nodes.value = detail.nodes || {};
+    rootNodeId.value = detail.rootNodeId || "";
+    activeLeafId.value = detail.activeLeafId || "";
+    sheetDraft.value = detail.sheetDraft;
+    inputPrompt.value = detail.inputPrompt || "";
+    attachmentManager.attachments.value = detail.inputAttachments
+      ? [...detail.inputAttachments]
+      : [];
 
-      // 仅更新当前活跃 ID，不触发全量持久化，也不更新时间戳
-      await persistence.updateCurrentSessionIdInStorage(sessionId);
-      logger.info("已切换会话", { sessionId });
-    }
+    // 仅更新当前活跃 ID，不触发全量持久化，也不更新时间戳
+    await persistence.updateCurrentSessionIdInStorage(sessionId);
+    logger.info("已切换会话", { sessionId });
   };
 
   /**
    * 创建新会话
    */
   const createNewSession = async () => {
-    if (!(await flushDraft())) return;
+    const request = ++selectionRequest;
+    if (!(await flushDraft()) || request !== selectionRequest) return;
     const { index, detail } = sessionManager.createSessionObject(
       `新生成会话 ${sessionIndexMap.value.size + 1}`
     );

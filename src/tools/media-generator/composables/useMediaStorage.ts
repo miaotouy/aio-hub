@@ -21,14 +21,10 @@ import {
   normalizeMessageNodeContent,
   visitSessionMessageNodes,
 } from "../../../shared/chat/content";
-import {
-  exists,
-  readTextFile,
-  writeTextFile,
-  remove,
-} from "@/platform/native/fs";
+import { exists, readTextFile, remove } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
 import { getAppConfigDir } from "@/utils/appPath";
+import { writeTextFileAtomic } from "@/utils/atomicTextFile";
 import { createConfigManager } from "@/utils/configManager";
 import type {
   GenerationSession,
@@ -266,9 +262,7 @@ export function useMediaStorage() {
         (await exists(sessionPath))
       )
         return;
-      // A failed write may have modified the file.
-      savedHashes.delete(sessionPath);
-      await writeTextFile(sessionPath, content);
+      await writeTextFileAtomic(sessionPath, content);
       rememberHash(sessionPath, hash);
 
       logger.debug("生成会话保存成功", { sessionId });

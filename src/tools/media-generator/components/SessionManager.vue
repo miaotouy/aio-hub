@@ -124,7 +124,6 @@ const handleDelete = (sessionId: string, name: string) => {
 };
 
 const handleSwitch = (sessionId: string) => {
-  if (store.currentSessionId === sessionId) return;
   store.switchSession(sessionId);
 };
 

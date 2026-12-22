@@ -81,6 +81,7 @@ export function useAssetLibrary() {
   let loadSequence = 0;
   let loadMoreRequestId = 0;
   let loadedOffset = 0;
+  let detailRequestId = 0;
   const mode = ref<AssetLibraryMode>("assets");
   const assets = ref<AssetRecord[]>([]);
   const summary = ref<AssetStorageSummary | null>(null);
@@ -233,8 +234,24 @@ export function useAssetLibrary() {
     selectedIds.value = [];
   }
 
-  async function openDetail(assetId: string) {
-    detail.value = await getAssetDetail(assetId);
+  async function readDetail(assetId: string, requestId: number) {
+    try {
+      const result = await getAssetDetail(assetId);
+      if (requestId === detailRequestId) detail.value = result;
+    } catch (cause) {
+      if (requestId === detailRequestId) throw cause;
+    }
+  }
+
+  function openDetail(assetId: string) {
+    detail.value = null;
+    return readDetail(assetId, ++detailRequestId);
+  }
+
+  function closeDetail() {
+    detailRequestId += 1;
+    detail.value = null;
+    return closePreview();
   }
 
   async function openPreview(assetId: string) {
@@ -300,9 +317,10 @@ export function useAssetLibrary() {
   }
 
   async function pinDetailAsset(assetId: string, pinned: boolean) {
+    const requestId = detailRequestId;
     const updated = await updateRetentionAssets([assetId], pinned);
-    if (updated && detail.value?.id === assetId) {
-      detail.value = await getAssetDetail(assetId);
+    if (updated && requestId === detailRequestId && detail.value?.id === assetId) {
+      await readDetail(assetId, requestId);
     }
     return updated;
   }
@@ -378,7 +396,7 @@ export function useAssetLibrary() {
             item.assetId === detail.value?.id && item.status === "completed"
         )
       ) {
-        detail.value = null;
+        await closeDetail();
       }
       await load();
       return result;
@@ -511,7 +529,7 @@ export function useAssetLibrary() {
     loadingMore,
     hasMore,
     error,
-    detail,
+    detail: computed(() => detail.value),
     preview,
     importing,
     replacingText,
@@ -524,6 +542,7 @@ export function useAssetLibrary() {
     toggleSelection,
     clearSelection,
     openDetail,
+    closeDetail,
     openPreview,
     closePreview,
     setHidden,

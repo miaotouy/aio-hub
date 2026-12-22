@@ -236,7 +236,14 @@ async function shareAsset(assetId: string) {
 }
 
 async function openDetail(assetId: string) {
-  await library.openDetail(assetId);
+  try {
+    await library.openDetail(assetId);
+  } catch (cause) {
+    customMessage(
+      cause instanceof Error ? cause.message : "无法打开资产详情",
+      "error"
+    );
+  }
 }
 
 async function previewAsset(assetId: string) {
@@ -256,8 +263,7 @@ async function previewAsset(assetId: string) {
 
 async function closeDetail(force = false) {
   if (detailBusy.value && !force) return;
-  library.detail.value = null;
-  await library.closePreview();
+  await library.closeDetail();
 }
 
 async function replaceAssetText(assetId: string) {
@@ -346,7 +352,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  void library.closePreview();
+  void library.closeDetail();
 });
 </script>
 

@@ -78,9 +78,14 @@ function config(value: JsonValue | undefined): ToolArguments {
   assertArguments(result);
   if ("assetCollection" in result)
     invalid("请由用户在角色设置中配置自主收藏权限");
+  if ("assetLibraries" in result)
+    invalid("请由用户在角色设置中授权读取其他角色的素材库");
   if (
     [
       "id",
+      "shortId",
+      "assetNamespace",
+      "assetDependencies",
       "createdAt",
       "lastUsedAt",
       "repositoryRevision",
@@ -226,7 +231,11 @@ export function createAgentManagementTool(ports: Ports): ToolService {
       operationId: `agent-tool-${context.taskId}`,
     });
     return {
-      agent: json({ ...agent, repositoryRevision: receipt.revision }),
+      agent: json({
+        ...agent,
+        shortId: receipt.shortId,
+        repositoryRevision: receipt.revision,
+      }),
       revision: receipt.revision,
     };
   }
@@ -281,7 +290,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
         "list_agents",
         "查询角色",
         "返回角色摘要和保存版本；完整配置用 get_agent 查询。",
-        [field("query", "string", "按名称、显示名或描述筛选")],
+        [field("query", "string", "按名称、显示名、短 ID 或描述筛选")],
         async (args) => {
           const query =
             typeof args.query === "string"
@@ -293,13 +302,17 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               .filter(
                 (agent) =>
                   !query ||
-                  [agent.name, agent.displayName, agent.description].some(
-                    (value) => value?.toLocaleLowerCase().includes(query)
-                  )
+                  [
+                    agent.name,
+                    agent.displayName,
+                    agent.shortId,
+                    agent.description,
+                  ].some((value) => value?.toLocaleLowerCase().includes(query))
               )
               .map(
                 ({
                   id,
+                  shortId,
                   name,
                   displayName,
                   description,
@@ -309,6 +322,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
                 }) =>
                   json({
                     id,
+                    shortId,
                     name,
                     displayName,
                     description,

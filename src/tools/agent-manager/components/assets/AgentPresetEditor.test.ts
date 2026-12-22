@@ -11,6 +11,7 @@ import AgentPresetEditor from "./AgentPresetEditor.vue";
 import PresetCompositionCard from "./PresetCompositionCard.vue";
 import PresetMessageCard from "./PresetMessageCard.vue";
 import AgentPresetBatchDialog from "./AgentPresetBatchDialog.vue";
+import PresetAttachmentReviewDialog from "./PresetAttachmentReviewDialog.vue";
 import { readText, writeText } from "@/platform/native/clipboard";
 
 vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
@@ -211,9 +212,12 @@ it("copies a message across agents before history without replacing the target o
   source.modelMatch = { enabled: true, patterns: ["gpt", "deepseek"] };
   source.toolCondition = "available";
   source.presetAttachments = [{ assetId: "picture" }];
-  mountEditor([source])
-    .getComponent(PresetMessageCard)
-    .vm.$emit("copy", source);
+  const copySource = mountEditor([source]);
+  copySource.getComponent(PresetMessageCard).vm.$emit("copy", source);
+  await flushPromises();
+  copySource
+    .getComponent(PresetAttachmentReviewDialog)
+    .vm.$emit("confirm", [-1]);
   await flushPromises();
   vi.mocked(readText).mockResolvedValue(vi.mocked(writeText).mock.lastCall![0]);
   const history = {
@@ -224,6 +228,9 @@ it("copies a message across agents before history without replacing the target o
   } as ChatMessageNode;
   const target = mountEditor([...messages(), history]);
   await pasteNewMessage(target);
+  expect(target.emitted("update:modelValue")).toBeUndefined();
+  target.getComponent(PresetAttachmentReviewDialog).vm.$emit("confirm", [-1]);
+  await flushPromises();
   const result = target.emitted(
     "update:modelValue"
   )![0][0] as ChatMessageNode[];

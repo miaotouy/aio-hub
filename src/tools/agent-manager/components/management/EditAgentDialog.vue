@@ -59,6 +59,7 @@ import Avatar from "@/components/common/Avatar.vue";
 import { Users } from "lucide-vue-next";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { provideAgentAssetContext } from "../../composables/useAgentAssetContext";
 import { useAgentStore } from "../../stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -149,6 +150,8 @@ const defaultFormState = {
   assets: [] as import("../../../../shared/agents/types").AgentAsset[],
   assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
   assetCollection: undefined as ChatAgent["assetCollection"],
+  shortId: undefined as string | undefined,
+  assetLibraries: [] as NonNullable<ChatAgent["assetLibraries"]>,
   virtualTimeConfig: null as {
     virtualBaseTime: string;
     realBaseTime: string;
@@ -185,6 +188,10 @@ const currentEditingAgent = computed(() => {
 
 // 编辑表单
 const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
+provideAgentAssetContext(
+  () => (editForm.id ? editForm : undefined),
+  () => agentStore.agents
+);
 // 删除授权组时同时撤销授权，之后复用组名也需要用户重新开启。
 watch(
   () => editForm.assetGroups,
@@ -321,6 +328,8 @@ const loadFormData = async () => {
 
   Object.assign(editForm, formValues(sourceData), { id: localAgentId.value });
   if (props.mode === "create") {
+    editForm.shortId = undefined;
+    editForm.assetLibraries = [];
     editForm.parameters.imageCompression ??= {
       ...DEFAULT_AGENT_IMAGE_COMPRESSION,
     };
@@ -412,6 +421,8 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     assets: editForm.assets,
     assetGroups: editForm.assetGroups,
     assetCollection: editForm.assetCollection,
+    shortId: editForm.shortId,
+    assetLibraries: editForm.assetLibraries,
     toolCallConfig: editForm.toolCallConfig,
     subAgentConfig: editForm.subAgentConfig,
     recallConfig: editForm.recallConfig,
@@ -773,7 +784,10 @@ async function discardDraft() {
                 />
                 <span class="current-editing-label">
                   正在编辑:
-                  <b>{{ editForm.displayName || editForm.name }}</b>
+                  <b>{{ editForm.displayName || editForm.name }}</b
+                  ><template v-if="editForm.shortId">
+                    · {{ editForm.shortId }}</template
+                  >
                 </span>
               </div>
             </template>

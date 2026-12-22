@@ -4,13 +4,14 @@ import {
 } from "../../../../shared/chat/content";
 import { afterEach, expect, it, vi } from "vitest";
 import { ref } from "vue";
+import { flushPromises } from "@vue/test-utils";
 import { readText, writeText } from "@/platform/native/clipboard";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
 
 import { customMessage } from "@/utils/customMessage";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
-import type { PresetMessageGroup } from "../../../../shared/agents/types";
+import type { AgentAsset, PresetMessageGroup } from "@/shared/agents/types";
 import { usePresetImportExport } from "./usePresetImportExport";
 import {
   isChatHistoryDisabled,
@@ -21,6 +22,19 @@ import {
 vi.mock("@/tools/llm-chat/composables/ui/useAnchorRegistry", () => ({
   useAnchorRegistry: () => ({ hasAnchor: () => false }),
 }));
+const roles = vi.hoisted(() => [
+  { id: "source", shortId: "k7m3x9pa", name: "小雪" },
+]);
+vi.mock("@/tools/agent-manager/composables/useAgentAssetContext", async () => {
+  const { computed } = await import("vue");
+  return {
+    useAgentAssetContext: () => ({
+      viewer: computed(() => undefined),
+      libraries: computed(() => []),
+      identities: computed(() => roles),
+    }),
+  };
+});
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
@@ -72,7 +86,8 @@ const original = (): ChatMessageNode[] =>
   ] as ChatMessageNode[];
 function createImporter(
   messages: ChatMessageNode[] = [],
-  sources: PresetSourceAnchor[] = []
+  sources: PresetSourceAnchor[] = [],
+  assets: AgentAsset[] = []
 ) {
   const localMessages = ref(messages);
   const presetSources = ref(sources);
@@ -87,6 +102,12 @@ function createImporter(
     presetSources,
     moduleConfig,
     agentName: ref("Agent"),
+    agentId: ref("local-agent"),
+    agentAssets: ref(assets),
+    assetGroups: ref([
+      { id: "a", displayName: "白天" },
+      { id: "b", displayName: "夜间" },
+    ]),
     importFileInput: ref<HTMLInputElement | null>(null),
     onSyncToParent: sync,
   });
@@ -412,4 +433,150 @@ it("round-trips unavailable sources, deleted source ownership and module configu
     "future-module:memory",
   ]);
   expect(target.moduleConfig.value).toEqual(source.moduleConfig.value);
+});
+
+const rain: AgentAsset = {
+  id: "rain",
+  entryId: "day-rain",
+  group: "a",
+  filename: "day.png",
+  path: "day.png",
+  type: "image",
+};
+
+it("previews a legacy handle and preserves the draft if the user cancels or has yet to choose a same-named target", async () => {
+  const draft = original()[0];
+  const target = createImporter(
+    [draft],
+    [],
+    [
+      rain,
+      {
+        ...rain,
+        entryId: "night-rain",
+        group: "b",
+        filename: "night.png",
+        path: "night.png",
+      },
+    ]
+  );
+  const incoming = {
+    ...original()[1],
+    presetAttachments: [{ assetId: rain.id }],
+  };
+  const beginImport = async () => {
+    const pending = importFile(
+      target,
+      JSON.stringify({ messages: [incoming], groups: [] })
+    );
+    await flushPromises();
+    return { pending, row: target.attachmentReview.value!.rows[0] };
+  };
+
+  const first = await beginImport();
+  expect(target.attachmentReview.value?.replacePreset).toBe(true);
+  expect(first.row.selected).toBeUndefined();
+  expect(first.row.choices.map(({ label }) => label)).toEqual([
+    expect.stringContaining("白天 / rain（day.png）"),
+    expect.stringContaining("夜间 / rain（night.png）"),
+    "移除附件",
+  ]);
+  target.closeAttachmentReview([-1]);
+  expect(target.attachmentReview.value).toBeDefined();
+  expect(target.localMessages.value).toEqual([draft]);
+  target.closeAttachmentReview();
+  await first.pending;
+  expect(target.localMessages.value).toEqual([draft]);
+  expect(target.sync).not.toHaveBeenCalled();
+
+  const second = await beginImport();
+  const night = second.row.choices.findIndex(({ label }) =>
+    label.includes("night.png")
+  );
+  target.closeAttachmentReview([night]);
+  await second.pending;
+  expect(target.localMessages.value[0].presetAttachments).toEqual([
+    {
+      assetId: rain.id,
+      binding: { agentId: "local-agent", entryId: "night-rain", name: "Agent" },
+    },
+  ]);
+  expect(target.sync).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a confirmed legacy handle relative and round-trips a missing fixed binding beside a local namesake", async () => {
+  const refs = [
+    { assetId: rain.id },
+    {
+      assetId: rain.id,
+      binding: {
+        agentId: "missing",
+        entryId: "same-handle",
+        shortId: "a1234567",
+        name: "小雪",
+      },
+    },
+  ];
+  const source = createImporter(
+    [{ ...original()[0], presetAttachments: refs }],
+    [],
+    [rain]
+  );
+  const copy = source.handleCopy();
+  expect(vi.mocked(writeText)).not.toHaveBeenCalled();
+  expect(source.attachmentReview.value?.rows[1]).toMatchObject({
+    target: expect.stringContaining("小雪 · a1234567"),
+    missing: true,
+  });
+  source.closeAttachmentReview([-1, -1]);
+  await copy;
+  const exported = vi.mocked(writeText).mock.lastCall![0];
+  const target = createImporter([], [], [rain]);
+  const pending = importFile(target, exported);
+  await flushPromises();
+  expect(target.attachmentReview.value?.rows[0]).toMatchObject({
+    selected: 0,
+    choices: [
+      expect.objectContaining({ label: expect.stringContaining("day.png") }),
+      expect.anything(),
+      expect.anything(),
+    ],
+  });
+  expect(target.attachmentReview.value?.rows[1]).toMatchObject({
+    missing: true,
+    choices: [],
+  });
+  target.closeAttachmentReview([0, -1]);
+  await pending;
+  expect(target.localMessages.value[0].presetAttachments).toEqual(refs);
+  expect(customMessage.warning).toHaveBeenCalledOnce();
+});
+
+it("remaps explicit prose references by their source ID across devices without redirecting self or a colliding short code", async () => {
+  const message = {
+    ...original()[0],
+    content: textMessageParts(
+      "![跟随](agent-asset://self/a/rain) ![指定](agent-asset://k7m3x9pa/a/rain)"
+    ),
+  };
+  const source = createImporter([message]);
+  await source.handleCopy();
+  const exported = vi.mocked(writeText).mock.lastCall![0];
+  const saved = roles[0];
+  try {
+    roles[0] = { ...saved, id: "namesake" };
+    const missing = createImporter();
+    await importFile(missing, exported);
+    expect(getMessageText(missing.localMessages.value[0])).not.toContain(
+      "agent-asset://k7m3x9pa/"
+    );
+    roles.push({ ...saved, shortId: "n4w8t2zc" });
+    const restored = createImporter();
+    await importFile(restored, exported);
+    expect(getMessageText(restored.localMessages.value[0])).toBe(
+      "![跟随](agent-asset://self/a/rain) ![指定](agent-asset://n4w8t2zc/a/rain)"
+    );
+  } finally {
+    roles.splice(0, roles.length, saved);
+  }
 });

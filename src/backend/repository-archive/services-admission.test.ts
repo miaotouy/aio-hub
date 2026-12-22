@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { sanitizeImportedAgent } from "../agents/import-config";
 import { BackendServices } from "../services";
 import { SessionRepository } from "../chat/repository";
 import { deferred, until } from "../tools/__tests__/fixture";
@@ -319,6 +320,43 @@ it("retains host admission when replaying a durable held receipt after staging f
   await expect(
     services.call("fileOperator.readSettings", null)
   ).resolves.toHaveProperty("revision");
+});
+
+it("keeps restored role namespaces reserved before the next package import in the same window", async () => {
+  await services.agents.list();
+  const agent = sanitizeImportedAgent({
+    id: "restored",
+    name: "小雪",
+    shortId: "restore2",
+    modelId: "model",
+    profileId: "profile",
+    createdAt: "2026-12-22",
+  });
+  const staged = await stageFiles({
+    "agent-manager/repository/restored.json": JSON.stringify({
+      schema: 1,
+      id: agent.id,
+      revision: 1,
+      operations: {},
+      document: agent,
+      projection: { before: null, after: null },
+    }),
+  });
+  await services.call("repositories.importFiles", {
+    operationId: crypto.randomUUID(),
+    files: staged.files,
+    merge: false,
+  });
+  expect((await services.agents.get(agent.id))?.shortId).toBe("restore2");
+  const reserved = await services.agents.reserveImportShortIds(
+    new Map([["new-role", "restore2"]])
+  );
+  try {
+    expect(reserved.shortIds.get("new-role")).toMatch(/^[a-z0-9]{8}$/);
+    expect(reserved.shortIds.get("new-role")).not.toBe("restore2");
+  } finally {
+    reserved.release();
+  }
 });
 
 async function stageFiles(entries: Record<string, string>) {

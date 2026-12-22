@@ -18,6 +18,8 @@
 import {
   assertAgentExchange,
   isAgentExportType,
+  readAgentAssetExchange,
+  type AgentAssetExchangeMetadata,
 } from "@/shared/agents/exchange-format";
 import type { AgentDirectory } from "../../services/readAgentFile";
 import type { BundledWorldbook } from "../../types/agentImportExport";
@@ -68,7 +70,7 @@ const worldbookStore = useWorldbookStore();
 const importText = ref("");
 const upgradeStrategy = ref<"merge" | "overwrite">("merge");
 interface UpgradeSource {
-  config: Partial<ChatAgent>;
+  config: Partial<ChatAgent> & AgentAssetExchangeMetadata;
   assets: Record<string, ArrayBuffer>;
   books: BundledWorldbook[];
   embedded?: unknown;
@@ -127,6 +129,7 @@ function parseTextConfig(text: string) {
           bundledWorldbooks?: BundledWorldbook[];
         };
         readAgentSchemaVersion(config);
+        readAgentAssetExchange(config);
         const books = config.bundledWorldbooks ?? [];
         if (!Array.isArray(books)) throw Error("随包世界书格式无效");
         clearExchangeMetadata(config);
@@ -356,7 +359,18 @@ const previewInfo = computed(() => {
   if (!config) return null;
 
   return {
-    name: config.displayName || config.name || "未命名配置",
+    name: [
+      config.displayName || config.name || "未命名配置",
+      config.assetNamespace?.shortId,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    libraries: config.assetDependencies
+      ?.map(
+        (item) =>
+          [item.name, item.shortId].filter(Boolean).join(" · ") || "未知角色"
+      )
+      .join("、"),
     agentVersion: config.agentVersion,
     presetCount: config.presetMessages?.length || 0,
     hasParams: !!config.parameters,
@@ -385,7 +399,11 @@ const previewInfo = computed(() => {
         class="agent-target-info aio-callout aio-callout--primary aio-callout--nested"
       >
         <span class="label">正在覆盖：</span>
-        <span class="name">{{ agent.displayName || agent.name }}</span>
+        <span class="name">{{
+          [agent.displayName || agent.name, agent.shortId]
+            .filter(Boolean)
+            .join(" · ")
+        }}</span>
         <span class="version-tag" v-if="agent.agentVersion"
           >v{{ agent.agentVersion }}</span
         >
@@ -458,6 +476,11 @@ const previewInfo = computed(() => {
       </div>
       <div v-if="previewInfo" class="preview-section">
         <div class="section-title">配置预览</div>
+        <p v-if="previewInfo.libraries">
+          外部素材：{{
+            previewInfo.libraries
+          }}。覆盖后沿用本机授权，可在「角色资产」中调整。
+        </p>
         <div class="preview-grid">
           <div class="preview-item">
             <span class="p-label">来源名称:</span>

@@ -28,7 +28,13 @@ vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
   default: {},
 }));
 vi.mock("./PresetBodyToolbar.vue", () => ({ default: {} }));
-vi.mock("./PresetAttachmentPicker.vue", () => ({ default: {} }));
+vi.mock("./PresetAttachmentPicker.vue", () => ({
+  default: {
+    name: "PresetAttachmentPicker",
+    methods: { resetSearch() {} },
+    template: "<div />",
+  },
+}));
 vi.mock("./PresetCompositionEditor.vue", () => ({
   default: {
     props: ["modelValue", "initialPartId"],
@@ -307,6 +313,7 @@ it("discards an unconfirmed composition after a Ctrl+S in agent settings", async
           template: '<div><slot name="content" /><slot name="footer" /></div>',
         },
         PresetCompositionEditor: false,
+        PresetAttachmentPicker: false,
       },
     },
   });

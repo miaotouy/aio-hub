@@ -23,6 +23,10 @@ import { createContextProcessors } from "./pipeline/createContextProcessors";
 import { executeContextPipeline } from "./pipeline/executeContextPipeline";
 import { assertAssembledChatBudget } from "./pipeline/processors/token-limiter";
 import { createPresetAttachmentResolver } from "../../shared/chat/pipeline/preset-attachments";
+import {
+  canReadAgentAsset,
+  loadAssetLibraries,
+} from "../../shared/agents/asset-refs";
 import { freezeDatetimeDisplay } from "./macro-engine/macros/datetime";
 import { createModuleLogger } from "../logging";
 import { toPipelineAttachment } from "../../shared/chat/pipeline-attachment";
@@ -134,12 +138,43 @@ export class ChatPipelineRuntime {
           throw new ContextDependencyError(
             "使用的模型渠道已变化，请在智能体或消息中重新选择模型"
           );
+        const assetViewer = structuredClone(macros.agent);
+        const getAgent = (id: string) => run(() => this.backend.agents.get(id));
+        const libraries = await loadAssetLibraries(assetViewer, getAgent);
+        const resolvePresetAttachments = createPresetAttachmentResolver({
+          logger,
+          libraries,
+        });
+        let readAgentAsset = false;
         scope = await this.resources.createScope({
           models: profile.models,
           signal,
           slicing: settings.requestSettings.longImageSlicing,
           statistics: options.statistics,
           logger,
+          async authorizeAgentAsset(source) {
+            const viewer = await getAgent(assetViewer.id);
+            const owner =
+              viewer &&
+              (source.agentId === viewer.id
+                ? viewer
+                : await getAgent(source.agentId));
+            const asset = owner?.assets?.find(
+              (entry) => entry.entryId === source.entryId
+            );
+            if (
+              !viewer ||
+              !owner ||
+              !source.entryId ||
+              !asset ||
+              asset.path !== source.relativePath ||
+              !canReadAgentAsset(viewer, owner, asset)
+            )
+              throw new ContextDependencyError(
+                "预设附件已变更或超出素材库授权范围，请检查角色预设后重试"
+              );
+            readAgentAsset = true;
+          },
         });
         signal.throwIfAborted();
         const attachments = createContextAttachments(
@@ -175,9 +210,8 @@ export class ChatPipelineRuntime {
             ...macros,
             logger,
             freezeDatetimeDisplay,
-            resolvePresetAttachments: createPresetAttachmentResolver({
-              logger,
-            }),
+            resolvePresetAttachments: (refs) =>
+              resolvePresetAttachments(refs, assetViewer),
           },
           recallProcessor: {
             contextCache: this.recallTurns,
@@ -265,9 +299,12 @@ export class ChatPipelineRuntime {
           agent: macros.agent,
           userProfile: macros.userProfile,
           macros,
-          rememberCompressionContext: this.compressionContexts.remember.bind(
-            this.compressionContexts
-          ),
+          rememberCompressionContext: (
+            ...args: Parameters<CompressionContextCache["remember"]>
+          ) => {
+            // Resolved documents and media can outlive their authorization in a later scope.
+            if (!readAgentAsset) this.compressionContexts.remember(...args);
+          },
           getCompressionContext: (input: SummaryAssemblyInput) =>
             profile.type === "virtual"
               ? undefined

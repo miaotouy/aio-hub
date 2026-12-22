@@ -63,6 +63,7 @@ export function useAgentStorage() {
       });
     if (pendingWrites.get(agent.id) === pending) pendingWrites.delete(agent.id);
     agent.repositoryRevision = receipt.revision;
+    if (receipt.shortId) agent.shortId = receipt.shortId;
     return receipt;
   }
   async function saveAgent(agent: ChatAgent, _forceWrite = false) {

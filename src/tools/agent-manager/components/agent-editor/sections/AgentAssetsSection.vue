@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) — SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import AgentAssetLibraries from "./AgentAssetLibraries.vue";
 import { inject, computed } from "vue";
 import { Folder, Collection } from "@element-plus/icons-vue";
 import type { AgentEditData } from "@/shared/agents/types";
@@ -106,6 +107,8 @@ function setLimit(
         </div>
       </div>
     </div>
+
+    <AgentAssetLibraries />
 
     <div class="section-group" data-setting-id="assetCollection">
       <div class="section-group-title">自主收藏</div>

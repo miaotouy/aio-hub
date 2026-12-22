@@ -87,7 +87,13 @@ export function swap<T>(items: T[], a: number, b: number) {
 
 type Summary = Pick<
   ChatAgent,
-  "id" | "name" | "displayName" | "description" | "category" | "agentVersion"
+  | "id"
+  | "shortId"
+  | "name"
+  | "displayName"
+  | "description"
+  | "category"
+  | "agentVersion"
 >;
 interface Section<T> {
   id: string;
@@ -127,6 +133,7 @@ export function projectLobby<T extends Summary>(
         (!query ||
           [
             agent.name,
+            agent.shortId,
             agent.displayName,
             agent.description,
             agent.agentVersion,

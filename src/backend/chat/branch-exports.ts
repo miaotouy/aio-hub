@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { exportMessageAssets } from "../../shared/agents/asset-bindings";
+import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
 import { ChatContextError } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { randomUUID } from "node:crypto";
@@ -310,14 +310,18 @@ export class BranchExports {
       agents.filter((agent) => agent !== null).map((agent) => [agent.id, agent])
     );
     if (preset) byAuthor.set(preset.id, preset);
+    const resolveAssets = await createExportAssetResolver(
+      byAuthor,
+      (id) => this.ports.getAgent(id),
+      signal
+    );
     const reader = createBranchReader({
       signal,
       maxBytes: MAX_BYTES,
       now: () => new Date(input.exportedAt),
       formatDateTime: (value, pattern) =>
         formatInTimeZone(value, input.timezone, pattern),
-      resolveAssets: (text, metadata) =>
-        exportMessageAssets(text, metadata, (id) => byAuthor.get(id)),
+      resolveAssets,
       getProfileById: (id) => profiles.find((p) => p.id === id),
       getUserById: (id) => users.find((u) => u?.id === id) ?? undefined,
       getAgentById: (id) => byAuthor.get(id),

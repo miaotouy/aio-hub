@@ -91,6 +91,10 @@ const allTags = computed(() => {
       </div>
     </el-form-item>
 
+    <el-form-item v-if="editForm.shortId" label="素材库短 ID">
+      <code>{{ editForm.shortId }}</code>
+    </el-form-item>
+
     <el-form-item label="配置版本" data-setting-id="agentVersion">
       <el-input v-model="editForm.agentVersion" placeholder="例如 1.0.0" />
       <div class="setting-hint">智能体配置的版本号，用于识别和升级对比。</div>

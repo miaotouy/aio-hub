@@ -4,7 +4,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resolveAgentAssetRef } from "../../shared/agents/asset-refs";
+import {
+  resolveAgentAssetRef,
+  resolveOwnedAssetRef,
+} from "../../shared/agents/asset-refs";
 import type { ChatAgent } from "../../shared/agents/types";
 import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
@@ -150,9 +153,14 @@ it("requires a readable own generation, a permitted group and the narrow method"
 it("reuses one private copy across a simultaneous edit and returns a live ref even at quota", async () => {
   const copy = race({ description: "同时编辑的人设" });
   const ref = "agent-asset://self/handmade/雨夜.v2";
+  const { shortId } = (await owner.agents.get(target.id))!;
   expect(await run("collect_asset", request)).toMatchObject({
     status: "completed",
-    result: { status: "created", ref },
+    result: {
+      status: "created",
+      ref,
+      library: { name: "咕咕", shortId },
+    },
   });
   expect(
     await run("collect_asset", { ...request, name: "别名" })
@@ -208,6 +216,80 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
     },
   });
   expect(readImage).not.toHaveBeenCalled();
+});
+
+it("queries a selected short code using only the current grants and returns usable refs", async () => {
+  const asset = (id: string, group?: string) => ({
+    id,
+    group,
+    type: "image" as const,
+    path: `assets/${id}.png`,
+    filename: `${id}.png`,
+  });
+  const source = sanitizeImportedAgent({
+    ...(await owner.agents.get(target.id))!,
+    id: "source",
+    assets: [
+      asset("开心", "portrait"),
+      asset("疑问", "portrait"),
+      asset("隐藏", "handmade"),
+      asset("旧图"),
+    ],
+  });
+  await owner.agents.save({
+    agent: source,
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await edit({
+    assets: [asset("开心", "portrait")],
+    assetLibraries: [{ agentId: source.id, groupIds: ["portrait"] }],
+  });
+
+  const viewer = (await owner.agents.get(target.id))!;
+  const savedSource = (await owner.agents.get(source.id))!;
+  const shortId = savedSource.shortId!;
+  const library = { namespace: shortId, shortId, name: "咕咕" };
+  expect(await run("query_assets", {})).toMatchObject({
+    result: {
+      library: { namespace: "self", shortId: viewer.shortId, name: "咕咕" },
+      libraries: [library],
+      items: [{ ref: "agent-asset://self/portrait/开心" }],
+    },
+  });
+  const ref = `agent-asset://${shortId}/portrait/开心`;
+  expect(
+    await run("query_assets", { library: shortId, limit: 1 })
+  ).toMatchObject({
+    result: {
+      library,
+      groups: ["portrait"],
+      total: 2,
+      next_offset: 1,
+      items: [{ ref }],
+    },
+  });
+  expect(resolveOwnedAssetRef(ref, viewer, [savedSource])?.owner.id).toBe(
+    source.id
+  );
+  expect(
+    await run("query_assets", { library: shortId, group: "handmade" })
+  ).toMatchObject({
+    result: { items: [], total: 0 },
+  });
+  await edit({ assetLibraries: [{ agentId: source.id }] });
+  expect(
+    await run("query_assets", { library: shortId, group: "default" })
+  ).toMatchObject({
+    result: { items: [{ ref: `agent-asset://${shortId}/default/旧图` }] },
+  });
+  await edit({ assetLibraries: [{ agentId: source.id, groupIds: [] }] });
+  expect(await run("query_assets", { library: shortId })).toMatchObject({
+    error: { code: "ASSET_LIBRARY_UNAVAILABLE" },
+  });
+  expect(await run("query_assets", {})).toMatchObject({
+    result: { libraries: [] },
+  });
 });
 
 it.each([

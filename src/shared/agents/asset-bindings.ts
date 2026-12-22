@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { AgentAsset, ChatAgent } from "./types";
-import { resolveAgentAssetRef } from "./asset-refs";
+import {
+  loadAssetLibraries,
+  resolveAssetBinding,
+  resolveOwnedAssetRef,
+  type AssetViewer,
+} from "./asset-refs";
+import type { ChatAgent } from "./types";
 import type { ChatMessageNode } from "../chat/types/message";
 import { getMessageText } from "../chat/message-parts";
 
@@ -9,27 +14,28 @@ export type AgentAssetBindings = Record<
   string,
   { agentId: string; entryId: string }
 >;
-type Library = Pick<ChatAgent, "id" | "assets" | "assetGroups">;
 
 /** Use the literal address as the key: encoded slashes belong to the handle. */
 export const messageAssetPattern = /agent-asset:\/\/[^"'\s<>`)\]]+/g;
 
-export function resolveMessageAsset(
+export function resolveMessageAsset<T extends AssetViewer>(
   ref: string,
-  agent: Library,
-  bindings?: AgentAssetBindings
-): AgentAsset | undefined {
+  agent: T,
+  bindings?: AgentAssetBindings,
+  libraries: readonly T[] = []
+) {
   const binding = bindings?.[ref];
-  if (!binding) return resolveAgentAssetRef(ref, agent);
-  if (binding.agentId !== agent.id || !binding.entryId) return;
-  return agent.assets?.find((item) => item.entryId === binding.entryId);
+  return binding !== undefined
+    ? resolveAssetBinding(binding, agent, libraries)
+    : resolveOwnedAssetRef(ref, agent, libraries);
 }
 
 /** Called before recording the history delta. A copied or edited address keeps its original identity. */
 export function bindMessageAssets(
   node: ChatMessageNode,
-  agent?: Library | null,
-  previous?: ChatMessageNode
+  agent?: AssetViewer | null,
+  previous?: ChatMessageNode,
+  libraries: readonly AssetViewer[] = []
 ) {
   const existing =
     previous?.metadata?.assetBindings ?? node.metadata?.assetBindings;
@@ -41,9 +47,9 @@ export function bindMessageAssets(
   for (const ref of refs) {
     if (existing?.[ref]) next[ref] = existing[ref];
     else if (agent && !prior?.has(ref) && agent.id === node.metadata?.agentId) {
-      const entry = resolveAgentAssetRef(ref, agent);
-      if (entry?.entryId)
-        next[ref] = { agentId: agent.id, entryId: entry.entryId };
+      const match = resolveOwnedAssetRef(ref, agent, libraries);
+      if (match?.asset.entryId)
+        next[ref] = { agentId: match.owner.id, entryId: match.asset.entryId };
     }
   }
   if (Object.keys(next).length) (node.metadata ??= {}).assetBindings = next;
@@ -56,19 +62,47 @@ const encodeLocator = (value: string) =>
     (char) => `%${char.charCodeAt(0).toString(16)}`
   );
 
+/** Load one hop of grants only. A library owner is not another speaker in the export. */
+export async function createExportAssetResolver(
+  speakers: ReadonlyMap<string, ChatAgent | null>,
+  getAgent: ((id: string) => Promise<ChatAgent | null>) | undefined,
+  signal: AbortSignal
+) {
+  const owners = new Map(speakers);
+  if (getAgent)
+    for (const speaker of speakers.values()) {
+      if (!speaker?.assetLibraries?.length) continue;
+      signal.throwIfAborted();
+      const libraries = await loadAssetLibraries(speaker, (id) =>
+        owners.has(id) ? Promise.resolve(owners.get(id)) : getAgent(id)
+      );
+      for (const owner of libraries) owners.set(owner.id, owner);
+    }
+  return (text: string, metadata: ChatMessageNode["metadata"]) =>
+    exportMessageAssets(text, metadata, (id) => owners.get(id) ?? undefined);
+}
+
 /** Reading exports have no current speaker. Qualify every resolved reference before concatenation. */
 export function exportMessageAssets(
   text: string,
   metadata: ChatMessageNode["metadata"],
-  getAgent: (id: string) => Library | undefined
+  getAgent: (id: string) => AssetViewer | undefined
 ) {
   if (!text.includes("agent-asset://")) return text;
   const agent = metadata?.agentId ? getAgent(metadata.agentId) : undefined;
+  if (!agent) return text;
+  const libraries = agent.assetLibraries
+    ?.map((grant) => getAgent(grant.agentId))
+    .filter((owner): owner is AssetViewer => !!owner);
   return text.replace(messageAssetPattern, (ref) => {
-    const asset =
-      agent && resolveMessageAsset(ref, agent, metadata?.assetBindings);
-    if (!agent || !asset?.entryId) return ref;
-    return `agent-asset-entry://${encodeLocator(agent.id)}/${encodeLocator(asset.entryId)}`;
+    const match = resolveMessageAsset(
+      ref,
+      agent,
+      metadata?.assetBindings,
+      libraries
+    );
+    if (!match?.asset.entryId) return ref;
+    return `agent-asset-entry://${encodeLocator(match.owner.id)}/${encodeLocator(match.asset.entryId)}`;
   });
 }
 

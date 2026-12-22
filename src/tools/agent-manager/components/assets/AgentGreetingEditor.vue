@@ -28,6 +28,7 @@ import type { GreetingMessage } from "../../../../shared/agents/types";
 import type { MessageRole } from "@/shared/chat/types/common";
 import PresetMessageEditor from "../editors/PresetMessageEditor.vue";
 import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 
 interface Props {
   modelValue?: GreetingMessage[];
@@ -43,6 +44,8 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 
 const editForm = inject<any>("agent-edit-form");
+const { viewer } = useAgentAssetContext();
+const previewAgent = computed(() => viewer.value ?? editForm);
 const userProfileStore = useUserProfileStore();
 
 // 折叠状态
@@ -291,11 +294,11 @@ function truncateText(text: string, maxLength: number): string {
       v-model:visible="editorVisible"
       :is-edit-mode="isEditMode"
       :initial-form="editorInitialForm"
-      :agent-name="editForm?.name || 'Assistant'"
+      :agent-name="previewAgent?.name || 'Assistant'"
       :user-profile="effectiveUserProfile"
-      :agent="editForm"
-      :llm-think-rules="editForm?.llmThinkRules"
-      :rich-text-style-options="editForm?.richTextStyleOptions"
+      :agent="previewAgent"
+      :llm-think-rules="previewAgent?.llmThinkRules"
+      :rich-text-style-options="previewAgent?.richTextStyleOptions"
       editor-mode="greeting"
       :save-message="handleEditorSave"
     />

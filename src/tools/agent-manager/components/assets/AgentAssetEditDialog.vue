@@ -19,7 +19,8 @@ import {
   buildAgentAssetRef,
   effectiveAssetGroup,
 } from "@/shared/agents/asset-refs";
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { useAgentAssetContext } from "../../composables/useAgentAssetContext";
+import { ref, watch, onBeforeUnmount } from "vue";
 import { MagicStick } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -118,12 +119,13 @@ const generate = async () => {
     }
   }
 };
-const previewRef = computed(() =>
+const { viewer } = useAgentAssetContext();
+const previewRef = (namespace = "self") =>
   buildAgentAssetRef(
     { id: form.value.id || "ID", group: form.value.group },
-    { assetGroups: props.sortedGroups }
-  )
-);
+    { assetGroups: props.sortedGroups },
+    namespace
+  );
 
 const handleSave = () => {
   emit("save", { ...form.value });
@@ -141,9 +143,10 @@ const handleSave = () => {
       <el-form-item label="ID" required>
         <el-input v-model="form.id" placeholder="唯一标识符，用于引用" />
         <div class="form-tip">
-          在对话中使用
-          <code>{{ previewRef }}</code>
-          引用此资产
+          当前角色：<code>{{ previewRef() }}</code>
+          <div v-if="viewer?.shortId">
+            指定角色：<code>{{ previewRef(viewer.shortId) }}</code>
+          </div>
         </div>
       </el-form-item>
       <el-form-item label="描述">

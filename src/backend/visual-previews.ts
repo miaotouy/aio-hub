@@ -94,9 +94,13 @@ export class VisualPreviews {
       unavailable("请从支持图片输入和本地工具续轮的桌面聊天发起预览");
     return { run, display: run.display };
   }
-  chat(assetMedia?: RenderPreviewPorts["assetMedia"]): RenderPreviewPorts {
+  chat(
+    assetMedia?: RenderPreviewPorts["assetMedia"],
+    recheckAgentImages?: RenderPreviewPorts["recheckAgentImages"]
+  ): RenderPreviewPorts {
     return {
       assetMedia,
+      recheckAgentImages,
       capture: async ({ width: requested, ...artifact }, context) => {
         const {
           display: { environment, themeVariables },
@@ -106,7 +110,8 @@ export class VisualPreviews {
           { kind: "chat", artifact, environment, themeVariables },
           width,
           PREVIEW_BLOCK_HEIGHT,
-          context
+          context,
+          recheckAgentImages && (() => recheckAgentImages(context))
         );
         return { width, warnings };
       },

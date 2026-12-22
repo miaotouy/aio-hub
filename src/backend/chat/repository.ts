@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { loadAssetLibraries } from "../../shared/agents/asset-refs";
 import type {
   SessionImportBatch,
   SessionImportResult,
@@ -878,6 +879,8 @@ export class SessionRepository {
         documentFromRow(row).nodes[mutation.nodeId]?.metadata?.agentId;
       if (author) agent = await this.assetAuthor(author);
     }
+    const assetLibraries =
+      agent && (await loadAssetLibraries(agent, (id) => this.assetAuthor(id)));
     const receipt = this.accepted(input, "tree", () => {
       const row = this.expected(input.id, input.expectedRevision)!;
       const document = documentFromRow(row);
@@ -892,7 +895,8 @@ export class SessionRepository {
           input.mutation,
           undefined,
           undefined,
-          agent
+          agent,
+          assetLibraries ?? []
         );
       } catch (error) {
         if (error instanceof SessionTreeError) fail(error.code, error.message);
@@ -1088,13 +1092,21 @@ export class SessionRepository {
       : normalizeDocument(input.session);
     await this.ensureInitialized();
     const libraries = new Map<string, ChatAgent | null>();
+    const external = new Map<string, ChatAgent[]>();
     if (!importing && this.getAgent) {
       for (const node of Object.values(document.nodes)) {
         const id = node.metadata?.agentId;
         if (!id || libraries.has(id) || node.status !== "complete") continue;
         const refs = getMessageText(node).match(messageAssetPattern);
-        if (refs?.some((ref) => !node.metadata?.assetBindings?.[ref]))
-          libraries.set(id, await this.assetAuthor(id));
+        if (refs?.some((ref) => !node.metadata?.assetBindings?.[ref])) {
+          const author = await this.assetAuthor(id);
+          libraries.set(id, author);
+          if (author?.assetLibraries?.length)
+            external.set(
+              id,
+              await loadAssetLibraries(author, (key) => this.assetAuthor(key))
+            );
+        }
       }
     }
     return this.accepted(input, importing ? "importSession" : "save", () => {
@@ -1129,7 +1141,8 @@ export class SessionRepository {
           bindMessageAssets(
             node,
             libraries.get(node.metadata.agentId),
-            old?.status === "complete" ? old : undefined
+            old?.status === "complete" ? old : undefined,
+            external.get(node.metadata.agentId)
           );
         }
       }

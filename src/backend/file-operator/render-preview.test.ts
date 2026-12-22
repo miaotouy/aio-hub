@@ -12,7 +12,11 @@ import {
   deliverPreviewArtifacts,
   type PreviewSnapshot,
 } from "../chat/preview-artifacts";
-import type { ToolCallContext, ToolService } from "../tools/types";
+import {
+  ToolRuntimeError,
+  type ToolCallContext,
+  type ToolService,
+} from "../tools/types";
 import type { RenderPreviewPorts } from "./render-preview";
 import { createFileOperatorTool } from "./runtime";
 
@@ -23,7 +27,10 @@ let root: string,
 let context: ToolCallContext, controller: AbortController;
 const snapshots = new Map<string, PreviewSnapshot>();
 const capture = vi.fn<RenderPreviewPorts["capture"]>();
-const readAgentImage = vi.fn<NonNullable<RenderPreviewPorts["readAgentImage"]>>();
+const readAgentImage =
+  vi.fn<NonNullable<RenderPreviewPorts["readAgentImage"]>>();
+const recheckAgentImages =
+  vi.fn<NonNullable<RenderPreviewPorts["recheckAgentImages"]>>();
 const asset = (id: string): Asset => ({
   id,
   type: "image",
@@ -74,11 +81,14 @@ beforeEach(async () => {
     .mockReset()
     .mockImplementation(async ({ width }) => ({ width: width ?? 620 }));
   getAsset.mockClear();
+  readAgentImage.mockReset();
+  recheckAgentImages.mockReset();
   service = createFileOperatorTool(root, {
     loadPolicy: async () => structuredClone(policy),
     renderPreview: {
       capture,
       readAgentImage,
+      recheckAgentImages,
       bind(snapshot) {
         snapshots.set(snapshot.path, snapshot);
       },
@@ -146,10 +156,21 @@ it("delivers only marked successful versions, using the captured bytes after wor
 
 it("previews role images in mixed content, CSS and standalone pages and retains the viewed version", async () => {
   const ref = "agent-asset://self/faces/探头";
+  const external = "agent-asset://source01/faces/探头";
   const legacy = "agent-asset://faces/探头.png";
   readAgentImage.mockImplementation(async (address) => {
+    if (address === external)
+      return {
+        mimeType: "image/png",
+        extension: "png",
+        bytes: Buffer.from("source"),
+      };
     if (address !== ref && address !== `${ref}.png`) throw new Error("missing");
-    return { mimeType: "image/png", extension: "png", bytes: Buffer.from("owl") };
+    return {
+      mimeType: "image/png",
+      extension: "png",
+      bytes: Buffer.from("owl"),
+    };
   });
   const text = `<div style="background:url('${ref}')">\n\n![表情](${ref})\n\n<img src="${legacy}"></div>`;
   await write("owl.md", text);
@@ -159,17 +180,43 @@ it("previews role images in mixed content, CSS and standalone pages and retains 
   expect(shot.source).toContain(`![表情](${data("owl")})`);
   expect(shot.source).toContain(`<img src="${data("owl")}">`);
   const save = vi.fn(async () => asset("saved"));
-  const { artifacts } = await deliverPreviewArtifacts(marker("owl.md"), snapshots, save);
+  const { artifacts } = await deliverPreviewArtifacts(
+    marker("owl.md"),
+    snapshots,
+    save
+  );
   expect(artifacts[0].source).toContain("![表情](【file::saved】)");
   expect(artifacts[0].cssImages).toEqual(shot.cssImages);
   expect(save).toHaveBeenCalledOnce();
-  await write("owl.html", `<!DOCTYPE html><img src="${ref}"><img src="${ref}2">`);
+  await write(
+    "owl.html",
+    `<!DOCTYPE html><img src="${external}"><img src="${external}2">`
+  );
   expect(await call("owl.html")).toMatchObject({
-    mode: "interactive", warnings: [expect.stringContaining(`${ref}2`)],
+    mode: "interactive",
+    warnings: [expect.stringContaining(`${external}2`)],
   });
   expect(capture.mock.calls[1][0].source).toBe(
-    `<!DOCTYPE html><img src="${data("owl")}"><img src="data:,">`
+    `<!DOCTYPE html><img src="${data("source")}"><img src="data:,">`
   );
+});
+
+it("withholds captured bytes when a role image is revoked during preview assembly", async () => {
+  const ref = "agent-asset://source01/faces/探头";
+  await write("owl.md", `![表情](${ref})`);
+  readAgentImage.mockResolvedValueOnce({
+    mimeType: "image/png",
+    extension: "png",
+    bytes: Buffer.from("owl"),
+  });
+  recheckAgentImages.mockRejectedValueOnce(
+    new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "角色图片不可访问")
+  );
+  await expect(call("owl.md")).rejects.toMatchObject({
+    code: "AGENT_IMAGE_ACCESS_DENIED",
+  });
+  expect(capture).not.toHaveBeenCalled();
+  expect(snapshots.size).toBe(0);
 });
 
 it("freezes CSS workspace backgrounds in style attributes and style blocks", async () => {

@@ -184,15 +184,20 @@
             v-model="injectionStrategyValue"
           />
 
-          <!-- 附件区域（非 greeting 模式且 Agent 有资产时显示） -->
           <PresetAttachmentPicker
             v-if="
-              !isGreetingMode && !sourceAnchor && availableAssets.length > 0
+              !isGreetingMode &&
+              !sourceAnchor &&
+              (viewer ||
+                availableAssets.length ||
+                form.presetAttachments?.length)
             "
             ref="attachmentPickerRef"
             v-model="form.presetAttachments"
             :available-assets="availableAssets"
-            :agent-id="currentAgent?.id"
+            :agent-id="props.agent?.id || props.agent?.agentId"
+            :agent-name="props.agent?.displayName || props.agentName"
+            :asset-groups="props.agent?.assetGroups"
           />
         </div>
         <div v-if="!isGreetingMode && !sourceAnchor" class="editor-row">
@@ -346,6 +351,7 @@ import {
   type PresetSourceAnchor,
 } from "@/shared/chat/anchors";
 import { getAgentPresetSource } from "@/shared/agents/module-contributions";
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import type {
   PresetMessageGroup,
   AgentAsset,
@@ -450,6 +456,7 @@ const isGreetingMode = computed(() => props.editorMode === "greeting");
 
 const emit = defineEmits<Emits>();
 const inAgentSettings = inject("agent-editor-history", null) != null;
+const { viewer, libraries } = useAgentAssetContext();
 
 const errorHandler = createModuleErrorHandler("llm-chat/PresetMessageEditor");
 const { settings } = useChatSettings();
@@ -539,6 +546,7 @@ const richEditorRef = ref<InstanceType<typeof RichCodeEditor> | null>(null);
 
 // 模拟当前 Agent 对象，用于资产解析
 const currentAgent = computed(() => {
+  if (viewer.value) return viewer.value;
   if (!props.agent) return undefined;
 
   // 确保有 ID，用于构建路径
@@ -565,11 +573,21 @@ const resolveAsset = (content: string) => {
 
   // 如果输入看起来就是一个纯粹的 agent-asset:// 链接（常见于 AST 模式下的节点属性）
   if (content.startsWith("agent-asset://") && !content.includes(" ")) {
-    return resolveAgentAssetUrlSync(content, currentAgent.value as any);
+    return resolveAgentAssetUrlSync(
+      content,
+      currentAgent.value as any,
+      undefined,
+      libraries.value
+    );
   }
 
   // 否则作为全文处理
-  return processMessageAssetsSync(content, currentAgent.value as any);
+  return processMessageAssetsSync(
+    content,
+    currentAgent.value as any,
+    undefined,
+    libraries.value
+  );
 };
 
 // 确保宏引擎已初始化

@@ -24,7 +24,14 @@ import {
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ref, toRaw, type Ref } from "vue";
+import {
+  getCurrentScope,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  toRaw,
+  type Ref,
+} from "vue";
 import { readText, writeText } from "@/platform/native/clipboard";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
@@ -36,15 +43,43 @@ import {
   isPresetSourceAnchor,
   type PresetSourceAnchor,
 } from "@/shared/chat/anchors";
-import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type {
+  ChatMessageNode,
+  PresetAttachmentRef,
+} from "@/shared/chat/types/message";
 import { getMessageText, textMessageParts } from "@/shared/chat/message-parts";
-import type { PresetMessageGroup } from "../../../../shared/agents/types";
+import type {
+  AgentAsset,
+  ChatAgent,
+  PresetMessageGroup,
+} from "@/shared/agents/types";
+import {
+  agentAssetIdentity,
+  rewriteAgentAssetReferences,
+} from "@/shared/agents/exchange-policy";
+import {
+  isAgentShortId,
+  parseQualifiedAssetNamespace,
+  qualifiedAssetNamespace,
+  readAgentAssetExchange,
+  type AgentAssetIdentity,
+} from "@/shared/agents/exchange-format";
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import {
   isPromptFile,
   parsePromptFile,
   type ParsedPromptFile,
 } from "@/tools/llm-chat/services/sillyTavernParser";
 import { cleanupPresetMessageGroupRefs } from "./presetGroupState";
+import {
+  fixedPresetAsset,
+  isPresetAttachmentRef,
+  listPresetAssets,
+  presetAssetGroupLabel,
+  presetAssetOwnerLabel,
+  resolveEditorPresetAsset,
+  type PresetAssetChoice,
+} from "../editors/presetAttachmentAssets";
 
 const getStructuralAnchor = (type?: string) =>
   CONTEXT_ANCHORS.find(
@@ -63,6 +98,7 @@ type StructuralTemplate = Pick<
   | "roleSwitchMatch"
   | "turnScopedSystem"
   | "toolCondition"
+  | "presetAttachments"
 >;
 
 function portableTemplate(message: StructuralTemplate): StructuralTemplate {
@@ -77,6 +113,7 @@ function portableTemplate(message: StructuralTemplate): StructuralTemplate {
     roleSwitchMatch: message.roleSwitchMatch,
     turnScopedSystem: message.turnScopedSystem,
     toolCondition: message.toolCondition,
+    presetAttachments: message.presetAttachments,
   };
 }
 
@@ -89,6 +126,34 @@ interface StructuralPosition {
   lastEnabledState?: boolean;
 }
 
+type AttachmentMessage = Pick<
+  ChatMessageNode,
+  "name" | "presetAttachments" | "type"
+>;
+type ReviewChoice = { label: string; reference?: PresetAttachmentRef };
+type ReviewRow = {
+  messageLabel: string;
+  assetId: string;
+  target: string;
+  missing?: boolean;
+  choices: ReviewChoice[];
+  selected?: number;
+};
+
+export type PresetAttachmentReview = {
+  mode: "import" | "export";
+  rows: ReviewRow[];
+  replacePreset: boolean;
+};
+
+function formatTarget(choice: PresetAssetChoice) {
+  return [
+    presetAssetOwnerLabel(choice.owner),
+    presetAssetGroupLabel(choice),
+    `${choice.asset.id}（${choice.asset.filename}）`,
+  ].join(" / ");
+}
+
 export function usePresetImportExport(options: {
   localMessages: Ref<ChatMessageNode[]>;
   presetGroups: Ref<PresetMessageGroup[]>;
@@ -97,10 +162,10 @@ export function usePresetImportExport(options: {
   agentName: Ref<string>;
   onSyncToParent: () => void | Promise<void>;
   importFileInput: Ref<HTMLInputElement | null>;
-  /** 当前 Agent 的资产列表（用于检测悬空引用） */
-  agentAssets?: Ref<
-    import("../../../../shared/agents/types").AgentAsset[] | undefined
-  >;
+  agentAssets?: Ref<AgentAsset[] | undefined>;
+  agentId?: Ref<string | undefined>;
+  agentDisplayName?: Ref<string | undefined>;
+  assetGroups?: Ref<ChatAgent["assetGroups"]>;
 }) {
   const {
     localMessages,
@@ -111,7 +176,269 @@ export function usePresetImportExport(options: {
     onSyncToParent,
     importFileInput,
     agentAssets,
+    agentId,
+    agentDisplayName,
+    assetGroups,
   } = options;
+  const { viewer, libraries, identities } = useAgentAssetContext();
+
+  // A standalone preset has no destination role to remap to. Explicit short codes
+  // must still refer to their original owner; only self follows the recipient.
+  function exportAddressOwners(messages: ChatMessageNode[]) {
+    const dependencies = new Map<string, AgentAssetIdentity>();
+    const owners = identities.value;
+    const prose = messages.map((message) => ({
+      ...message,
+      metadata: undefined,
+      presetAttachments: undefined,
+    }));
+    rewriteAgentAssetReferences(
+      { presetMessages: prose },
+      (code) => {
+        if (isAgentShortId(code) && !dependencies.has(code)) {
+          const owner = owners.find((item) => item.shortId === code);
+          if (owner) dependencies.set(code, agentAssetIdentity(owner));
+        }
+        return code;
+      },
+      (binding) => binding
+    );
+    return dependencies.size
+      ? { assetDependencies: [...dependencies.values()] }
+      : {};
+  }
+
+  function importAddressOwners(data: object, messages: ChatMessageNode[]) {
+    const { assetDependencies = [] } = readAgentAssetExchange(data);
+    rewriteAgentAssetReferences(
+      { presetMessages: messages },
+      (code, binding) => {
+        if (code === "self") return code;
+        const matches = assetDependencies.filter(
+          (owner) => owner.shortId === code
+        );
+        const identity =
+          binding ??
+          parseQualifiedAssetNamespace(code) ??
+          (matches.length === 1 ? matches[0] : undefined);
+        if (!identity) return isAgentShortId(code) ? `unbound~${code}` : code;
+        const local = identities.value.find(
+          (item) => item.id === identity.agentId
+        );
+        return local?.shortId ?? qualifiedAssetNamespace(identity);
+      },
+      (binding) => binding
+    );
+  }
+
+  function importMessageAddresses(
+    data: Omit<ChatMessageNode, "content"> & { content: string }
+  ) {
+    const node = { ...data, content: textMessageParts(data.content) };
+    importAddressOwners(data, [node]);
+    return {
+      ...data,
+      content: getMessageText(node),
+      presetComposition: node.presetComposition,
+    };
+  }
+  const fallback = () => ({
+    id: agentId?.value,
+    name: agentName.value,
+    displayName: agentDisplayName?.value,
+    assets: agentAssets?.value,
+    assetGroups: assetGroups?.value,
+  });
+
+  const attachmentReview = shallowRef<PresetAttachmentReview>();
+  let finishReview: ((selections: number[] | undefined) => void) | undefined;
+  function closeAttachmentReview(selections?: number[]) {
+    const review = attachmentReview.value;
+    if (
+      selections &&
+      review?.rows.some(
+        (row, index) => row.choices.length && !row.choices[selections[index]]
+      )
+    )
+      return;
+    const finish = finishReview;
+    finishReview = undefined;
+    attachmentReview.value = undefined;
+    finish?.(selections);
+  }
+
+  if (getCurrentScope()) onScopeDispose(() => closeAttachmentReview());
+
+  function requestAttachmentReview(
+    mode: PresetAttachmentReview["mode"],
+    rows: ReviewRow[],
+    replacePreset = false
+  ) {
+    if (!rows.length) return Promise.resolve([]);
+    closeAttachmentReview();
+    return new Promise<number[] | undefined>((resolve) => {
+      finishReview = resolve;
+      attachmentReview.value = { mode, rows, replacePreset };
+    });
+  }
+
+  function resolveReference(reference: PresetAttachmentRef) {
+    return resolveEditorPresetAsset(
+      reference,
+      viewer.value,
+      libraries.value,
+      fallback()
+    );
+  }
+
+  function inspectAttachment(
+    reference: PresetAttachmentRef,
+    messageLabel: string
+  ): ReviewRow {
+    const resolved = resolveReference(reference);
+    const ownerHint = [reference.binding?.name, reference.binding?.shortId]
+      .filter(Boolean)
+      .join(" · ");
+    const modeLabel = reference.binding ? "固定素材" : "跟随当前角色";
+    return {
+      messageLabel,
+      assetId: reference.assetId,
+      target: [
+        modeLabel,
+        resolved ? formatTarget(resolved) : ownerHint,
+        resolved ? "" : "素材缺失或无法读取",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      missing: !resolved,
+      choices: [],
+    };
+  }
+
+  function exportAttachmentReferences(references?: PresetAttachmentRef[]) {
+    return references?.map((reference) => {
+      if (!reference.binding) return reference;
+      const resolved = resolveReference(reference);
+      if (!resolved) return reference;
+      const { owner, asset } = resolved;
+      return {
+        ...reference,
+        assetId: asset.id,
+        binding: {
+          ...reference.binding,
+          shortId: owner.shortId ?? reference.binding.shortId,
+          name: owner.displayName || owner.name || reference.binding.name,
+        },
+      };
+    });
+  }
+
+  async function reviewExportAttachments(messages: AttachmentMessage[]) {
+    const rows = messages.flatMap((message, index) => {
+      const anchor = getStructuralAnchor(message.type);
+      if (anchor && !anchor.hasTemplate) return [];
+      return (message.presetAttachments ?? []).map((reference) =>
+        inspectAttachment(reference, message.name || `第 ${index + 1} 条消息`)
+      );
+    });
+    return !!(await requestAttachmentReview("export", rows));
+  }
+
+  async function reviewImportedAttachments<T extends AttachmentMessage>(
+    messages: T[],
+    replacePreset = false
+  ): Promise<T[] | undefined> {
+    const references = messages.flatMap(({ presetAttachments }) => {
+      if (presetAttachments === undefined) return [];
+      if (
+        !Array.isArray(presetAttachments) ||
+        !presetAttachments.every(isPresetAttachmentRef)
+      )
+        throw new Error("预设附件格式无效");
+      return presetAttachments;
+    });
+    if (!references.length) {
+      if (replacePreset) {
+        try {
+          await ElMessageBox.confirm(
+            "这将替换当前预设的消息、分组和锚点，确定吗？",
+            "覆盖预设",
+            {
+              type: "warning",
+              confirmButtonText: "覆盖",
+              cancelButtonText: "取消",
+              lockScroll: false,
+            }
+          );
+        } catch {
+          return;
+        }
+      }
+      return messages;
+    }
+
+    const assets = listPresetAssets(viewer.value, libraries.value, fallback());
+    const rows = messages.flatMap((message, index) =>
+      (message.presetAttachments ?? []).map((reference) => {
+        const row = inspectAttachment(
+          reference,
+          message.name || `第 ${index + 1} 条消息`
+        );
+        if (reference.binding) return row;
+        const matches = assets.filter(
+          ({ asset }) => asset.id === reference.assetId
+        );
+        if (!matches.length) return row;
+        const relative = resolveReference(reference);
+        const choices: ReviewChoice[] = matches.flatMap((choice) => {
+          const fixed = fixedPresetAsset(choice);
+          return fixed
+            ? [
+                {
+                  label: `固定素材 · ${formatTarget(choice)}`,
+                  reference: { ...reference, ...fixed },
+                },
+              ]
+            : [];
+        });
+        if (relative)
+          choices.unshift({
+            label: `跟随当前角色 · ${formatTarget(relative)}`,
+            reference,
+          });
+        choices.push({ label: "移除附件" });
+        return {
+          ...row,
+          target: "请选择此附件要使用的素材",
+          missing: false,
+          choices,
+          selected: matches.length === 1 && relative ? 0 : undefined,
+        };
+      })
+    );
+    const selections = await requestAttachmentReview(
+      "import",
+      rows,
+      replacePreset
+    );
+    if (!selections) return;
+    const selected = rows.map((row, index) =>
+      row.choices.length
+        ? row.choices[selections[index]].reference
+        : references[index]
+    );
+    let index = 0;
+    return messages.map((message) => ({
+      ...message,
+      ...(message.presetAttachments
+        ? {
+            presetAttachments: message.presetAttachments
+              .map(() => selected[index++])
+              .filter((reference) => reference !== undefined),
+          }
+        : {}),
+    }));
+  }
 
   const showSTImportDialog = ref(false);
   const stImportData = ref<ParsedPromptFile>({
@@ -192,12 +519,15 @@ export function usePresetImportExport(options: {
   function cleanMessagesForExport(
     messages: ChatMessageNode[],
     compatible = false
-  ): object {
+  ) {
     const cleanedMessages = messages
       .filter((m) => !getStructuralAnchor(m.type))
       .map((m) => {
         const cloned = JSON.parse(
-          JSON.stringify(toRaw(compatible ? flattenPresetMessage(m) : m))
+          JSON.stringify({
+            ...toRaw(compatible ? flattenPresetMessage(m) : m),
+            presetAttachments: exportAttachmentReferences(m.presetAttachments),
+          })
         );
         if (cloned.metadata) {
           delete cloned.metadata.lastCalcHash;
@@ -217,9 +547,14 @@ export function usePresetImportExport(options: {
             isEnabled: message.isEnabled !== false,
             ...(anchor.hasTemplate
               ? {
-                  template: portableTemplate(
-                    compatible ? flattenPresetMessage(message) : message
-                  ),
+                  template: {
+                    ...portableTemplate(
+                      compatible ? flattenPresetMessage(message) : message
+                    ),
+                    presetAttachments: exportAttachmentReferences(
+                      message.presetAttachments
+                    ),
+                  },
                   lastEnabledState: message.metadata?.lastEnabledState,
                 }
               : {}),
@@ -239,6 +574,7 @@ export function usePresetImportExport(options: {
 
     return {
       version: requiredFeatures.length ? 3 : 2,
+      ...exportAddressOwners(messages),
       ...(requiredFeatures.length ? { requiredFeatures } : {}),
       groups: toRaw(presetGroups.value),
       ...(moduleConfig && Object.keys(moduleConfig.value).length
@@ -258,12 +594,10 @@ export function usePresetImportExport(options: {
   ) {
     const missing = messages
       .flatMap((message) => message.presetAttachments ?? [])
-      .filter(
-        (ref) => !agentAssets?.value?.some((asset) => asset.id === ref.assetId)
-      );
+      .filter((ref) => !resolveReference(ref));
     if (missing.length) {
       customMessage.warning(
-        `${success}，当前智能体缺少 ${missing.length} 个附件，请在消息中重新选择附件。`
+        `${success}，有 ${missing.length} 个附件缺失或无法读取，请在消息中重选。`
       );
     } else {
       customMessage.success(success);
@@ -299,23 +633,6 @@ export function usePresetImportExport(options: {
           Object.values(options).some(Boolean)
         );
       });
-    if (hasDraft) {
-      try {
-        await ElMessageBox.confirm(
-          "这将替换当前预设的消息、分组和锚点，确定吗？",
-          "覆盖预设",
-          {
-            type: "warning",
-            confirmButtonText: "覆盖",
-            cancelButtonText: "取消",
-            lockScroll: false,
-          }
-        );
-      } catch {
-        return;
-      }
-    }
-
     const groups: PresetMessageGroup[] = data.groups ?? [];
     const importedMessages = normalizePresetGroupState<ChatMessageNode>(
       data.messages.map((message: ChatMessageNode) =>
@@ -326,6 +643,35 @@ export function usePresetImportExport(options: {
     const messages = restoreStructure(
       importedMessages,
       data.structuralPositions
+    );
+    const importedTemplates = new Set(
+      (Array.isArray(data.structuralPositions)
+        ? (data.structuralPositions as StructuralPosition[])
+        : []
+      )
+        .filter(
+          (position) =>
+            position?.template &&
+            getStructuralAnchor(position.type)?.hasTemplate
+        )
+        .map((position) => position.type)
+    );
+    const importedEntries = messages.filter(
+      (message) =>
+        !getStructuralAnchor(message.type) ||
+        importedTemplates.has(message.type)
+    );
+    importAddressOwners(data, importedEntries);
+    const reviewed = await reviewImportedAttachments(
+      importedEntries,
+      !!hasDraft
+    );
+    if (!reviewed) return;
+    let reviewedIndex = 0;
+    const nextMessages = messages.map((message) =>
+      !getStructuralAnchor(message.type) || importedTemplates.has(message.type)
+        ? reviewed[reviewedIndex++]
+        : message
     );
     const sources = Array.isArray(data.presetSources) ? data.presetSources : [];
     if (
@@ -342,13 +688,15 @@ export function usePresetImportExport(options: {
     presetSources.value = [
       ...new Set([
         ...sources.filter(isPresetSourceAnchor),
-        ...messages.map((message) => message.type).filter(isPresetSourceAnchor),
+        ...nextMessages
+          .map((message) => message.type)
+          .filter(isPresetSourceAnchor),
       ]),
     ];
-    cleanupPresetMessageGroupRefs(messages, groups);
-    localMessages.value = messages;
+    cleanupPresetMessageGroupRefs(nextMessages, groups);
+    localMessages.value = nextMessages;
     await onSyncToParent();
-    notifyImportedMessages(importedMessages);
+    notifyImportedMessages(reviewed);
   }
 
   async function handleExport(command: string = "json") {
@@ -360,6 +708,7 @@ export function usePresetImportExport(options: {
     const data = cleanMessagesForExport(localMessages.value, compatible);
     const dataStr =
       format === "yaml" ? yaml.dump(data) : JSON.stringify(data, null, 2);
+    if (!(await reviewExportAttachments(localMessages.value))) return;
     const prefix = agentName.value ? `${agentName.value}-` : "";
     const defaultFilename = `${prefix}preset-${new Date().toISOString().split("T")[0]}.${format}`;
 
@@ -380,6 +729,7 @@ export function usePresetImportExport(options: {
       const data = cleanMessagesForExport(localMessages.value);
       const dataStr =
         format === "yaml" ? yaml.dump(data) : JSON.stringify(data, null, 2);
+      if (!(await reviewExportAttachments(localMessages.value))) return;
       await writeText(dataStr);
       customMessage.success(`预设已作为 ${format.toUpperCase()} 复制`);
     } catch {
@@ -469,6 +819,13 @@ export function usePresetImportExport(options: {
   }
 
   return {
+    attachmentReview,
+    closeAttachmentReview,
+    reviewImportedAttachments,
+    reviewExportAttachments,
+    exportAttachmentReferences,
+    exportAddressOwners,
+    importMessageAddresses,
     showSTImportDialog,
     stImportData,
     handleExport,

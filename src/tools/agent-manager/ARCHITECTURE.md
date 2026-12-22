@@ -108,7 +108,7 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 
 - 为 `ChatAgent` 增加顶层字段时，在 [agentFields](../../shared/agents/exchange-policy.ts) 中选择归属，类型检查会提示漏项。`local` 只用于本机；`upgrade` 在深度合并时按字段采用有值的输入；预设、开局和资产等关联字段由 [mergeAgentUpgrade](../../backend/agents/import-config.ts) 成组处理。其他可携带字段在新建和完全替换时随配置生效，深度合并保留目标值。
 - 功能模块沿用 [AgentModuleContribution](../../shared/agents/module-contributions.ts)。`exchange.fields` 声明模块顶层的 `portable`（携带）、`local`（保留本机值）和 `resource`（私有文件路径）。模块自行校验内部 JSON；声明为 `portable` 的对象整块携带。`defaults` 只在导入该模块时补齐，`merge: "patch"` 沿用目标未提供的键，默认替换模块的可携带部分。未声明交换规则的命名空间按原有 JSON 保留。已注册的示例见 [VCP](../../shared/vcp/agent-contribution.ts)。
-- `resource` 路径和核心资产共用 [agentResourceReferences](../../shared/agents/resource-references.ts)，供打包、恢复、复制和内置资源本地化使用。宏和预设附件继续按角色内 Handle 引用素材。
+- `resource` 路径和核心资产共用 [agentResourceReferences](../../shared/agents/resource-references.ts)，供打包、恢复、复制和内置资源本地化使用。素材地址、预设附件和消息历史的归属规则见[角色素材命名空间](./docs/Plan/agent-asset-namespaces.md)。
 
 
 ### 4.1 导出（后台 AgentExports）
@@ -175,11 +175,13 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 [agentAssetUtils.ts](./utils/agentAssetUtils.ts) 提供资产路径的统一解析：
 
 - **目录映射**：窗口通过 `getAgentStorageSubdirectory(agentId, sub?)` 构造展示及兼容导入所需的相对子目录；普通资源访问提交 Agent 标识和相对路径，由后台 `AgentPrivateAssets` 校验并解析 `agent-manager/agents/{id}`。
-- **`agent-asset://self/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
-- **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息正文按作者和条目回放，已删除的素材显示缺失占位。
-- **查询与收藏**：[角色库服务](../../backend/agents/asset-library.ts)提供 `query_assets` 与 `collect_asset`。角色在工具调用里启用「智能体私有资产」，另由用户选择自主收藏组和可选额度。收藏同时核对可读范围与后台记录的生图归属，按内容查重后追加私有副本。用户从聊天或画廊手动收图时自行选角色和分组。本机授权保存在 `assetCollection`，交换时只携带素材和分组。
-- **角色图片**：查看、转写和生图沿用各自的工具开关与模型绑定。后台在当前角色的私有目录读取原图，模型请求前复核条目身份和路径。消息预览会将引用的图片渲染进截图。旧版 `assetImageAccess` 渠道列表随角色正常保存清理。
-- **按用途取图**：[后台读取器](../../backend/agents/image-access.ts)只接受当前聊天角色的 `agent-asset://self/组/名称`。读取私有文件后，本次工具调用保留条目身份、路径与用途。每次发送前重新核对条目和实际渠道，包括虚拟渠道的成员及回退目标。
+- **角色身份**：`AgentRepository` 在本机分配唯一的 8 位 `shortId`，创建和复制时分配、存量角色初始化时补齐，改名、升级保留原码。配置备份恢复后，下一次仓储访问重建身份索引。角色包用 `assetNamespace` 和 `assetDependencies` 记录来源。批量导入先预留新角色的短码，再处理包内引用；缺少的外部来源显示为待绑定。
+- **`agent-asset://{self 或短 ID}/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
+- **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息历史与固定预设附件按素材所属的 `agentId + entryId` 回放。重传同名素材后，旧绑定仍显示缺失，可在预设里重选。跟随项与旧版 `assetId` 按当前角色的 Handle 查找。复制时仅跟随项改用副本；整包迁移时按包内身份表重映射固定项。
+- **查询与收藏**：[角色库服务](../../backend/agents/asset-library.ts)提供 `query_assets` 与 `collect_asset`。角色在工具调用里启用「智能体私有资产」，另由用户选择自主收藏组和可选额度。收藏同时核对可读范围与后台记录的生图归属，按内容查重后追加私有副本。用户从聊天或画廊手动收图时自行选角色和分组。本机的收藏与外库读取分别由 `assetCollection`、`assetLibraries` 控制。`query_assets` 的 `library` 接受短 ID，省略时返回当前角色和可读外库清单。复制和新建导入均由用户重新授权。
+- **角色图片**：查看、转写和生图沿用各自的工具开关与模型绑定。后台在素材所属角色的私有目录读取原图，模型请求前复核条目身份和路径。消息预览会将引用的图片渲染进截图。旧版 `assetImageAccess` 渠道列表随角色正常保存清理。
+- **按用途取图**：[后台读取器](../../backend/agents/image-access.ts)接受 `self` 和获准的角色短码，按当前有效分组核对读取范围。读取私有文件后，本次工具调用保留条目身份、路径与用途。每次发送前重新核对条目和实际渠道，包括虚拟渠道的成员及回退目标。
+- **预设投递**：[解析器](../../shared/chat/pipeline/preset-attachments.ts)根据角色快照解析附件，私有来源携带所属角色、条目和路径。后台在读取文件前复核最新条目与分组权限；读取过私有附件的上下文在后续压缩时重新组装。
 - **缺失占位**：无法解析的引用渲染为带文件名的紫黑棋盘占位卡片（`createMissingImagePlaceholder`），保留原始 URL 供排查。
 - **头像路径解析**：`resolveAgentAvatarPath` 将旧前缀 `appdata://llm-chat/agents/` 动态重定向到 `appdata://agent-manager/agents/`，嵌套 `assets/` 私有路径和纯文件名（疑似内置文件名）自动拼接智能体目录。
 

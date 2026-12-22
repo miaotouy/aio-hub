@@ -34,7 +34,7 @@ export function createAgentImageInspector(ports: Ports) {
     if (sessionId !== chatSessionId || binding.agentId !== agent.id)
       throw new ToolRuntimeError(
         "REFERENCE_NOT_IN_CONTEXT",
-        "只能查看当前对话角色的图片"
+        "请从当前对话重新发起图片查看"
       );
     const scope = await models.createScope({
       signal,
@@ -83,7 +83,10 @@ export function createAgentImageInspector(ports: Ports) {
           "请选择支持看图的聊天模型，或配置图片转写模型"
         );
       const purpose = transcribe ? "transcription" : "vision";
-      const image = await ports.images.read(ref, context);
+      const { image, library } = await ports.images.readForInspection(
+        ref,
+        context
+      );
       const response = await scope.sendRequest(
         {
           profileId,
@@ -120,7 +123,7 @@ export function createAgentImageInspector(ports: Ports) {
           "AGENT_IMAGE_EMPTY",
           "模型未返回图片描述，请更换模型或重试"
         );
-      return { success: true, ref, answer };
+      return { success: true, ref, library, answer };
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ToolRuntimeError) throw error;

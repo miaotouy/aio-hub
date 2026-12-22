@@ -23,12 +23,18 @@ import {
   MacroType,
   type MacroDefinition,
 } from "../../../../shared/chat/macros/definitions";
-import type { AgentAsset, AssetType } from "../../../../shared/agents/types";
+import type {
+  AgentAsset,
+  AssetType,
+  ChatAgent,
+} from "../../../../shared/agents/types";
 import type { MacroContext } from "../../../../shared/chat/macros/context";
 import {
   buildAgentAssetRef,
+  canReadAgentAsset,
   effectiveAssetGroup,
   encodeAssetSegment,
+  loadAssetLibraries,
 } from "../../../../shared/agents/asset-refs";
 
 const typeLabels: Record<AssetType, string> = {
@@ -52,13 +58,16 @@ function compactNames(items: AgentAsset[]) {
   return lines.join("\n");
 }
 
-function listAssets(
+type GetAssetAgent = Parameters<typeof loadAssetLibraries>[1];
+
+function listLibrary(
   context: MacroContext,
-  [filter, format]: string[] = []
+  viewer: ChatAgent,
+  agent: ChatAgent,
+  namespace: string,
+  filter: string | undefined,
+  format: string | undefined
 ): string {
-  const { agent } = context;
-  const empty = "No assets available for this agent.";
-  if (!agent) return empty;
   const collection = agent.assetCollection;
   const queryGroup =
     !filter &&
@@ -67,11 +76,17 @@ function listAssets(
       ? collection.group
       : undefined;
   const sections = new Map<string, AgentAsset[]>();
+  let canQueryCollection = viewer.id === agent.id;
   for (const asset of agent.assets ?? []) {
-    if (!asset.id || !asset.path) continue;
+    if (!asset.id || !asset.path || !canReadAgentAsset(viewer, agent, asset))
+      continue;
     const group = effectiveAssetGroup(asset, agent);
-    if ((filter && filter !== group) || group === queryGroup) continue;
-    const header = `[self/${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
+    if (group === queryGroup) {
+      canQueryCollection = true;
+      continue;
+    }
+    if (filter && filter !== group) continue;
+    const header = `[${namespace}/${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
     const section = sections.get(header) ?? [];
     section.push(asset);
     sections.set(header, section);
@@ -79,7 +94,7 @@ function listAssets(
   const lines: string[] = [];
   const first = sections.values().next().value?.[0];
   if (first && format !== "full" && !context.assetList?.exampleShown) {
-    const link = `[${encodeAssetSegment(first.id)}](${buildAgentAssetRef(first, agent)})`;
+    const link = `[${encodeAssetSegment(first.id)}](${buildAgentAssetRef(first, agent, namespace)})`;
     lines.push(`引用示例：${first.type === "image" ? "!" : ""}${link}`);
     if (context.assetList) context.assetList.exampleShown = true;
   }
@@ -90,7 +105,7 @@ function listAssets(
             .map((asset) => {
               const name =
                 format === "full"
-                  ? buildAgentAssetRef(asset, agent)
+                  ? buildAgentAssetRef(asset, agent, namespace)
                   : encodeAssetSegment(asset.id);
               return `- ${name}${asset.description ? `：${asset.description}` : ""}`;
             })
@@ -98,13 +113,46 @@ function listAssets(
         : compactNames(items);
     lines.push(`${header}\n${body}`);
   }
-  if (queryGroup) lines.push(`可查询：self/${encodeAssetSegment(queryGroup)}`);
+  if (queryGroup && canQueryCollection)
+    lines.push(`可查询：${namespace}/${encodeAssetSegment(queryGroup)}`);
+  if (!lines.length) return "";
+  const identity = agent.shortId
+    ? `${agent.displayName || agent.name} · ${agent.shortId}`
+    : agent.name;
+  return [identity, ...lines].filter(Boolean).join("\n\n");
+}
+
+async function listAssets(
+  context: MacroContext,
+  [filter, format]: string[] = [],
+  getAgent?: GetAssetAgent
+): Promise<string> {
+  const viewer =
+    context.agent &&
+    (getAgent ? await getAgent(context.agent.id) : context.agent);
+  const empty = "No assets available for this agent.";
+  if (!viewer) return empty;
+  const libraries = getAgent ? await loadAssetLibraries(viewer, getAgent) : [];
+  context.signal?.throwIfAborted();
+  const sections = [
+    listLibrary(context, viewer, viewer, "self", filter, format),
+  ];
+  for (const owner of libraries) {
+    if (owner.shortId)
+      sections.push(
+        listLibrary(context, viewer, owner, owner.shortId, filter, format)
+      );
+  }
   return (
-    lines.join("\n\n") || (filter ? `No assets in group "${filter}".` : empty)
+    sections.filter(Boolean).join("\n\n") ||
+    (filter ? `No assets in group "${filter}".` : empty)
   );
 }
 
-export function registerAssetMacros(registry: MacroRegistry): void {
+export function registerAssetMacros(
+  registry: MacroRegistry,
+  getAgent?: GetAssetAgent
+): void {
   const assetMacros: MacroDefinition[] = [
     {
       name: "asset_image",
@@ -144,7 +192,7 @@ export function registerAssetMacros(registry: MacroRegistry): void {
       type: MacroType.VALUE,
       phase: MacroPhase.SUBSTITUTE,
       description:
-        "按分组和类型列出角色素材。第一参数选分组，第二参数选 compact（名称）、desc（描述）或 full（完整地址）。",
+        "按角色、分组和类型列出可读素材。第一参数选分组，第二参数选 compact（名称）、desc（描述）或 full（可直接引用的完整地址）。",
       example: "{{assets}}",
       acceptsArgs: true,
       argsOptional: true,
@@ -152,7 +200,7 @@ export function registerAssetMacros(registry: MacroRegistry): void {
       priority: 100,
       supported: true,
       contextFree: false,
-      execute: listAssets,
+      execute: (context, args) => listAssets(context, args, getAgent),
     },
   ];
   registry.registerMany(assetMacros);

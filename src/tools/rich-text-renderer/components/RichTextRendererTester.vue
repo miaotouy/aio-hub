@@ -485,6 +485,7 @@ import {
   processMessageAssetsSync,
   initAgentAssetCache,
 } from "@/tools/agent-manager/utils/agentAssetUtils";
+import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
 import customMessage from "@/utils/customMessage";
@@ -581,6 +582,10 @@ const currentAgent = computed(() => {
 // 提供当前 Agent 给后代组件（用于解析 agent-asset:// URL）
 // 这与 MessageContent.vue 的行为保持一致
 provide("currentAgent", currentAgent);
+const { libraries: assetLibraries } = provideAgentAssetContext(
+  () => currentAgent.value,
+  () => agentStore.agents
+);
 
 // 监听当前角色变化，强制重新渲染以刷新资产解析
 watch(currentAgent, () => {
@@ -603,7 +608,9 @@ const resolveAsset = (content: string): string => {
   // 使用 agent-manager 提供的标准资产解析逻辑。
   return processMessageAssetsSync(
     processedContent,
-    currentAgent.value ?? undefined
+    currentAgent.value ?? undefined,
+    undefined,
+    assetLibraries.value
   );
 };
 // 修复 v-model 类型转换导致的构建错误

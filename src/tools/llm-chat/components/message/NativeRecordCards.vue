@@ -14,6 +14,7 @@ import {
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatSessionDetail } from "@/shared/chat/session";
+import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
@@ -49,10 +50,19 @@ const display = computed(() => ({
 }));
 const bindings = computed(() => props.message.metadata?.assetBindings);
 provide("currentAgent", agent);
+const { libraries: assetLibraries } = provideAgentAssetContext(
+  () => agent.value,
+  () => agents.agents
+);
 provide("messageAssetBindings", bindings);
 const { resources, preview, collectingId } = useMessageResources(props);
 const resolveAsset = (source: string) =>
-  processMessageAssetsSync(source, agent.value, bindings.value);
+  processMessageAssetsSync(
+    source,
+    agent.value,
+    bindings.value,
+    assetLibraries.value
+  );
 const cards = computed(() =>
   nativeRecords(
     props.message,

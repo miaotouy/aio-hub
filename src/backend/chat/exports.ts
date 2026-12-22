@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
-import { exportMessageAssets } from "../../shared/agents/asset-bindings";
+import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
 import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import {
@@ -225,6 +225,11 @@ export class SessionExports {
         context.signal.throwIfAborted();
         authors.set(id, await this.getAgent(id));
       }
+      const resolveAssets = await createExportAssetResolver(
+        authors,
+        this.getAgent,
+        context.signal
+      );
       content = await renderSessionMarkdownTree(
         saved.index,
         saved.detail,
@@ -240,12 +245,7 @@ export class SessionExports {
           now: () => new Date(input.exportedAt),
           formatDateTime: (value, pattern) =>
             formatInTimeZone(value, input.timezone, pattern),
-          resolveAssets: (text, metadata) =>
-            exportMessageAssets(
-              text,
-              metadata,
-              (id) => authors.get(id) ?? undefined
-            ),
+          resolveAssets,
           getProfileById: (id) => profiles.find((p) => p.id === id),
         }
       );

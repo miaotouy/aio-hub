@@ -389,6 +389,12 @@
       :parsed-result="stImportData"
       @confirm="handleConfirmSTImport"
     />
+    <PresetAttachmentReviewDialog
+      v-if="attachmentReview"
+      :review="attachmentReview"
+      @confirm="closeAttachmentReview"
+      @cancel="closeAttachmentReview()"
+    />
 
     <AgentPresetBatchDialog
       v-model:visible="showBatchManager"
@@ -461,6 +467,8 @@ import AgentPresetBatchDialog from "./AgentPresetBatchDialog.vue";
 import PresetMessageCard from "./PresetMessageCard.vue";
 import { usePresetTokenCalculator } from "./usePresetTokenCalculator";
 import { usePresetImportExport } from "./usePresetImportExport";
+import PresetAttachmentReviewDialog from "./PresetAttachmentReviewDialog.vue";
+import { isPresetAttachmentRef } from "../editors/presetAttachmentAssets";
 import {
   applyPresetGroupEnabledState,
   cleanupPresetMessageGroupRefs,
@@ -749,6 +757,13 @@ const { messageTokens, isCalculatingTokens, totalTokens } =
 
 // 导入导出
 const {
+  attachmentReview,
+  closeAttachmentReview,
+  exportAttachmentReferences,
+  exportAddressOwners,
+  importMessageAddresses,
+  reviewExportAttachments,
+  reviewImportedAttachments,
   showSTImportDialog,
   stImportData,
   handleExport,
@@ -767,6 +782,9 @@ const {
   onSyncToParent: syncToParent,
   importFileInput,
   agentAssets: computed(() => props.agent?.assets),
+  agentId: computed(() => props.agent?.id ?? props.agent?.agentId),
+  agentDisplayName: computed(() => props.agent?.displayName),
+  assetGroups: computed(() => props.agent?.assetGroups),
 });
 
 const placeholderTimestamp = new Date().toISOString();
@@ -1022,12 +1040,19 @@ async function handlePasteCommand(command: "message" | "preset") {
         !Object.keys(presetToolConditions).includes(data.toolCondition)) ||
       (data.presetAttachments != null &&
         (!Array.isArray(data.presetAttachments) ||
-          data.presetAttachments.some(
-            (ref: PresetAttachmentRef) => typeof ref?.assetId !== "string"
-          )))
+          !data.presetAttachments.every(isPresetAttachmentRef)))
     ) {
       return customMessage.warning("消息配置无效，请重新复制单条消息");
     }
+    data = importMessageAddresses(data);
+    const [reviewed] =
+      (await reviewImportedAttachments([
+        {
+          name: data.name,
+          presetAttachments: data.presetAttachments ?? undefined,
+        },
+      ])) ?? [];
+    if (!reviewed) return;
     const message = insertMessage({
       role: data.role,
       content: data.content,
@@ -1037,7 +1062,7 @@ async function handlePasteCommand(command: "message" | "preset") {
       toolCondition: data.toolCondition ?? undefined,
       roleSwitchMatch: data.roleSwitchMatch ?? undefined,
       turnScopedSystem: data.turnScopedSystem ?? undefined,
-      presetAttachments: data.presetAttachments,
+      presetAttachments: reviewed.presetAttachments,
       presetComposition: data.presetComposition
         ? clonePresetComposition(data.presetComposition)
         : undefined,
@@ -1051,9 +1076,14 @@ async function handlePasteCommand(command: "message" | "preset") {
 
 async function handleCopyMessage(message: ChatMessageNode) {
   try {
+    const presetAttachments =
+      exportAttachmentReferences(message.presetAttachments) ?? [];
+    if (!(await reviewExportAttachments([{ ...message, presetAttachments }])))
+      return;
     await writeText(
       JSON.stringify(
         {
+          ...exportAddressOwners([message]),
           role: message.role,
           content: getMessageText(message),
           name: message.name,
@@ -1063,7 +1093,7 @@ async function handleCopyMessage(message: ChatMessageNode) {
           roleSwitchMatch: message.roleSwitchMatch ?? null,
           turnScopedSystem: message.turnScopedSystem ?? null,
           presetComposition: message.presetComposition,
-          presetAttachments: message.presetAttachments,
+          presetAttachments,
         },
         null,
         2
@@ -1141,8 +1171,29 @@ async function handlePasteMessage(message: ChatMessageNode) {
     }
     if (typeof data === "object" && data && !validDelivery(data))
       return customMessage.warning("消息投递设置无效，请重新复制单条消息");
-    if (data?.presetComposition) {
+    if (data?.presetComposition)
       assertPresetComposition(data.presetComposition);
+    if (data && typeof data === "object" && typeof data.content === "string")
+      data = importMessageAddresses(data);
+    let reviewedAttachments: PresetAttachmentRef[] | undefined;
+    if (
+      data?.presetAttachments != null &&
+      !isPresetSourceAnchor(message.type)
+    ) {
+      const [reviewed] =
+        (await reviewImportedAttachments([
+          {
+            name: message.name,
+            presetAttachments: data.presetAttachments,
+          },
+        ])) ?? [];
+      if (!reviewed) return;
+      reviewedAttachments = reviewed.presetAttachments;
+      const current = localMessages.value.find(({ id }) => id === message.id);
+      if (!current) throw new Error("原预设消息已删除，请重新选择");
+      message = current;
+    }
+    if (data?.presetComposition) {
       message.presetComposition = data.presetComposition;
       message.content = [];
     }
@@ -1163,7 +1214,11 @@ async function handlePasteMessage(message: ChatMessageNode) {
         message.turnScopedSystem = data.turnScopedSystem ?? undefined;
       if ("toolCondition" in data)
         message.toolCondition = data.toolCondition ?? undefined;
-      customMessage.success("已粘贴并覆盖消息");
+      if (reviewedAttachments !== undefined)
+        message.presetAttachments = reviewedAttachments.length
+          ? reviewedAttachments
+          : undefined;
+      notifyImportedMessages([message], "已粘贴并覆盖消息");
     } else {
       message.content = textMessageParts(convertMacros(data));
       customMessage.success("已粘贴文本内容");

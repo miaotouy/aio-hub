@@ -678,7 +678,10 @@ export const useAgentStore = defineStore("llmChatAgent", {
           next.id
         );
         const receipt = await storage.persistAgent(copyAgent(snapshot));
-        if (receipt) snapshot.repositoryRevision = receipt.revision;
+        if (receipt) {
+          snapshot.repositoryRevision = receipt.revision;
+          if (receipt.shortId) snapshot.shortId = receipt.shortId;
+        }
         projection(this).remember(snapshot);
         delete this.repositoryUpdates[agentId];
 
@@ -818,6 +821,8 @@ export const useAgentStore = defineStore("llmChatAgent", {
           const receipt = await persistAgentToStorage(copyAgent(snapshot));
           if (receipt) {
             current.repositoryRevision = receipt.revision;
+            if (receipt.shortId)
+              current.shortId = snapshot.shortId = receipt.shortId;
             snapshot.repositoryRevision = receipt.revision;
             projection(this).remember(snapshot);
             delete this.repositoryUpdates[agent.id];

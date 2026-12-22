@@ -176,9 +176,32 @@ const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
   });
 };
 
+const dependencies = computed(() =>
+  (props.preflightResult?.agents ?? []).map((agent) => {
+    const { assetDependencies = [], assetNamespace } = agent;
+    const owners = new Map(assetDependencies.map((dep) => [dep.agentId, dep]));
+    for (const message of agent.presetMessages ?? []) {
+      for (const { binding } of message.presetAttachments ?? []) {
+        if (
+          binding &&
+          binding.agentId !== assetNamespace?.agentId &&
+          !owners.has(binding.agentId)
+        )
+          owners.set(binding.agentId, binding);
+      }
+    }
+    return [...owners.values()]
+      .map(
+        (owner) =>
+          [owner.name, owner.shortId].filter(Boolean).join(" · ") || "未知角色"
+      )
+      .join("、");
+  })
+);
 const hasProblem = (index: number, agentId?: string) => {
   if (!props.preflightResult) return false;
   return (
+    !!dependencies.value[index] ||
     props.preflightResult.agents[index]?.toolCallConfig?.approveAll === true ||
     !!props.preflightResult.unmatchedModels.find(
       (m: any) => m.agentIndex === index
@@ -391,7 +414,12 @@ const handleCancel = () => {
                     shape="square"
                     :radius="6"
                   />
-                  <span>{{ agent.displayName || agent.name }}</span>
+                  <span
+                    >{{ agent.displayName || agent.name
+                    }}<template v-if="agent.assetNamespace?.shortId">
+                      · {{ agent.assetNamespace.shortId }}</template
+                    ></span
+                  >
                 </div>
               </ElDescriptionsItem>
               <ElDescriptionsItem label="状态">
@@ -438,6 +466,15 @@ const handleCancel = () => {
                 :span="3"
               >
                 <ElTag type="warning" size="small">全部通过</ElTag>
+              </ElDescriptionsItem>
+              <ElDescriptionsItem
+                v-if="dependencies[index]"
+                label="外部素材"
+                :span="3"
+              >
+                {{
+                  dependencies[index]
+                }}。导入后可在「角色资产」中授权，缺失的附件请在预设消息里重选。
               </ElDescriptionsItem>
               <ElDescriptionsItem
                 v-if="getAssetPaths(agent).length"

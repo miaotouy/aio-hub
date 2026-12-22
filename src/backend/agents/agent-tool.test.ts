@@ -190,6 +190,8 @@ it("creates a saved usable character with caller model, system preset and greeti
     role: "system",
     isEnabled: true,
   });
+  expect(created.agent.shortId).toMatch(/^[a-z0-9]{8}$/);
+  expect(created.agent.shortId).toBe(saved.shortId);
   expect(saved.toolCallConfig?.enabled).toBe(false);
 });
 
@@ -202,6 +204,22 @@ it("merges nested role settings and replaces arrays while rejecting stale update
       toolCallConfig: { toolToggles: { process: true } },
     },
   });
+  const restricted: ToolArguments[] = [
+    { shortId: "override" },
+    { assetLibraries: [{ agentId: "caller" }] },
+  ];
+  for (const config of restricted) {
+    await expect(
+      invoke("create_agent", { name: "角色", config })
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+    await expect(
+      invoke("update_agent", {
+        agent_id: agent.id,
+        expected_revision: 1,
+        config,
+      })
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  }
   const updated = await invoke("update_agent", {
     agent_id: agent.id,
     expected_revision: 1,

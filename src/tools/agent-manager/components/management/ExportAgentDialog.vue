@@ -286,7 +286,9 @@ const canExport = computed(() => {
                   class="agent-icon-avatar"
                 />
                 <span class="agent-name">{{
-                  agent.displayName || agent.name
+                  [agent.displayName || agent.name, agent.shortId]
+                    .filter(Boolean)
+                    .join(" · ")
                 }}</span>
               </div>
             </el-checkbox>
@@ -304,7 +306,14 @@ const canExport = computed(() => {
           />
           <div class="info-text">
             <div class="name">
-              {{ singleTargetAgent.displayName || singleTargetAgent.name }}
+              {{
+                [
+                  singleTargetAgent.displayName || singleTargetAgent.name,
+                  singleTargetAgent.shortId,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              }}
             </div>
             <div class="desc" v-if="singleTargetAgent.description">
               {{ singleTargetAgent.description }}

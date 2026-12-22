@@ -41,6 +41,7 @@ const labels: Record<string, string> = {
   moduleConfig: "模块设置",
   assetGroups: "资产分组",
   assetCollection: "自动收藏",
+  assetLibraries: "素材库授权",
   presetGroups: "预设分组",
   presetSources: "预设来源",
   greetings: "开局消息",
@@ -117,7 +118,7 @@ export function useAgentEditorHistory(
     past.value = past.value.filter(independent);
     future.value = future.value.filter(independent);
   }
-  const skip = new Set(["id", "repositoryRevision", "modelCombo"]);
+  const skip = new Set(["id", "shortId", "repositoryRevision", "modelCombo"]);
   const dirty = () =>
     !!original.value &&
     Object.keys(form).some(
@@ -232,7 +233,9 @@ export function useAgentEditorHistory(
     const ids = new Set(assets.map((a) => a.id));
     const affected =
       form.presetMessages?.filter((m) =>
-        m.presetAttachments?.some((a) => ids.has(a.assetId))
+        m.presetAttachments?.some(
+          (a) => a.binding === undefined && ids.has(a.assetId)
+        )
       ) ?? [];
     if (!affected.length) return true;
     const names = affected
@@ -265,10 +268,15 @@ export function useAgentEditorHistory(
     }
     if (changes.size)
       for (const message of form.presetMessages ?? []) {
-        if (!message.presetAttachments?.some((ref) => changes.has(ref.assetId)))
+        if (
+          !message.presetAttachments?.some(
+            (ref) => ref.binding === undefined && changes.has(ref.assetId)
+          )
+        )
           continue;
         const updated = message.presetAttachments.flatMap((ref) => {
-          if (!changes.has(ref.assetId)) return [ref];
+          if (ref.binding !== undefined || !changes.has(ref.assetId))
+            return [ref];
           const assetId = changes.get(ref.assetId);
           return assetId ? [{ ...ref, assetId }] : [];
         });
@@ -316,16 +324,24 @@ export function useAgentEditorHistory(
     current.splice(index, 0, asset);
     for (const old of prior?.presetMessages ?? []) {
       const refs = old.presetAttachments;
-      if (!refs?.some((ref) => ref.assetId === asset.id)) continue;
+      if (
+        !refs?.some(
+          (ref) => ref.binding === undefined && ref.assetId === asset.id
+        )
+      )
+        continue;
       const message = form.presetMessages?.find((m) => m.id === old.id);
       if (
         !message ||
-        message.presetAttachments?.some((ref) => ref.assetId === asset.id)
+        message.presetAttachments?.some(
+          (ref) => ref.binding === undefined && ref.assetId === asset.id
+        )
       )
         continue;
       const restored = (message.presetAttachments ??= []);
       refs.forEach((ref, i) => {
-        if (ref.assetId === asset.id) restored.splice(i, 0, cloneDeep(ref));
+        if (ref.binding === undefined && ref.assetId === asset.id)
+          restored.splice(i, 0, cloneDeep(ref));
       });
     }
   }

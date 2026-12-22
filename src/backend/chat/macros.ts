@@ -66,6 +66,9 @@ export function createBackendMacroScope(
     signal?: AbortSignal;
     system?: SystemMacroPorts;
     workspacePath?: SystemMacroPorts["workspacePath"];
+    getAssetAgent?(
+      id: string
+    ): Promise<import("../../shared/agents/types").ChatAgent | null>;
     listKnowledgeLibraries?(
       signal?: AbortSignal
     ): Promise<import("../../shared/knowledge/types").KnowledgeLibrary[]>;
@@ -94,7 +97,11 @@ export function createBackendMacroScope(
   registerDateTimeMacros(registry);
   registerVariableMacros(registry);
   registerFunctionMacros(registry);
-  registerAssetMacros(registry);
+  const { getAssetAgent } = options;
+  registerAssetMacros(
+    registry,
+    getAssetAgent && ((id) => owner.observe(() => getAssetAgent(id)))
+  );
   registerRecallMacros(registry);
   const loadLibraries = () =>
     owner.observe(() => {

@@ -234,11 +234,14 @@ export function buildAgentAssetUrlSync(
 export function resolveAgentAssetUrlSync(
   assetUrl: string,
   agent: ChatAgent,
-  bindings?: AgentAssetBindings
+  bindings?: AgentAssetBindings,
+  libraries: readonly ChatAgent[] = []
 ): string {
   if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
-  const asset = resolveMessageAsset(assetUrl, agent, bindings);
-  return (asset && buildAgentAssetUrlSync(asset, agent)) ?? assetUrl;
+  const match = resolveMessageAsset(assetUrl, agent, bindings, libraries);
+  return (
+    (match && buildAgentAssetUrlSync(match.asset, match.owner)) ?? assetUrl
+  );
 }
 
 /**
@@ -254,7 +257,8 @@ export function resolveAgentAssetUrlSync(
 export function processMessageAssetsSync(
   content: string,
   agent?: ChatAgent,
-  bindings?: AgentAssetBindings
+  bindings?: AgentAssetBindings,
+  libraries: readonly ChatAgent[] = []
 ): string {
   const hasAgentAsset = content.includes("agent-asset://");
   const hasFileAsset = content.includes("file://");
@@ -277,7 +281,7 @@ export function processMessageAssetsSync(
     const mdImagePattern = /!\[(.*?)\]\((agent-asset:\/\/[^)]+)\)/g;
     // 单个 URL 交给节点判断缺失状态，保留原始来源。
     const replaceAssetUrl = (url: string) =>
-      agent ? resolveAgentAssetUrlSync(url, agent, bindings) : url;
+      agent ? resolveAgentAssetUrlSync(url, agent, bindings, libraries) : url;
     // 一次扫描图片标签与其他链接，避免再次改写占位元素 title 中的原始 URL。
     const imageOrAssetPattern = new RegExp(
       `${mdImagePattern.source}|<(?:img|span)\\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|${assetPattern.source}`,

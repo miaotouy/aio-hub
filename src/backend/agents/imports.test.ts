@@ -21,6 +21,8 @@ import {
   AGENT_ASSET_TOOL,
 } from "../../shared/runtime/agent-assets";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
+import { getMessageText } from "../../shared/chat/message-parts";
+import { AgentRepository } from "./repository";
 import * as transfer from "../file-operator/transfer";
 let root: string, runtime: BackgroundRuntimeServices;
 const pixel = Buffer.from(
@@ -117,6 +119,158 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 // Protect accepted import lifecycle, saved version boundaries and domain-owned interpretation.
+it("remaps a batch's forward references while shielding external and unidentified short codes", async () => {
+  const occupied = await savedAgent({
+    assetNamespace: { agentId: "other-role", shortId: "taken123" },
+  });
+  const externalCollision = await savedAgent({
+    assetNamespace: { agentId: "local-lookalike", shortId: "ext00001" },
+  });
+  expect(occupied.shortId).toBe("taken123");
+  expect(externalCollision.shortId).toBe("ext00001");
+  const local = await savedAgent();
+  const assets = [
+    {
+      id: "happy",
+      entryId: "package-entry",
+      path: "assets/happy.png",
+      filename: "happy.png",
+      type: "image",
+    },
+  ];
+  const external = {
+    agentId: "absent-role",
+    shortId: "ext00001",
+    name: "外部角色",
+  };
+  const text = "agent-asset://taken123/default/happy";
+  const targetText = `agent-asset://${local.shortId}/default/happy`;
+  const task = await run(
+    await input(
+      [
+        entry({
+          config: {
+            ...config("Viewer"),
+            id: "preflight-key",
+            shortId: "override",
+            assetLibraries: [{ agentId: local.id }],
+            assetNamespace: { agentId: "package-viewer", shortId: "viewer01" },
+            assetDependencies: [
+              { agentId: "package-library", shortId: "taken123" },
+              external,
+              { agentId: local.id, shortId: "other123" },
+            ],
+            presetMessages: [
+              {
+                ...config().presetMessages[0],
+                content: text,
+                presetAttachments: [
+                  { assetId: "happy" },
+                  {
+                    assetId: "happy",
+                    binding: {
+                      agentId: "package-library",
+                      entryId: "package-entry",
+                    },
+                  },
+                  {
+                    assetId: "happy",
+                    binding: {
+                      agentId: external.agentId,
+                      entryId: "external-entry",
+                    },
+                  },
+                ],
+              },
+            ],
+            greetings: [
+              {
+                id: "hello",
+                role: "assistant",
+                content:
+                  "![a](agent-asset://self/default/happy) ![b](agent-asset://ext00001/default/happy) ![c](agent-asset://unknown1/default/happy) ![d](agent-asset://other123/default/happy)",
+              },
+            ],
+          },
+        }),
+        entry({
+          config: {
+            ...config("Library"),
+            assetNamespace: { agentId: "package-library", shortId: "taken123" },
+            assets,
+            description: text,
+          },
+          files: [{ path: "assets/happy.png", offset: 0, size: pixel.length }],
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const [viewer, library] = await Promise.all(
+    result(task).saved.map(({ id }) => runtime.backend!.agents.get(id))
+  );
+  expect(viewer?.shortId).toBe("viewer01");
+  expect(viewer?.assetLibraries).toBeUndefined();
+  expect(viewer).not.toHaveProperty("assetNamespace");
+  expect(library?.shortId).not.toBe(occupied.shortId);
+  expect(library?.assets?.[0].entryId).not.toBe("package-entry");
+  const remappedText = `agent-asset://${library?.shortId}/default/happy`;
+  expect(getMessageText(viewer!.presetMessages![0])).toBe(remappedText);
+  expect(library?.description).toBe(remappedText);
+  expect(viewer?.presetMessages?.[0].presetAttachments).toMatchObject([
+    { assetId: "happy" },
+    {
+      binding: {
+        agentId: library!.id,
+        entryId: library!.assets![0].entryId,
+        shortId: library!.shortId,
+      },
+    },
+    { binding: { ...external, entryId: "external-entry" } },
+  ]);
+  expect(
+    viewer?.presetMessages?.[0].presetAttachments?.[0].binding
+  ).toBeUndefined();
+  expect(viewer?.greetings?.[0].content).toBe(
+    `![a](agent-asset://self/default/happy) ![b](agent-asset://ext00001~absent-role/default/happy) ![c](agent-asset://unbound~unknown1/default/happy) ![d](${targetText})`
+  );
+});
+
+it("preserves the selected role's namespace and local grants when applying an imported card", async () => {
+  const current = await savedAgent();
+  const agents = runtime.backend!.agents;
+  const assetLibraries = [
+    { agentId: "approved-library", groupIds: ["emotes"] },
+  ];
+  const receipt = await agents.save({
+    agent: { ...current, assetLibraries },
+    expectedRevision: current.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  const task = await run(
+    await input([
+      entry({
+        mode: "overwrite",
+        target: { id: current.id, revision: receipt.revision },
+        config: {
+          ...config(),
+          shortId: "other001",
+          assetLibraries: [{ agentId: "unapproved-library" }],
+          assetNamespace: { agentId: "original-role", shortId: "origin01" },
+          description: "agent-asset://origin01/default/happy",
+        },
+      }),
+    ])
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  expect(await agents.get(current.id)).toMatchObject({
+    shortId: current.shortId,
+    assetLibraries,
+    description: `agent-asset://${current.shortId}/default/happy`,
+  });
+});
+
 it("persists complete Agents with resources, shared books and opaque native preset bodies before reporting completion", async () => {
   const composed = {
     id: "composed",
@@ -582,18 +736,33 @@ it("reports accepted earlier Agents and retained resources/worldbooks when a lat
   const original = runtime.backend!.agents.save.bind(runtime.backend!.agents);
   let count = 0;
   vi.spyOn(runtime.backend!.agents, "save").mockImplementation(
-    async (command) => {
+    async (command, references) => {
       if (++count === 2) throw Error("disk full");
-      return original(command);
+      return original(command, references);
     }
   );
   const task = await run(
     await input(
       [
-        entry(),
+        entry({
+          config: {
+            ...config(),
+            description: "agent-asset://forward1/default/happy",
+            assetDependencies: [
+              { agentId: "failed-package-member", shortId: "forward1" },
+            ],
+          },
+        }),
         entry({
           name: "Second",
-          config: { ...config("Second"), icon: "assets/avatar.png" },
+          config: {
+            ...config("Second"),
+            icon: "assets/avatar.png",
+            assetNamespace: {
+              agentId: "failed-package-member",
+              shortId: "forward1",
+            },
+          },
           files: [{ path: "assets/avatar.png", offset: 0, size: pixel.length }],
           worldbooks: [{ name: "New book", content: book(), normalize: false }],
         }),
@@ -624,6 +793,14 @@ it("reports accepted earlier Agents and retained resources/worldbooks when a lat
       )
     )
   ).toEqual(pixel);
+  const reopened = new AgentRepository(root);
+  expect((await reopened.get(output.saved[0].id))?.description).toBe(
+    "agent-asset://forward1/default/happy"
+  );
+  const unrelated = await savedAgent({
+    assetNamespace: { agentId: "new-package-member", shortId: "forward1" },
+  });
+  expect(unrelated.shortId).not.toBe("forward1");
 });
 it("preserves durable success details when cancellation arrives after repository acceptance", async () => {
   const original = runtime.backend!.agents.save.bind(runtime.backend!.agents);

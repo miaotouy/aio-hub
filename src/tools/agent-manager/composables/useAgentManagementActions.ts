@@ -67,7 +67,7 @@ export function useAgentManagementActions(options: {
   ) {
     const agent = await storage.loadAgent(agentId);
     if (!agent) throw new Error("找不到智能体，请刷新列表后重试");
-    const config = portableAgent(agent);
+    const config = portableAgent(agent, agentStore.agents);
     // Clipboard text carries no historical image files.
     delete config.avatarHistory;
     const bundle: AgentExportFile = createAgentPackage(config);

@@ -18,84 +18,80 @@
   <div class="editor-row attachments-row">
     <span class="field-label">附件</span>
     <div class="attachments-area">
-      <div v-if="modelValue?.length" class="attachment-list">
+      <div v-if="attachments.length" class="attachment-list">
         <div
-          v-for="(ref, idx) in modelValue"
-          :key="ref.assetId"
+          v-for="(item, index) in attachments"
+          :key="item.key"
           class="attachment-item"
-          :class="{
-            'has-thumbnail': getAssetFileType(ref.assetId) === 'image',
-          }"
+          :class="{ 'has-thumbnail': item.type === 'image' && item.url }"
         >
-          <!-- 图片类型：显示缩略图 -->
-          <template v-if="getAssetFileType(ref.assetId) === 'image'">
-            <div
-              class="attachment-thumbnail"
-              @click="handlePreviewImage(ref.assetId)"
-              :title="'点击预览: ' + getAssetDisplayName(ref.assetId)"
-            >
-              <img
-                :src="getAssetResolvedUrl(ref.assetId)"
-                :alt="getAssetDisplayName(ref.assetId)"
-                class="thumbnail-img"
-                loading="lazy"
-              />
-              <div class="thumbnail-overlay">
-                <Eye :size="14" />
-              </div>
-            </div>
-          </template>
-          <!-- 非图片类型：显示文件图标 -->
-          <template v-else>
-            <FileIcon
-              :fileName="getAssetFilename(ref.assetId)"
-              :fileType="getAssetFileType(ref.assetId)"
-              :size="16"
-              class="attachment-file-icon"
-            />
-          </template>
-          <span class="attachment-name" :title="getAssetTooltip(ref.assetId)">
-            {{ getAssetDisplayName(ref.assetId) }}
-          </span>
-          <span
-            v-if="
-              getAssetFilename(ref.assetId) !== getAssetDisplayName(ref.assetId)
-            "
-            class="attachment-filename-hint"
-            :title="getAssetFilename(ref.assetId)"
+          <button
+            v-if="item.type === 'image' && item.url"
+            type="button"
+            class="attachment-thumbnail"
+            :title="'预览 ' + item.name"
+            @click="handlePreviewImage(item.key)"
           >
-            {{ getAssetFilename(ref.assetId) }}
+            <img
+              :src="item.url"
+              :alt="item.name"
+              class="thumbnail-img"
+              loading="lazy"
+            />
+            <span class="thumbnail-overlay"><Eye :size="14" /></span>
+          </button>
+          <FileIcon
+            v-else
+            :file-name="item.filename"
+            :file-type="item.type"
+            :size="16"
+          />
+          <span class="attachment-name" :title="item.filename">{{
+            item.name
+          }}</span>
+          <span class="attachment-owner">
+            {{ item.ownerLabel }}
           </span>
-          <!-- 视频/音频预览按钮 -->
+          <span v-if="!item.resolved" class="attachment-missing"
+            >素材缺失或无法读取</span
+          >
           <el-button
-            v-if="getAssetFileType(ref.assetId) === 'video'"
+            v-if="item.type === 'video' && item.url"
             link
             size="small"
             type="primary"
-            @click="handlePreviewVideo(ref.assetId)"
-            title="预览视频"
+            aria-label="预览视频"
+            @click="handlePreviewVideo(item)"
           >
             <el-icon><Play :size="14" /></el-icon>
           </el-button>
           <el-button
-            v-if="getAssetFileType(ref.assetId) === 'audio'"
+            v-if="item.type === 'audio' && item.url"
             link
             size="small"
             type="primary"
-            @click="handlePreviewAudio(ref.assetId)"
-            :title="playingAudioId === ref.assetId ? '停止播放' : '试听'"
+            :aria-label="playingAudioId === item.key ? '停止播放' : '试听'"
+            @click="handlePreviewAudio(item)"
           >
             <el-icon>
-              <Square v-if="playingAudioId === ref.assetId" :size="14" />
+              <Square v-if="playingAudioId === item.key" :size="14" />
               <Play v-else :size="14" />
             </el-icon>
           </el-button>
           <el-button
             link
             size="small"
+            type="primary"
+            @click="beginReplacement(index)"
+          >
+            重选
+          </el-button>
+          <el-button
+            link
+            size="small"
             type="danger"
-            @click="removeAttachment(idx)"
-            title="移除"
+            :aria-label="'移除 ' + item.name"
+            @click="removeAttachment(index)"
           >
             <el-icon><Close /></el-icon>
           </el-button>
@@ -104,60 +100,82 @@
       <el-popover
         v-model:visible="assetSelectorVisible"
         placement="bottom-start"
-        :width="360"
+        :width="380"
         trigger="click"
+        @hide="replacementIndex = undefined"
       >
         <template #reference>
-          <el-button size="small" plain>
+          <el-button size="small" plain @click="replacementIndex = undefined">
             <el-icon style="margin-right: 4px"
               ><Paperclip :size="14"
             /></el-icon>
-            从 Agent 资产选择
+            从角色素材库选择
           </el-button>
         </template>
         <div class="asset-selector-popover">
+          <span v-if="replacementIndex !== undefined" class="replacement-title">
+            重选 {{ attachments[replacementIndex]?.name }}
+          </span>
+          <el-radio-group
+            v-if="viewer"
+            v-model="mode"
+            size="small"
+            aria-label="附件引用方式"
+          >
+            <el-radio-button value="fixed">固定素材</el-radio-button>
+            <el-radio-button value="relative">跟随当前角色</el-radio-button>
+          </el-radio-group>
           <el-input
             v-model="assetSearchQuery"
-            placeholder="搜索资产..."
+            placeholder="搜索角色、短 ID、分组或素材"
             size="small"
             clearable
-            style="margin-bottom: 8px"
+            aria-label="搜索素材"
           />
           <div class="asset-selector-list">
-            <div
-              v-for="asset in filteredAssets"
-              :key="asset.id"
-              class="asset-selector-item"
-              :class="{ 'is-selected': isAssetSelected(asset.id) }"
-              @click="toggleAsset(asset)"
-            >
-              <FileIcon
-                :fileName="asset.filename"
-                :fileType="mapAgentAssetFileType(asset.type)"
-                :size="20"
-                class="asset-type-file-icon"
-              />
-              <div class="asset-info">
-                <span class="asset-handle">{{ asset.id }}</span>
-                <span class="asset-filename">{{ asset.filename }}</span>
-              </div>
-              <el-icon v-if="isAssetSelected(asset.id)" class="asset-check">
-                <Check />
-              </el-icon>
-            </div>
-            <div v-if="filteredAssets.length === 0" class="asset-empty">
-              无匹配资产
-            </div>
+            <section v-for="section in sections" :key="section.key">
+              <div class="asset-section-label">{{ section.label }}</div>
+              <button
+                v-for="{ asset, key, reference } in section.choices"
+                :key="key"
+                type="button"
+                class="asset-selector-item"
+                :class="{ 'is-selected': reference && isSelected(reference) }"
+                :aria-pressed="
+                  replacementIndex === undefined && reference
+                    ? isSelected(reference)
+                    : undefined
+                "
+                :disabled="
+                  !reference ||
+                  (replacementIndex !== undefined &&
+                    isSelected(reference, replacementIndex))
+                "
+                :title="reference ? undefined : unavailableReason"
+                @click="reference && chooseAttachment(reference)"
+              >
+                <FileIcon
+                  :file-name="asset.filename"
+                  :file-type="mapAgentAssetFileType(asset.type)"
+                  :size="20"
+                />
+                <span class="asset-info">
+                  <span class="asset-handle">{{ asset.id }}</span>
+                  <span class="asset-filename">{{ asset.filename }}</span>
+                </span>
+                <el-icon
+                  v-if="reference && isSelected(reference)"
+                  class="asset-check"
+                  ><Check
+                /></el-icon>
+              </button>
+            </section>
+            <div v-if="!sections.length" class="asset-empty">无匹配素材</div>
           </div>
         </div>
       </el-popover>
-      <span v-if="modelValue?.length" class="attachment-count">
-        {{ modelValue.length }} 个附件
-      </span>
     </div>
   </div>
-
-  <!-- 视频预览器 -->
   <VideoViewer
     v-model:visible="videoPreviewVisible"
     :src="videoPreviewSrc"
@@ -167,152 +185,249 @@
 
 <script setup lang="ts">
 import { resolveMediaSource, type MediaSourceLease } from "@/utils/mediaSource";
-import { ref, computed, inject, onBeforeUnmount, type ShallowRef } from "vue";
+import {
+  ref,
+  computed,
+  inject,
+  watch,
+  onBeforeUnmount,
+  type ShallowRef,
+} from "vue";
 import type { PresetAttachmentRef } from "@/shared/chat/types/message";
-import type { AgentAsset } from "../../../../shared/agents/types";
+import type { AgentAsset, ChatAgent } from "@/shared/agents/types";
+import type { AssetType } from "@/types/asset-management";
+import { effectiveAssetGroup } from "@/shared/agents/asset-refs";
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { Close, Check } from "@element-plus/icons-vue";
 import { Eye, Play, Square, Paperclip } from "lucide-vue-next";
 import FileIcon from "@/components/common/FileIcon.vue";
 import VideoViewer from "@/components/common/VideoViewer.vue";
-import { convertAgentAssetToUrl } from "../../utils/agentAssetUtils";
+import { buildAgentAssetUrlSync } from "../../utils/agentAssetUtils";
 import { useImageViewer } from "@/composables/useImageViewer";
 import type { AgentAssetDraft } from "../../services/agentAssetDraft";
+import {
+  fixedPresetAsset,
+  listPresetAssets,
+  presetAssetGroupLabel,
+  presetAssetOwnerLabel,
+  resolveEditorPresetAsset,
+  type PresetAssetChoice,
+} from "./presetAttachmentAssets";
 
-interface Props {
-  /** 已选附件列表 (v-model) */
-  modelValue?: PresetAttachmentRef[];
-  /** Agent 可用资产列表 */
-  availableAssets: AgentAsset[];
-  /** Agent ID，用于解析资产 URL */
-  agentId?: string;
-}
-
-interface Emits {
+const props = withDefaults(
+  defineProps<{
+    modelValue?: PresetAttachmentRef[];
+    availableAssets: AgentAsset[];
+    agentId?: string;
+    agentName?: string;
+    assetGroups?: ChatAgent["assetGroups"];
+  }>(),
+  {
+    modelValue: () => [],
+  }
+);
+const emit = defineEmits<{
   (e: "update:modelValue", value: PresetAttachmentRef[]): void;
-}
+}>();
 
-const props = withDefaults(defineProps<Props>(), {
-  modelValue: () => [],
-});
-const emit = defineEmits<Emits>();
-
+const { viewer, libraries } = useAgentAssetContext();
 const imageViewer = useImageViewer();
 const assetDraft = inject<ShallowRef<AgentAssetDraft | undefined> | null>(
   "agent-asset-draft",
   null
 );
-
-// ============================================================================
-// 资产选择器
-// ============================================================================
+const fallback = computed(() => ({
+  id: props.agentId,
+  name: props.agentName,
+  assets: props.availableAssets,
+  assetGroups: props.assetGroups,
+}));
 
 const assetSelectorVisible = ref(false);
 const assetSearchQuery = ref("");
+const mode = ref<"fixed" | "relative">("fixed");
+const replacementIndex = ref<number>();
 
-/** 按搜索词过滤的资产 */
-const filteredAssets = computed(() => {
-  const q = assetSearchQuery.value.toLowerCase();
-  if (!q) return props.availableAssets;
-  return props.availableAssets.filter(
-    (a) =>
-      a.id.toLowerCase().includes(q) ||
-      a.filename.toLowerCase().includes(q) ||
-      a.description?.toLowerCase().includes(q)
+function mapAgentAssetFileType(type?: AgentAsset["type"]): AssetType {
+  return type === "image" || type === "audio" || type === "video"
+    ? type
+    : "document";
+}
+
+function resolveReference(reference: PresetAttachmentRef) {
+  return resolveEditorPresetAsset(
+    reference,
+    viewer.value,
+    libraries.value,
+    fallback.value
   );
+}
+
+function choiceReference(
+  choice: PresetAssetChoice
+): PresetAttachmentRef | undefined {
+  if (viewer.value && mode.value === "fixed") return fixedPresetAsset(choice);
+  const reference = { assetId: choice.asset.id };
+  if (resolveReference(reference)?.asset === choice.asset) return reference;
+}
+
+const unavailableReason = computed(() =>
+  viewer.value && mode.value === "fixed"
+    ? "素材暂未取得条目身份"
+    : "同名素材，请使用固定素材"
+);
+const sections = computed(() => {
+  const query = assetSearchQuery.value.trim().toLowerCase();
+  const groups = new Map<
+    string,
+    {
+      key: string;
+      label: string;
+      choices: {
+        asset: AgentAsset;
+        key: string;
+        reference?: PresetAttachmentRef;
+      }[];
+    }
+  >();
+  for (const choice of listPresetAssets(
+    viewer.value,
+    libraries.value,
+    fallback.value
+  )) {
+    const { owner, asset } = choice;
+    if (
+      mode.value === "relative" &&
+      viewer.value &&
+      owner.id !== viewer.value.id
+    )
+      continue;
+    const label = [
+      presetAssetOwnerLabel(owner),
+      presetAssetGroupLabel(choice),
+    ].join(" / ");
+    if (
+      query &&
+      ![
+        label,
+        owner.name,
+        asset.group,
+        asset.id,
+        asset.filename,
+        asset.description,
+      ].some((part) => part?.toLowerCase().includes(query))
+    )
+      continue;
+    const key = JSON.stringify([owner.id, effectiveAssetGroup(asset, owner)]);
+    let section = groups.get(key);
+    if (!section) {
+      section = { key, label, choices: [] };
+      groups.set(key, section);
+    }
+    section.choices.push({
+      asset,
+      key: asset.entryId ?? JSON.stringify([asset.id, asset.path]),
+      reference: choiceReference(choice),
+    });
+  }
+  return [...groups.values()];
 });
 
-/** 将 AgentAsset.type 映射为 FileIcon 可识别的 fileType */
-function mapAgentAssetFileType(
-  type: string
-): "image" | "video" | "audio" | "document" {
-  switch (type) {
-    case "image":
-      return "image";
-    case "audio":
-      return "audio";
-    case "video":
-      return "video";
-    default:
-      return "document";
-  }
+function referenceKey(reference: PresetAttachmentRef) {
+  return reference.binding
+    ? JSON.stringify([reference.binding.agentId, reference.binding.entryId])
+    : JSON.stringify([reference.assetId]);
 }
 
-function getAssetFilename(assetId: string): string {
-  const asset = props.availableAssets.find((a) => a.id === assetId);
-  return asset?.filename || assetId;
+function isSelected(reference: PresetAttachmentRef, except?: number) {
+  const key = referenceKey(reference);
+  return props.modelValue.some(
+    (item, index) => index !== except && referenceKey(item) === key
+  );
 }
 
-function getAssetFileType(
-  assetId: string
-): "image" | "video" | "audio" | "document" {
-  const asset = props.availableAssets.find((a) => a.id === assetId);
-  return asset ? mapAgentAssetFileType(asset.type) : "document";
-}
-
-/** 附件标签主显示名：优先 description，其次 handle (id) */
-function getAssetDisplayName(assetId: string): string {
-  const asset = props.availableAssets.find((a) => a.id === assetId);
-  if (!asset) return assetId;
-  return asset.description || asset.id;
-}
-
-/** 附件 tooltip：显示完整信息 */
-function getAssetTooltip(assetId: string): string {
-  const asset = props.availableAssets.find((a) => a.id === assetId);
-  if (!asset) return assetId;
-  const parts = [`Handle: ${asset.id}`, `文件: ${asset.filename}`];
-  if (asset.description) parts.push(`描述: ${asset.description}`);
-  if (asset.mimeType) parts.push(`类型: ${asset.mimeType}`);
-  return parts.join("\n");
-}
-
-function isAssetSelected(assetId: string): boolean {
-  return !!props.modelValue?.some((r) => r.assetId === assetId);
-}
-
-function toggleAsset(asset: AgentAsset) {
-  const current = props.modelValue ? [...props.modelValue] : [];
-  const idx = current.findIndex((r) => r.assetId === asset.id);
-  if (idx >= 0) {
-    current.splice(idx, 1);
+function chooseAttachment(reference: PresetAttachmentRef) {
+  const next = [...props.modelValue];
+  const index = replacementIndex.value;
+  if (index !== undefined) {
+    const previous = next[index];
+    if (!previous || isSelected(reference, index)) return;
+    next[index] = { ...reference, description: previous.description };
+    assetSelectorVisible.value = false;
+    replacementIndex.value = undefined;
   } else {
-    current.push({ assetId: asset.id });
+    const key = referenceKey(reference);
+    const existing = next.findIndex((item) => referenceKey(item) === key);
+    if (existing < 0) next.push(reference);
+    else next.splice(existing, 1);
   }
-  emit("update:modelValue", current);
+  emit("update:modelValue", next);
+}
+
+function beginReplacement(index: number) {
+  const item = props.modelValue[index];
+  if (!item) return;
+  replacementIndex.value = index;
+  mode.value = item.binding || !resolveReference(item) ? "fixed" : "relative";
+  assetSearchQuery.value = "";
+  assetSelectorVisible.value = true;
 }
 
 function removeAttachment(index: number) {
-  const current = props.modelValue ? [...props.modelValue] : [];
-  current.splice(index, 1);
-  emit("update:modelValue", current);
+  const next = [...props.modelValue];
+  next.splice(index, 1);
+  resetSearch();
+  emit("update:modelValue", next);
 }
 
-/** 重置搜索状态（供父组件在对话框打开时调用） */
 function resetSearch() {
+  assetSelectorVisible.value = false;
+  replacementIndex.value = undefined;
   assetSearchQuery.value = "";
+  mode.value = "fixed";
 }
 
-// ============================================================================
-// 附件预览
-// ============================================================================
-
-/** 获取资产的实际可访问 URL */
-function getAssetResolvedUrl(assetId: string): string {
-  const asset = props.availableAssets.find((a) => a.id === assetId);
-  if (!asset) return "";
-  const stagedUrl = assetDraft?.value?.preview(asset.path);
-  if (stagedUrl) return stagedUrl;
-  if (!props.agentId) return "";
-  return convertAgentAssetToUrl(props.agentId, asset.path) || "";
+function assetUrl(resolved?: PresetAssetChoice) {
+  if (!resolved) return "";
+  const { asset, owner } = resolved;
+  if (owner.id === (viewer.value?.id ?? props.agentId)) {
+    const staged = assetDraft?.value?.preview(asset.path);
+    if (staged) return staged;
+  }
+  return (owner.id && buildAgentAssetUrlSync(asset, { id: owner.id })) || "";
 }
 
-/** 点击图片缩略图：打开 ImageViewer */
-function handlePreviewImage(assetId: string) {
-  const images = props.modelValue
-    .filter((ref) => getAssetFileType(ref.assetId) === "image")
-    .map((ref) => ({ id: ref.assetId, url: getAssetResolvedUrl(ref.assetId) }))
-    .filter(({ url }) => url);
-  const index = images.findIndex(({ id }) => id === assetId);
+const attachments = computed(() =>
+  props.modelValue.map((reference, index) => {
+    const resolved = resolveReference(reference);
+    const asset = resolved?.asset;
+    return {
+      key: JSON.stringify([referenceKey(reference), index]),
+      resolved,
+      type: mapAgentAssetFileType(asset?.type),
+      url: assetUrl(resolved),
+      name: asset?.description || asset?.id || reference.assetId,
+      filename: asset?.filename ?? reference.assetId,
+      ownerLabel: reference.binding
+        ? "固定 · " +
+          presetAssetOwnerLabel(
+            resolved?.owner ?? {
+              name: reference.binding.name ?? "来源角色",
+              shortId: reference.binding.shortId,
+            }
+          )
+        : "跟随当前角色",
+    };
+  })
+);
+
+type Attachment = (typeof attachments.value)[number];
+
+function handlePreviewImage(key: string) {
+  const images = attachments.value.filter(
+    ({ type, url }) => type === "image" && url
+  );
+  const index = images.findIndex((item) => item.key === key);
   if (index >= 0)
     imageViewer.show(
       images.map(({ url }) => url),
@@ -320,39 +435,34 @@ function handlePreviewImage(assetId: string) {
     );
 }
 
-// 视频预览状态
 const videoPreviewVisible = ref(false);
 const videoPreviewSrc = ref("");
 const videoPreviewTitle = ref("");
 
-/** 点击视频预览按钮 */
-function handlePreviewVideo(assetId: string) {
-  const url = getAssetResolvedUrl(assetId);
-  if (!url) return;
-  videoPreviewSrc.value = url;
-  videoPreviewTitle.value = getAssetDisplayName(assetId);
+function handlePreviewVideo(item: Attachment) {
+  videoPreviewSrc.value = item.url;
+  videoPreviewTitle.value = item.name;
   videoPreviewVisible.value = true;
 }
 
-// 音频预览状态
 const playingAudioId = ref<string | null>(null);
+let playingAudioUrl = "";
 let currentAudioEl: HTMLAudioElement | null = null;
 let currentAudioLease: MediaSourceLease | undefined;
 let audioRequest = 0;
 
-/** 点击音频试听按钮 */
-async function handlePreviewAudio(assetId: string) {
-  if (playingAudioId.value === assetId) {
+async function handlePreviewAudio(item: Attachment) {
+  if (playingAudioId.value === item.key) {
     stopAudio();
     return;
   }
   stopAudio();
-  const url = getAssetResolvedUrl(assetId);
-  if (!url) return;
+  if (!item.url) return;
   const request = audioRequest;
-  playingAudioId.value = assetId;
+  playingAudioId.value = item.key;
+  playingAudioUrl = item.url;
   try {
-    const lease = await resolveMediaSource(url);
+    const lease = await resolveMediaSource(item.url);
     if (request !== audioRequest) {
       await lease.release();
       return;
@@ -381,16 +491,26 @@ function stopAudio() {
     currentAudioEl = null;
   }
   playingAudioId.value = null;
+  playingAudioUrl = "";
 }
 
-// 组件卸载时清理音频
-onBeforeUnmount(() => {
-  stopAudio();
+watch(attachments, (items) => {
+  if (
+    playingAudioId.value &&
+    !items.some(
+      ({ key, url }) => key === playingAudioId.value && url === playingAudioUrl
+    )
+  )
+    stopAudio();
+  if (
+    videoPreviewVisible.value &&
+    !items.some(({ url }) => url === videoPreviewSrc.value)
+  )
+    videoPreviewVisible.value = false;
 });
-
+onBeforeUnmount(stopAudio);
 defineExpose({ resetSearch });
 </script>
-
 <style scoped>
 /* 附件区域 */
 .editor-row {
@@ -428,7 +548,9 @@ defineExpose({ resetSearch });
 
 .attachment-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  max-width: 100%;
   gap: 4px;
   padding: 4px 8px;
   background: var(--input-bg);
@@ -441,13 +563,11 @@ defineExpose({ resetSearch });
   padding: 3px 8px 3px 3px;
 }
 
-.attachment-file-icon {
-  flex-shrink: 0;
-}
-
 /* 缩略图预览 */
 .attachment-thumbnail {
   position: relative;
+  padding: 0;
+  border: 0;
   width: 32px;
   height: 32px;
   border-radius: 3px;
@@ -494,24 +614,31 @@ defineExpose({ resetSearch });
   font-weight: 500;
 }
 
-.attachment-filename-hint {
-  max-width: 100px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.attachment-owner {
   font-size: 11px;
-  color: var(--el-text-color-placeholder);
+  color: var(--el-text-color-secondary);
 }
 
-.attachment-count {
+.attachment-missing {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--el-color-warning);
 }
 
 /* 资产选择器弹出层 */
 .asset-selector-popover {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.replacement-title,
+.asset-section-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.asset-section-label {
+  padding: 4px 8px;
 }
 
 .asset-selector-list {
@@ -525,15 +652,28 @@ defineExpose({ resetSearch });
 .asset-selector-item {
   display: flex;
   align-items: center;
+  width: 100%;
   gap: 8px;
   padding: 8px;
+  border: 0;
   border-radius: 4px;
+  background: transparent;
+  text-align: left;
   cursor: pointer;
   transition: background-color 0.15s;
 }
 
-.asset-selector-item:hover {
-  background-color: var(--el-fill-color-light);
+.asset-selector-item:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.asset-selector-item:hover:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 10%,
+    transparent
+  );
 }
 
 .asset-selector-item.is-selected {
@@ -541,10 +681,6 @@ defineExpose({ resetSearch });
     var(--el-color-primary-rgb),
     calc(var(--card-opacity) * 0.1)
   );
-}
-
-.asset-type-file-icon {
-  flex-shrink: 0;
 }
 
 .asset-info {

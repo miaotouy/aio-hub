@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createBackendMacroScope } from "./macros";
 import { BackendServices } from "../services";
+import type { ChatAgent } from "../../shared/agents/types";
 import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -24,6 +25,81 @@ it("preserves dollar signs in forwarded Markdown when expanding input macros", a
     ).toBe(`<details>${input}</details>`);
   } finally {
     await scope.dispose();
+  }
+});
+
+it("lists authorized sources with copyable refs and reads grants from the current role", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-macro-assets-"));
+  const owner = new BackendServices({ root });
+  try {
+    const viewer: ChatAgent = {
+      id: "viewer",
+      name: "小雪",
+      profileId: "profile",
+      modelId: "model",
+      createdAt: "2026-12-22",
+      parameters: {},
+      presetMessages: [],
+      greetings: [],
+      toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      extensionConfig: structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
+      assetLibraries: [{ agentId: "library", groupIds: ["faces"] }],
+      assetGroups: [{ id: "faces", displayName: "表情" }],
+      assets: [
+        {
+          id: "开心",
+          group: "faces",
+          path: "happy.png",
+          filename: "happy.png",
+          type: "image",
+        },
+      ],
+    };
+    const source: ChatAgent = {
+      ...viewer,
+      id: "library",
+      assetLibraries: [],
+      assets: [
+        ...viewer.assets!,
+        {
+          id: "隐藏素材",
+          path: "private.png",
+          filename: "private.png",
+          type: "image",
+        },
+      ],
+    };
+    for (const agent of [source, viewer]) {
+      await owner.agents.save({
+        agent,
+        expectedRevision: null,
+        operationId: crypto.randomUUID(),
+      });
+    }
+    const scope = await owner.createAgentMacroScope({ id: viewer.id });
+    try {
+      const latest = (await owner.agents.get(viewer.id))!;
+      const { shortId } = (await owner.agents.get(source.id))!;
+      const list = await scope.processText("{{assets::::full}}");
+      expect(list).toContain(`小雪 · ${latest.shortId}`);
+      expect(list).toContain(`小雪 · ${shortId}`);
+      expect(list).toContain("agent-asset://self/faces/开心");
+      expect(list).toContain(`agent-asset://${shortId}/faces/开心`);
+      expect(list).not.toContain("隐藏素材");
+      await owner.agents.save({
+        agent: { ...latest, assetLibraries: [] },
+        expectedRevision: latest.repositoryRevision!,
+        operationId: crypto.randomUUID(),
+      });
+      expect(await scope.processText("{{assets::::full}}")).not.toContain(
+        shortId
+      );
+    } finally {
+      await scope.dispose();
+    }
+  } finally {
+    await owner.shutdown();
+    await fs.rm(root, { recursive: true, force: true });
   }
 });
 

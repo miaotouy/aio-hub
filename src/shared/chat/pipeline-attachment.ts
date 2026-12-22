@@ -52,7 +52,12 @@ export type AttachmentSource =
       approvalGranted?: boolean;
       vcpLocal?: LocalMediaReference["vcpLocal"];
     }
-  | { kind: "agent-private"; agentId: string; relativePath: string };
+  | {
+      kind: "agent-private";
+      agentId: string;
+      entryId: string;
+      relativePath: string;
+    };
 
 export type AttachmentLike = Asset | PipelineAttachment;
 

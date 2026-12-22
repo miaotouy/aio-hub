@@ -101,6 +101,7 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useModelReselection } from "../../composables/ui/useModelReselection";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { messageActionContextKey } from "@/tools/rich-text-renderer/composables/useMessageAction";
+import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
@@ -349,6 +350,10 @@ provide(
 
 // 提供当前 Agent 给后代组件（用于解析 agent-asset:// URL）
 provide("currentAgent", currentAgent);
+const { libraries: assetLibraries } = provideAgentAssetContext(
+  () => currentAgent.value,
+  () => agentStore.agents
+);
 provide(
   messageActionContextKey,
   computed(() => ({
@@ -1145,7 +1150,8 @@ const resolveAsset = (content: string) => {
   let processed = processMessageAssetsSync(
     content,
     currentAgent.value,
-    props.message.metadata?.assetBindings
+    props.message.metadata?.assetBindings,
+    assetLibraries.value
   );
 
   // 2. 处理 【file::assetId】 占位符（同时消耗前面可能残留的 file:// 前缀）

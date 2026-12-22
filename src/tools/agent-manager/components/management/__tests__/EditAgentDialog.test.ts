@@ -283,7 +283,17 @@ describe("agent configuration draft persistence", () => {
         childrenIds: [],
         status: "complete",
         timestamp: "2026-01-01",
-        presetAttachments: [{ assetId: "rain" }],
+        presetAttachments: [
+          { assetId: "rain" },
+          {
+            assetId: "rain",
+            binding: { agentId: "agent-b", entryId: "foreign" },
+          },
+          {
+            assetId: "rain",
+            binding: { agentId: original.id, entryId: "asset" },
+          },
+        ],
       },
     ];
     const wrapper = openDialog();
@@ -293,12 +303,14 @@ describe("agent configuration draft persistence", () => {
       .props("modelValue") as AgentEditData;
     await wrapper.get("[data-action=remove]").trigger("click");
     expect(form.assets).toEqual([]);
-    expect(form.presetMessages?.[0].presetAttachments?.length ?? 0).toBe(0);
+    expect(form.presetMessages?.[0].presetAttachments).toEqual(
+      original.presetMessages[0].presetAttachments?.slice(1)
+    );
     await wrapper.get("[data-testid=agent-editor-undo]").trigger("click");
     expect(form.assets?.[0].entryId).toBe("asset");
-    expect(form.presetMessages?.[0].presetAttachments).toEqual([
-      { assetId: "rain" },
-    ]);
+    expect(form.presetMessages?.[0].presetAttachments).toEqual(
+      original.presetMessages[0].presetAttachments
+    );
     await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(wrapper.emitted("update:visible")).toEqual([[false]]);

@@ -306,7 +306,8 @@ export function applyTreeMutation(
   mutation: SessionTreeMutation,
   makeId = () => "node-" + crypto.randomUUID(),
   now = new Date(),
-  assetAgent?: ChatAgent | null
+  assetAgent?: ChatAgent | null,
+  assetLibraries?: readonly ChatAgent[]
 ): string | undefined {
   if (!mutation || typeof mutation !== "object") treeFail("消息操作格式无效");
   const millis = now.getTime(),
@@ -466,7 +467,12 @@ export function applyTreeMutation(
     (mutation.kind === "update" &&
       ("content" in mutation.updates || "metadata" in mutation.updates))
   ) {
-    bindMessageAssets(session.nodes[targetNodeId], assetAgent, before[node.id]);
+    bindMessageAssets(
+      session.nodes[targetNodeId],
+      assetAgent,
+      before[node.id],
+      assetLibraries
+    );
   }
   for (const current of Object.values(session.nodes))
     canonicalizeMessageRole(current);

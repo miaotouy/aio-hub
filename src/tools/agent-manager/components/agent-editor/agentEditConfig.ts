@@ -91,6 +91,11 @@ export const agentEditSections: AgentEditSection[] = [
     items: [
       { id: "assets", label: "资产管理", keywords: "assets 资产 图片 音频" },
       {
+        id: "assetLibraries",
+        label: "引用其他角色的素材",
+        keywords: "授权 分组 素材库 跨角色 短 ID",
+      },
+      {
         id: "assetCollection",
         label: "自主收藏",
         keywords: "收藏 分组 授权 数量 容量",

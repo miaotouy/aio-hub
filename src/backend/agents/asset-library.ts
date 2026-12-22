@@ -3,7 +3,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   buildAgentAssetRef,
+  canReadAgentAsset,
   effectiveAssetGroup,
+  loadAssetLibraries,
 } from "../../shared/agents/asset-refs";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
 import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
@@ -61,6 +63,14 @@ function collectionGroup(agent: ChatAgent) {
     : undefined;
 }
 
+function libraryIdentity(agent: ChatAgent, namespace = "self") {
+  return {
+    namespace,
+    name: agent.displayName || agent.name,
+    shortId: agent.shortId ?? null,
+  };
+}
+
 async function usage(
   storage: AgentPrivateAssets,
   agent: ChatAgent,
@@ -95,8 +105,8 @@ async function queryAssets(
   args: ToolArguments,
   context: ToolCallContext
 ) {
-  if (args.library !== undefined && args.library !== "self")
-    invalid("当前可查询的素材库为 self");
+  const namespace =
+    args.library === undefined ? "self" : text(args.library, "library");
   const group =
     args.group === undefined ? undefined : text(args.group, "group");
   const name =
@@ -116,10 +126,25 @@ async function queryAssets(
     limit > 100
   )
     invalid("offset 需为非负整数，limit 需为 1 至 100 的整数");
-  const agent = await load(ports, caller(context));
+  const viewer = await load(ports, caller(context));
+  const libraries = (
+    await loadAssetLibraries(viewer, (id) => ports.agents.get(id))
+  ).filter((owner) => owner.shortId);
+  context.signal.throwIfAborted();
+  const ownLibrary = namespace === "self" || namespace === viewer.shortId;
+  const candidates = ownLibrary
+    ? [viewer]
+    : libraries.filter((owner) => owner.shortId === namespace);
+  if (candidates.length !== 1)
+    throw new ToolRuntimeError(
+      "ASSET_LIBRARY_UNAVAILABLE",
+      "素材库不可用，请查询 self 获取可读素材库的短码"
+    );
+  const [agent] = candidates;
   const collection = collectionGroup(agent);
-  const groups = new Set(agent.assetGroups?.map((g) => g.id));
+  const groups = new Set(ownLibrary ? agent.assetGroups?.map((g) => g.id) : []);
   const matches = (agent.assets ?? []).filter((asset) => {
+    if (!canReadAgentAsset(viewer, agent, asset)) return false;
     const current = effectiveAssetGroup(asset, agent);
     groups.add(current);
     if (group ? current !== group : current === collection) return false;
@@ -129,20 +154,30 @@ async function queryAssets(
     );
   });
   const items = matches.slice(offset, offset + limit).map((asset) => ({
-    ref: buildAgentAssetRef(asset, agent),
+    ref: buildAgentAssetRef(asset, agent, namespace),
     group: effectiveAssetGroup(asset, agent),
     name: asset.id,
     type: asset.type,
     description: asset.description ?? "",
   }));
   return {
+    library: libraryIdentity(agent, namespace),
+    ...(ownLibrary && !group
+      ? {
+          libraries: libraries.map((owner) =>
+            libraryIdentity(owner, owner.shortId)
+          ),
+        }
+      : {}),
     ...(group
       ? {}
       : {
           groups: [...groups],
-          ...(collection ? { collectionGroup: collection } : {}),
+          ...(collection && groups.has(collection)
+            ? { collectionGroup: collection }
+            : {}),
         }),
-    ...(group && group === collection
+    ...(ownLibrary && group && group === collection
       ? { usage: await usage(ports.assets, agent, group, context.signal) }
       : {}),
     items,
@@ -293,7 +328,12 @@ async function collect(
         entry,
         context.signal
       );
-      if (existing) return { status: "existing", ref: existing };
+      if (existing)
+        return {
+          status: "existing",
+          ref: existing,
+          library: libraryIdentity(agent),
+        };
       copied ??= await copyAgentAssets(
         ports.assets,
         agentId,
@@ -308,7 +348,11 @@ async function collect(
           operationId: `asset-collect-${context.taskId}`,
           expectedRevision: agent.repositoryRevision!,
         });
-        return { status: "created", ref: buildAgentAssetRef(entry, agent) };
+        return {
+          status: "created",
+          ref: buildAgentAssetRef(entry, agent),
+          library: libraryIdentity(agent),
+        };
       } catch (error) {
         if (
           attempt ||
@@ -361,12 +405,12 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         kind: "query",
         metadata: {
           name: "query_assets",
-          displayName: "查询自己的素材",
+          displayName: "查询角色素材",
           agentCallable: true,
           description:
-            "查询当前角色素材，可直接引用返回的 ref。省略 group 时自主收藏组仅列组名，指定该组可展开并查看额度。next_offset 非空时传给 offset 继续查询。",
+            "查询当前角色或已授权的素材库。默认查询 self，回执中的 libraries 列出可查询的外库短码。直接使用结果中的 ref。省略 group 时收藏组只列组名，指定当前角色的收藏组可查看额度。next_offset 非空时传给 offset 继续查询。",
           parameters: [
-            field("library", "素材库，当前仅 self"),
+            field("library", "默认 self，也可填写角色素材库短码"),
             field("group", "分组 ID，未分组用 default"),
             field("name", "名称包含的文字"),
             field("description", "描述包含的文字"),

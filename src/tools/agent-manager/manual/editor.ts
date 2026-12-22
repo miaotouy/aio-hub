@@ -225,11 +225,12 @@ export const extensions = group(
       "extensions.assets",
       "管理私有资产",
       "在「角色 → 角色资产」点击资产管理入口。",
-      "打开当前智能体的资产工作区，管理图片、音频、分组、预设与开局内容。",
+      "管理图片、音频和分组。在「引用其他角色的素材」按角色名或短 ID 添加来源库，再选择允许读取的分组。预设附件默认固定到原素材，选择「跟随当前角色」后，复制角色会改用副本里的同名素材。",
       {
         kind: "dialog",
         sources: [
           section("AgentAssetsSection"),
+          section("AgentAssetLibraries"),
           "src/tools/agent-manager/components/assets/AgentAssetsDialog.vue",
         ],
         persistence:

@@ -24,6 +24,7 @@ type ScopeOptions = {
   slicing?: LongImageSlicingConfig;
   statistics?: boolean;
   logger: Pick<Console, "warn">;
+  authorizeAgentAsset?: ContextAttachmentHost["authorizeAgentAsset"];
 };
 /** Application-owned resources; scopes own cancellation, snapshots, plans and the pinned token registry. */
 export class BackgroundContextServices {
@@ -96,6 +97,7 @@ export class BackgroundContextServices {
         getAssetRoot: () => this.host.getAssetRoot(signal),
         getLocalSecurity: () => this.host.getLocalSecurity(signal),
         resolveVcpToolMedia: this.resolveVcpToolMedia,
+        authorizeAgentAsset: options.authorizeAgentAsset,
       },
       signal
     );

@@ -83,6 +83,7 @@ it("copies the complete private tree, rebinds explicit own references and saves 
   const uri = "appdata://agent-manager/agents/original/";
   const original = await source({
     presetOrigin: { id: "translator", baseVersion: "2.0.0" },
+    assetLibraries: [{ agentId: "other" }],
     icon: "assets/import-batch/avatar.png",
     avatarHistory: [
       uri + "assets/import-batch/avatar.png",
@@ -100,6 +101,7 @@ it("copies the complete private tree, rebinds explicit own references and saves 
     assets: [
       {
         id: "a",
+        entryId: "original-a",
         path: uri + "assets/nested/data.bin",
         thumbnailPath: uri + "assets/import-batch/avatar.png",
         filename: "data.bin",
@@ -121,6 +123,13 @@ it("copies the complete private tree, rebinds explicit own references and saves 
         childrenIds: [],
         role: "system",
         content: textMessageParts("  <char> {{USER}} " + uri),
+        presetAttachments: [
+          { assetId: "a" },
+          {
+            assetId: "a",
+            binding: { agentId: "original", entryId: "original-a" },
+          },
+        ],
         status: "complete",
       },
     ],
@@ -176,6 +185,9 @@ it("copies the complete private tree, rebinds explicit own references and saves 
     knowledgeAccess: original.knowledgeAccess,
   });
   expect(copy.createdAt).not.toBe(original.createdAt);
+  expect(copy.shortId).toMatch(/^[a-z0-9]{8}$/);
+  expect(copy.shortId).not.toBe(original.shortId);
+  expect(copy.assetLibraries).toBeUndefined();
   expect(copy.lastUsedAt).toBeUndefined();
   expect(copy.icon).toBe(original.icon);
   expect(copy.avatarHistory![0]).toBe(

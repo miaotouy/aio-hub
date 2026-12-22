@@ -106,7 +106,11 @@ async function save() {
             v-for="item in store.sortedAgents"
             :key="item.id"
             :value="item.id"
-            :label="item.displayName || item.name"
+            :label="
+              [item.displayName || item.name, item.shortId]
+                .filter(Boolean)
+                .join(' · ')
+            "
           />
         </el-select>
       </el-form-item>

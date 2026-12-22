@@ -173,7 +173,7 @@ Antigravity 由 AIO 通过 `agy acp --stdio` 启动，复用本地排队和时�
 | ACP（Agent Client Protocol） | Agent 原生支持 ACP，或已有适配器     | 协议版本、能力协商、轮次完成信号、会话恢复、权限请求；详见下文调研 |
 | 终端                         | 只有交互终端入口                     | 输入就绪、任务状态和完成结果能否可靠识别                           |
 
-具体协议以所选程序版本的官方说明和实测为准。对 DSH，本次尚未核对目标版本的外部控制接口，它在这里是候选执行目标。
+具体协议以所选程序版本的官方说明和实测为准。DSH rc.4 由 AIO 通过 `dsh --profile acp` 启动，复用 Bun 后台的 ACP 会话、队列、审批和结果回传。执行机用户安装 CLI 与 Node.js，并管理 DSH Home、模型与权限预设。AIO 受管会话使用原生 ID 恢复；原生历史会话关联留待后续需求。官方 ACP 不提供 `session/set_mode`，权限请求通过同轮 `tool_call` 的 ID 关联原始参数，缺少完整详情时由人工确认。详见 [DSH 外部智能体](../guide/dsh-external-agent.md)。
 
 ### ACP 协议调研（2026-12-10）
 
@@ -266,7 +266,7 @@ ACP 的权限请求包含工具调用信息和 Agent 提供的 `options`。Clien
 | Gemini CLI       | 官方目录列出原生 `gemini --acp`                                                      | 可作为另一种原生实现候选，命令与可选能力按实际版本核对                       |
 | Codex            | `@agentclientprotocol/codex-acp`；适配器启动 Codex App Server，再转换 ACP 请求与事件 | 可复用生态适配；需要更细粒度控制时，与直连 App Server 比较能力覆盖及维护成本 |
 | Claude Agent SDK | `@agentclientprotocol/claude-agent-acp`；使用官方 Claude Agent SDK 实现 ACP Agent    | 可复用 SDK 的会话与工具循环，审批、恢复及扩展按适配器版本核对                |
-| DSH              | 本次未取得可确认的 ACP 入口或适配器证据                                              | 继续作为候选，先查目标版本接口                                               |
+| DSH              | rc.4 官方 `dsh --profile acp`，外部探针已验证 ACP v1 新建、续聊、取消及原生审批      | 复用现有 ACP 连接器，验证受管会话、下游审批及双宿主与无窗口后台              |
 
 来源：[官方 Agent 目录](https://agentclientprotocol.com/get-started/agents)、[Codex 适配器](https://github.com/agentclientprotocol/codex-acp)、[Claude 适配器](https://github.com/agentclientprotocol/claude-agent-acp)。Codex 的旧 `zed-industries/codex-acp` 仓库已提示迁移至 `agentclientprotocol/codex-acp`，新接入按迁移后的仓库与包名核对。两个适配器属于 ACP 生态项目，其能力声明与底层厂商 SDK / 原生协议分别核实。
 
@@ -355,7 +355,7 @@ ACP 保留为可复用的公共接入路线。进入 ACP 适配阶段后，选�
 - Codex 是否可静默消费、创建桌面可见会话？用户在原生端插话后如何识别当前轮次和接管状态？
 - 哪些目标能保证停止、撤回、实时指导和审批决定实际生效？下游默认策略如何保存，默认权限和仲裁阈值如何设置？
 - Codex 已验证 AIO 后台重启后可凭原队列回执继续观察。其他目标的恢复能力按接入方式验证。父会话收到结果后是否自动续答、由谁开启，仍待决定。
-- 接入 ACP 时固定目标与 SDK 版本，实测 v1 stdio 能力；DSH 等候选接入前单独确认接口与执行归属。
+- 接入 ACP 时记录验证版本，实测 v1 stdio 能力。DSH rc.4 已明确接口与执行归属，其他版本按实际协议能力协商。
 
 ## 9. 参考入口
 

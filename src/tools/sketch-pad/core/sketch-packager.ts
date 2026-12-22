@@ -15,16 +15,61 @@
 import JSZip from "jszip";
 import type { SketchProject, HybridSketchFile, HybridLayer } from "../types";
 import type Konva from "konva";
+import { decodeAssetBase64 } from "@/shared/assets/inline-data";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { canvasToBlob } from "./konva-export";
+import {
+  embedSketchImages,
+  restoreSketchImages,
+} from "./sketch-package-assets";
 
 const logger = createModuleLogger("SketchPad/Packager");
 const errorHandler = createModuleErrorHandler("SketchPad/Packager");
 
 export interface PackagedSketch {
   manifest: HybridSketchFile;
-  thumbnailDataUrl: string;
   rasterLayers: Map<string, Uint8Array>; // layerId -> png bytes
+}
+
+// The marker belongs to the ZIP manifest. The saved project format stays at version 1.
+type ArchiveManifest = HybridSketchFile & { embeddedAssets?: true };
+
+function normalizeManifest(manifest: HybridSketchFile): void {
+  delete manifest.project.thumbnailPath;
+  const layerIds = new Set<string>();
+  for (const layer of manifest.layers) {
+    // IDs also become filenames when the imported project is saved.
+    if (
+      typeof layer?.id !== "string" ||
+      !/^[\w-]+$/.test(layer.id) ||
+      layerIds.has(layer.id)
+    ) {
+      throw new Error("草图包含无效的图层标识，请从原项目重新导出。");
+    }
+    layerIds.add(layer.id);
+    if (layer.type === "object") {
+      for (const object of layer.objects) {
+        if (object.type === "image") delete object.cachedRelativePath;
+      }
+    } else if (layer.type === "raster") {
+      layer.imagePath = "layers/" + layer.id + ".png";
+      layer.imageFormat = "png";
+    }
+  }
+}
+
+function makeThumbnail(stage: Konva.Stage): ArrayBuffer {
+  const overlay = stage.findOne(".overlay");
+  const wasVisible = overlay?.visible();
+  if (wasVisible) overlay?.hide();
+  try {
+    const base64 = stage.toDataURL({ pixelRatio: 1 }).split(",")[1];
+    if (!base64) throw new Error("缩略图生成失败，请等待画布加载后重试。");
+    return decodeAssetBase64(base64);
+  } finally {
+    if (wasVisible) overlay?.show();
+  }
 }
 
 /**
@@ -39,61 +84,47 @@ export async function packageSketch(
   return await errorHandler.wrapAsync(
     async () => {
       const zip = new JSZip();
+      const manifest = JSON.parse(
+        JSON.stringify({
+          version: 1,
+          project,
+          layers,
+          assetRefs: [],
+          embeddedAssets: true,
+        })
+      ) as ArchiveManifest;
+      normalizeManifest(manifest);
 
-      // 1. 生成并添加缩略图
-      const overlay = stage.findOne(".overlay");
-      if (overlay) overlay.hide();
-      const thumbnailDataUrl = stage.toDataURL({ pixelRatio: 1 });
-      if (overlay) overlay.show();
-
-      // 直接解码 base64 data URL，避免 fetch 触发 CSP 拦截
-      const base64Data = thumbnailDataUrl.split(",")[1];
-      const binaryStr = atob(base64Data);
-      const thumbBuffer = new Uint8Array(binaryStr.length);
-      for (let i = 0; i < binaryStr.length; i++) {
-        thumbBuffer[i] = binaryStr.charCodeAt(i);
-      }
-      zip.file("thumbnail.png", thumbBuffer);
-
-      // 2. 添加图层文件
-      const layersFolder = zip.folder("layers");
-      if (!layersFolder) throw new Error("创建 layers 文件夹失败");
-
-      for (const layer of layers) {
+      zip.file("thumbnail.png", makeThumbnail(stage));
+      for (const layer of manifest.layers) {
         if (layer.type === "raster") {
           const canvas = canvases.get(layer.id);
-          if (canvas) {
-            const blob = await new Promise<Blob | null>((resolve) =>
-              canvas.toBlob(resolve, "image/png")
+          try {
+            if (!canvas) throw new Error("位图画布尚未就绪");
+            const blob = await canvasToBlob(canvas);
+            zip.file(layer.imagePath, new Uint8Array(await blob.arrayBuffer()));
+          } catch (cause) {
+            throw new Error(
+              `无法导出位图图层「${layer.name}」，请等待画布加载后重试。`,
+              { cause }
             );
-            if (blob) {
-              const buffer = await blob.arrayBuffer();
-              layersFolder.file(`${layer.id}.png`, buffer);
-            }
           }
         } else if (layer.type === "object") {
-          layersFolder.file(
-            `${layer.id}.json`,
+          zip.file(
+            `layers/${layer.id}.json`,
             JSON.stringify(layer.objects, null, 2)
           );
         }
       }
 
-      // 3. 添加 manifest.json
-      const manifest: HybridSketchFile = {
-        version: 1,
-        project,
-        layers,
-        assetRefs: [],
-      };
+      manifest.assetRefs = await embedSketchImages(zip, manifest.layers);
       zip.file("manifest.json", JSON.stringify(manifest, null, 2));
 
-      // 4. 生成 ZIP 二进制数据
       const content = await zip.generateAsync({ type: "uint8array" });
       logger.info("草图打包成功", { id: project.id });
       return content;
     },
-    { userMessage: "打包草图失败" }
+    { userMessage: "打包草图失败，请检查画布和引用图片后重试" }
   );
 }
 
@@ -106,44 +137,42 @@ export async function unpackageSketch(
   return await errorHandler.wrapAsync(
     async () => {
       const zip = await JSZip.loadAsync(data);
-
-      // 1. 读取 manifest.json
       const manifestFile = zip.file("manifest.json");
-      if (!manifestFile) throw new Error("未找到 manifest.json");
-      const manifestContent = await manifestFile.async("string");
-      const manifest = JSON.parse(manifestContent) as HybridSketchFile;
-
-      // 2. 读取缩略图
-      const thumbFile = zip.file("thumbnail.png");
-      let thumbnailDataUrl = "";
-      if (thumbFile) {
-        const thumbBuffer = await thumbFile.async("arraybuffer");
-        const blob = new Blob([thumbBuffer], { type: "image/png" });
-        thumbnailDataUrl = URL.createObjectURL(blob);
+      if (!manifestFile) throw new Error("草图包缺少项目清单。");
+      const { embeddedAssets, ...manifest } = JSON.parse(
+        await manifestFile.async("string")
+      ) as ArchiveManifest;
+      if (
+        manifest.version !== 1 ||
+        !manifest.project ||
+        !Array.isArray(manifest.layers) ||
+        (embeddedAssets !== undefined && embeddedAssets !== true)
+      ) {
+        throw new Error("无法识别草图包格式，请更新应用后重试。");
       }
+      normalizeManifest(manifest);
 
-      // 3. 读取位图图层数据
       const rasterLayers = new Map<string, Uint8Array>();
-      const layersFolder = zip.folder("layers");
-      if (layersFolder) {
-        for (const layer of manifest.layers) {
-          if (layer.type === "raster") {
-            const file = layersFolder.file(`${layer.id}.png`);
-            if (file) {
-              const buffer = await file.async("uint8array");
-              rasterLayers.set(layer.id, buffer);
-            }
-          }
+      for (const layer of manifest.layers) {
+        if (layer.type !== "raster") continue;
+        const bytes = await zip.file(layer.imagePath)?.async("uint8array");
+        if (bytes?.byteLength) {
+          rasterLayers.set(layer.id, bytes);
+        } else if (embeddedAssets) {
+          throw new Error(
+            "包内缺少位图图层「" + layer.name + "」，请从原项目重新导出。"
+          );
         }
       }
+
+      await restoreSketchImages(zip, manifest, embeddedAssets === true);
 
       logger.info("草图解包成功", { id: manifest.project.id });
       return {
         manifest,
-        thumbnailDataUrl,
         rasterLayers,
       };
     },
-    { userMessage: "解包草图失败" }
+    { userMessage: "解包草图失败，请确认文件完整，或从原项目重新导出" }
   );
 }

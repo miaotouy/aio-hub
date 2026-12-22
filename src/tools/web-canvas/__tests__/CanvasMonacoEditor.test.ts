@@ -32,11 +32,14 @@ vi.mock("../components/editor/MonacoModelManager", () => ({
 vi.mock("@/utils/monaco", () => ({
   editor: {
     create: () => ({
-      getValue: () => host.value,
-      setValue: (value: string) => {
-        host.value = value;
-        host.changed();
-      },
+      getModel: () => ({
+        getValue: (_eol?: number, preserveBOM?: boolean) =>
+          preserveBOM ? host.value : host.value.replace(/^\uFEFF/, ""),
+        setValue: (value: string) => {
+          host.value = value;
+          host.changed();
+        },
+      }),
       onDidChangeModelContent: (callback: () => void) => {
         host.changed = callback;
       },
@@ -65,22 +68,29 @@ describe("Canvas editor edit notifications", () => {
     expect(host.value).toBe("second external edit");
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });
-  it("publishes user edits once while keeping parent echoes silent", async () => {
-    wrapper = mount(CanvasMonacoEditor, {
-      props: {
-        canvasId: "project",
-        filepath: "index.html",
-        language: "html",
-        modelValue: "initial",
-      },
-    });
-    host.value = "user edit";
-    host.changed();
-    expect(wrapper.emitted("update:modelValue")).toEqual([["user edit"]]);
-    await wrapper.setProps({ modelValue: "user edit" });
-    expect(wrapper.emitted("update:modelValue")).toEqual([["user edit"]]);
-    await wrapper.setProps({ modelValue: "external edit" });
-    expect(host.value).toBe("external edit");
-    expect(wrapper.emitted("update:modelValue")).toEqual([["user edit"]]);
-  });
+  it.each(["", "\uFEFF"])(
+    "publishes edits with their original BOM and CRLF (%j)",
+    async (bom) => {
+      const edited = bom + "initial\r\nuser edit";
+      wrapper = mount(CanvasMonacoEditor, {
+        props: {
+          canvasId: "project",
+          filepath: "index.html",
+          language: "html",
+          modelValue: bom + "initial\r\n",
+        },
+      });
+      host.value = edited;
+      host.changed();
+      expect(wrapper.emitted("update:modelValue")).toEqual([[edited]]);
+      await wrapper.setProps({ modelValue: edited });
+      expect(wrapper.emitted("update:modelValue")).toEqual([[edited]]);
+      const external = edited.startsWith("\uFEFF")
+        ? edited.slice(1)
+        : "\uFEFF" + edited;
+      await wrapper.setProps({ modelValue: external });
+      expect(host.value).toBe(external);
+      expect(wrapper.emitted("update:modelValue")).toEqual([[edited]]);
+    }
+  );
 });

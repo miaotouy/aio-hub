@@ -106,6 +106,7 @@ const draftKey = (path: string) => props.canvasId + "/" + path;
 const activeDraft = computed(() =>
   activeTab.value ? drafts.get(draftKey(activeTab.value)) : undefined
 );
+const confirmingReload = shallowRef<CanvasFileDraft>();
 const state = shallowRef<CanvasFileState>();
 const stateError = ref("");
 const reviewOpen = ref(false),
@@ -184,6 +185,11 @@ async function loadActiveFileContent() {
   }
 }
 async function saveDraft(draft: CanvasFileDraft) {
+  if (
+    draft === confirmingReload.value ||
+    drafts.get(draftKey(draft.file.path)) !== draft
+  )
+    return false;
   const saved = await draft.save();
   if (saved && alive) {
     try {
@@ -205,11 +211,23 @@ async function saveDraft(draft: CanvasFileDraft) {
   }
   return saved && !draft.dirty;
 }
-const debouncedWriteFile = debounce((draft: CanvasFileDraft) => {
-  void saveDraft(draft);
+let scheduledDraft: CanvasFileDraft | undefined;
+const debouncedWriteFile = debounce(() => {
+  const draft = scheduledDraft;
+  scheduledDraft = undefined;
+  if (draft) void saveDraft(draft);
 }, 500);
-async function flushPendingWrite() {
+function scheduleWrite(draft: CanvasFileDraft) {
+  scheduledDraft = draft;
+  debouncedWriteFile();
+}
+function cancelScheduledWrite() {
+  scheduledDraft = undefined;
   debouncedWriteFile.cancel();
+}
+async function flushPendingWrite() {
+  if (confirmingReload.value) return false;
+  cancelScheduledWrite();
   const results = await Promise.all(
     [...drafts.values()]
       .filter((draft) => draft.dirty || draft.saving)
@@ -232,11 +250,18 @@ function handleContentChange(content: string) {
   const draft = activeDraft.value;
   if (!draft) return;
   draft.content = content;
-  debouncedWriteFile(draft);
+  if (draft !== confirmingReload.value) scheduleWrite(draft);
 }
 async function reloadDraft() {
+  const path = activeTab.value;
   const draft = activeDraft.value;
+  if (!path || confirmingReload.value || draft?.saving) return;
+  const key = draftKey(path);
+  const wasScheduled = !!draft && scheduledDraft === draft;
+  if (wasScheduled) cancelScheduledWrite();
   if (draft?.dirty) {
+    const contentBeforeConfirm = draft.content;
+    confirmingReload.value = draft;
     try {
       await ElMessageBox.confirm(
         "重新加载会丢弃这个文件的本地草稿，是否继续？",
@@ -248,10 +273,21 @@ async function reloadDraft() {
         }
       );
     } catch {
+      if (
+        alive &&
+        drafts.get(key) === draft &&
+        draft.dirty &&
+        (wasScheduled || draft.content !== contentBeforeConfirm)
+      )
+        scheduleWrite(draft);
       return;
+    } finally {
+      confirmingReload.value = undefined;
     }
   }
-  if (activeTab.value) drafts.delete(draftKey(activeTab.value));
+  if (!alive || drafts.get(key) !== draft) return;
+  drafts.delete(key);
+  if (activeTab.value !== path) return;
   await loadActiveFileContent();
 }
 async function handleCommit() {
@@ -261,7 +297,7 @@ async function handleCommit() {
   await loadFileTree();
 }
 async function handleDiscard() {
-  debouncedWriteFile.cancel();
+  cancelScheduledWrite();
   if ([...drafts.values()].some((draft) => draft.dirty)) {
     customMessage.warning("请先保存草稿，或在文件中确认重新加载");
     return;
@@ -346,7 +382,7 @@ onUnmounted(() => {
   ++stateGeneration;
   ++fileGeneration;
   releaseModels?.();
-  debouncedWriteFile.cancel();
+  cancelScheduledWrite();
   void flushPendingWrite();
 });
 </script>
@@ -486,7 +522,10 @@ onUnmounted(() => {
               @click="activeDraft && saveDraft(activeDraft)"
               >保存</el-button
             >
-            <el-button link :disabled="activeDraft?.saving" @click="reloadDraft"
+            <el-button
+              link
+              :disabled="activeDraft?.saving || !!confirmingReload"
+              @click="reloadDraft"
               >重新加载</el-button
             >
           </div>

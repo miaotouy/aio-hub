@@ -44,7 +44,7 @@ class MonacoModelManager {
 
     if (model) {
       // 如果已存在且内容不同，同步内容（通常发生在外部修改如 AI 写入）
-      if (model.getValue() !== content) {
+      if (model.getValue(undefined, true) !== content) {
         model.setValue(content);
       }
       // 更新语言

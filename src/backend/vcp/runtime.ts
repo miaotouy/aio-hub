@@ -149,6 +149,7 @@ export class VcpRuntime {
   >();
   private retired = new Set<Slot>();
   private retries = new Map<VcpEndpoint, ReturnType<typeof setTimeout>>();
+  private startupRetry?: ReturnType<typeof setTimeout>;
   private attempts = new Map<VcpEndpoint, number>();
   private work = new Set<Promise<unknown>>();
   private lifecycle: Promise<unknown> = Promise.resolve();
@@ -167,6 +168,7 @@ export class VcpRuntime {
       this.sockets.size > 0 ||
       this.retired.size > 0 ||
       this.retries.size > 0 ||
+      this.startupRetry !== undefined ||
       this.work.size > 0,
     "REPOSITORY_VCP_ACTIVE",
     "请先断开 VCP 连接并等待请求清理完成，再导入配置"
@@ -421,7 +423,7 @@ export class VcpRuntime {
       },
     });
   }
-  async connect() {
+  private async connectConfigured(replaceExisting: boolean) {
     this.intent++;
     return this.serial(async () => {
       if (this.closing)
@@ -445,11 +447,12 @@ export class VcpRuntime {
       this.state.desired = true;
       this.state.error = "";
       if (
-        this.config &&
-        ["wsUrl", "vcpKey", "mode"].some(
-          (k) =>
-            this.config![k as keyof VcpConfig] !== config[k as keyof VcpConfig]
-        )
+        replaceExisting ||
+        (this.config &&
+          ["wsUrl", "vcpKey", "mode"].some(
+            (k) =>
+              this.config![k as keyof VcpConfig] !== config[k as keyof VcpConfig]
+          ))
       )
         await this.retireAll();
       await this.drainRetired();
@@ -470,6 +473,9 @@ export class VcpRuntime {
       }
       this.changed();
     });
+  }
+  connect() {
+    return this.connectConfigured(false);
   }
   async connectAtStartup(signal: AbortSignal) {
     signal.throwIfAborted();
@@ -509,9 +515,32 @@ export class VcpRuntime {
         });
       }
     } catch (error) {
-      if (this.intent === intent && signal.aborted) await this.disconnect();
+      if (this.intent === intent && signal.aborted) {
+        const nextIntent = intent + 1;
+        await this.disconnect();
+        if (
+          (signal.reason as { code?: string })?.code === "STARTUP_TIMEOUT" &&
+          !this.closing &&
+          this.intent === nextIntent
+        )
+          this.retryAfterStartup(nextIntent);
+      }
       throw error;
     }
+  }
+  private retryAfterStartup(intent: number) {
+    this.startupRetry = setTimeout(() => {
+      this.startupRetry = undefined;
+      void this.track(
+        (async () => {
+          if (this.closing || this.intent !== intent) return;
+          // The startup manager records the timeout and may disable the task.
+          if (!(await this.autoConnect())) return;
+          if (this.closing || this.intent !== intent) return;
+          await this.connect();
+        })()
+      ).catch((error) => this.fail(error));
+    }, this.ports.retryMs ?? 1000);
   }
   async disconnect() {
     this.intent++;
@@ -521,9 +550,8 @@ export class VcpRuntime {
       this.changed();
     });
   }
-  async reconnect() {
-    await this.disconnect();
-    await this.connect();
+  reconnect() {
+    return this.connectConfigured(true);
   }
   settingsChanged() {
     return this.track(
@@ -800,7 +828,7 @@ export class VcpRuntime {
         this.scheduleRetry(endpoint, slot);
       }
     };
-    socket.onclose = (event) => {
+    socket.onclose = () => {
       slot.hasClosed = true;
       closed();
       this.retired.delete(slot);
@@ -815,7 +843,9 @@ export class VcpRuntime {
         void this.track(this.bridge.clear()).catch((e) => this.fail(e));
       }
       this.updateStatus();
-      if (!event.wasClean) this.scheduleRetry(endpoint, slot);
+      // A peer can close cleanly during a service restart. Locally retired slots
+      // have already lost ownership above, so only live connections reach here.
+      this.scheduleRetry(endpoint, slot);
     };
   }
   private frame(endpoint: VcpEndpoint, slot: Slot, value: any) {
@@ -1120,6 +1150,8 @@ export class VcpRuntime {
     await Promise.all([...this.retired].map((slot) => this.waitClosed(slot)));
   }
   private async retireAll() {
+    if (this.startupRetry) clearTimeout(this.startupRetry);
+    this.startupRetry = undefined;
     for (const timer of this.retries.values()) clearTimeout(timer);
     this.retries.clear();
     // Revoke ingress synchronously before draining factories and physical sockets.

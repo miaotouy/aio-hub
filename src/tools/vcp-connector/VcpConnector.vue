@@ -17,13 +17,24 @@
 <template>
   <div class="vcp-connector" :class="{ 'is-collapsed': isConfigCollapsed }">
     <el-alert
-      v-if="store.runtimeError"
-      :title="store.runtimeError"
-      type="error"
+      v-if="store.connectionError || store.runtimeError"
+      :title="store.connectionError || store.runtimeError"
+      :type="store.connectionError ? 'warning' : 'error'"
       :closable="false"
       show-icon
     >
       <el-button
+        v-if="store.connectionError"
+        text
+        :loading="reconnecting"
+        :disabled="
+          store.runtimeLoading || !store.settingsReady || store.settingsLoading
+        "
+        @click="reconnect"
+        >重新连接</el-button
+      >
+      <el-button
+        v-else
         text
         :loading="store.runtimeLoading"
         @click="store.reloadRuntime"
@@ -111,6 +122,7 @@ import { usePageOverlay } from "@/composables/usePageOverlay";
 import { ref, computed, watch } from "vue";
 import { useVcpStore } from "./stores/vcpConnectorStore";
 import { useDetachedManager } from "@/composables/useDetachedManager";
+import { customMessage } from "@/utils/customMessage";
 import { PanelLeft, Monitor, Bell } from "lucide-vue-next";
 import InfoCard from "@/components/common/InfoCard.vue";
 import ConnectionPanel from "./components/monitor/ConnectionPanel.vue";
@@ -123,6 +135,20 @@ import type { VcpMessage } from "./types/protocol";
 
 const store = useVcpStore();
 const { closeWindow } = useDetachedManager();
+const reconnecting = ref(false);
+
+async function reconnect() {
+  if (reconnecting.value) return;
+  reconnecting.value = true;
+  try {
+    if (!(await store.reconnect()))
+      customMessage.error(
+        store.settingsError || store.runtimeError || "VCP 重新连接失败，请重试"
+      );
+  } finally {
+    reconnecting.value = false;
+  }
+}
 
 const activeTab = ref("messages");
 const selectedMessage = ref<VcpMessage | null>(null);

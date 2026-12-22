@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createPinia, setActivePinia } from "pinia";
+import { useSketchPadStore } from "../stores/sketchPadStore";
 import { Blob as NodeBlob } from "node:buffer";
 import { beforeEach, expect, it, vi } from "vitest";
 import type Konva from "konva";
@@ -11,6 +13,7 @@ import type { SketchProject } from "../types";
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   readFails: false,
+  failIndexReplace: false,
   invoke: vi.fn(),
 }));
 vi.mock("@/utils/appPath", () => ({
@@ -23,6 +26,15 @@ vi.mock("@/platform/native/core", () => ({ invoke: disk.invoke }));
 vi.mock("@/platform/native/fs", () => ({
   exists: async (path: string) => disk.files.has(path),
   mkdir: async () => {},
+  rename: async (src: string, dest: string) => {
+    if (disk.failIndexReplace && dest === indexPath)
+      throw Error("index replacement failed");
+    disk.files.set(dest, disk.files.get(src)!);
+    disk.files.delete(src);
+  },
+  remove: async (path: string) => {
+    disk.files.delete(path);
+  },
   readTextFile: async (path: string) => {
     if (disk.readFails) throw new Error("index read failed");
     return disk.files.get(path)!;
@@ -108,6 +120,7 @@ function canvas(pixels: string) {
 beforeEach(() => {
   disk.files.clear();
   disk.readFails = false;
+  disk.failIndexReplace = false;
   vi.clearAllMocks();
 });
 
@@ -182,4 +195,24 @@ it("preserves project files when deletion or synchronization cannot read the ind
   await expect(storage.syncIndex()).rejects.toThrow();
   expect(disk.files).toEqual(before);
   expect(disk.invoke).not.toHaveBeenCalled();
+});
+
+it("keeps the gallery, index and reopened name in sync across failed and successful renames", async () => {
+  setActivePinia(createPinia());
+  const store = useSketchPadStore();
+  await store.storage.saveProject(project(), [], new Map(), stage);
+  const names = async () => {
+    const fresh = useSketchStorage();
+    return [
+      store.projects[0].name,
+      (await fresh.loadIndex()).projects[0].name,
+      (await fresh.loadProject("project"))?.project.name,
+    ];
+  };
+  disk.failIndexReplace = true;
+  expect(await store.renameProject("project", "New")).toBe(false);
+  expect(await names()).toEqual(["Sketch", "Sketch", "Sketch"]);
+  disk.failIndexReplace = false;
+  expect(await store.renameProject("project", "New")).toBe(true);
+  expect(await names()).toEqual(["New", "New", "New"]);
 });

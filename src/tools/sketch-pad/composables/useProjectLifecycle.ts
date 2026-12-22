@@ -16,13 +16,14 @@ import { nextTick } from "vue";
 import { nanoid } from "nanoid";
 import type { EditorSession } from "./useEditorSession";
 import { useSketchPadStore } from "../stores/sketchPadStore";
-import { useSketchStorage } from "./useSketchStorage";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { unpackageSketch } from "../core/sketch-packager";
-import type { SketchProject } from "../types";
+import type { HybridSketchFile, SketchProject } from "../types";
 import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
 import { createModuleLogger } from "@/utils/logger";
 
+const errorHandler = createModuleErrorHandler("SketchPad/ProjectLifecycle");
 const logger = createModuleLogger("SketchPad/ProjectLifecycle");
 
 /**
@@ -32,62 +33,68 @@ const logger = createModuleLogger("SketchPad/ProjectLifecycle");
 export function useProjectLifecycle(session: EditorSession) {
   const { state, runtime, actions } = session;
   const store = useSketchPadStore();
-  const storage = useSketchStorage();
+  let opening = 0;
 
-  /**
-   * 打开已有项目
-   */
+  // 项目和导入包共用一条恢复路径。用户可能在解码期间改选另一张草图。
+  async function restoreProject(
+    request: number,
+    manifest: HybridSketchFile,
+    rasters: Map<string, Uint8Array>
+  ): Promise<boolean> {
+    const images = new Map<string, ImageBitmap>();
+    try {
+      for (const [id, bytes] of rasters) {
+        if (request !== opening) return false;
+        const blob = new Blob([bytes], { type: "image/png" });
+        images.set(id, await createImageBitmap(blob));
+      }
+      if (request !== opening) return false;
+
+      state.isInitializing.value = true;
+      state.project.value = manifest.project;
+      state.layers.value = manifest.layers;
+      state.assetRefs.value = manifest.assetRefs ?? [];
+      state.activeLayerId.value = manifest.layers[0]?.id ?? "";
+      actions.clearHistory();
+      actions.resetSelection();
+      state.currentView.value = "editor";
+
+      // KonvaCanvas 在挂载时同步建层。下一次用户输入前填好像素。
+      await nextTick();
+      if (request !== opening) return false;
+      const canvases = runtime.capabilities.getCanvases();
+      for (const [id, image] of images) {
+        const ctx = canvases.get(id)?.getContext("2d");
+        if (!ctx) throw new Error("位图图层初始化失败");
+        ctx.drawImage(image, 0, 0);
+      }
+      runtime.capabilities.getStage()?.batchDraw();
+      state.isDirty.value = false;
+      return true;
+    } finally {
+      for (const image of images.values()) image.close();
+      if (request === opening) state.isInitializing.value = false;
+    }
+  }
+
   async function openProject(id: string): Promise<boolean> {
-    const manifest = await storage.loadProject(id);
-    if (!manifest) return false;
-
-    state.isInitializing.value = true;
-
-    state.project.value = manifest.project;
-    state.layers.value = manifest.layers;
-    state.assetRefs.value = manifest.assetRefs || [];
-
-    if (manifest.layers.length > 0) {
-      state.activeLayerId.value = manifest.layers[0].id;
+    const request = ++opening;
+    const manifest = await store.storage.loadProject(id);
+    if (!manifest || request !== opening) return false;
+    try {
+      const rasters = await store.storage.loadRasterLayers(id, manifest.layers);
+      return await restoreProject(request, manifest, rasters);
+    } catch (error) {
+      return restoreFailed(request, error);
     }
+  }
 
-    actions.clearHistory();
-    actions.resetSelection();
-    state.currentView.value = "editor";
-
-    // 等待 DOM 更新和 watch 回调执行完毕后解除初始化守卫
-    await nextTick();
-    state.isInitializing.value = false;
-    state.isDirty.value = false;
-
-    // 加载位图图层的像素数据并绘制到 canvas 上
-    const rasterData = await storage.loadRasterLayers(id, manifest.layers);
-    if (rasterData.size > 0) {
-      // 等待 canvas 创建完成（syncLayers 由 watch 触发）
-      setTimeout(() => {
-        const canvases = runtime.capabilities.getCanvases();
-        rasterData.forEach((data, layerId) => {
-          const canvas = canvases.get(layerId);
-          if (canvas) {
-            const ctx = canvas.getContext("2d");
-            if (ctx) {
-              const blob = new Blob([data], { type: "image/png" });
-              const url = URL.createObjectURL(blob);
-              const img = new Image();
-              img.onload = () => {
-                ctx.drawImage(img, 0, 0);
-                URL.revokeObjectURL(url);
-                runtime.capabilities.getStage()?.batchDraw();
-              };
-              img.src = url;
-            }
-          }
-        });
-      }, 100);
+  function restoreFailed(request: number, error: unknown): false {
+    if (request === opening) {
+      returnToGallery();
+      errorHandler.error(error, "草图加载失败，请检查图层文件后重试");
     }
-
-    logger.info("项目已打开", { id, name: manifest.project.name });
-    return true;
+    return false;
   }
 
   /**
@@ -100,6 +107,7 @@ export function useProjectLifecycle(session: EditorSession) {
     createBackgroundLayer: boolean;
     backgroundLayerColor: string | null;
   }): Promise<void> {
+    ++opening;
     state.isInitializing.value = true;
 
     const newProj: SketchProject = {
@@ -152,61 +160,27 @@ export function useProjectLifecycle(session: EditorSession) {
    * 导入 .aiosk 项目文件
    */
   async function importProject(bytes: Uint8Array): Promise<boolean> {
+    const request = ++opening;
     const unpacked = await unpackageSketch(bytes);
-    if (!unpacked) return false;
-
-    state.isInitializing.value = true;
+    if (!unpacked || request !== opening) return false;
     const { manifest, rasterLayers } = unpacked;
-
-    // 生成新 ID 避免冲突
-    manifest.project.id = nanoid();
-    manifest.project.name = `${manifest.project.name} (导入)`;
-    manifest.project.createdAt = new Date().toISOString();
-    manifest.project.updatedAt = new Date().toISOString();
-
-    state.project.value = manifest.project;
-    state.layers.value = manifest.layers;
-    state.assetRefs.value = manifest.assetRefs || [];
-
-    if (manifest.layers.length > 0) {
-      state.activeLayerId.value = manifest.layers[0].id;
+    const now = new Date().toISOString();
+    manifest.project = {
+      ...manifest.project,
+      id: nanoid(),
+      name: `${manifest.project.name} (导入)`,
+      createdAt: now,
+      updatedAt: now,
+      thumbnailPath: undefined,
+    };
+    try {
+      if (!(await restoreProject(request, manifest, rasterLayers)))
+        return false;
+      customMessage.success("导入成功");
+      return true;
+    } catch (error) {
+      return restoreFailed(request, error);
     }
-
-    actions.clearHistory();
-    actions.resetSelection();
-    state.currentView.value = "editor";
-
-    // 解除初始化守卫
-    await nextTick();
-    state.isInitializing.value = false;
-    state.isDirty.value = false;
-
-    // 写入解包后的位图数据到 Canvas
-    setTimeout(() => {
-      const canvases = runtime.capabilities.getCanvases();
-      rasterLayers.forEach((data, layerId) => {
-        const canvas = canvases.get(layerId);
-        if (canvas) {
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            const blob = new Blob([data], { type: "image/png" });
-            const img = new Image();
-            img.onload = () => {
-              ctx.drawImage(img, 0, 0);
-              runtime.capabilities.getStage()?.batchDraw();
-            };
-            img.src = URL.createObjectURL(blob);
-          }
-        }
-      });
-    }, 100);
-
-    customMessage.success("导入成功");
-    logger.info("项目已导入", {
-      id: manifest.project.id,
-      name: manifest.project.name,
-    });
-    return true;
   }
 
   /**
@@ -236,6 +210,11 @@ export function useProjectLifecycle(session: EditorSession) {
       }
     }
 
+    returnToGallery();
+  }
+
+  function returnToGallery() {
+    ++opening;
     state.currentView.value = "gallery";
     state.project.value = null;
     actions.clearLayers();
@@ -262,8 +241,6 @@ export function useProjectLifecycle(session: EditorSession) {
     }
     return success;
   }
-
-  // ─── 辅助函数 ───
 
   return {
     openProject,

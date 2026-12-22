@@ -12,14 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { watch, onUnmounted } from "vue";
+import { watch } from "vue";
 import type { EditorSession } from "./useEditorSession";
 import type { useEditorExport } from "./useEditorExport";
 import { useSketchPadStore } from "../stores/sketchPadStore";
-import { createModuleLogger } from "@/utils/logger";
 import { customMessage } from "@/utils/customMessage";
-
-const logger = createModuleLogger("SketchPad/AutoSave");
 
 /**
  * 自动保存系统
@@ -32,34 +29,28 @@ export function useAutoSave(
   const { state } = session;
   const store = useSketchPadStore();
 
-  let autoSaveTimer: ReturnType<typeof setInterval> | null = null;
-
-  /** 启动自动保存定时器 */
-  function startAutoSaveTimer(): void {
-    stopAutoSaveTimer();
-    if (!store.settings.autoSaveEnabled) return;
-
-    const intervalMs = store.settings.autoSaveInterval * 1000;
-    autoSaveTimer = setInterval(() => {
-      if (
-        state.isDirty.value &&
-        state.project.value &&
-        state.currentView.value === "editor"
-      ) {
-        exportActions.handleAutoSave();
-      }
-    }, intervalMs);
-
-    logger.debug("自动保存定时器已启动", { intervalMs });
-  }
-
-  /** 停止自动保存定时器 */
-  function stopAutoSaveTimer(): void {
-    if (autoSaveTimer) {
-      clearInterval(autoSaveTimer);
-      autoSaveTimer = null;
-    }
-  }
+  // 退出编辑器、关闭自动保存或调整间隔时，Vue 清理上一轮定时器。
+  watch(
+    [
+      state.currentView,
+      () => store.settings.autoSaveEnabled,
+      () => store.settings.autoSaveInterval,
+    ],
+    ([view, enabled, seconds], _, onCleanup) => {
+      if (view !== "editor" || !enabled) return;
+      const timer = setInterval(() => {
+        if (
+          state.project.value &&
+          state.isDirty.value &&
+          !state.isInitializing.value
+        ) {
+          void exportActions.handleAutoSave();
+        }
+      }, seconds * 1000);
+      onCleanup(() => clearInterval(timer));
+    },
+    { immediate: true }
+  );
 
   // 标记脏状态：图层数据变化时自动标记
   watch(
@@ -115,14 +106,4 @@ export function useAutoSave(
       }
     }
   );
-
-  // 组件卸载时清理定时器
-  onUnmounted(() => {
-    stopAutoSaveTimer();
-  });
-
-  return {
-    startAutoSaveTimer,
-    stopAutoSaveTimer,
-  };
 }

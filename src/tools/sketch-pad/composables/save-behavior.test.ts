@@ -1,10 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { beforeEach, expect, it, vi } from "vitest";
-import { ref } from "vue";
-import type { EditorSession } from "./useEditorSession";
+import { effectScope, nextTick, reactive } from "vue";
+import type Konva from "konva";
+import { createEditorSession } from "./useEditorSession";
+import { useAutoSave } from "./useAutoSave";
+const settings = reactive({ autoSaveEnabled: true, autoSaveInterval: 30 });
 const mocks = vi.hoisted(() => ({
   saveProject: vi.fn<() => Promise<boolean | null>>(async () => null),
+  loadProject: vi.fn(),
+  loadRasterLayers: vi.fn(),
   confirm: vi.fn(async () => undefined),
 }));
 vi.mock("@/platform/native/dialog", () => ({ save: vi.fn() }));
@@ -17,14 +22,11 @@ vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: vi.fn() }),
 }));
 vi.mock("@/utils/logger", () => ({
-  createModuleLogger: () => ({ info: vi.fn() }),
+  createModuleLogger: () => ({ info: vi.fn(), debug: vi.fn() }),
 }));
 vi.mock("element-plus", () => ({ ElMessageBox: { confirm: mocks.confirm } }));
-vi.mock("@/tools/sketch-pad/composables/useSketchStorage", () => ({
-  useSketchStorage: () => ({ saveProject: mocks.saveProject }),
-}));
 vi.mock("@/tools/sketch-pad/stores/sketchPadStore", () => ({
-  useSketchPadStore: () => ({ loadIndex: vi.fn() }),
+  useSketchPadStore: () => ({ settings, storage: mocks }),
 }));
 vi.mock("@/tools/sketch-pad/composables/useSendSketchToChat", () => ({
   useSendSketchToChat: () => ({}),
@@ -42,28 +44,27 @@ vi.mock("@/tools/sketch-pad/core/konva-export", () => ({
 }));
 import { useEditorExport } from "./useEditorExport";
 import { useProjectLifecycle } from "./useProjectLifecycle";
-function editor(): EditorSession {
-  return {
-    state: {
-      project: ref({ id: "p1" }),
-      layers: ref([]),
-      assetRefs: ref([]),
-      editRevision: ref(0),
-      isDirty: ref(true),
-      currentView: ref("editor"),
-    },
-    runtime: {
-      capabilities: {
-        getStage: () => ({}),
-        getCanvases: () => new Map(),
-        collectObjectLayerData: () => new Map(),
-      },
-    },
-    actions: { clearLayers: vi.fn(), clearHistory: vi.fn() },
-  } as unknown as EditorSession;
+function editor() {
+  const session = createEditorSession();
+  session.state.project.value = {
+    id: "p1",
+    name: "Original",
+    width: 1,
+    height: 1,
+    createdAt: "",
+    updatedAt: "",
+  };
+  session.state.currentView.value = "editor";
+  session.state.isDirty.value = true;
+  session.runtime.capabilities.getStage = () =>
+    ({ batchDraw: vi.fn() }) as unknown as Konva.Stage;
+  vi.spyOn(session.actions, "clearLayers");
+  return session;
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  settings.autoSaveEnabled = true;
+  settings.autoSaveInterval = 30;
   mocks.saveProject.mockResolvedValue(null);
   mocks.confirm.mockResolvedValue(undefined);
 });
@@ -111,4 +112,71 @@ it("keeps edits made during an asynchronous save dirty and prevents overlapping 
   expect(await pending).toBe(false);
   expect(session.state.isDirty.value).toBe(true);
   expect(mocks.saveProject).toHaveBeenCalledOnce();
+});
+
+it("applies autosave settings to an open editor and saves the pending edits once re-enabled", async () => {
+  vi.useFakeTimers();
+  const scope = effectScope();
+  try {
+    const session = editor();
+    mocks.saveProject.mockResolvedValue(true);
+    scope.run(() => useAutoSave(session, useEditorExport(session)));
+    settings.autoSaveEnabled = false;
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(31000);
+    expect(mocks.saveProject).not.toHaveBeenCalled();
+    expect(session.state.isDirty.value).toBe(true);
+    settings.autoSaveEnabled = true;
+    await nextTick();
+    settings.autoSaveInterval = 10;
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(mocks.saveProject).toHaveBeenCalledOnce();
+    expect(session.state.isDirty.value).toBe(false);
+  } finally {
+    scope.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("preserves restored pixels when saving as soon as a sketch opens", async () => {
+  const session = editor();
+  const life = useProjectLifecycle(session);
+  const layer = session.actions.addLayer("raster");
+  mocks.loadProject.mockResolvedValue({
+    project: session.state.project.value,
+    layers: [layer],
+  });
+  mocks.loadRasterLayers.mockResolvedValue(
+    new Map([[layer.id, new Uint8Array([1])]])
+  );
+  session.state.isDirty.value = false;
+  const edits = useEditorExport(session);
+  await life.goBack(edits.handleSave);
+  let pixel = "blank";
+  const canvas = {
+    getContext: () => ({
+      drawImage: (source: { pixel: string }) => {
+        pixel = source.pixel;
+      },
+    }),
+  } as unknown as HTMLCanvasElement;
+  session.runtime.capabilities.getCanvases = () =>
+    new Map([[layer.id, canvas]]);
+  let written: string | undefined;
+  mocks.saveProject.mockImplementation(async () => {
+    written = pixel;
+    return true;
+  });
+  vi.stubGlobal("createImageBitmap", async () => ({
+    pixel: "red",
+    close: vi.fn(),
+  }));
+  try {
+    expect(await life.openProject("p1")).toBe(true);
+    expect(await edits.handleSave()).toBe(true);
+    expect(written).toBe("red");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

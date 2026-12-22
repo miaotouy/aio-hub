@@ -78,7 +78,7 @@ session.runtime.registerHistoryApplicator(historyApplicator.applyHistoryEntry);
 const exportActions = useEditorExport(session);
 const lifecycle = useProjectLifecycle(session);
 const layerOps = useLayerOperations(session);
-const autoSave = useAutoSave(session, exportActions);
+useAutoSave(session, exportActions);
 const keyboard = useEditorKeyboard(session, exportActions);
 
 // ─── 将模块方法暴露到 session 上下文（供子组件通过 provide/inject 使用） ───
@@ -92,9 +92,6 @@ onMounted(async () => {
 
   // 同步项目索引
   await store.syncIndex();
-
-  // 启动自动保存定时器
-  autoSave.startAutoSaveTimer();
 });
 
 // ─── 暴露给子组件的额外上下文（通过 provide） ───

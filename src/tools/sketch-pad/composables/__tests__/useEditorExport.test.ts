@@ -34,7 +34,6 @@ vi.mock("@/utils/customMessage", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: vi.fn(() => ({ error: vi.fn() })),
 }));
-vi.mock("../useSketchStorage", () => ({ useSketchStorage: () => ({}) }));
 vi.mock("../../stores/sketchPadStore", () => ({
   useSketchPadStore: () => ({}),
 }));

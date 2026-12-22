@@ -18,7 +18,6 @@ import { save } from "@/platform/native/dialog";
 import { writeFile } from "@/platform/native/fs";
 import { writeImage } from "@/platform/native/clipboard";
 import type { EditorSession } from "./useEditorSession";
-import { useSketchStorage } from "./useSketchStorage";
 import { useSketchPadStore } from "../stores/sketchPadStore";
 import { useSendSketchToChat } from "./useSendSketchToChat";
 import { useImageAsset } from "./useImageAsset";
@@ -39,7 +38,6 @@ const errorHandler = createModuleErrorHandler("SketchPad/Export");
  */
 export function useEditorExport(session: EditorSession) {
   const { state, runtime, actions } = session;
-  const storage = useSketchStorage();
   const store = useSketchPadStore();
   const { sendToChat } = useSendSketchToChat();
   const { importImageFromDialog } = useImageAsset();
@@ -47,14 +45,14 @@ export function useEditorExport(session: EditorSession) {
 
   async function persistProject(project: SketchProject): Promise<boolean> {
     const stage = runtime.capabilities.getStage();
-    if (!stage || saving) return false;
+    if (!stage || saving || state.isInitializing.value) return false;
     saving = true;
     try {
       syncObjectLayersBeforeSave();
       const revision = state.editRevision.value;
       const currentProject = state.project.value;
       project.updatedAt = new Date().toISOString();
-      const success = await storage.saveProject(
+      const success = await store.storage.saveProject(
         project,
         state.layers.value,
         runtime.capabilities.getCanvases(),
@@ -95,7 +93,6 @@ export function useEditorExport(session: EditorSession) {
     const success = await persistProject(state.project.value);
     if (success) {
       customMessage.success("保存成功");
-      await store.loadIndex();
     }
     return success;
   }
@@ -124,7 +121,6 @@ export function useEditorExport(session: EditorSession) {
       state.project.value = newProj;
       state.isDirty.value = false;
       customMessage.success("增量保存成功（已创建副本）");
-      await store.loadIndex();
     }
   }
 

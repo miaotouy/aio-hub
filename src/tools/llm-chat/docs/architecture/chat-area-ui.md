@@ -167,7 +167,7 @@
 
 - **后台内容**：会话仓储、生成、分支调度、取消和工具审批由共享 Bun 后台持有。窗口观察后台快照及增量，关闭观察窗口后已受理生成继续执行。内容、角色与档案的保存边界见[数据持久化](./data-persistence.md)。
 - **窗口投影**：[useLlmChatSync](../../composables/chat/useLlmChatSync.ts) 与 [useLlmChatStateConsumer](../../composables/ui/useLlmChatStateConsumer.ts) 交换会话、角色、设置和工作区 UI 投影。[useWindowSyncBus](../../../../composables/useWindowSyncBus.ts) 提供握手、状态广播和操作请求／响应。窗口操作代理与后台命令分别沿各自通道取得结果。
-- **功能区**：`WORKSPACE_UI` 共享参数标签与子会话标签状态，`llm-chat:workspace-ui` 代理打开、关闭、选中、排序、宽度和 PiP 移交等操作。参数保存经 `llm-chat:parameters` 返回接受回执和 Agent 投影。
+- **功能区**：`WORKSPACE_UI` 同步标签状态，`llm-chat:workspace-ui` 代理打开、关闭、选中、排序、宽度和 PiP 移交等操作。参数和工作区标签在会话间共享。[工作区页](../../components/workspace/WorkspaceFoldersPanel.vue) 用 `workspace(id, false)` 解析当前会话或全局目录，通过平台文件接口逐层列出内容，复用文档、图片和音视频查看器。草稿保存前展示全局目录，点击在文件管理器中打开根目录时才按需创建。会话或目录切换后丢弃旧查询结果。参数保存经 `llm-chat:parameters` 返回接受回执和 Agent 投影。
 - **流式投影**：正文与思考增量配合完整检查点更新窗口。接收器协调绝对偏移、重叠范围、落后快照和节点尚未到达的增量；后台终态决定生成结果。
 - **阅读与草稿**：阅读分支按窗口保存；输入草稿按会话隔离并跨窗同步。内容命令返回时保留可用阅读位置，创建新分支的窗口定位新节点。
 - **清理**：同步引擎、effect scope、事件监听和待推送任务随所属窗口或观察者释放；后台任务的主动停止使用取消命令。

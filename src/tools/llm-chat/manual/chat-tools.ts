@@ -14,9 +14,9 @@ export const chatTools = group(
     action(
       "chat-tools.workspace",
       "打开工作区",
-      "点聊天顶栏的文件夹图标，选择「打开当前会话工作区」或「查看全局工作区」。新对话先发送一条消息。",
-      "在系统文件管理器中打开目录。预设消息可用 {{sessionWorkspace}} 和 {{globalWorkspace}} 引用对应路径。删除会话后磁盘文件仍会保留。",
-      { sources: [`${chat}/components/ChatAreaHeader.vue`] }
+      "点聊天顶栏的「功能区」→「工作区」，选择「当前会话」或「全局工作区」。新对话发送第一条消息后可查看会话目录。",
+      "点击文件夹逐层浏览，点击文件预览，点「定位」在系统文件管理器中选中文件。预设消息可用 {{sessionWorkspace}} 和 {{globalWorkspace}} 引用对应路径。删除会话后磁盘文件仍会保留。",
+      { sources: [`${chat}/components/workspace/WorkspaceFoldersPanel.vue`] }
     ),
     action(
       "chat-tools.slash",

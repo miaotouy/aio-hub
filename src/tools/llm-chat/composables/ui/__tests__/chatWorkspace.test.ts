@@ -80,6 +80,49 @@ describe("聊天工作区视图状态", () => {
     });
     expect(state.sessions["other-parent"].panels[0].taskId).toBe("other-task");
   });
+  it("工作区从草稿打开后随当前会话显示，并与参数页独立切换和关闭", () => {
+    const state = createWorkspaceUi();
+    applyWorkspaceAction(state, { kind: "open", panel: panel("child") });
+    for (const type of ["workspace", "parameters", "workspace"] as const) {
+      applyWorkspaceAction(state, {
+        kind: "open",
+        panel: { id: type, type, placement: "pane", sourceSessionId: "draft" },
+      });
+    }
+    applyWorkspaceAction(state, {
+      kind: "reorder",
+      sessionId: "parent",
+      panelIds: ["parameters", "workspace", "companion:child"],
+    });
+
+    // The detached view consumes the serialized workspace state.
+    const syncedState = JSON.parse(JSON.stringify(state));
+    for (const session of ["draft", "parent", "other"]) {
+      const view = visibleWorkspace(syncedState, session);
+      expect(view.activeView).toBe("workspace");
+      expect(view.panels.map((p) => p.id)).toEqual(
+        session === "parent"
+          ? ["parameters", "workspace", "companion:child"]
+          : ["parameters", "workspace"]
+      );
+    }
+    applyWorkspaceAction(syncedState, {
+      kind: "activate",
+      sessionId: "parent",
+      panelId: "parameters",
+    });
+    applyWorkspaceAction(syncedState, {
+      kind: "close",
+      sessionId: "parent",
+      panelId: "workspace",
+    });
+    expect(visibleWorkspace(syncedState, "other").activeView).toBe(
+      "parameters"
+    );
+    expect(
+      visibleWorkspace(syncedState, "parent").panels.map((p) => p.id)
+    ).toEqual(["parameters", "companion:child"]);
+  });
   it("重复进入起始页和收起保留标签，关闭最后一页回到起始页", () => {
     const state = createWorkspaceUi();
     applyWorkspaceAction(state, { kind: "open", panel: panel("a") });

@@ -147,6 +147,18 @@ const children = computed(() => {
         >
         <ChevronRight :size="16" />
       </button>
+      <button
+        class="launcher"
+        type="button"
+        @click="workspace.openPanel('workspace')"
+      >
+        <component :is="chatPanelDefinitions.workspace.icon" :size="19" />
+        <span>
+          <strong>{{ chatPanelDefinitions.workspace.title }}</strong>
+          <small>{{ chatPanelDefinitions.workspace.description }}</small>
+        </span>
+        <ChevronRight :size="16" />
+      </button>
       <h4>{{ chatPanelDefinitions.companion.title }}</h4>
       <p v-if="!children.length">当前会话的子任务会显示在这里。</p>
       <button

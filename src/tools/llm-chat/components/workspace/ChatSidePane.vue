@@ -8,6 +8,7 @@ import { useResizable } from "@/composables/useResizable";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
 import {
   MIN_PANE_WIDTH,
+  sharedPanelTypes,
   type ChatPanelDescriptor,
 } from "../../types/workspace";
 import { useLlmChatStore } from "../../stores/llmChatStore";
@@ -214,16 +215,24 @@ function navigateTabs(event: KeyboardEvent, index: number) {
     </header>
     <div class="pane-body">
       <ChatSidePaneStartPage v-show="workspace.activeView.value === 'start'" />
-      <div
-        v-if="workspace.workspaceUi.value.parameters"
-        v-show="workspace.activeView.value === 'parameters'"
-        class="panel-content"
-        role="tabpanel"
-        :id="`panel-${workspace.sessionId.value}-parameters`"
-        :aria-labelledby="`tab-${workspace.sessionId.value}-parameters`"
-      >
-        <component :is="chatPanelDefinitions.parameters.component" />
-      </div>
+      <template v-for="type in sharedPanelTypes" :key="type">
+        <div
+          v-if="workspace.workspaceUi.value[type]"
+          v-show="workspace.activeView.value === type"
+          class="panel-content"
+          role="tabpanel"
+          :id="`panel-${workspace.sessionId.value}-${type}`"
+          :aria-labelledby="`tab-${workspace.sessionId.value}-${type}`"
+        >
+          <component
+            v-if="
+              type !== 'workspace' ||
+              (visible && workspace.activeView.value === type)
+            "
+            :is="chatPanelDefinitions[type].component"
+          />
+        </div>
+      </template>
       <template
         v-for="(session, sourceId) in workspace.workspaceUi.value.sessions"
         :key="sourceId"

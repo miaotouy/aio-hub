@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { defineAsyncComponent, markRaw } from "vue";
-import { SlidersHorizontal, MessagesSquare, Activity } from "lucide-vue-next";
+import {
+  SlidersHorizontal,
+  MessagesSquare,
+  Activity,
+  FolderOpen,
+} from "lucide-vue-next";
 import type { ChatPanelType } from "../../types/workspace";
 
 export const chatPanelDefinitions = {
@@ -31,5 +36,14 @@ export const chatPanelDefinitions = {
       () => import("./BackgroundTaskPanePanel.vue")
     ),
     instanceKey: () => "tasks",
+  },
+  workspace: {
+    title: "工作区",
+    description: "浏览当前会话和全局工作区的文件，预览文档与媒体",
+    icon: markRaw(FolderOpen),
+    component: defineAsyncComponent(
+      () => import("./WorkspaceFoldersPanel.vue")
+    ),
+    instanceKey: () => "workspace",
   },
 } satisfies Record<ChatPanelType, unknown>;

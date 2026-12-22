@@ -55,6 +55,35 @@ it("inlines candidate HTML, CSS and JS in the isolated preview", async () => {
   }
 });
 
+it("publishes a preview with an unrelated candidate and missing disk resources", async () => {
+  const scope = effectScope();
+  try {
+    const entry = `<!doctype html><head>
+      <link rel="stylesheet" href="optional.css?v=1" media="screen">
+      <script type="module" src="optional-module.js"></script>
+      <script defer src="optional-classic.js"></script>
+    </head><body><p>still visible</p></body>`;
+    const preview = scope.run(() =>
+      useCanvasPreview({
+        canvasId: () => "cp_20260811_abc123",
+        basePath: () => "C:/canvas",
+        readFile: async (_id, path) => (path === "index.html" ? entry : null),
+        previewOverrides: () => ({ "unused.js": "/* unrelated candidate */" }),
+      })
+    )!;
+    await preview.forceRefresh();
+    expect(preview.previewError.value).toBe("");
+    expect(preview.previewSrcdoc.value).toContain("<p>still visible</p>");
+    expect(preview.previewSrcdoc.value).toContain(
+      '<link rel="stylesheet" href="optional.css?v=1" media="screen">'
+    );
+    expect(preview.previewSrcdoc.value).toContain('src="optional-module.js"');
+    expect(preview.previewSrcdoc.value).toContain('src="optional-classic.js"');
+  } finally {
+    scope.stop();
+  }
+});
+
 it("does not publish an earlier render after a newer preview registration completes", async () => {
   const scope = effectScope();
   vi.useFakeTimers();
@@ -91,10 +120,10 @@ it("does not publish an earlier render after a newer preview registration comple
   }
 });
 
-it("resolves draft modules and CSS through unchanged parents, retaining nested resource paths and cycles", async () => {
+it("resolves draft modules and CSS through unchanged parents alongside missing dependencies", async () => {
   const disk: Record<string, string> = {
-    "lib/main.js": `export { value } from './data.js?v=1';`,
-    "css/main.css": `@import url('./layout/grid.css') screen;`,
+    "lib/main.js": `export { value } from './data.js?v=1'; import('./missing.js?v=2');`,
+    "css/main.css": `@import './missing.css?v=2' print; @import url('./layout/grid.css') screen;`,
   };
   const overrides = {
     "lib/data.js": `import './main.js'; export const value = 'draft';`,
@@ -107,9 +136,25 @@ it("resolves draft modules and CSS through unchanged parents, retaining nested r
     async (path) => disk[path] ?? null
   );
   expect(html).toContain('lang="zh"');
+  expect(html).toContain('@import url("../css/missing.css?v=2") print;');
   expect(html).toContain("@media screen");
   expect(html).toContain("../assets/bg.png");
   expect(modules.get("lib/main.js")).toContain("@canvas/lib/data.js?v=1");
+  expect(modules.get("lib/main.js")).toContain("@canvas/lib/missing.js?v=2");
+  expect(modules.get("lib/missing.js?v=2")).toBeNull();
   expect(modules.get("lib/data.js?v=1")).toContain("'draft'");
   expect(modules.get("lib/data.js?v=1")).toContain("@canvas/lib/main.js");
+});
+
+it("keeps refusing out-of-project resource reads while applying candidates", async () => {
+  const read = vi.fn(async () => null);
+  await expect(
+    preparePreviewResources(
+      '<link rel="stylesheet" href="../outside.css">',
+      "index.html",
+      { "notes.txt": "draft" },
+      read
+    )
+  ).rejects.toThrow("预览资源超出画布范围");
+  expect(read).not.toHaveBeenCalled();
 });

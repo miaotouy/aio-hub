@@ -115,11 +115,19 @@
     // Blob URLs must belong to this sandbox. Browser navigation releases them.
     const imports = {};
     for (const [key, source] of modules) {
+      const specifier = "@canvas/" + key;
+      if (source === null) {
+        // Keep missing dependencies as browser requests under the project base.
+        const path = key.split(/[?#]/, 1)[0];
+        const encoded = path.split("/").map(encodeURIComponent).join("/");
+        imports[specifier] = base + encoded + key.slice(path.length);
+        continue;
+      }
       const url = URL.createObjectURL(
         new Blob([source], { type: "text/javascript" })
       );
       sources.set(url, key);
-      imports["@canvas/" + key] = url;
+      imports[specifier] = url;
     }
     const map = document.createElement("script");
     map.type = "importmap";

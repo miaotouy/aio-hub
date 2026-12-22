@@ -16,6 +16,7 @@ function localPath(from: string, ref: string) {
 
 export const encodePath = (path: string) =>
   path.split("/").map(encodeURIComponent).join("/");
+const urlSuffix = (ref: string) => ref.slice(ref.split(/[?#]/, 1)[0].length);
 
 interface Edit {
   from: number;
@@ -39,25 +40,21 @@ export async function preparePreviewResources(
   overrides: Record<string, string>,
   read: (path: string) => Promise<string | null>
 ) {
-  const modules = new Map<string, string>();
+  const modules = new Map<string, string | null>();
   const paths = Object.keys(overrides);
   if (!paths.some((path) => path !== entry)) return { html, modules };
-  const files = new Map(Object.entries(overrides));
+  const files = new Map<string, string | null>(Object.entries(overrides));
   const changed = new Set(paths);
   async function load(path: string) {
-    if (!files.has(path)) {
-      const value = await read(path);
-      if (value === null) throw new Error(`找不到预览资源：${path}`);
-      files.set(path, value);
-    }
-    return files.get(path)!;
+    if (!files.has(path)) files.set(path, await read(path));
+    return files.get(path) ?? null;
   }
   const relative = (path: string) =>
     "../".repeat(entry.split("/").length - 1) + encodePath(path);
   function asset(from: string, ref: string) {
     const path = localPath(from, ref);
     if (!path) return ref;
-    const suffix = ref.slice(ref.split(/[?#]/, 1)[0].length);
+    const suffix = urlSuffix(ref);
     if (!changed.has(path)) return relative(path) + suffix;
     if (/\.svg$/i.test(path))
       return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(overrides[path])}${suffix}`;
@@ -73,7 +70,8 @@ export async function preparePreviewResources(
     if (!/@import|url\(/i.test(text)) return text;
     const { cssLanguage } = await import("@codemirror/lang-css");
     const edits: Edit[] = [];
-    const imports: { edit: Edit; path: string; media: string }[] = [];
+    const imports: { edit: Edit; path: string; ref: string; media: string }[] =
+      [];
     cssLanguage.parser.parse(text).iterate({
       enter(node) {
         const raw = text.slice(node.from, node.to);
@@ -82,11 +80,12 @@ export async function preparePreviewResources(
             /^@import\s*(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^\s;)]+))\s*\)?\s*([\s\S]*?)\s*;?$/i
           );
           if (!match) throw new Error(`无法解析样式引用：${from}`);
-          const path = localPath(from, match[1] ?? match[2] ?? match[3]);
+          const ref = match[1] ?? match[2] ?? match[3];
+          const path = localPath(from, ref);
           if (path && !chain.includes(path)) {
             const edit = { from: node.from, to: node.to, value: "" };
             edits.push(edit);
-            imports.push({ edit, path, media: match[4] });
+            imports.push({ edit, path, ref, media: match[4] });
           } else if (path)
             edits.push({ from: node.from, to: node.to, value: "" });
           return false;
@@ -105,8 +104,14 @@ export async function preparePreviewResources(
         }
       },
     });
-    for (const { edit, path, media } of imports) {
-      const css = await stylesheet(await load(path), path, [...chain, path]);
+    for (const { edit, path, ref, media } of imports) {
+      const source = await load(path);
+      if (source === null) {
+        const url = JSON.stringify(relative(path) + urlSuffix(ref));
+        edit.value = `@import url(${url})${media ? " " + media : ""};`;
+        continue;
+      }
+      const css = await stylesheet(source, path, [...chain, path]);
       if (/^(?:layer|supports)\b/i.test(media))
         throw new Error(`预览暂不支持此条件样式引用：${path}`);
       edit.value = media ? `@media ${media}{${css}}` : css;
@@ -116,8 +121,8 @@ export async function preparePreviewResources(
 
   // A module gets one import-map key per URL, even for cycles and shared dependencies.
   function register(path: string, ref: string) {
-    const key = path + ref.slice(ref.split(/[?#]/, 1)[0].length);
-    if (!modules.has(key)) modules.set(key, "");
+    const key = path + urlSuffix(ref);
+    if (!modules.has(key)) modules.set(key, null);
     return "@canvas/" + key;
   }
   async function moduleSource(text: string, from: string) {
@@ -168,10 +173,12 @@ export async function preparePreviewResources(
   )) {
     const path = localPath(entry, link.getAttribute("href")!);
     if (!path) continue;
+    const source = await load(path);
+    if (source === null) continue;
     const style = doc.createElement("style");
     style.dataset.canvasPreviewOverlay = path;
     if (link.media) style.media = link.media;
-    style.textContent = await load(path);
+    style.textContent = source;
     link.replaceWith(style);
   }
   for (const style of doc.querySelectorAll("style")) {
@@ -190,6 +197,7 @@ export async function preparePreviewResources(
     const path = localPath(entry, src);
     if (src && !path) continue;
     if (script.type.toLowerCase() === "module") {
+      if (path && (await load(path)) === null) continue;
       script.removeAttribute("src");
       script.textContent = path
         ? `import ${JSON.stringify(register(path, src))};`
@@ -205,6 +213,7 @@ export async function preparePreviewResources(
       )
         continue;
       const source = path ? await load(path) : script.textContent || "";
+      if (source === null) continue;
       const transformed = /\bimport\s*\(/.test(source)
         ? await moduleSource(source, path || entry)
         : source;
@@ -230,7 +239,8 @@ export async function preparePreviewResources(
   }
   for (const key of modules.keys()) {
     const path = key.split(/[?#]/, 1)[0];
-    modules.set(key, await moduleSource(await load(path), path));
+    const source = await load(path);
+    if (source !== null) modules.set(key, await moduleSource(source, path));
   }
   for (const image of doc.querySelectorAll(
     "img[src], image[href], use[href]"

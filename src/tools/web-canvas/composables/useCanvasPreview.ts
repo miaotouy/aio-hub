@@ -34,7 +34,7 @@ function buildDocument(
   base: string,
   entry: string,
   sessionId: string,
-  modules: Map<string, string>,
+  modules: Map<string, string | null>,
   overrides: string[],
   capture: boolean
 ) {

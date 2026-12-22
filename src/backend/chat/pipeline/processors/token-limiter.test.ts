@@ -49,9 +49,12 @@ it("charges live native tool results against the model budget even with automati
     [
       history("current", "12345"),
       {
-        ...history("result", ""),
+        ...history("result", "456"),
         role: "tool",
-        nativeToolExchange: { messages: [{ role: "tool", content: "123456" }] },
+        nativeToolExchange: {
+          messages: [{ role: "tool", content: "123" }],
+          appendAttachments: true,
+        },
       },
     ],
     false

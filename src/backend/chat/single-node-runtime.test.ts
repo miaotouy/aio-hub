@@ -2417,6 +2417,28 @@ it.each(["legacy", "local", "asset"] as const)(
         async () => "approved" as const
       );
     };
+    const first = await run();
+    expect(first).toMatchObject({ status: "complete", iterations: 2 });
+    const saved = (await backend.sessions.get("session"))!;
+    const tool = Object.values(saved.detail.nodes).find(
+      ({ role }) => role === "tool"
+    )!;
+    expect(tool.localMedia).toEqual([
+      expect.objectContaining({ type: "image", vcpToolAttachment: true }),
+    ]);
+    const assetLabel = `asset_id: ${tool.localMedia![0].id}`;
+    if (source === "asset") {
+      expect(tool.localMedia![0].assetPath).toBeTruthy();
+      const preview = await runtime.chatContexts!.preview({
+        requestId: crypto.randomUUID(),
+        sessionId: "session",
+        targetNodeId: first.nodeId,
+        agent: { id: "agent" },
+      });
+      expect(JSON.stringify(preview?.nativeRequestMessages)).toContain(
+        assetLabel
+      );
+    }
     const verify = (index: number, url = dataUrl) => {
       const messages = requestBody(index).messages;
       const receipt = messages.findIndex(
@@ -2433,18 +2455,14 @@ it.each(["legacy", "local", "asset"] as const)(
           { type: "image_url", image_url: { url } },
         ]),
       });
+      if (source === "asset") {
+        expect(messages[receipt + 1].content).toContainEqual({
+          type: "text",
+          text: expect.stringContaining(assetLabel),
+        });
+      }
     };
-    const first = await run();
-    expect(first).toMatchObject({ status: "complete", iterations: 2 });
     verify(1);
-    const saved = (await backend.sessions.get("session"))!;
-    const tool = Object.values(saved.detail.nodes).find(
-      ({ role }) => role === "tool"
-    )!;
-    expect(tool.localMedia).toEqual([
-      expect.objectContaining({ type: "image", vcpToolAttachment: true }),
-    ]);
-    if (source === "asset") expect(tool.localMedia![0].assetPath).toBeTruthy();
     const updated =
       source === "local"
         ? Buffer.from(pngFixture(16, 10, () => [20, 120, 150, 255]).buffer)

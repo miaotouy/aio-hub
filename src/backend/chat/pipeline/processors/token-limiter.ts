@@ -74,9 +74,10 @@ function budgetConfiguration(context: PipelineContext) {
 }
 
 export function budgetMessageText(msg: BudgetMessage): string {
-  return msg.nativeToolExchange
-    ? nativeReplayTokenText(msg.nativeToolExchange.messages)
-    : requestText(msg);
+  const exchange = msg.nativeToolExchange;
+  if (!exchange) return requestText(msg);
+  const replay = nativeReplayTokenText(exchange.messages);
+  return exchange.appendAttachments ? replay + requestText(msg) : replay;
 }
 
 function budgetDeclarationText(request?: RequestBudget): string {

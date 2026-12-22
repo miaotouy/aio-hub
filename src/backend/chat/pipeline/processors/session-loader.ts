@@ -209,6 +209,7 @@ export function createSessionLoader({
           const attachments = (resultNode.localMedia ?? [])
             .filter(replayMediaAttachment)
             .map(fromLocalMedia);
+          const refs = toolMediaReferences(resultNode);
           // One slot keeps depth injection, role merging and truncation outside the group.
           messages.push({
             role: "tool",
@@ -216,13 +217,13 @@ export function createSessionLoader({
             sourceType: "session_history",
             sourceId: resultNode.id,
             content: attachments.length
-              ? ""
+              ? mediaReferenceList(refs.filter((ref) => !ref.receipt))
               : [body, exchange.display.result].filter(Boolean).join("\n\n"),
             nativeToolExchange: attachments.length
               ? { ...exchange, appendAttachments: true }
               : exchange,
             ...(attachments.length ? { _attachments: attachments } : {}),
-            _mediaReferences: toolMediaReferences(resultNode),
+            _mediaReferences: refs,
           });
           i++;
           continue;

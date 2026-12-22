@@ -31,6 +31,7 @@ import {
   normalizeTopicNamingConfig,
 } from "../../config";
 import { createModuleLogger } from "@/utils/logger";
+import { customMessage } from "@/utils/customMessage";
 import { useMediaStorage } from "../useMediaStorage";
 import { useSessionManager } from "../useSessionManager";
 import type { useMediaTaskManager } from "../useMediaTaskManager";
@@ -134,31 +135,29 @@ export function useMediaGenPersistence(options: {
         sessionIndexMap.value.set(item.id, item);
       });
 
-      let session: GenerationSession | null = null;
-
-      if (savedSessionId) {
-        const fullSession = await storage.loadSession(savedSessionId);
-        if (fullSession) {
-          session = fullSession;
-        }
-      }
-
-      // 如果没有保存的会话，创建一个默认的
+      let session =
+        savedSessionId && sessionIndexMap.value.has(savedSessionId)
+          ? await storage.loadSession(savedSessionId)
+          : null;
       if (!session) {
-        if (loadedIndexItems.length > 0) {
-          const firstId = loadedIndexItems[0].id;
-          session = await storage.loadSession(firstId);
-        } else {
-          const { index, detail } =
-            sessionManager.createSessionObject("默认生成会话");
-          sessionIndexMap.value.set(index.id, index);
-          sessionDetailMap.value.set(detail.id, detail);
-          session = { ...index, ...detail };
-          await sessionManager.persistSession(session, session.id);
+        for (const id of sessionIndexMap.value.keys()) {
+          if (id === savedSessionId) continue;
+          session = await storage.loadSession(id);
+          if (session) break;
         }
       }
 
-      if (!session) return;
+      if (!session) {
+        const { index, detail } =
+          sessionManager.createSessionObject("默认生成会话");
+        sessionIndexMap.value.set(index.id, index);
+        session = { ...index, ...detail };
+        await sessionManager.persistSession(session, session.id);
+        if (loadedIndexItems.length > 0)
+          customMessage.warning("历史会话读取失败，已创建新会话");
+      } else if (session.id !== savedSessionId) {
+        await storage.updateCurrentSessionId(session.id);
+      }
 
       // 应用加载的数据
       currentSessionId.value = session.id;

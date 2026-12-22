@@ -32,6 +32,7 @@ vi.mock("../composables/useMediaGenerationManager", async (importOriginal) => {
 const storage = vi.hoisted(() => ({
   persistSession: vi.fn(),
   saveSession: vi.fn(),
+  deleteSession: vi.fn(),
   loadSessionDetail: vi.fn(),
   updateCurrentSessionId: vi.fn(),
 }));
@@ -228,6 +229,46 @@ it.each(["C", "A"] as const)(
     expect(store.inputPrompt).toBe(`draft-${last}`);
     expect(storage.updateCurrentSessionId.mock.calls).toEqual(
       last === "C" ? [[ids.C]] : []
+    );
+  }
+);
+
+it.each(["switch", "new"] as const)(
+  "keeps a user action (%s) ahead of a slow replacement after deleting",
+  async (action) => {
+    const pinia = createPinia();
+    cleanup = () => disposePinia(pinia);
+    const store = useMediaGenStore(pinia);
+    await store.createNewSession();
+    const candidate = store.currentSessionDetail!;
+    store.sessionDetailMap.delete(candidate.id);
+    await store.createNewSession();
+    const otherId = store.currentSessionId!;
+    await store.createNewSession();
+    const removedId = store.currentSessionId!;
+    store.inputPrompt = "Deleted draft";
+    storage.updateCurrentSessionId.mockClear();
+
+    let finishRead!: (detail: GenerationSessionDetail) => void;
+    storage.loadSessionDetail.mockReturnValueOnce(
+      new Promise<GenerationSessionDetail>((resolve) => {
+        finishRead = resolve;
+      })
+    );
+    const deleting = store.deleteSession(removedId);
+    await flushPromises();
+    expect(store.currentSessionId).toBeNull();
+    expect(store.inputPrompt).toBe("");
+    if (action === "switch") await store.switchSession(otherId);
+    else await store.createNewSession();
+    const chosen = store.currentSessionId!;
+
+    finishRead(candidate);
+    expect(await deleting).toBe(true);
+    expect(store.currentSessionId).toBe(chosen);
+    expect(chosen).not.toBe(candidate.id);
+    expect(storage.updateCurrentSessionId.mock.calls).toEqual(
+      action === "switch" ? [[otherId]] : []
     );
   }
 );

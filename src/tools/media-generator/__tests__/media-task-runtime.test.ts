@@ -102,12 +102,10 @@ describe("media task runtime controls", () => {
   it("清理重启中断任务时保留原入库地址和任务池里更新的失败", async () => {
     const { useMediaTaskHistory } =
       await import("../composables/useMediaTaskHistory");
-    const { useSessionManager } =
-      await import("../composables/useSessionManager");
-    const { useNodeManager } = await import("../composables/useNodeManager");
-    const { index, detail } = useSessionManager().createSessionObject("Media");
-    const session: GenerationSession = { ...index, ...detail };
-    const nodes = useNodeManager();
+    const session: Pick<GenerationSession, "id" | "nodes"> = {
+      id: "media-session",
+      nodes: {},
+    };
     const source = {
       images: [{ url: "https://media.invalid/result.png" }],
       videos: [],
@@ -123,28 +121,28 @@ describe("media task runtime controls", () => {
       mediaAssetRetry: source,
     };
     for (const task of [interrupted, newer]) {
-      const node = nodes.createNode({
+      session.nodes[task.id] = {
+        id: task.id,
         role: "assistant",
-        parentId: session.rootNodeId,
-        content: "",
+        parentId: null,
+        childrenIds: [],
+        content: [],
         status: "error",
-      });
-      node.id = task.id;
-      node.metadata = {
-        isMediaTask: true,
-        taskId: task.id,
-        taskSnapshot: {
-          ...task,
-          status: "error",
-          error: "First import failed",
-          mediaAssetRetry: source,
+        metadata: {
+          isMediaTask: true,
+          taskId: task.id,
+          taskSnapshot: {
+            ...task,
+            status: "error",
+            error: "First import failed",
+            mediaAssetRetry: source,
+          },
         },
       };
-      nodes.addNodeToSession(session, node);
     }
     mockStorage.loadTasks.mockResolvedValue([interrupted, newer]);
     await manager.init();
-    useMediaTaskHistory(manager, () => session);
+    useMediaTaskHistory(manager, () => session as GenerationSession);
 
     await expect(manager.removeTask(interrupted.id)).resolves.toBe(true);
     expect(manager.getTask(interrupted.id)).toBeUndefined();

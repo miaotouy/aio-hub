@@ -193,6 +193,7 @@ export function useMediaStorage() {
 
       const content = await readTextFile(sessionPath);
       const session: GenerationSession = JSON.parse(content);
+      if (session?.id !== sessionId) throw new Error("会话 ID 与文件名不一致");
       const { calculateHash } = await import("@/utils/hash");
       rememberHash(sessionPath, await calculateHash(content));
       visitSessionMessageNodes(session, normalizeMessageNodeContent);
@@ -457,7 +458,7 @@ export function useMediaStorage() {
         index.sessions = index.sessions.filter((item) => item.id !== sessionId);
 
         if (index.currentSessionId === sessionId) {
-          index.currentSessionId = index.sessions[0]?.id || null;
+          index.currentSessionId = null;
         }
 
         await saveIndex(index);

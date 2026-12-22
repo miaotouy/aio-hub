@@ -483,7 +483,11 @@ watch(
 
       <div class="workbench-footer">
         <MiniMaxCoverWorkflowPanel />
-        <MediaGenerationInput :mode="workbenchMode" @send="handleSendQuick" />
+        <MediaGenerationInput
+          :mode="workbenchMode"
+          :disabled="workbenchMode === 'session' && !store.currentSessionId"
+          @send="handleSendQuick"
+        />
       </div>
     </div>
 

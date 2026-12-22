@@ -388,28 +388,38 @@ export const useMediaGenStore = defineStore("media-generator", () => {
   };
 
   let selectionRequest = 0;
-  const switchSession = async (sessionId: string) => {
-    const request = ++selectionRequest;
-    if (sessionId === currentSessionId.value) return;
-    const detail = await getSession(sessionId);
-    if (!detail || request !== selectionRequest) return;
+
+  function applySession(detail: GenerationSessionDetail | null) {
+    currentSessionId.value = detail?.id ?? null;
+    nodes.value = detail?.nodes || {};
+    rootNodeId.value = detail?.rootNodeId || "";
+    activeLeafId.value = detail?.activeLeafId || "";
+    sheetDraft.value = detail?.sheetDraft;
+    inputPrompt.value = detail?.inputPrompt || "";
+    attachmentManager.attachments.value = detail?.inputAttachments
+      ? [...detail.inputAttachments]
+      : [];
+  }
+
+  async function selectSession(detail: GenerationSession, request: number) {
+    const sessionId = detail.id;
     await history.restore(detail);
     if (request !== selectionRequest || !(await flushDraft())) return;
     if (request !== selectionRequest || !sessionIndexMap.value.has(sessionId))
       return;
-    currentSessionId.value = sessionId;
-    nodes.value = detail.nodes || {};
-    rootNodeId.value = detail.rootNodeId || "";
-    activeLeafId.value = detail.activeLeafId || "";
-    sheetDraft.value = detail.sheetDraft;
-    inputPrompt.value = detail.inputPrompt || "";
-    attachmentManager.attachments.value = detail.inputAttachments
-      ? [...detail.inputAttachments]
-      : [];
+    applySession(detail);
 
     // 仅更新当前活跃 ID，不触发全量持久化，也不更新时间戳
     await persistence.updateCurrentSessionIdInStorage(sessionId);
     logger.info("已切换会话", { sessionId });
+  }
+
+  const switchSession = async (sessionId: string) => {
+    const request = ++selectionRequest;
+    if (sessionId === currentSessionId.value) return;
+    const detail = await getSession(sessionId);
+    if (detail && request === selectionRequest)
+      await selectSession(detail, request);
   };
 
   /**
@@ -425,13 +435,7 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     sessionIndexMap.value.set(index.id, index);
     sessionDetailMap.value.set(detail.id, detail);
 
-    currentSessionId.value = index.id;
-    nodes.value = detail.nodes;
-    rootNodeId.value = detail.rootNodeId || "";
-    activeLeafId.value = detail.activeLeafId || "";
-    sheetDraft.value = undefined;
-    inputPrompt.value = "";
-    attachmentManager.clearAttachments();
+    applySession(detail);
     try {
       await sessionManager.persistSession({ ...index, ...detail }, index.id);
     } catch (error) {
@@ -455,12 +459,20 @@ export const useMediaGenStore = defineStore("media-generator", () => {
     sessionDetailMap.value.delete(sessionId);
 
     if (currentSessionId.value === sessionId) {
-      if (sessionIndexMap.value.size > 0) {
-        const firstId = Array.from(sessionIndexMap.value.keys())[0];
-        await switchSession(firstId);
-      } else {
-        await createNewSession();
+      applySession(null);
+      const request = ++selectionRequest;
+      for (const id of sessionIndexMap.value.keys()) {
+        const detail = await getSession(id);
+        if (request !== selectionRequest) return true;
+        if (!detail) continue;
+        await selectSession(detail, request);
+        // 候补可能在恢复任务结果期间被另一条删除操作移除。
+        if (request !== selectionRequest || sessionIndexMap.value.has(id))
+          return true;
       }
+      if (sessionIndexMap.value.size > 0)
+        customMessage.warning("剩余会话读取失败，正在创建新会话");
+      await createNewSession();
     }
     return true;
   };

@@ -171,6 +171,7 @@ const runtimeLabels: Record<ExternalAgentRuntimeKind, string> = {
   "claude-background": "Claude Code · 关联原生后台",
   "claude-acp": "Claude Code · ACP 会话",
   "agy-acp": "Antigravity · ACP 会话",
+  "dsh-acp": "DSH · ACP 会话",
 };
 const projects = computed(() => [
   ...new Set(links.value.map((item) => item.project)),
@@ -1494,7 +1495,8 @@ onUnmounted(() => {
       </p>
       <template v-else-if="capabilities.approval === 'workbench'">
         <p>
-          Claude Code 和 Antigravity 共用此策略，适用于发到工作台的权限请求。
+          Claude Code、Antigravity 和 DSH
+          共用此策略，适用于发到工作台的权限请求。
         </p>
         <label
           >下游默认策略

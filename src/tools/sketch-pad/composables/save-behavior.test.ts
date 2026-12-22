@@ -5,6 +5,7 @@ import { effectScope, nextTick, reactive } from "vue";
 import type Konva from "konva";
 import { createEditorSession } from "./useEditorSession";
 import { useAutoSave } from "./useAutoSave";
+import { unpackageSketch } from "../core/sketch-packager";
 const settings = reactive({ autoSaveEnabled: true, autoSaveInterval: 30 });
 const mocks = vi.hoisted(() => ({
   saveProject: vi.fn<() => Promise<boolean | null>>(async () => null),
@@ -95,6 +96,50 @@ it("only exits after the current edits have been saved", async () => {
   expect(session.state.project.value).toBeNull();
   expect(session.actions.clearLayers).toHaveBeenCalledOnce();
 });
+
+it("asks to save a newly imported project when leaving without editing it", async () => {
+  const session = createEditorSession();
+  session.runtime.capabilities.getStage = () =>
+    ({ batchDraw: vi.fn() }) as unknown as Konva.Stage;
+  vi.mocked(unpackageSketch).mockResolvedValueOnce({
+    manifest: {
+      version: 1,
+      project: {
+        id: "source",
+        name: "Imported sketch",
+        width: 1,
+        height: 1,
+        createdAt: "",
+        updatedAt: "",
+      },
+      layers: [],
+      assetRefs: [],
+    },
+    rasterLayers: new Map(),
+  });
+  mocks.saveProject.mockResolvedValue(true);
+  const life = useProjectLifecycle(session);
+  const exports = useEditorExport(session);
+
+  expect(await life.importProject(new Uint8Array([1]))).toBe(true);
+  const importedId = session.state.project.value?.id;
+  expect(importedId).toEqual(expect.any(String));
+  expect(importedId).not.toBe("source");
+  expect(mocks.saveProject).not.toHaveBeenCalled();
+
+  await life.goBack(exports.handleSave);
+
+  expect(mocks.confirm).toHaveBeenCalledOnce();
+  expect(mocks.saveProject).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: importedId, name: "Imported sketch (导入)" }),
+    expect.any(Array),
+    expect.any(Map),
+    expect.anything(),
+    expect.any(Array),
+    expect.any(Map)
+  );
+  expect(session.state.currentView.value).toBe("gallery");
+});
 it("keeps edits made during an asynchronous save dirty and prevents overlapping writes", async () => {
   let complete!: (value: boolean) => void;
   mocks.saveProject.mockImplementationOnce(
@@ -174,6 +219,7 @@ it("preserves restored pixels when saving as soon as a sketch opens", async () =
   }));
   try {
     expect(await life.openProject("p1")).toBe(true);
+    expect(session.state.isDirty.value).toBe(false);
     expect(await edits.handleSave()).toBe(true);
     expect(written).toBe("red");
   } finally {

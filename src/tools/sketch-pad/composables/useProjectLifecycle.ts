@@ -39,7 +39,8 @@ export function useProjectLifecycle(session: EditorSession) {
   async function restoreProject(
     request: number,
     manifest: HybridSketchFile,
-    rasters: Map<string, Uint8Array>
+    rasters: Map<string, Uint8Array>,
+    isImported = false
   ): Promise<boolean> {
     const images = new Map<string, ImageBitmap>();
     try {
@@ -57,6 +58,7 @@ export function useProjectLifecycle(session: EditorSession) {
       state.activeLayerId.value = manifest.layers[0]?.id ?? "";
       actions.clearHistory();
       actions.resetSelection();
+      state.isDirty.value = isImported;
       state.currentView.value = "editor";
 
       // KonvaCanvas 在挂载时同步建层。下一次用户输入前填好像素。
@@ -69,7 +71,6 @@ export function useProjectLifecycle(session: EditorSession) {
         ctx.drawImage(image, 0, 0);
       }
       runtime.capabilities.getStage()?.batchDraw();
-      state.isDirty.value = false;
       return true;
     } finally {
       for (const image of images.values()) image.close();
@@ -174,7 +175,7 @@ export function useProjectLifecycle(session: EditorSession) {
       thumbnailPath: undefined,
     };
     try {
-      if (!(await restoreProject(request, manifest, rasterLayers)))
+      if (!(await restoreProject(request, manifest, rasterLayers, true)))
         return false;
       customMessage.success("导入成功");
       return true;

@@ -385,7 +385,7 @@ sequenceDiagram
 
 - `openProject(id)`: 读清单和位图 → 解码 PNG → 切换到编辑视图 → 画布挂载后立即填入像素。加载期间若改选草图，仅最后一次选择生效。
 - `createProject(data)`: 创建元数据 → 根据设置创建默认图层（填充 + 位图 + 可选对象）→ 切换到编辑视图。
-- `importProject(bytes)`: 解包 .aiosk → 注册内嵌原图并重建引用 → 生成新项目 ID → 复用打开草图的位图恢复流程。
+- `importProject(bytes)`: 解包 .aiosk → 注册内嵌原图并重建引用 → 生成新项目 ID → 复用打开草图的位图恢复流程。新副本标记为待保存，自动保存或返回画廊时走普通草稿流程。
 - `goBack(saveCallback)`: 带未保存提示的返回画廊逻辑。
 
 ### 4.4. useEditorExport

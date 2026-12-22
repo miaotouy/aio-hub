@@ -469,6 +469,13 @@
   min-height: var(--message-summary-height);
   align-content: center;
 }
+/* The group-tail indicator supplies the waiting row's height before text arrives. */
+.compact-frame
+  > .segment-content:has(> .streaming-indicator)
+  > .chat-message
+  > .message-surface {
+  min-height: 0;
+}
 .chat-message-rows
   .process-step
   > .message-body

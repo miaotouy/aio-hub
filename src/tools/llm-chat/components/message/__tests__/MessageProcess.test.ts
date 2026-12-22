@@ -77,7 +77,7 @@ it("follows a growing live group, pauses for reading and resumes when reopened; 
   };
   const wrapper = mount(MessageProcess, {
     props: { process },
-    slots: { default: "content" },
+    slots: { default: () => h("button", "Tool details") },
   });
   try {
     await flushPromises();
@@ -114,7 +114,12 @@ it("follows a growing live group, pauses for reading and resumes when reopened; 
     const floor = () =>
       viewport.element.style.getPropertyValue("--live-height");
     expect(floor()).toBe("200px");
-    await viewport.trigger("click");
+    await viewport.get(".process-steps button").trigger("click");
+    // The closing transition can report the previous height before reaching
+    // the collapsed size. Both measurements must leave the viewport free to shrink.
+    resize();
+    resize(80);
+    await nextTick();
     expect(floor()).toBe("");
     viewport.element.scrollTop = 300;
     await viewport.trigger("scroll");
@@ -148,6 +153,8 @@ it("follows a growing live group, pauses for reading and resumes when reopened; 
     expect(top).toBe(2000);
     height = 2400;
     resize();
+    await nextTick();
+    expect(floor()).toBe("200px");
     expect(top).toBe(2200);
     await wrapper.setProps({
       process: { ...process, active: false, expanded: false },

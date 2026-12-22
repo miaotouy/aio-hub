@@ -120,6 +120,20 @@ describe("useAgentStorage 私有资产目录", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("草稿添加同名文件时保留已保存附件的字节", async () => {
+    const storage = useAgentStorage();
+    const original = await storage.saveAgentAsset(
+      "a", "assets/pic.png", new Uint8Array([1])
+    );
+    const added = await storage.saveAgentAsset(
+      "a", "assets/pic.png", new Uint8Array([2]), { keepExisting: true }
+    );
+
+    expect(added).not.toBe(original);
+    expect(await storage.readAgentAsset("a", original)).toEqual(new Uint8Array([1]));
+    expect(await storage.readAgentAsset("a", added)).toEqual(new Uint8Array([2]));
+  });
+
   it("递归列出 assets 目录下的文件（相对 Agent 目录）", async () => {
     mocks.dirs.add(`${AGENT_ROOT}/assets`);
     mocks.dirs.add(`${AGENT_ROOT}/assets/sub`);

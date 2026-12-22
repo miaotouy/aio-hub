@@ -20,6 +20,8 @@ import { createModuleLogger } from "@/utils/logger";
 import { useLlmProfilesStore } from "@/tools/llm-api/stores/llmProfiles";
 import { useAgentStore } from "../stores/agentStore";
 import { useWorldbookStore } from "@/tools/llm-chat/stores/worldbookStore";
+import { normalizeRelativePath } from "@/tools/llm-chat/core/context-utils/preset-attachment-resolver";
+import { referencesAgentAsset } from "../agentAssetReferences";
 import { AgentCategory, normalizeAgentCategory } from "../types/agent";
 import type { ChatAgent } from "../types/agent";
 import PresetMessageEditor from "../components/PresetMessageEditor.vue";
@@ -31,6 +33,7 @@ import {
   useAgentAvatar,
   isAgentIconFilename,
 } from "../composables/useAgentAvatar";
+import { useAgentStorage } from "../composables/useAgentStorage";
 import type { AgentAsset } from "../types/agent";
 
 const logger = createModuleLogger("agent-manager/detail");
@@ -77,11 +80,14 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 const agentStore = useAgentStore();
+const agentStorage = useAgentStorage();
 const worldbookStore = useWorldbookStore();
 const profilesStore = useLlmProfilesStore();
 const { resolveAgentAvatarUrl, listAvatarHistory, saveAvatarFile, deleteAvatarFile } =
   useAgentAvatar();
 const draft = ref<ChatAgent | null>(null);
+const saving = ref(false);
+const removedAssetFiles = new Map<string, string>();
 
 /** 保存快照：与 draft 序列化不一致即视为有未保存修改。 */
 const savedSnapshot = ref("");
@@ -183,13 +189,26 @@ onMounted(async () => {
 });
 
 onBeforeRouteLeave(async () => {
-  if (!isDirty.value) return true;
-  const confirmed = await customDialog({
+  if (saving.value) return false;
+  const confirmed = !isDirty.value || (await customDialog({
     title: t("tools.agent-manager.AgentDetail.未保存标题"),
     message: t("tools.agent-manager.AgentDetail.未保存说明"),
     confirmButtonText: t("tools.agent-manager.AgentDetail.离开"),
     cancelButtonText: t("tools.agent-manager.AgentDetail.继续编辑"),
-  });
+  }));
+  if (confirmed && draft.value && removedAssetFiles.size) {
+    const agent = draft.value;
+    const savedAssets = agentStore.getAgentById(agent.id)?.assets ?? [];
+    const keptPaths = assetPaths([...savedAssets, ...(agent.assets ?? [])]);
+    // 只清理本次新增、随后又从草稿移走的文件。
+    const failed = await cleanRemovedAssetFiles(agent.id, keptPaths);
+    if (failed.length) {
+      customMessage(
+        `${t("tools.agent-manager.AgentAssets.删除文件失败")} · ${failed.join(", ")}`,
+        "warning"
+      );
+    }
+  }
   return confirmed;
 });
 
@@ -289,7 +308,7 @@ function clearAvatar(): void {
 }
 
 async function save() {
-  if (!draft.value) return;
+  if (!draft.value || saving.value) return;
   if (
     !draft.value.displayName?.trim() ||
     !draft.value.name.trim() ||
@@ -300,8 +319,9 @@ async function save() {
     return;
   }
 
+  saving.value = true;
   try {
-    await agentStore.updateAgent(draft.value.id, {
+    const saved = await agentStore.updateAgent(draft.value.id, {
       ...draft.value,
       displayName: draft.value.displayName.trim(),
       name: draft.value.name.trim(),
@@ -309,8 +329,24 @@ async function save() {
       presetMessages: draft.value.presetMessages || [],
       presetGroups: draft.value.presetGroups || [],
     });
-    customMessage(t("tools.agent-manager.AgentDetail.保存成功"), "success");
+    if (!saved) throw new Error("Agent no longer exists");
     savedSnapshot.value = JSON.stringify(draft.value);
+
+    if (removedAssetFiles.size) {
+      const keptPaths = assetPaths(saved.assets ?? []);
+      const failed = await cleanRemovedAssetFiles(saved.id, keptPaths);
+      for (const path of keptPaths) removedAssetFiles.delete(path);
+      if (failed.length) {
+        customMessage(
+          t("tools.agent-manager.AgentAssets.保存后删除失败", {
+            files: failed.join(" · "),
+          }),
+          "warning"
+        );
+        return;
+      }
+    }
+    customMessage(t("tools.agent-manager.AgentDetail.保存成功"), "success");
     router.back();
   } catch (error) {
     logger.error("保存智能体失败", error);
@@ -318,21 +354,46 @@ async function save() {
       t("tools.agent-manager.AgentDetail.保存失败"),
       "error"
     );
+  } finally {
+    saving.value = false;
   }
 }
 
+function assetPaths(assets: AgentAsset[]): Set<string> {
+  return new Set(assets.map((asset) => normalizeRelativePath(asset.path)));
+}
+
+async function cleanRemovedAssetFiles(
+  agentId: string,
+  keptPaths: Set<string>
+): Promise<string[]> {
+  const failed: string[] = [];
+  for (const [path, filename] of removedAssetFiles) {
+    if (keptPaths.has(path)) continue;
+    try {
+      await agentStorage.deleteAgentAsset(agentId, path);
+      removedAssetFiles.delete(path);
+    } catch {
+      failed.push(filename);
+    }
+  }
+  return failed;
+}
+
 /**
- * 资产删除后级联清理 draft 内的引用：预设消息 presetAttachments 与
- * 开局消息 attachments 中匹配该资产 id 的条目同步移除，避免悬空引用。
+ * 确认后同时更新草稿的资产登记、预设与开局附件；保存成功后清理原件。
  */
 function handleAssetRemoved(asset: AgentAsset): void {
-  if (!draft.value) return;
+  if (!draft.value || saving.value) return;
+  const assets = draft.value.assets ?? [];
+  draft.value.assets = assets.filter((item) => item.id !== asset.id);
+  removedAssetFiles.set(normalizeRelativePath(asset.path), asset.filename);
   if (draft.value.presetMessages?.length) {
     draft.value.presetMessages = draft.value.presetMessages.map((message) => {
       const attachments = message.presetAttachments;
       if (!attachments?.length) return message;
       const remaining = attachments.filter(
-        (attachment) => attachment.assetId !== asset.id
+        (attachment) => !referencesAgentAsset(attachment, asset, assets)
       );
       return remaining.length === attachments.length
         ? message
@@ -343,12 +404,9 @@ function handleAssetRemoved(asset: AgentAsset): void {
     draft.value.greetings = draft.value.greetings.map((greeting) => {
       const attachments = greeting.attachments;
       if (!Array.isArray(attachments) || !attachments.length) return greeting;
-      const remaining = attachments.filter((item) => {
-        if (item && typeof item === "object" && "assetId" in item) {
-          return (item as { assetId?: unknown }).assetId !== asset.id;
-        }
-        return true;
-      });
+      const remaining = attachments.filter(
+        (item) => !referencesAgentAsset(item, asset, assets)
+      );
       return remaining.length === attachments.length
         ? greeting
         : { ...greeting, attachments: remaining };
@@ -377,6 +435,7 @@ function handleAssetRemoved(asset: AgentAsset): void {
         data-testid="agent-save"
         :title="t('tools.agent-manager.AgentDetail.保存')"
         :aria-label="t('tools.agent-manager.AgentDetail.保存')"
+        :disabled="!draft || saving"
         @click="save"
       >
         <Save :size="20" />
@@ -387,7 +446,7 @@ function handleAssetRemoved(asset: AgentAsset): void {
       <SegmentedTabs v-model="activeTab" :tabs="tabs" />
     </nav>
 
-    <main v-if="draft" class="editor">
+    <main v-if="draft" class="editor" :inert="saving">
       <section
         v-show="activeTab === 'basic'"
         class="tab-panel"

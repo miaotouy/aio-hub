@@ -620,12 +620,12 @@
         "取消": "Cancel",
         "保存": "Save",
         "删除": "Delete asset",
-        "删除确认": "Delete this asset file? This cannot be undone.",
-        "删除确认引用": "This asset is still referenced (",
+        "删除确认": "Saving this agent will permanently delete the file and remove its attachment references. Discarding your edits will keep them.",
+        "删除确认引用": "{description}\n\nReferences: {references}",
         "预设消息引用": "preset messages",
         "开局消息引用": "greeting messages",
         "删除文件失败": "Failed to delete the asset file",
-        "删除成功": "Asset deleted. Save the agent to apply reference cleanup."
+        "保存后删除失败": "Agent saved. Tap Save again to retry deleting: {files}"
       },
       "Parameters": {
         "运行参数": "Generation parameters",

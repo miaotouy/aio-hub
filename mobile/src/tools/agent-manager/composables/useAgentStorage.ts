@@ -236,18 +236,32 @@ export function useAgentStorage() {
   async function saveAgentAsset(
     agentId: string,
     relativePath: string,
-    data: Uint8Array
+    data: Uint8Array,
+    options: { keepExisting?: boolean } = {}
   ): Promise<string> {
     try {
-      const safePath = sanitizeRelativePath(relativePath);
+      let safePath = sanitizeRelativePath(relativePath);
       if (!safePath) throw new Error("INVALID_ASSET_PATH");
       const agentDir = await ensureAgentDir(agentId);
-      const fullPath = await join(agentDir, safePath);
+      let fullPath = await join(agentDir, safePath);
       const parentDir = getParentDir(fullPath);
       if (!(await exists(parentDir))) {
         await mkdir(parentDir, { recursive: true });
       }
-      await writeFile(fullPath, data);
+      if (options.keepExisting) {
+        const extensionIndex = safePath.lastIndexOf(".");
+        const hasExtension = extensionIndex > safePath.lastIndexOf("/") + 1;
+        const stem = hasExtension ? safePath.slice(0, extensionIndex) : safePath;
+        const extension = hasExtension ? safePath.slice(extensionIndex) : "";
+        let suffix = 2;
+        while (await exists(fullPath)) {
+          safePath = `${stem}-${suffix++}${extension}`;
+          fullPath = await join(agentDir, safePath);
+        }
+        await writeFile(fullPath, data, { createNew: true });
+      } else {
+        await writeFile(fullPath, data);
+      }
       return safePath;
     } catch (error) {
       errorHandler.handle(error as Error, {

@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   storage: {
     saveAgentAsset: vi.fn(),
     readAgentAsset: vi.fn(),
-    deleteAgentAsset: vi.fn(),
   },
   dialog: vi.fn(),
   message: vi.fn(),
@@ -20,14 +19,6 @@ vi.mock("@/utils/feedback", () => ({
   customMessage: (...args: unknown[]) => mocks.message(...args),
 }));
 
-vi.mock("@/i18n", () => {
-  const useScopedT = (prefix: string) => (key: string) => `${prefix}.${key}`;
-  return {
-    useScopedT,
-    useI18n: () => ({ t: (key: string) => key.split(".").pop() ?? key, useScopedT }),
-  };
-});
-
 // jsdom 没有 createObjectURL
 if (typeof URL.createObjectURL !== "function") {
   Object.defineProperty(URL, "createObjectURL", {
@@ -41,8 +32,11 @@ if (typeof URL.createObjectURL !== "function") {
 }
 
 import { flushPromises, mount } from "@vue/test-utils";
+import { useScopedT } from "@/i18n";
 import type { AgentAsset, AgentAssetGroup } from "../../types/agent";
 import AgentAssetsSection from "../AgentAssetsSection.vue";
+
+const tAsset = useScopedT("tools.agent-manager.AgentAssets");
 
 function asset(overrides: Partial<AgentAsset> = {}): AgentAsset {
   return {
@@ -96,7 +90,8 @@ describe("AgentAssetsSection", () => {
     expect(mocks.storage.saveAgentAsset).toHaveBeenCalledWith(
       "agent-1",
       "assets/hero.png",
-      expect.any(Uint8Array)
+      expect.any(Uint8Array),
+      { keepExisting: true }
     );
     const emitted = wrapper.emitted("update:assets");
     expect(emitted).toHaveLength(1);
@@ -128,11 +123,14 @@ describe("AgentAssetsSection", () => {
     expect((emitted[0][0] as AgentAsset[])[1].id).toBe("pic-2");
   });
 
-  it("删除资产时级联确认并通知页面清理引用", async () => {
+  it("删除确认按消息统计引用，忽略其他附件", async () => {
     const target = asset({ id: "pic", path: "assets/pic.png" });
     const wrapper = mountSection({
       assets: [target],
-      presetMessages: [{ presetAttachments: [{ assetId: "pic" }] }],
+      presetMessages: [
+        { presetAttachments: [{ assetId: "pic" }] },
+        { presetAttachments: [{ assetId: "pic" }] },
+      ],
       greetings: [{ attachments: [{ assetId: "pic" }, { assetId: "other" }] }],
     });
 
@@ -141,39 +139,10 @@ describe("AgentAssetsSection", () => {
       .trigger("click");
     await flushPromises();
 
-    // 确认弹窗带引用摘要
-    expect(mocks.dialog).toHaveBeenCalledTimes(1);
-    expect(mocks.dialog.mock.calls[0][0].message).toContain("×1");
-    expect(mocks.storage.deleteAgentAsset).toHaveBeenCalledWith(
-      "agent-1",
-      "assets/pic.png"
-    );
-    expect(wrapper.emitted("update:assets")![0][0]).toEqual([]);
-    expect(wrapper.emitted("asset-removed")![0][0]).toMatchObject({
-      id: "pic",
-    });
-  });
-
-  it("引用摘要为空时使用通用确认文案", async () => {
-    const wrapper = mountSection({ assets: [asset()] });
-    await wrapper
-      .find('[data-testid="agent-asset-delete-pic"]')
-      .trigger("click");
-    await flushPromises();
-
-    expect(mocks.dialog.mock.calls[0][0].message).not.toContain("×");
-  });
-
-  it("用户取消删除时不移除资产", async () => {
-    mocks.dialog.mockResolvedValue(false);
-    const wrapper = mountSection({ assets: [asset()] });
-    await wrapper
-      .find('[data-testid="agent-asset-delete-pic"]')
-      .trigger("click");
-    await flushPromises();
-
-    expect(mocks.storage.deleteAgentAsset).not.toHaveBeenCalled();
-    expect(wrapper.emitted("update:assets")).toBeUndefined();
+    const { message } = mocks.dialog.mock.calls[0][0];
+    expect(message).toContain(`${tAsset("预设消息引用")}×2`);
+    expect(message).toContain(`${tAsset("开局消息引用")}×1`);
+    expect(wrapper.emitted("asset-removed")).toEqual([[target]]);
   });
 
   it("编辑资产描述与分组后回写", async () => {

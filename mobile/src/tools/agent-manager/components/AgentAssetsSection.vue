@@ -10,6 +10,7 @@ import {
 } from "lucide-vue-next";
 import { customDialog, customMessage } from "@/utils/feedback";
 import { useI18n } from "@/i18n";
+import { referencesAgentAsset } from "../agentAssetReferences";
 import { useAgentStorage } from "../composables/useAgentStorage";
 import type {
   AgentAsset,
@@ -30,7 +31,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "update:assets": [assets: AgentAsset[]];
-  /** 删除已确认且文件清理成功后通知页面级联清理引用。 */
+  /** 删除确认后，由页面更新草稿并在保存后清理文件。 */
   "asset-removed": [asset: AgentAsset];
 }>();
 
@@ -156,8 +157,7 @@ function inferAssetType(mimeType?: string, filename?: string): AgentAssetType {
 }
 
 /** 资产 id 即宏 Handle；对齐桌面语义用文件基名，冲突时追加序号。 */
-function uniqueAssetId(filename: string): string {
-  const existing = new Set(props.assets.map((asset) => asset.id));
+function uniqueAssetId(filename: string, existing: Set<string>): string {
   const base =
     filename.replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "-") || "asset";
   if (!existing.has(base)) return base;
@@ -174,16 +174,20 @@ async function onAddFiles(event: Event): Promise<void> {
   adding.value = true;
   try {
     const records: AgentAsset[] = [];
+    const ids = new Set(props.assets.map((asset) => asset.id));
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const savedPath = await agentStorage.saveAgentAsset(
           props.agentId,
           `assets/${file.name}`,
-          bytes
+          bytes,
+          { keepExisting: true }
         );
+        const id = uniqueAssetId(file.name, ids);
+        ids.add(id);
         records.push({
-          id: uniqueAssetId(file.name),
+          id,
           filename: file.name,
           path: savedPath,
           type: inferAssetType(file.type, file.name),
@@ -244,16 +248,19 @@ function toggleExpand(asset: AgentAsset): void {
 }
 
 /** 扫描预设消息与开局消息对该资产的引用，返回可读摘要或空串。 */
-function collectAttachmentReferences(assetId: string): string {
+function collectAttachmentReferences(asset: AgentAsset): string {
   const presetMessages = props.presetMessages ?? [];
   const greetings = props.greetings ?? [];
   const presetCount = presetMessages.filter((message) =>
     (message.presetAttachments ?? []).some(
-      (attachment) => attachment.assetId === assetId
+      (attachment) => referencesAgentAsset(attachment, asset, props.assets)
     )
   ).length;
   const greetingCount = greetings.filter((greeting) =>
-    normalizeGreetingRefs(greeting.attachments).includes(assetId)
+    Array.isArray(greeting.attachments) &&
+    greeting.attachments.some((attachment) =>
+      referencesAgentAsset(attachment, asset, props.assets)
+    )
   ).length;
   if (!presetCount && !greetingCount) return "";
   const parts: string[] = [];
@@ -265,54 +272,23 @@ function collectAttachmentReferences(assetId: string): string {
     parts.push(
       `${t("tools.agent-manager.AgentAssets.开局消息引用")}×${greetingCount}`
     );
-  return parts.join("，");
-}
-
-function normalizeGreetingRefs(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const ids: string[] = [];
-  for (const item of value) {
-    if (item && typeof item === "object" && "assetId" in item) {
-      const id = (item as { assetId?: unknown }).assetId;
-      if (typeof id === "string") ids.push(id);
-    }
-  }
-  return ids;
+  return parts.join(" · ");
 }
 
 async function removeAsset(asset: AgentAsset): Promise<void> {
-  const references = collectAttachmentReferences(asset.id);
-  const confirmText = references
-    ? `${t("tools.agent-manager.AgentAssets.删除确认引用")}${references}`
-    : t("tools.agent-manager.AgentAssets.删除确认");
+  const references = collectAttachmentReferences(asset);
+  const description = t("tools.agent-manager.AgentAssets.删除确认");
   const confirmed = await customDialog({
     title: t("tools.agent-manager.AgentAssets.删除"),
-    message: confirmText,
+    message: references
+      ? t("tools.agent-manager.AgentAssets.删除确认引用", {
+          description,
+          references,
+        })
+      : description,
   });
-  if (!confirmed) return;
-  try {
-    await agentStorage.deleteAgentAsset(props.agentId, asset.path);
-  } catch {
-    customMessage(
-      t("tools.agent-manager.AgentAssets.删除文件失败"),
-      "error"
-    );
-    return;
-  }
-  const url = previewUrls.value.get(asset.id);
-  if (url) {
-    URL.revokeObjectURL(url);
-    previewUrls.value.delete(asset.id);
-  }
-  emit(
-    "update:assets",
-    props.assets.filter((item) => item.id !== asset.id)
-  );
-  emit("asset-removed", asset);
-  customMessage(t("tools.agent-manager.AgentAssets.删除成功"), "success");
+  if (confirmed) emit("asset-removed", asset);
 }
-
-defineExpose({ collectAttachmentReferences });
 </script>
 
 <template>

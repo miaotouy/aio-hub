@@ -101,8 +101,10 @@ export const useAgentStore = defineStore("agent-manager", () => {
       id: agentId,
     };
     migrateAgentSchema(updated);
-    agents.value[index] = updated;
     await storage.saveAgent(updated);
+    agents.value = agents.value.map((agent) =>
+      agent.id === agentId ? updated : agent
+    );
     return updated;
   }
 

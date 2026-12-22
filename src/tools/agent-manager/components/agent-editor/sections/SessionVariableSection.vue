@@ -15,39 +15,39 @@
 -->
 
 <script setup lang="ts">
-import { inject, watchEffect } from "vue";
+import { inject, computed } from "vue";
+import type { VariableConfig } from "@/shared/chat/types/sessionVariable";
 import { InfoFilled } from "@element-plus/icons-vue";
 import VariableTreeEditor from "./VariableTreeEditor.vue";
 
-const editForm = inject<any>("agent-edit-form");
-
-// 使用 watchEffect 而非一次性初始化，确保 editForm 被异步重置后仍能补全默认值
-watchEffect(() => {
-  if (editForm && !editForm.variableConfig) {
-    editForm.variableConfig = {
+const editForm = inject<{ variableConfig?: VariableConfig }>(
+  "agent-edit-form"
+)!;
+const config = computed<VariableConfig>(
+  () =>
+    editForm.variableConfig ?? {
       enabled: false,
       definitions: [],
       customStyles: "",
-    };
-  }
-});
+    }
+);
+function update(patch: Partial<VariableConfig>) {
+  editForm.variableConfig = { ...config.value, ...patch };
+}
 </script>
 
 <template>
   <div class="session-variable-section">
     <div class="section-header" data-setting-id="sessionVariables">
       <h3>会话变量系统</h3>
-      <el-switch v-model="editForm.variableConfig.enabled" />
+      <el-switch
+        :model-value="config.enabled"
+        @update:model-value="update({ enabled: $event === true })"
+      />
     </div>
 
-    <div
-      class="section-content"
-      :class="{ 'is-disabled': !editForm.variableConfig.enabled }"
-    >
-      <div
-        v-if="!editForm.variableConfig.enabled"
-        class="disabled-overlay-hint"
-      >
+    <div class="section-content" :class="{ 'is-disabled': !config.enabled }">
+      <div v-if="!config.enabled" class="disabled-overlay-hint">
         <el-icon><InfoFilled /></el-icon>
         <span>当前功能已禁用，配置将不会在会话中生效</span>
       </div>
@@ -69,7 +69,8 @@ watchEffect(() => {
           </template>
           <div class="custom-styles-content">
             <el-input
-              v-model="editForm.variableConfig.customStyles"
+              :model-value="config.customStyles"
+              @update:model-value="update({ customStyles: $event })"
               type="textarea"
               :rows="5"
               placeholder=".svar-badge { ... }"
@@ -79,7 +80,10 @@ watchEffect(() => {
         </el-collapse-item>
       </el-collapse>
 
-      <VariableTreeEditor v-model="editForm.variableConfig.definitions" />
+      <VariableTreeEditor
+        :model-value="config.definitions"
+        @update:model-value="update({ definitions: $event })"
+      />
     </div>
   </div>
 </template>

@@ -5,8 +5,6 @@ import AgentPresetEditor from "../../assets/AgentPresetEditor.vue";
 import AgentGreetingEditor from "../../assets/AgentGreetingEditor.vue";
 defineProps<{ showGreetings: boolean }>();
 const editForm = inject<any>("agent-edit-form");
-editForm.greetings ??= [];
-editForm.presetGroups ??= [];
 </script>
 <template>
   <div class="prompt-section">

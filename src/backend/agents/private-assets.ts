@@ -23,6 +23,7 @@ import {
   AGENT_ASSET_MAX_BYTES,
   AGENT_ASSET_INPUT_DIRECTORY,
   AGENT_ASSET_READ_BYTES,
+  type AgentAssetSourceInfo,
   type AgentAssetRestoreResult,
   type AgentPrivateAssetInfo,
   type AgentAssetRemoval,
@@ -84,6 +85,16 @@ function agentId(value: unknown): string {
   if (!isAgentId(value)) invalid("智能体标识无效");
   relativeApplicationPath(value);
   return value;
+}
+function removalPath(value: unknown, explicitThumbnail = false) {
+  const relative = relativeApplicationPath(value);
+  if (
+    !relative.startsWith("assets/") ||
+    (relative.startsWith("assets/.") &&
+      !(explicitThumbnail && relative.startsWith("assets/.thumbnails/")))
+  )
+    invalid("请选择 assets 目录内的资源");
+  return relative;
 }
 /** One owner for private Agent resource files, native media preparation and accepted mutations. */
 export class AgentPrivateAssets {
@@ -181,7 +192,21 @@ export class AgentPrivateAssets {
       fields(value, ["agentId", "path", "offset", "length"]);
       return this.read(value, context.signal);
     }
+    if (name === "version") {
+      fields(value, ["agentId", "path"]);
+      return this.fileVersion(value.agentId, removalPath(value.path, true));
+    }
+    if (name === "inspectSource") {
+      fields(value, ["fileName", "source"]);
+      return this.inspectSource(value.source, text(value.fileName), context);
+    }
     invalid();
+  }
+  private async fileVersion(id: unknown, relative: string) {
+    const info = await optionalStat(await this.target(id, relative, true));
+    if (!info) return null;
+    if (!info.isFile() || info.isSymbolicLink()) invalid("请选择普通资产文件");
+    return version(info);
   }
   private async filePath(id: unknown, relative: unknown, signal: AbortSignal) {
     const target = await this.target(id, relative),
@@ -352,7 +377,7 @@ export class AgentPrivateAssets {
       }),
     };
   }
-  async readSource(value: unknown, context: ToolCallContext): Promise<Buffer> {
+  private async resolveSource(value: unknown) {
     const source = this.sourcePath(value),
       real = await canonicalPath(source);
     if (path.relative(source, real))
@@ -367,11 +392,41 @@ export class AgentPrivateAssets {
       );
     else if (withinPath(real, realRoot))
       invalid("请选择应用数据目录外的原始文件");
-    const file = await fs.open(real, "r");
+    return source;
+  }
+  private async sourceStat(source: string, expectedVersion?: string) {
+    const info = await optionalStat(source);
+    if (!info || (expectedVersion && version(info) !== expectedVersion))
+      invalid("来源文件已移走或修改，请重新选择文件");
+    if (!info.isFile() || info.size > AGENT_ASSET_MAX_BYTES)
+      invalid("资产需为 256 MiB 以内的普通文件");
+    return info;
+  }
+  private async inspectSource(
+    value: unknown,
+    fileName: string,
+    context: ToolCallContext
+  ): Promise<AgentAssetSourceInfo> {
+    const source = await this.resolveSource(value);
+    const info = await this.sourceStat(source);
+    const stamp = version(info);
+    const mimeType = await detectAssetMime(source, fileName);
+    await this.sourceStat(source, stamp);
+    context.signal.throwIfAborted();
+    return { path: source, version: stamp, size: info.size, mimeType };
+  }
+  async readSource(
+    value: unknown,
+    context: ToolCallContext,
+    expectedVersion?: string
+  ): Promise<Buffer> {
+    const source = await this.resolveSource(value);
+    const initial = await this.sourceStat(source, expectedVersion);
+    const file = await fs.open(source, "r");
     try {
       const before = await file.stat();
-      if (!before.isFile() || before.size > AGENT_ASSET_MAX_BYTES)
-        invalid("资产需为 256 MiB 以内的普通文件");
+      if (version(initial) !== version(before))
+        invalid("来源文件读取期间发生变化，请重新选择");
       const bytes = Buffer.alloc(before.size + 1);
       let size = 0;
       while (size < bytes.length) {
@@ -388,7 +443,7 @@ export class AgentPrivateAssets {
       if (
         size !== before.size ||
         version(before) !== version(await file.stat()) ||
-        path.relative(real, await canonicalPath(source)) ||
+        path.relative(source, await canonicalPath(source)) ||
         version(before) !== version(await fs.lstat(source))
       )
         invalid("来源文件读取期间发生变化，请重新选择");
@@ -642,11 +697,21 @@ export class AgentPrivateAssets {
     context: ToolCallContext
   ): Promise<AgentPrivateAssetInfo> {
     object(value);
-    fields(value, ["agentId", "fileName", "customId", "source"]);
+    fields(value, [
+      "agentId",
+      "fileName",
+      "customId",
+      "source",
+      "sourceVersion",
+    ]);
     const id = agentId(value.agentId),
       fileName = relativeApplicationPath(value.fileName);
     if (fileName.includes("/")) invalid();
     this.sourcePath(value.source);
+    const sourceVersion =
+      value.sourceVersion === undefined
+        ? undefined
+        : text(value.sourceVersion, 512);
     if (value.customId !== undefined) text(value.customId, 512);
     const relative = this.base(id) + "/assets",
       folder = applicationPath(this.root, relative);
@@ -654,7 +719,11 @@ export class AgentPrivateAssets {
       [applicationPath(this.root, "agent-manager/agents")],
       context.signal,
       async () => {
-        const bytes = await this.readSource(value.source, context);
+        const bytes = await this.readSource(
+          value.source,
+          context,
+          sourceVersion
+        );
         context.signal.throwIfAborted();
         const access = await this.access(id, context);
         const entries = await fs
@@ -697,6 +766,7 @@ export class AgentPrivateAssets {
           );
         });
         let warning: string | undefined;
+        let thumbnailVersion: string | undefined;
         try {
           const mime = await detectAssetMime(target, name),
             type = mime.startsWith("image/")
@@ -733,6 +803,7 @@ export class AgentPrivateAssets {
                 context,
                 this.journals
               );
+              thumbnailVersion = version(await fs.lstat(thumbnail));
             }
           }
         } catch (error) {
@@ -767,7 +838,12 @@ export class AgentPrivateAssets {
           )
             invalid("资产在保存后变化，请检查文件");
           context.signal.throwIfAborted();
-          return { ...info, ...(warning ? { warning } : {}) };
+          return {
+            ...info,
+            version: version(saved),
+            ...(thumbnailVersion ? { thumbnailVersion } : {}),
+            ...(warning ? { warning } : {}),
+          };
         } catch (error) {
           throw new ToolRecoveryError(
             "AGENT_ASSET_SAVED",
@@ -786,7 +862,7 @@ export class AgentPrivateAssets {
     context: ToolCallContext
   ): Promise<AgentAssetRemoval> {
     object(value);
-    fields(value, ["agentId", "paths"]);
+    fields(value, ["agentId", "paths", "expectedVersions"]);
     const id = agentId(value.agentId);
     if (
       !Array.isArray(value.paths) ||
@@ -794,14 +870,16 @@ export class AgentPrivateAssets {
       value.paths.length > 256
     )
       invalid("请选择 1 至 256 个资产");
+    const expected = value.expectedVersions;
+    if (expected !== undefined) object(expected);
     const paths = [
       ...new Set(
-        (value.paths as unknown[]).map((p) => relativeApplicationPath(p))
+        (value.paths as unknown[]).map((p) =>
+          removalPath(p, expected !== undefined)
+        )
       ),
     ];
-    for (const name of paths)
-      if (!name.startsWith("assets/") || name.startsWith("assets/."))
-        invalid("请选择 assets 目录内的原始资源");
+    if (expected) for (const relative of paths) text(expected[relative], 512);
     if (!this.ports)
       throw new ToolRuntimeError(
         "AGENT_ASSET_UNAVAILABLE",
@@ -834,6 +912,7 @@ export class AgentPrivateAssets {
             try {
               if (item) {
                 if (
+                  (expected && expected[relative] !== item.version) ||
                   version(
                     await fs.lstat(await this.target(id, relative, true))
                   ) !== item.version
@@ -843,7 +922,7 @@ export class AgentPrivateAssets {
               }
               result.removed.push(relative);
               // Imported batches own their previews; a nested file must not delete a root sibling preview.
-              if (path.posix.dirname(relative) === "assets") {
+              if (!expected && path.posix.dirname(relative) === "assets") {
                 const thumbnail =
                   "assets/.thumbnails/" +
                   stem(path.posix.basename(relative)) +
@@ -910,6 +989,8 @@ export class AgentPrivateAssets {
       path: "读取资产路径",
       list: "读取资产列表",
       read: "读取资产内容",
+      version: "读取资产文件版本",
+      inspectSource: "检查本机资产来源",
       import: "上传资产",
       restore: "恢复导入资产",
       remove: "删除资产",

@@ -15,20 +15,23 @@
 -->
 
 <script setup lang="ts">
-import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
-import { ref, computed, watch, defineAsyncComponent } from "vue";
+import {
+  ref,
+  computed,
+  watch,
+  defineAsyncComponent,
+  onBeforeUnmount,
+} from "vue";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { generateAssetDescriptions } from "../../services/agentAssetDescriptionService";
 import { useAssetDescriptionGeneration } from "./useAssetDescriptionGeneration";
 import AgentAssetDescriptionSettingsDialog from "./AgentAssetDescriptionSettingsDialog.vue";
-import { convertFileSrc } from "@/platform/native/core";
 import { Plus } from "@element-plus/icons-vue";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { useClipboard } from "@vueuse/core";
 import { customMessage } from "@/utils/customMessage";
-import { createModuleLogger } from "@/utils/logger";
 import DropZone from "@/components/common/DropZone.vue";
 import type {
   AgentAsset,
@@ -49,7 +52,6 @@ import AgentMediaPreview from "./AgentMediaPreview.vue";
 const TranscriptionSettings = defineAsyncComponent(
   () => import("@/tools/transcription/components/TranscriptionSettings.vue")
 );
-const logger = createModuleLogger("AgentAssetsManager");
 const imageViewer = useImageViewer();
 const { copy } = useClipboard();
 
@@ -71,7 +73,6 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   (e: "update:modelValue", value: AgentAsset[]): void;
   (e: "update:assetGroups", value: AssetGroup[]): void;
-  (e: "physical-change"): void;
 }>();
 
 // 核心逻辑 Composable
@@ -79,11 +80,18 @@ const manager = useAgentAssetsManager(props, emit);
 const errorHandler = createModuleErrorHandler("AgentAssetDescription");
 const descriptionSettingsVisible = ref(false);
 const transcriptionSettingsVisible = ref(false);
+let pendingDescriptions:
+  Map<string, { snapshot: AgentAsset; description: string }> | undefined;
 const generation = useAssetDescriptionGeneration({
   agentId: () => props.agentId,
-  active: () => props.active && !props.disabled,
+  active: () => manager.canEdit.value,
   groups: () => manager.assetGroups.value,
-  apply: manager.applyGeneratedDescription,
+  apply: (snapshot, description) => {
+    if (!pendingDescriptions || !manager.canApplyGeneratedDescription(snapshot))
+      return false;
+    pendingDescriptions.set(snapshot.path, { snapshot, description });
+    return true;
+  },
 });
 
 const generateDescription = (asset: AgentAsset, signal: AbortSignal) => {
@@ -105,9 +113,9 @@ const generateDescription = (asset: AgentAsset, signal: AbortSignal) => {
 };
 
 const runDescriptionBatch = async (overwrite = false, retry = false) => {
-  if (generation.running.value || !props.active || props.disabled) return;
-  const agentId = props.agentId;
-  const target = retry
+  if (generation.running.value || !manager.canEdit.value) return;
+  const draft = manager.assetDraft.value;
+  const candidates = retry
     ? generation.failed.value.map((job) => ({ ...job.asset }))
     : manager.filteredAssets.value
         .filter(
@@ -117,13 +125,19 @@ const runDescriptionBatch = async (overwrite = false, retry = false) => {
         )
         .filter((asset) => overwrite || !asset.description?.trim())
         .map((asset) => ({ ...asset }));
+  const target = candidates.filter(
+    (asset) => !manager.getDraftPreview(asset.path)
+  );
+  const stagedCount = candidates.length - target.length;
   if (!target.length) {
-    customMessage.info("当前范围的资产已有描述");
+    customMessage.info(
+      stagedCount ? "新添加的资产可在详情中填写描述" : "当前范围的资产已有描述"
+    );
     return;
   }
   try {
     await ElMessageBox.confirm(
-      `将 ${target.length} 个资产的内容发送给对应的转写模型，生成短描述。${overwrite || retry ? "已有描述将由本次结果更新。" : "结果填入空描述。"}完成后请保存智能体。`,
+      `将 ${target.length} 个资产的内容发送给对应的转写模型，生成短描述。${overwrite || retry ? "已有描述将由本次结果更新。" : "结果填入空描述。"}${stagedCount ? `另有 ${stagedCount} 个新添加的资产可在详情中填写描述。` : ""}`,
       retry ? "重试失败项" : overwrite ? "重新生成描述" : "补全资产描述",
       {
         confirmButtonText: "开始生成",
@@ -132,8 +146,25 @@ const runDescriptionBatch = async (overwrite = false, retry = false) => {
         type: overwrite ? "warning" : "info",
       }
     );
-    if (agentId !== props.agentId || !props.active) return;
+    if (
+      draft !== manager.assetDraft.value ||
+      !manager.canEdit.value ||
+      generation.running.value
+    )
+      return;
+    const batch = new Map<
+      string,
+      { snapshot: AgentAsset; description: string }
+    >();
+    pendingDescriptions = batch;
     await generation.run(target, overwrite || retry);
+    if (pendingDescriptions !== batch) return;
+    pendingDescriptions = undefined;
+    const skipped = manager.applyGeneratedDescriptions(batch);
+    for (const job of generation.jobs.value) {
+      if (job.status === "succeeded" && skipped.has(job.asset.path))
+        job.status = "skipped";
+    }
   } catch (error) {
     if (error === "cancel" || error === "close") return;
     errorHandler.error(error, "启动描述生成失败");
@@ -156,6 +187,7 @@ const updateTranscriptionSettingsVisible = async (visible: boolean) => {
     transcriptionSettingsVisible.value = true;
     return;
   }
+  const draft = manager.assetDraft.value;
   try {
     // Persist the debounced editor state before the next description reads bindings.
     const { useTranscriptionStore } =
@@ -164,7 +196,8 @@ const updateTranscriptionSettingsVisible = async (visible: boolean) => {
     await store.init();
     await store.saveConfig();
     transcriptionSettingsVisible.value = false;
-    if (props.active) descriptionSettingsVisible.value = true;
+    if (manager.canEdit.value && draft === manager.assetDraft.value)
+      descriptionSettingsVisible.value = true;
   } catch (error) {
     errorHandler.error(error, "保存转写配置失败");
   }
@@ -173,14 +206,6 @@ const updateTranscriptionSettingsVisible = async (visible: boolean) => {
 // 弹窗状态
 const editDialogVisible = ref(false);
 const editingAsset = ref<AgentAsset | null>(null);
-watch(
-  () => [props.agentId, props.active] as const,
-  () => {
-    editDialogVisible.value = false;
-    descriptionSettingsVisible.value = false;
-    transcriptionSettingsVisible.value = false;
-  }
-);
 
 const groupEditDialogVisible = ref(false);
 const editingGroup = ref<AssetGroup | null>(null);
@@ -192,6 +217,62 @@ const mediaPreviewUrl = ref("");
 const mediaPreviewPoster = ref("");
 const mediaPreviewType = ref<AssetType>("file");
 const mediaPreviewTitle = ref("");
+const previewedAsset = ref<AgentAsset>();
+let previewRequest = 0;
+let viewedImageUrl: string | undefined;
+
+const closePreview = () => {
+  previewRequest++;
+  mediaPreviewVisible.value = false;
+  previewedAsset.value = undefined;
+  if (
+    viewedImageUrl &&
+    imageViewer.state.value.originalImages[0] === viewedImageUrl
+  )
+    imageViewer.hide();
+  viewedImageUrl = undefined;
+};
+watch([manager.assetDraft, () => props.agentId, () => props.active], () => {
+  pendingDescriptions = undefined;
+  generation.clear();
+  editDialogVisible.value = false;
+  groupEditDialogVisible.value = false;
+  batchMoveDialogVisible.value = false;
+  descriptionSettingsVisible.value = false;
+  transcriptionSettingsVisible.value = false;
+  closePreview();
+});
+onBeforeUnmount(() => {
+  pendingDescriptions = undefined;
+  closePreview();
+});
+watch(manager.assets, () => {
+  if (editingAsset.value && !manager.findAsset(editingAsset.value))
+    editDialogVisible.value = false;
+  if (previewedAsset.value && !manager.findAsset(previewedAsset.value))
+    closePreview();
+});
+watch(manager.assetGroups, (groups) => {
+  if (
+    editingGroup.value &&
+    !groups.some(({ id }) => id === editingGroup.value?.id)
+  )
+    groupEditDialogVisible.value = false;
+});
+const childDialogOpen = computed(
+  () =>
+    editDialogVisible.value ||
+    groupEditDialogVisible.value ||
+    batchMoveDialogVisible.value ||
+    descriptionSettingsVisible.value ||
+    transcriptionSettingsVisible.value ||
+    mediaPreviewVisible.value ||
+    (!!viewedImageUrl && imageViewer.state.value.visible)
+);
+const editingDraftAsset = computed(
+  () =>
+    !!editingAsset.value && !!manager.getDraftPreview(editingAsset.value.path)
+);
 
 // 处理资产点击
 const handleAssetClick = (asset: AgentAsset) => {
@@ -204,29 +285,23 @@ const handleAssetClick = (asset: AgentAsset) => {
 
 // 预览资产
 const handlePreview = async (asset: AgentAsset) => {
-  const url = await manager.getAssetUrl(asset);
-  if (!url) return;
-
+  const request = ++previewRequest;
+  const [url, poster] = await Promise.all([
+    manager.getAssetUrl(asset.path),
+    asset.type === "audio" && asset.thumbnailPath
+      ? manager.getAssetUrl(asset.thumbnailPath)
+      : "",
+  ]);
+  if (!url || request !== previewRequest || !manager.findAsset(asset)) return;
+  previewedAsset.value = asset;
   if (asset.type === "image") {
+    viewedImageUrl = url;
     imageViewer.show(url);
   } else {
     mediaPreviewType.value = asset.type;
     mediaPreviewUrl.value = url;
-    mediaPreviewPoster.value = "";
+    mediaPreviewPoster.value = poster;
     mediaPreviewTitle.value = asset.filename || "预览";
-
-    if (asset.type === "audio" && asset.thumbnailPath) {
-      try {
-        const fullPath = await getAgentPrivateAssetPath(
-          props.agentId,
-          asset.thumbnailPath
-        );
-        mediaPreviewPoster.value = convertFileSrc(fullPath);
-      } catch (error) {
-        logger.warn("加载预览封面失败", error);
-      }
-    }
-
     mediaPreviewVisible.value = true;
   }
 };
@@ -310,7 +385,7 @@ const dropZoneHint = computed(() => {
 <template>
   <div
     class="agent-assets-manager"
-    :class="{ 'is-disabled': disabled }"
+    :class="{ 'is-disabled': !manager.canEdit.value }"
     @paste="manager.handlePaste"
   >
     <!-- 侧边栏：分组 -->
@@ -404,16 +479,14 @@ const dropZoneHint = computed(() => {
           :stroke-width="4"
         />
         <div class="description-progress-summary">
-          已填入 {{ generation.succeeded.value }} 项<span
+          {{ generation.running.value ? "已生成" : "已填入" }}
+          {{ generation.succeeded.value }} 项<span
             v-if="generation.skipped.value"
           >
             · 跳过
             {{ generation.skipped.value }} 项（已有描述或资产已更改）</span
           ><span v-if="generation.failed.value.length">
             · 失败 {{ generation.failed.value.length }} 项</span
-          >
-          <span v-if="generation.succeeded.value">
-            · 请保存智能体以保留描述</span
           >
         </div>
         <details
@@ -477,7 +550,7 @@ const dropZoneHint = computed(() => {
           placeholder="上传到当前分组"
           :hint="dropZoneHint"
           :icon="Plus"
-          :disabled="disabled || !agentId"
+          :disabled="!manager.canEdit.value || childDialogOpen"
           emit-files
           prefer-file-objects
           @drop="manager.handleFileUpload"
@@ -507,7 +580,8 @@ const dropZoneHint = computed(() => {
       :asset="editingAsset"
       :sorted-groups="manager.sortedGroups.value"
       :generate-description="generateDescription"
-      :generation-disabled="generation.running.value || disabled"
+      :generation-disabled="generation.running.value || !manager.canEdit.value"
+      :staged="editingDraftAsset"
       @description-settings="descriptionSettingsVisible = true"
       @save="handleSaveEdit"
     />

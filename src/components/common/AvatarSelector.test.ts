@@ -4,11 +4,22 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { expect, it, vi } from "vitest";
 import AvatarSelector from "./AvatarSelector.vue";
 
-const remove = vi.hoisted(() => vi.fn());
+const { remove, invoke, showOpenDialog, readClipboard } = vi.hoisted(() => ({
+  remove: vi.fn(),
+  invoke: vi.fn(),
+  showOpenDialog: vi.fn(),
+  readClipboard: vi.fn(),
+}));
 vi.mock("@/platform", () => ({
   BaseDirectory: { AppData: 1 },
   readDirectory: async () => [{ isFile: true, name: "avatar.png" }],
   removeFileOrDir: remove,
+  getExtname: async () => "png",
+  invoke,
+  showOpenDialog,
+}));
+vi.mock("@/platform/browser", () => ({
+  getBrowserClipboard: () => ({ read: readClipboard }),
 }));
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { success: vi.fn() },
@@ -68,4 +79,74 @@ it("deletes an owned avatar using its local filename and clears the matching sel
   expect(remove).toHaveBeenCalledWith(`${directory}/avatar.png`, {
     baseDir: 1,
   });
+});
+
+it("routes upload, paste and history removal through the optional draft", async () => {
+  remove.mockClear();
+  invoke.mockClear();
+  showOpenDialog.mockResolvedValue("C:/Pictures/upload.png");
+  const image = new Blob(["image"], { type: "image/png" });
+  readClipboard.mockResolvedValue([
+    { types: ["image/png"], getType: async () => image },
+  ]);
+  const fileDraft = {
+    stage: vi
+      .fn()
+      .mockResolvedValueOnce("upload.png")
+      .mockResolvedValueOnce("paste.png"),
+    markRemoval: vi.fn().mockResolvedValue(undefined),
+    preview: (name: string) =>
+      name === "upload.png" ? "blob:upload" : undefined,
+  };
+  const wrapper = mount(AvatarSelector, {
+    props: {
+      entityId: "one",
+      storageSubdirectory: directory,
+      modelValue: "upload.png",
+      avatarHistory: ["upload.png"],
+      fileDraft,
+    },
+    global: {
+      stubs: {
+        BaseDialog: { template: '<div><slot name="content" /></div>' },
+        ElButton: { template: "<button><slot /></button>" },
+        ElButtonGroup: { template: "<div><slot /></div>" },
+        ElInput: true,
+        ElTooltip: {
+          props: ["content"],
+          template: '<span :data-tooltip="content"><slot /></span>',
+        },
+        ElIcon: true,
+        Avatar: { props: ["src"], template: '<img :src="src" />' },
+        IconPresetSelector: true,
+      },
+    },
+  });
+  expect(wrapper.get("img").attributes("src")).toBe("blob:upload");
+  await wrapper.get('[data-tooltip="上传专属头像"] button').trigger("click");
+  await flushPromises();
+  await wrapper
+    .get('[data-tooltip="从剪贴板粘贴图片"] button')
+    .trigger("click");
+  await flushPromises();
+  await wrapper.get(".delete-overlay").trigger("click");
+  await flushPromises();
+  expect(fileDraft.stage.mock.calls).toEqual([
+    ["C:/Pictures/upload.png", "png"],
+    [image, "png"],
+  ]);
+  expect(fileDraft.markRemoval).toHaveBeenCalledWith("upload.png");
+  expect(wrapper.emitted("update:modelValue")).toEqual([
+    ["upload.png"],
+    ["paste.png"],
+    [""],
+  ]);
+  expect(wrapper.emitted("update:avatarHistory")).toEqual([
+    [["upload.png"]],
+    [["paste.png", "upload.png"]],
+    [[]],
+  ]);
+  expect(invoke).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  wrapper.unmount();
 });

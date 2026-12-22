@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
+import { shallowRef } from "vue";
 const mocks = vi.hoisted(() => ({ path: vi.fn() }));
 vi.mock("../../../services/agentPrivateAssetClient", () => ({
   getAgentPrivateAssetPath: mocks.path,
@@ -60,4 +61,18 @@ it("keeps the new asset preview when an earlier lookup finishes late", async () 
   resolve("C:/one.png");
   await flushPromises();
   expect(wrapper.get("img").attributes("src")).toBe("asset:C:/two.png");
+});
+
+it("uses the session's staged preview and refreshes it after a draft change", async () => {
+  const draft = shallowRef({ preview: (): string => "blob:first" });
+  const wrapper = mount(Thumbnail, {
+    props: { agentId: "test-agent", assetPath: "draft:one" },
+    global: { provide: { "agent-asset-draft": draft } },
+  });
+  wrappers.push(wrapper);
+  expect(wrapper.get("img").attributes("src")).toBe("blob:first");
+  draft.value = { preview: () => "blob:next" };
+  await flushPromises();
+  expect(wrapper.get("img").attributes("src")).toBe("blob:next");
+  expect(mocks.path).not.toHaveBeenCalled();
 });

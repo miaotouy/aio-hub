@@ -71,7 +71,7 @@ const greetings = computed<GreetingMessage[]>({
 // 编辑器对话框状态
 const editorVisible = ref(false);
 const isEditMode = ref(false);
-const editingIndex = ref<number>(-1);
+const editingId = ref<string>();
 const editorInitialForm = ref<{
   role: MessageRole;
   name?: string;
@@ -88,7 +88,7 @@ function cloneGreetings(): GreetingMessage[] {
 
 function addGreeting() {
   isEditMode.value = false;
-  editingIndex.value = -1;
+  editingId.value = undefined;
   editorInitialForm.value = {
     role: "assistant",
     name:
@@ -105,7 +105,7 @@ function editGreeting(index: number) {
   if (!greeting) return;
 
   isEditMode.value = true;
-  editingIndex.value = index;
+  editingId.value = greeting.id;
   editorInitialForm.value = {
     role: greeting.role,
     name: greeting.name || "",
@@ -121,26 +121,23 @@ function handleEditorSave(form: {
 }) {
   const next = cloneGreetings();
 
-  if (isEditMode.value && editingIndex.value >= 0) {
-    // 编辑模式：更新现有条目
-    next[editingIndex.value] = {
-      ...next[editingIndex.value],
-      role: form.role as "assistant" | "user",
-      name: form.name || undefined,
-      content: form.content,
-    };
+  const changes = {
+    role: form.role as GreetingMessage["role"],
+    name: form.name || undefined,
+    content: form.content,
+  };
+  if (editingId.value) {
+    const index = next.findIndex((greeting) => greeting.id === editingId.value);
+    if (index < 0) throw new Error("原开局消息已删除，请重新打开编辑器");
+    next[index] = { ...next[index], ...changes };
   } else {
-    // 添加模式：新增条目
-    next.push({
-      id: `greeting-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`,
-      name: form.name || undefined,
-      role: form.role as "assistant" | "user",
-      content: form.content,
-    });
+    const id = `greeting-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+    next.push({ id, ...changes });
+    editingId.value = id;
+    isEditMode.value = true;
   }
 
   greetings.value = next;
-  editorVisible.value = false;
 }
 
 function removeGreeting(index: number) {
@@ -300,7 +297,7 @@ function truncateText(text: string, maxLength: number): string {
       :llm-think-rules="editForm?.llmThinkRules"
       :rich-text-style-options="editForm?.richTextStyleOptions"
       editor-mode="greeting"
-      @save="handleEditorSave"
+      :save-message="handleEditorSave"
     />
   </div>
 </template>

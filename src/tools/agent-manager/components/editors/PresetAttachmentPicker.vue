@@ -167,7 +167,7 @@
 
 <script setup lang="ts">
 import { resolveMediaSource, type MediaSourceLease } from "@/utils/mediaSource";
-import { ref, computed, onBeforeUnmount } from "vue";
+import { ref, computed, inject, onBeforeUnmount, type ShallowRef } from "vue";
 import type { PresetAttachmentRef } from "@/shared/chat/types/message";
 import type { AgentAsset } from "../../../../shared/agents/types";
 import { Close, Check } from "@element-plus/icons-vue";
@@ -176,6 +176,7 @@ import FileIcon from "@/components/common/FileIcon.vue";
 import VideoViewer from "@/components/common/VideoViewer.vue";
 import { convertAgentAssetToUrl } from "../../utils/agentAssetUtils";
 import { useImageViewer } from "@/composables/useImageViewer";
+import type { AgentAssetDraft } from "../../services/agentAssetDraft";
 
 interface Props {
   /** 已选附件列表 (v-model) */
@@ -196,6 +197,10 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<Emits>();
 
 const imageViewer = useImageViewer();
+const assetDraft = inject<ShallowRef<AgentAssetDraft | undefined> | null>(
+  "agent-asset-draft",
+  null
+);
 
 // ============================================================================
 // 资产选择器
@@ -295,33 +300,24 @@ function resetSearch() {
 function getAssetResolvedUrl(assetId: string): string {
   const asset = props.availableAssets.find((a) => a.id === assetId);
   if (!asset) return "";
+  const stagedUrl = assetDraft?.value?.preview(asset.path);
+  if (stagedUrl) return stagedUrl;
   if (!props.agentId) return "";
   return convertAgentAssetToUrl(props.agentId, asset.path) || "";
 }
 
-/** 获取所有图片附件的 URL 列表（用于 ImageViewer 列表浏览） */
-const imageAttachmentUrls = computed(() => {
-  if (!props.modelValue?.length) return [];
-  return props.modelValue
-    .filter((ref) => getAssetFileType(ref.assetId) === "image")
-    .map((ref) => getAssetResolvedUrl(ref.assetId))
-    .filter(Boolean);
-});
-
-/** 获取所有图片附件的 assetId 列表（与 URL 列表一一对应） */
-const imageAttachmentIds = computed(() => {
-  if (!props.modelValue?.length) return [];
-  return props.modelValue
-    .filter((ref) => getAssetFileType(ref.assetId) === "image")
-    .map((ref) => ref.assetId);
-});
-
 /** 点击图片缩略图：打开 ImageViewer */
 function handlePreviewImage(assetId: string) {
-  const urls = imageAttachmentUrls.value;
-  if (urls.length === 0) return;
-  const idx = imageAttachmentIds.value.indexOf(assetId);
-  imageViewer.show(urls, Math.max(0, idx));
+  const images = props.modelValue
+    .filter((ref) => getAssetFileType(ref.assetId) === "image")
+    .map((ref) => ({ id: ref.assetId, url: getAssetResolvedUrl(ref.assetId) }))
+    .filter(({ url }) => url);
+  const index = images.findIndex(({ id }) => id === assetId);
+  if (index >= 0)
+    imageViewer.show(
+      images.map(({ url }) => url),
+      index
+    );
 }
 
 // 视频预览状态

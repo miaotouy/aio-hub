@@ -13,6 +13,8 @@ import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
   AGENT_ASSET_INPUT_DIRECTORY,
+  type AgentAssetSourceInfo,
+  type AgentPrivateAssetInfo,
   type AgentAssetRestoreResult,
 } from "../../shared/runtime/agent-assets";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
@@ -104,6 +106,95 @@ afterEach(async () => {
     throw Error("Unsafe cleanup");
   await fs.rm(home, { recursive: true, force: true });
 });
+
+it("previews a native source without publishing it and rejects a replaced source", async () => {
+  const args = {
+    agentId: "one",
+    fileName: "picture.png",
+    source: { kind: "path", path: external },
+  };
+  const source = await query<AgentAssetSourceInfo>("inspectSource", {
+    fileName: args.fileName,
+    source: args.source,
+  });
+  expect(source).toMatchObject({
+    path: external,
+    mimeType: "image/png",
+    size: pixel.length,
+  });
+  expect(await query("list", { agentId: "one" })).toEqual([]);
+
+  const task = await run("import", { ...args, sourceVersion: source.version });
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const published = task.result as unknown as AgentPrivateAssetInfo;
+  expect(published.version).toBe(
+    await query("version", { agentId: "one", path: published.path })
+  );
+  expect(published.thumbnailVersion).toBeTruthy();
+
+  await fs.rename(external, external + ".old");
+  await fs.writeFile(external, "different bytes");
+  const changed = await run("import", {
+    ...args,
+    sourceVersion: source.version,
+  });
+  expect(changed.status).toBe("failed");
+  expect(changed.error?.message).toContain("请重新选择文件");
+  expect(await query("list", { agentId: "one" })).toHaveLength(1);
+});
+
+it("recycles only files that match the recorded version and leaves unrelated thumbnails alone", async () => {
+  const agentId = "one";
+  const old = "assets/old.png",
+    changed = "assets/changed.png";
+  const thumb = await put(
+    "agent-manager/agents/one/assets/.thumbnails/old.jpg",
+    pixel
+  );
+  const oldFile = await put("agent-manager/agents/one/" + old, pixel);
+  const changedFile = await put("agent-manager/agents/one/" + changed, pixel);
+  const expectedVersions = {
+    [old]: await query<string>("version", { agentId, path: old }),
+    [changed]: await query<string>("version", { agentId, path: changed }),
+  };
+  await fs.writeFile(changedFile, "new contents");
+  const task = await run("remove", {
+    agentId,
+    paths: [changed, old],
+    expectedVersions,
+  });
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  expect(task.result).toMatchObject({
+    removed: [old],
+    failed: [{ path: changed }],
+  });
+  expect(trash).toHaveBeenCalledTimes(1);
+  expect(trash).toHaveBeenCalledWith(oldFile);
+  expect(await fs.readFile(changedFile, "utf8")).toBe("new contents");
+  expect(await fs.readFile(thumb)).toEqual(pixel);
+});
+
+it("does not claim a pre-existing thumbnail in a publication receipt", async () => {
+  const thumbnailPath = "assets/.thumbnails/picture.jpg";
+  const thumbnail = await put(
+    "agent-manager/agents/one/" + thumbnailPath,
+    pixel
+  );
+  const task = await run("import", await stagedInput());
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const published = task.result as unknown as AgentPrivateAssetInfo;
+  expect(published.path).toBe("assets/picture.png");
+  expect(published.thumbnailVersion).toBeUndefined();
+
+  const cleaned = await run("remove", {
+    agentId: "one",
+    paths: [published.path],
+    expectedVersions: { [published.path]: published.version! },
+  });
+  expect(cleaned.result).toMatchObject({ removed: [published.path] });
+  expect(await fs.readFile(thumbnail)).toEqual(pixel);
+});
+
 // Public contracts: one-time private input, stable publication, original source safety and partial effects.
 it("consumes private staged input once and exposes the saved media", async () => {
   const args = await stagedInput();

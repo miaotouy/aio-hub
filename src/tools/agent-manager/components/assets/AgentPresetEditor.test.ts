@@ -1,10 +1,16 @@
-import { textMessageParts } from "../../../../shared/chat/content";
-import { shallowMount, flushPromises } from "@vue/test-utils";
+import {
+  getMessageText,
+  textMessageParts,
+} from "../../../../shared/chat/content";
+import { mount, shallowMount, flushPromises } from "@vue/test-utils";
+import { defineComponent, h, nextTick, reactive, watch } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import AgentPresetEditor from "./AgentPresetEditor.vue";
 import PresetCompositionCard from "./PresetCompositionCard.vue";
 import PresetMessageCard from "./PresetMessageCard.vue";
+import AgentPresetBatchDialog from "./AgentPresetBatchDialog.vue";
 import { readText, writeText } from "@/platform/native/clipboard";
 
 vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
@@ -29,6 +35,11 @@ vi.mock("./usePresetTokenCalculator", async () => {
     }),
   };
 });
+const confirmOverwrite = vi.hoisted(() => vi.fn().mockResolvedValue("confirm"));
+vi.mock("element-plus", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("element-plus")>()),
+  ElMessageBox: { confirm: confirmOverwrite },
+}));
 vi.mock("./PresetCompositionCard.vue", () => ({
   default: {
     name: "PresetCompositionCard",
@@ -48,7 +59,12 @@ vi.mock("./PresetGroupPanel.vue", () => ({ default: {} }));
 vi.mock("./PresetGroupEditDialog.vue", () => ({ default: {} }));
 vi.mock("./STPresetImportDialog.vue", () => ({ default: {} }));
 vi.mock("./AgentPresetBatchDialog.vue", () => ({ default: {} }));
-vi.mock("../editors/PresetMessageEditor.vue", () => ({ default: {} }));
+vi.mock("../editors/PresetMessageEditor.vue", () => ({
+  default: {
+    props: ["initialForm", "saveMessage"],
+    template: "<div />",
+  },
+}));
 vi.mock(
   "@/tools/user-profile-manager/components/user-profile/EditUserProfileDialog.vue",
   () => ({ default: {} })
@@ -288,4 +304,99 @@ it("automatically persists placeholder cards while keeping dynamic targets out o
   expect(
     (emitted[emitted.length - 1][0] as ChatMessageNode[]).map((m) => m.type)
   ).toEqual(["chat_history"]);
+});
+
+it("imports messages, groups and source anchors in one draft update and follows undo and redo", async () => {
+  anchorState.definitions = [{ id: "chat_history", kind: "placeholder" }];
+  const draft = reactive({
+    presetMessages: messages(),
+    presetGroups: [
+      { id: "g", name: "Choice", selectionMode: "radio", enabled: true },
+    ] as PresetMessageGroup[],
+    presetSources: [] as string[],
+  });
+  const before = copy(draft);
+  const snapshots: (typeof before)[] = [];
+  const persist = vi.fn();
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        watch(draft, () => snapshots.push(copy(draft)), { deep: true });
+        return () =>
+          h(AgentPresetEditor, {
+            agent: draft,
+            modelValue: draft.presetMessages,
+            "onUpdate:modelValue": (value) => {
+              draft.presetMessages = value;
+            },
+            savePresetMessages: persist,
+            savePresetMessage: persist,
+          });
+      },
+    }),
+    {
+      shallow: true,
+      global: {
+        provide: { "agent-editor-history": {} },
+        renderStubDefaultSlot: true,
+        stubs: {
+          AgentPresetEditor: false,
+          ElDropdown: { name: "ElDropdown", template: "<div><slot /></div>" },
+        },
+      },
+    }
+  );
+  wrappers.push(wrapper);
+  await nextTick();
+  expect(snapshots).toHaveLength(0);
+
+  const importedGroup = {
+    id: "new",
+    name: "New group",
+    enabled: true,
+    selectionMode: "checkbox",
+  };
+  vi.mocked(readText).mockResolvedValue(
+    JSON.stringify({
+      messages: [{ role: "system", content: "imported", groupId: "new" }],
+      groups: [importedGroup],
+      presetSources: ["tool_instructions"],
+    })
+  );
+  wrapper
+    .findAllComponents({ name: "ElDropdown" })
+    .find((item) => item.find('[aria-label="粘贴预设消息"]').exists())!
+    .vm.$emit("command", "preset");
+  await flushPromises();
+  expect(snapshots).toHaveLength(1);
+  const imported = snapshots[0];
+  expect(imported.presetGroups).toEqual([importedGroup]);
+  expect(imported.presetSources).toEqual(["tool_instructions"]);
+  expect(
+    imported.presetMessages.some(
+      (message) =>
+        message.groupId === "new" && getMessageText(message) === "imported"
+    )
+  ).toBe(true);
+
+  Object.assign(draft, copy(before));
+  await nextTick();
+  expect(wrapper.getComponent(PresetCompositionCard).props("message").id).toBe(
+    "a"
+  );
+  expect(snapshots).toHaveLength(2);
+  Object.assign(draft, copy(imported));
+  await nextTick();
+  expect(wrapper.findComponent(PresetCompositionCard).exists()).toBe(false);
+  expect(snapshots).toHaveLength(3);
+
+  const batch = wrapper.getComponent(AgentPresetBatchDialog);
+  const remaining = draft.presetMessages.filter(
+    (message) => message.type === "chat_history"
+  );
+  batch.vm.$emit("save", remaining);
+  await nextTick();
+  expect(snapshots).toHaveLength(4);
+  expect(draft.presetMessages).toEqual(remaining);
+  expect(persist).not.toHaveBeenCalled();
 });

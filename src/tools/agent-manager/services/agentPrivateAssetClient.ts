@@ -5,6 +5,8 @@ import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
   AGENT_ASSET_INPUT_DIRECTORY,
+  type AgentAssetFileVersion,
+  type AgentAssetSourceInfo,
   type AgentAssetRestoreResult,
   type AgentAssetRestoreFile,
   type AgentPrivateAssetInfo,
@@ -93,11 +95,35 @@ export function collectAgentAsset(input: {
     { agentId, assetId, group, name, ...(description ? { description } : {}) }
   );
 }
-export const removeAgentPrivateAssets = (agentId: string, paths: string[]) =>
+export const removeAgentPrivateAssets = (
+  agentId: string,
+  paths: string[],
+  expectedVersions?: Readonly<Record<string, string>>
+) =>
   executeAgentTask<AgentAssetRemoval>(AGENT_ASSET_TOOL, "remove", {
     agentId,
     paths,
+    ...(expectedVersions ? { expectedVersions } : {}),
   });
+export const getAgentPrivateAssetVersion = (agentId: string, path: string) =>
+  query<string | null>("version", { agentId, path });
+
+export const inspectAgentAssetSource = (fileName: string, path: string) =>
+  query<AgentAssetSourceInfo>("inspectSource", {
+    fileName,
+    source: { kind: "path", path },
+  });
+
+export function recycleAgentPrivateAssets(
+  agentId: string,
+  files: AgentAssetFileVersion[]
+) {
+  return removeAgentPrivateAssets(
+    agentId,
+    files.map((file) => file.path),
+    Object.fromEntries(files.map(({ path, version }) => [path, version]))
+  );
+}
 /** Native paths pass through; memory input is written once for backend-owned consumption. */
 export async function withAssetSource<T>(
   input: Blob | string,
@@ -133,7 +159,8 @@ export function importAgentPrivateAsset(
   agentId: string,
   fileName: string,
   input: File | string,
-  customId?: string
+  customId?: string,
+  sourceVersion?: string
 ): Promise<AgentPrivateAssetInfo> {
   return withAssetSource(input, (source, discardUnaccepted) =>
     executeAgentTask<AgentPrivateAssetInfo>(
@@ -143,6 +170,7 @@ export function importAgentPrivateAsset(
         agentId,
         fileName,
         ...(customId ? { customId } : {}),
+        ...(sourceVersion ? { sourceVersion } : {}),
         source: { ...source },
       },
       discardUnaccepted

@@ -44,9 +44,7 @@ vi.mock("@/composables/useLlmProfiles", () => ({
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: { value: "agent-a" } }),
 }));
-vi.mock("@/tools/agent-manager/utils/agentAssetUtils", () => ({
-  resolveAgentAvatarPath: () => "",
-}));
+
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { warning: mocks.warning, error: mocks.error },
 }));
@@ -54,7 +52,9 @@ vi.mock("../../agent-editor/AgentEditor.vue", () => ({
   default: {
     name: "AgentEditor",
     props: ["modelValue"],
+    inject: { changeAssets: { from: "agent-update-assets" } },
     template: `<div>
+    <button data-action="remove" @click="changeAssets([])">移除</button>
     <input data-field="name" v-model="modelValue.name" />
     <input data-field="temperature" type="number" v-model.number="modelValue.parameters.temperature" />
     <input data-field="summaryPrompt" v-if="modelValue.parameters.contextCompression" v-model="modelValue.parameters.contextCompression.summaryPrompt" />
@@ -137,7 +137,7 @@ describe("agent configuration draft persistence", () => {
     mocks.save.mockResolvedValue(undefined);
   });
 
-  it("discards an unsaved nested draft, then saves and reloads parameters and output options", async () => {
+  it("undoes nested changes without a write, then saves and reloads parameters and output options", async () => {
     const original = mocks.agents.get("agent-a")!;
     const wrapper = openDialog({
       saveAgent: mocks.save.mockImplementation(
@@ -157,7 +157,11 @@ describe("agent configuration draft persistence", () => {
     expect(original.parameters?.contextCompression?.summaryPrompt).toBe(
       "original"
     );
-    await wrapper.get("[data-testid=agent-editor-cancel]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-undo]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-undo]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
     expect(mocks.save).not.toHaveBeenCalled();
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
@@ -174,7 +178,8 @@ describe("agent configuration draft persistence", () => {
     await wrapper
       .get("[data-field=visualGuideline]")
       .setValue("saved guideline");
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
     const saved = mocks.save.mock.calls[0][0] as AgentEditData;
     expect(saved.parameters).toMatchObject({
       temperature: 0.9,
@@ -197,7 +202,8 @@ describe("agent configuration draft persistence", () => {
     expect(reopened.element.value).toBe("collapsed");
     reopened.element.selectedIndex = 0;
     await reopened.trigger("change");
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
     expect(mocks.save.mock.calls[1][0].toolDisplay).toBeUndefined();
     expect(
       mocks.save.mock.calls[1][0].defaultToolCallCollapsed
@@ -211,12 +217,101 @@ describe("agent configuration draft persistence", () => {
     wrapper.unmount();
   });
 
+  it("groups typing and a confirmed preset edit separately and supports redo before closing", async () => {
+    const wrapper = openDialog();
+    await flushPromises();
+    const form = wrapper
+      .getComponent({ name: "AgentEditor" })
+      .props("modelValue") as AgentEditData;
+    const input = wrapper.get("[data-field=name]");
+    await input.setValue("edited");
+    await input.setValue("edited name");
+    await input.trigger("focusout");
+    form.presetMessages = [
+      {
+        id: "msg",
+        role: "system",
+        parentId: null,
+        childrenIds: [],
+        status: "complete",
+        timestamp: "2026-01-01",
+        content: [{ id: "text", type: "text", text: "new" }],
+      },
+    ];
+    form.presetSources = ["worldbook"];
+    await flushPromises();
+    const undo = wrapper.get("[data-testid=agent-editor-undo]");
+    const redo = wrapper.get("[data-testid=agent-editor-redo]");
+    await undo.trigger("click");
+    expect(form).toMatchObject({
+      name: "edited name",
+      presetMessages: [],
+      presetSources: [],
+    });
+    await undo.trigger("click");
+    expect(form.name).toBe("agent-a");
+    await redo.trigger("click");
+    await redo.trigger("click");
+    expect(form.presetMessages?.[0].id).toBe("msg");
+    expect(mocks.save).not.toHaveBeenCalled();
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      name: "edited name",
+      presetMessages: [{ id: "msg" }],
+    });
+    wrapper.unmount();
+  });
+  it("undoes a removal and its preset attachment together, then closes without changing the repository", async () => {
+    const original = mocks.agents.get("agent-a")!;
+    original.assets = [
+      {
+        entryId: "asset",
+        id: "rain",
+        path: "assets/rain.png",
+        filename: "rain.png",
+        type: "image",
+      },
+    ];
+    original.presetMessages = [
+      {
+        id: "message",
+        role: "system",
+        content: [],
+        parentId: null,
+        childrenIds: [],
+        status: "complete",
+        timestamp: "2026-01-01",
+        presetAttachments: [{ assetId: "rain" }],
+      },
+    ];
+    const wrapper = openDialog();
+    await flushPromises();
+    const form = wrapper
+      .getComponent({ name: "AgentEditor" })
+      .props("modelValue") as AgentEditData;
+    await wrapper.get("[data-action=remove]").trigger("click");
+    expect(form.assets).toEqual([]);
+    expect(form.presetMessages?.[0].presetAttachments?.length ?? 0).toBe(0);
+    await wrapper.get("[data-testid=agent-editor-undo]").trigger("click");
+    expect(form.assets?.[0].entryId).toBe("asset");
+    expect(form.presetMessages?.[0].presetAttachments).toEqual([
+      { assetId: "rain" },
+    ]);
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
+    expect(mocks.save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
   it("uses create initial data as an editable independent draft", async () => {
     const initialData = agent("template", 0.2);
     const wrapper = openDialog({ mode: "create", agent: null, initialData });
     await flushPromises();
     await wrapper.get("[data-field=temperature]").setValue("0.6");
     await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await flushPromises();
     const saved = mocks.save.mock.calls[0][0] as AgentEditData;
     expect(saved.parameters?.temperature).toBe(0.6);
     expect(initialData.parameters?.temperature).toBe(0.2);
@@ -243,7 +338,8 @@ describe("agent configuration draft persistence", () => {
       (wrapper.get("[data-field=temperature]").element as HTMLInputElement)
         .value
     ).toBe("1.2");
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-field=name]").setValue("Updated");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     expect(mocks.save.mock.calls[1][1]).toMatchObject({
       agentId: "agent-b",
     });
@@ -254,7 +350,7 @@ describe("agent configuration draft persistence", () => {
     await flushPromises();
     await wrapper.get("[data-field=temperature]").setValue("0.95");
     mocks.save.mockRejectedValueOnce(new Error("conflict"));
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0]).toMatchObject({
       repositoryRevision: 3,
@@ -314,7 +410,7 @@ describe("agent configuration draft persistence", () => {
       await flushPromises();
       expect(form.assets).toEqual(assets);
     }
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0]).toMatchObject({
       name: "草稿",
@@ -345,7 +441,7 @@ describe("agent configuration draft persistence", () => {
     form.assetGroups = [];
     await flushPromises();
     form.assetGroups = [group];
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0].assetCollection?.enabled).toBeFalsy();
     wrapper.unmount();
@@ -360,7 +456,7 @@ describe("agent configuration draft persistence", () => {
       repositoryRevision: 4,
     });
     await flushPromises();
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0]).toMatchObject({
       name: "My name",
@@ -386,7 +482,7 @@ describe("agent configuration draft persistence", () => {
     expect(wrapper.find("[data-testid=agent-editor-reload]").exists()).toBe(
       true
     );
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save).not.toHaveBeenCalled();
     mocks.confirm.mockRejectedValueOnce("cancel");
@@ -408,7 +504,8 @@ describe("agent configuration draft persistence", () => {
     expect(wrapper.find("[data-testid=agent-editor-reload]").exists()).toBe(
       false
     );
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-field=name]").setValue("Updated");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     expect(mocks.save.mock.calls[0][0].repositoryRevision).toBe(4);
     wrapper.unmount();
@@ -464,7 +561,8 @@ describe("agent configuration draft persistence", () => {
     );
     const wrapper = openDialog();
     await flushPromises();
-    await wrapper.get("[data-testid=agent-editor-save]").trigger("click");
+    await wrapper.get("[data-field=name]").setValue("Updated");
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({

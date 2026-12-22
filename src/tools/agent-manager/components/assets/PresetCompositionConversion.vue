@@ -117,7 +117,7 @@ function apply() {
       id: members.value[0].id,
       name: props.group.name,
       groupId: undefined,
-      content: "",
+      content: [],
       presetComposition: draft.value,
       isEnabled: props.group.enabled !== false && enabledMembers.length > 0,
     };

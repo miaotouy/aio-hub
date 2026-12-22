@@ -37,6 +37,7 @@ import {
   type PresetSourceAnchor,
 } from "@/shared/chat/anchors";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
+import { getMessageText, textMessageParts } from "@/shared/chat/message-parts";
 import type { PresetMessageGroup } from "../../../../shared/agents/types";
 import {
   isPromptFile,
@@ -45,13 +46,56 @@ import {
 } from "@/tools/llm-chat/services/sillyTavernParser";
 import { cleanupPresetMessageGroupRefs } from "./presetGroupState";
 
+const getStructuralAnchor = (type?: string) =>
+  CONTEXT_ANCHORS.find(
+    (anchor) => anchor.id === type && anchor.kind === "placeholder"
+  );
+
+type StructuralTemplate = Pick<
+  ChatMessageNode,
+  | "role"
+  | "name"
+  | "content"
+  | "presetComposition"
+  | "groupId"
+  | "injectionStrategy"
+  | "modelMatch"
+  | "roleSwitchMatch"
+  | "turnScopedSystem"
+  | "toolCondition"
+>;
+
+function portableTemplate(message: StructuralTemplate): StructuralTemplate {
+  return {
+    role: message.role,
+    name: message.name,
+    content: message.content,
+    presetComposition: message.presetComposition,
+    groupId: message.groupId,
+    injectionStrategy: message.injectionStrategy,
+    modelMatch: message.modelMatch,
+    roleSwitchMatch: message.roleSwitchMatch,
+    turnScopedSystem: message.turnScopedSystem,
+    toolCondition: message.toolCondition,
+  };
+}
+
+interface StructuralPosition {
+  type?: ChatMessageNode["type"];
+  index: number;
+  // Older preset files only provide type and index.
+  isEnabled?: boolean;
+  template?: StructuralTemplate;
+  lastEnabledState?: boolean;
+}
+
 export function usePresetImportExport(options: {
   localMessages: Ref<ChatMessageNode[]>;
   presetGroups: Ref<PresetMessageGroup[]>;
   presetSources: Ref<PresetSourceAnchor[]>;
   moduleConfig?: Ref<AgentModuleConfig>;
   agentName: Ref<string>;
-  onSyncToParent: () => void;
+  onSyncToParent: () => void | Promise<void>;
   importFileInput: Ref<HTMLInputElement | null>;
   /** 当前 Agent 的资产列表（用于检测悬空引用） */
   agentAssets?: Ref<
@@ -77,42 +121,63 @@ export function usePresetImportExport(options: {
     parameters: {},
   });
 
-  const isStructuralAnchor = (type?: string) =>
-    CONTEXT_ANCHORS.some(
-      (anchor) => anchor.id === type && anchor.kind === "placeholder"
-    );
-
-  function replaceMessages(
+  function restoreStructure(
     messages: ChatMessageNode[],
-    sources?: unknown,
     structuralPositions?: unknown
-  ) {
+  ): ChatMessageNode[] {
     const structural = localMessages.value.filter((m) =>
-      isStructuralAnchor(m.type)
+      getStructuralAnchor(m.type)
     );
-    const imported = messages.filter((m) => !isStructuralAnchor(m.type));
-    presetSources.value = [
-      ...new Set([
-        ...(Array.isArray(sources) ? sources.filter(isPresetSourceAnchor) : []),
-        ...imported.map((message) => message.type).filter(isPresetSourceAnchor),
-      ]),
-    ];
-    if (!Array.isArray(structuralPositions)) {
-      localMessages.value = [...structural, ...imported];
-      return;
+    const imported = messages.filter((m) => !getStructuralAnchor(m.type));
+    if (!Array.isArray(structuralPositions))
+      return [...structural, ...imported];
+
+    const positions: StructuralPosition[] = structuralPositions;
+    for (const position of positions) {
+      const anchor = getStructuralAnchor(position?.type);
+      if (!anchor || structural.some((message) => message.type === anchor.id))
+        continue;
+      structural.push({
+        id: `${anchor.id}-placeholder`,
+        parentId: null,
+        childrenIds: [],
+        role: "system",
+        type: position.type,
+        content: textMessageParts(anchor.defaultTemplate ?? ""),
+        status: "complete",
+        isEnabled: true,
+      });
     }
+
     const positioned = structural
       .map((anchor) => {
-        const index = structuralPositions.find(
-          (item) => item?.type === anchor.type
-        )?.index;
+        const position = positions.find((item) => item?.type === anchor.type);
+        const index = position?.index;
+        let restored = anchor;
+        if (typeof position?.isEnabled === "boolean")
+          restored = { ...restored, isEnabled: position.isEnabled };
+        if (
+          position?.template &&
+          getStructuralAnchor(anchor.type)?.hasTemplate
+        ) {
+          const metadata = { ...restored.metadata };
+          delete metadata.lastEnabledState;
+          if (position.lastEnabledState === true)
+            metadata.lastEnabledState = true;
+          restored = importPresetMessage({
+            ...restored,
+            ...portableTemplate(position.template),
+            metadata: Object.keys(metadata).length ? metadata : undefined,
+          });
+        }
         return {
-          anchor,
+          anchor: restored,
           index:
+            typeof index === "number" &&
             Number.isInteger(index) &&
             index >= 0 &&
             index <= imported.length + structural.length - 1
-              ? Number(index)
+              ? index
               : anchor.type === "chat_history"
                 ? Infinity
                 : 0,
@@ -121,7 +186,7 @@ export function usePresetImportExport(options: {
       .sort((a, b) => a.index - b.index);
     for (const { anchor, index } of positioned)
       imported.splice(index, 0, anchor);
-    localMessages.value = imported;
+    return imported;
   }
 
   function cleanMessagesForExport(
@@ -129,7 +194,7 @@ export function usePresetImportExport(options: {
     compatible = false
   ): object {
     const cleanedMessages = messages
-      .filter((m) => !isStructuralAnchor(m.type))
+      .filter((m) => !getStructuralAnchor(m.type))
       .map((m) => {
         const cloned = JSON.parse(
           JSON.stringify(toRaw(compatible ? flattenPresetMessage(m) : m))
@@ -141,32 +206,47 @@ export function usePresetImportExport(options: {
         }
         return cloned;
       });
+    const structuralPositions: StructuralPosition[] = messages.flatMap(
+      (message, index) => {
+        const anchor = getStructuralAnchor(message.type);
+        if (!anchor) return [];
+        return [
+          {
+            type: message.type,
+            index,
+            isEnabled: message.isEnabled !== false,
+            ...(anchor.hasTemplate
+              ? {
+                  template: portableTemplate(
+                    compatible ? flattenPresetMessage(message) : message
+                  ),
+                  lastEnabledState: message.metadata?.lastEnabledState,
+                }
+              : {}),
+          },
+        ];
+      }
+    );
+    const requiredFeatures = requiredPresetFeatures([
+      ...cleanedMessages,
+      ...structuralPositions.flatMap(({ template }) =>
+        template ? [template] : []
+      ),
+    ]);
+    const hasSources =
+      presetSources.value.length > 0 ||
+      messages.some((message) => isPresetSourceAnchor(message.type));
 
     return {
-      version: cleanedMessages.some((message) => message.presetComposition)
-        ? 3
-        : 2,
-      ...(cleanedMessages.some((message) => message.presetComposition)
-        ? {
-            requiredFeatures: requiredPresetFeatures(
-              compatible ? [] : localMessages.value
-            ),
-          }
-        : {}),
+      version: requiredFeatures.length ? 3 : 2,
+      ...(requiredFeatures.length ? { requiredFeatures } : {}),
       groups: toRaw(presetGroups.value),
       ...(moduleConfig && Object.keys(moduleConfig.value).length
         ? { moduleConfig: toRaw(moduleConfig.value) }
         : {}),
-      ...(presetSources.value.length ||
-      messages.some((message) => isPresetSourceAnchor(message.type))
-        ? {
-            presetSources: toRaw(presetSources.value),
-            structuralPositions: messages.flatMap((message, index) =>
-              isStructuralAnchor(message.type)
-                ? [{ type: message.type, index }]
-                : []
-            ),
-          }
+      ...(hasSources ? { presetSources: toRaw(presetSources.value) } : {}),
+      ...(hasSources || structuralPositions.length
+        ? { structuralPositions }
         : {}),
       messages: cleanedMessages,
     };
@@ -190,60 +270,85 @@ export function usePresetImportExport(options: {
     }
   }
 
-  function applyImportedData(importedData: any) {
+  async function importPreset(imported: any) {
+    const data = Array.isArray(imported) ? { messages: imported } : imported;
+    if (!data || typeof data !== "object" || !("messages" in data))
+      throw new Error("数据格式不正确");
     if (
-      importedData &&
-      typeof importedData === "object" &&
-      !Array.isArray(importedData) &&
-      "messages" in importedData
-    ) {
-      // v2+ 格式：含 messages 字段的对象
-      if (
-        !Array.isArray(importedData.messages) ||
-        (importedData.groups !== undefined &&
-          !Array.isArray(importedData.groups))
-      )
-        throw new Error("预设格式无效");
-      const processed = normalizePresetGroupState<ChatMessageNode>(
-        importedData.messages.map((message: ChatMessageNode) =>
-          importPresetMessage(message)
-        ),
-        importedData.groups || []
-      );
-      if (
-        moduleConfig &&
-        importedData.moduleConfig &&
-        typeof importedData.moduleConfig === "object" &&
-        !Array.isArray(importedData.moduleConfig)
-      )
-        moduleConfig.value = mergeAgentModuleConfig(
-          moduleConfig.value,
-          importedData.moduleConfig
+      !Array.isArray(data.messages) ||
+      (data.groups !== undefined && !Array.isArray(data.groups))
+    )
+      throw new Error("预设格式无效");
+
+    const hasDraft =
+      presetSources.value.length ||
+      presetGroups.value.length ||
+      localMessages.value.some((message, index) => {
+        const anchor = getStructuralAnchor(message.type);
+        if (!anchor || message.isEnabled === false) return true;
+        if (!anchor.hasTemplate) return false;
+        const {
+          content: _content,
+          role,
+          ...options
+        } = portableTemplate(message);
+        return (
+          index !== 0 ||
+          getMessageText(message) !== anchor.defaultTemplate ||
+          role !== "system" ||
+          Object.values(options).some(Boolean)
         );
-      presetGroups.value = importedData.groups || [];
-      replaceMessages(
-        processed,
-        importedData.presetSources,
-        importedData.structuralPositions
-      );
-      cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
-      onSyncToParent();
-
-      notifyImportedMessages(processed);
-    } else if (Array.isArray(importedData)) {
-      // v1 格式（纯数组）
-      const processed = importedData.map((message: ChatMessageNode) =>
-        importPresetMessage(message)
-      );
-      replaceMessages(processed);
-      presetGroups.value = [];
-      cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
-      onSyncToParent();
-
-      notifyImportedMessages(processed);
-    } else {
-      customMessage.error("数据格式不正确");
+      });
+    if (hasDraft) {
+      try {
+        await ElMessageBox.confirm(
+          "这将替换当前预设的消息、分组和锚点，确定吗？",
+          "覆盖预设",
+          {
+            type: "warning",
+            confirmButtonText: "覆盖",
+            cancelButtonText: "取消",
+            lockScroll: false,
+          }
+        );
+      } catch {
+        return;
+      }
     }
+
+    const groups: PresetMessageGroup[] = data.groups ?? [];
+    const importedMessages = normalizePresetGroupState<ChatMessageNode>(
+      data.messages.map((message: ChatMessageNode) =>
+        importPresetMessage(message)
+      ),
+      groups
+    );
+    const messages = restoreStructure(
+      importedMessages,
+      data.structuralPositions
+    );
+    const sources = Array.isArray(data.presetSources) ? data.presetSources : [];
+    if (
+      moduleConfig &&
+      data.moduleConfig &&
+      typeof data.moduleConfig === "object" &&
+      !Array.isArray(data.moduleConfig)
+    )
+      moduleConfig.value = mergeAgentModuleConfig(
+        moduleConfig.value,
+        data.moduleConfig
+      );
+    presetGroups.value = groups;
+    presetSources.value = [
+      ...new Set([
+        ...sources.filter(isPresetSourceAnchor),
+        ...messages.map((message) => message.type).filter(isPresetSourceAnchor),
+      ]),
+    ];
+    cleanupPresetMessageGroupRefs(messages, groups);
+    localMessages.value = messages;
+    await onSyncToParent();
+    notifyImportedMessages(importedMessages);
   }
 
   async function handleExport(command: string = "json") {
@@ -307,28 +412,9 @@ export function usePresetImportExport(options: {
           "剪贴板里是单条消息，请选择「粘贴为新消息」"
         );
       }
-      const hasRealMessages =
-        presetSources.value.length ||
-        localMessages.value.some((m) => !isStructuralAnchor(m.type));
-      if (hasRealMessages) {
-        await ElMessageBox.confirm(
-          "这将覆盖当前预设消息和来源锚点，确定吗？",
-          "确认粘贴",
-          {
-            type: "warning",
-            confirmButtonText: "覆盖",
-            cancelButtonText: "取消",
-            lockScroll: false,
-          }
-        ).catch(() => {
-          throw new Error("User cancelled");
-        });
-      }
-
-      applyImportedData(imported);
-    } catch (error: any) {
-      if (error.message !== "User cancelled")
-        customMessage.error(error.message || "粘贴失败");
+      await importPreset(imported);
+    } catch (error) {
+      customMessage.error(error instanceof Error ? error.message : "粘贴失败");
     }
   }
 
@@ -352,7 +438,7 @@ export function usePresetImportExport(options: {
         stImportData.value = parsePromptFile(parsed);
         showSTImportDialog.value = true;
       } else {
-        applyImportedData(parsed);
+        await importPreset(parsed);
       }
     } catch (error) {
       customMessage.error(error instanceof Error ? error.message : "导入失败");

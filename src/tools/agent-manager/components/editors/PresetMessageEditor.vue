@@ -317,7 +317,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, provide } from "vue";
+import { ref, watch, computed, onMounted, provide, inject } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { cloneDeep } from "lodash-es";
 import {
@@ -422,7 +422,7 @@ interface Props {
    */
   editorMode?: PresetEditorMode;
   presetGroups?: PresetMessageGroup[];
-  saveMessage?: (form: MessageForm) => Promise<void>;
+  saveMessage?: (form: MessageForm) => void | Promise<void>;
 }
 
 interface Emits {
@@ -449,6 +449,7 @@ const sourceDefinition = computed(() =>
 const isGreetingMode = computed(() => props.editorMode === "greeting");
 
 const emit = defineEmits<Emits>();
+const inAgentSettings = inject("agent-editor-history", null) != null;
 
 const errorHandler = createModuleErrorHandler("llm-chat/PresetMessageEditor");
 const { settings } = useChatSettings();
@@ -690,24 +691,6 @@ const leaveGuard = ref<InstanceType<typeof PresetInlineLeaveGuard>>();
 const savedBaseline = ref("");
 const protectDraft = ref(false);
 
-// 监听 initialForm 的变化，更新本地表单
-watch(
-  () => props.initialForm,
-  (newForm) => {
-    if (newForm && !props.visible) {
-      form.value = {
-        ...JSON.parse(JSON.stringify(newForm)),
-        presetAttachments: newForm.presetAttachments
-          ? [...newForm.presetAttachments]
-          : [],
-      };
-      injectionStrategyValue.value = newForm.injectionStrategy;
-      modelMatchValue.value = newForm.modelMatch;
-    }
-  },
-  { immediate: true, deep: true }
-);
-
 // 监听对话框打开，重置或设置表单
 watch(
   () => props.visible,
@@ -717,16 +700,13 @@ watch(
       compositionPartId.value = props.initialPartId;
       previewContent.value = ""; // 重置预览缓存，避免显示上次的旧内容
       attachmentPickerRef.value?.resetSearch(); // 重置附件搜索
-      if (props.initialForm) {
-        form.value = {
-          ...JSON.parse(JSON.stringify(props.initialForm)),
-          presetAttachments: props.initialForm.presetAttachments
-            ? [...props.initialForm.presetAttachments]
-            : [],
-        };
-        injectionStrategyValue.value = props.initialForm.injectionStrategy;
-        modelMatchValue.value = props.initialForm.modelMatch;
-      }
+      const initial = cloneDeep(props.initialForm);
+      form.value = {
+        ...initial,
+        presetAttachments: initial.presetAttachments ?? [],
+      };
+      injectionStrategyValue.value = initial.injectionStrategy;
+      modelMatchValue.value = initial.modelMatch;
       protectDraft.value = !!form.value.presetComposition;
       savedBaseline.value = formSnapshot();
     }
@@ -770,6 +750,7 @@ function formSnapshot() {
 }
 async function beforeClose(): Promise<boolean> {
   if (saving.value) return false;
+  if (inAgentSettings) return true;
   if (!protectDraft.value || savedBaseline.value === formSnapshot())
     return true;
   const decision = await leaveGuard.value!.ask();
@@ -784,10 +765,12 @@ function handleEditorKey(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey)) return;
   if (event.key.toLowerCase() === "s") {
     event.preventDefault();
+    event.stopPropagation();
     void handleSave(false);
   }
   if (event.key === "Enter") {
     event.preventDefault();
+    event.stopPropagation();
     void handleSave();
   }
 }
@@ -869,6 +852,15 @@ async function convertToPlain() {
 }
 async function handleSave(close = true): Promise<boolean> {
   if (saving.value) return false;
+  const submittedSnapshot = formSnapshot();
+  if (
+    inAgentSettings &&
+    props.isEditMode &&
+    submittedSnapshot === savedBaseline.value
+  ) {
+    if (close) emit("update:visible", false);
+    return true;
+  }
   try {
     const sourceError = presetSourceTemplateError(
       props.sourceAnchor,
@@ -886,7 +878,6 @@ async function handleSave(close = true): Promise<boolean> {
       return false;
     }
     saving.value = true;
-    const submittedSnapshot = formSnapshot();
     const result = cloneDeep({
       ...form.value,
       roleSwitchMatch: canSwitchRole.value

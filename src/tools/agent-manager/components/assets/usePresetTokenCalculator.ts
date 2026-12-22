@@ -40,7 +40,7 @@ export function usePresetTokenCalculator(options: {
   agentName: Ref<string>;
   effectiveUserProfile: ComputedRef<UserProfile | undefined>;
   agent: Ref<any>;
-  onSyncNeeded: () => void;
+  onSyncNeeded?: () => void;
 }) {
   const {
     localMessages,
@@ -224,6 +224,7 @@ export function usePresetTokenCalculator(options: {
         const totalTokenCount = textTokenCount + attachmentTokenCount;
         newTokens.set(message.id, totalTokenCount);
 
+        if (!onSyncNeeded) return;
         if (!message.metadata) message.metadata = {};
         if (
           message.metadata.contentTokens !== totalTokenCount ||
@@ -245,7 +246,7 @@ export function usePresetTokenCalculator(options: {
     messageTokens.value = newTokens;
     isCalculatingTokens.value = false;
 
-    if (hasChanges) onSyncNeeded();
+    if (hasChanges) onSyncNeeded?.();
   };
 
   const debouncedCalculateTokens = useDebounceFn(calculateAllTokens, 300);

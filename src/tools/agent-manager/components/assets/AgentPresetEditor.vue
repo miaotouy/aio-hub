@@ -58,7 +58,7 @@
         </div>
         <div class="header-actions">
           <el-button
-            v-if="conversionUndo"
+            v-if="!inAgentSettings && conversionUndo"
             size="small"
             type="warning"
             plain
@@ -263,6 +263,7 @@
               v-for="element in currentPageMessages"
               :key="element.id"
               v-memo="[
+                element,
                 element.isEnabled,
                 element.content,
                 element.presetComposition,
@@ -408,7 +409,8 @@ import {
   textMessageParts,
   replaceMessageText,
 } from "../../../../shared/chat/content";
-import { ref, computed, watch, toRaw, nextTick } from "vue";
+import { ref, computed, watch, toRaw, nextTick, inject } from "vue";
+import { cloneDeep } from "lodash-es";
 import {
   createPresetPart,
   clonePresetComposition,
@@ -507,6 +509,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const emit = defineEmits<Emits>();
+const inAgentSettings = inject("agent-editor-history", null) != null;
 const userProfileStore = useUserProfileStore();
 const anchorRegistry = useAnchorRegistry();
 const sourceAnchors = anchorRegistry
@@ -615,14 +618,16 @@ const editForm = ref<{
   modelMatch: undefined,
 });
 const createGroupDialogVisible = ref(false);
-const pendingGroupJoinMsg = ref<ChatMessageNode | null>(null);
+const pendingGroupJoinId = ref<string>();
 
 const showBatchManager = ref(false);
 
 async function syncToParent() {
   cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
   reconcilePresetGroupSelection(localMessages.value, presetGroups.value);
-  if (props.savePresetMessages)
+  if (inAgentSettings)
+    emit("update:modelValue", cloneDeep(localMessages.value));
+  else if (props.savePresetMessages)
     await props.savePresetMessages(toRaw(localMessages.value));
   else emit("update:modelValue", toRaw(localMessages.value));
 }
@@ -657,7 +662,7 @@ async function saveCompositionMessage(
     assertPresetComposition(next.presetComposition);
     next.content = [];
   }
-  if (props.savePresetMessage) {
+  if (!inAgentSettings && props.savePresetMessage) {
     await props.savePresetMessage(next, previous);
     // Let the model watcher adopt the persisted state, including concurrent choices.
     await nextTick();
@@ -679,10 +684,12 @@ async function applyConversion(payload: {
   memberIds: string[];
   groupId: string;
 }) {
-  const before = {
-    messages: JSON.parse(JSON.stringify(localMessages.value)),
-    groups: JSON.parse(JSON.stringify(presetGroups.value)),
-  };
+  const before = inAgentSettings
+    ? undefined
+    : {
+        messages: cloneDeep(localMessages.value),
+        groups: cloneDeep(presetGroups.value),
+      };
   const memberIds = new Set(payload.memberIds);
   const first = localMessages.value.findIndex((message) =>
     memberIds.has(message.id)
@@ -696,15 +703,20 @@ async function applyConversion(payload: {
     (group) => group.id !== payload.groupId
   );
   await syncToParent();
-  conversionUndo.value = {
-    ...before,
-    after: JSON.stringify([
-      localMessages.value.map(presetMessageRevision),
-      presetGroups.value,
-    ]),
-  };
+  if (before) {
+    conversionUndo.value = {
+      ...before,
+      after: JSON.stringify([
+        localMessages.value.map(presetMessageRevision),
+        presetGroups.value,
+      ]),
+    };
+  }
   conversionGroup.value = null;
-  handleEditMessage(payload.message);
+  handleEditMessage(
+    localMessages.value.find((message) => message.id === payload.message.id) ??
+      payload.message
+  );
 }
 async function undoConversion() {
   const undo = conversionUndo.value;
@@ -732,7 +744,7 @@ const { messageTokens, isCalculatingTokens, totalTokens } =
     agentName: computed(() => props.agentName ?? ""),
     effectiveUserProfile,
     agent: computed(() => props.agent),
-    onSyncNeeded: syncToParent,
+    onSyncNeeded: inAgentSettings ? undefined : syncToParent,
   });
 
 // 导入导出
@@ -757,12 +769,13 @@ const {
   agentAssets: computed(() => props.agent?.assets),
 });
 
-// 锚点辅助
-// modelValue 同步
+const placeholderTimestamp = new Date().toISOString();
+
 watch(
   () => props.modelValue,
   (newValue) => {
-    let msgs = [...(newValue || [])];
+    const received = newValue ?? [];
+    const msgs = inAgentSettings ? cloneDeep(received) : [...received];
     let needsSync = false;
 
     for (const anchor of anchorRegistry
@@ -778,7 +791,7 @@ watch(
           type: anchor.id as any,
           status: "complete",
           isEnabled: true,
-          timestamp: new Date().toISOString(),
+          timestamp: placeholderTimestamp,
         };
         if (anchor.hasTemplate) {
           msgs.unshift(placeholder);
@@ -789,11 +802,16 @@ watch(
       }
     }
 
+    localMessages.value = msgs;
+    currentPage.value = Math.min(
+      currentPage.value,
+      Math.max(1, Math.ceil(msgs.length / pageSize.value))
+    );
+    // 设置载入和撤销重做只刷新列表，占位锚点随下一次列表操作提交。
+    if (inAgentSettings) return;
     if (cleanupPresetMessageGroupRefs(msgs, presetGroups.value)) {
       needsSync = true;
     }
-
-    localMessages.value = msgs;
     if (needsSync) emit("update:modelValue", msgs);
   },
   { immediate: true, deep: true }
@@ -850,6 +868,8 @@ function rememberSource(message: ChatMessageNode) {
 
 // 消息操作
 function handleAddMessage(sourceAnchor?: PresetSourceAnchor) {
+  editingId.value = null;
+  editingOriginal.value = undefined;
   editingPartId.value = undefined;
   editingSourceAnchor.value = sourceAnchor;
   isEditMode.value = false;
@@ -922,7 +942,7 @@ async function handleSaveMessage(form: typeof editForm.value) {
   const newMsg = insertMessage(normalizedForm, editingSourceAnchor.value);
   editingId.value = newMsg.id;
   isEditMode.value = true;
-  editingOriginal.value = JSON.parse(JSON.stringify(newMsg));
+  editingOriginal.value = cloneDeep(newMsg);
   await syncToParent();
 }
 
@@ -1188,7 +1208,6 @@ async function handlePresetGroupToggle(group: PresetMessageGroup) {
 
 async function handlePresetGroupsUpdate(groups: PresetMessageGroup[]) {
   presetGroups.value = groups;
-  cleanupPresetMessageGroupRefs(localMessages.value, presetGroups.value);
   await syncToParent();
 }
 
@@ -1232,7 +1251,7 @@ async function handleGroupCommand(msg: ChatMessageNode, cmd: string) {
     );
     await syncToParent();
   } else if (cmd === "new") {
-    pendingGroupJoinMsg.value = msg;
+    pendingGroupJoinId.value = msg.id;
     createGroupDialogVisible.value = true;
   }
 }
@@ -1245,10 +1264,11 @@ async function handleGroupDialogSave(
     id: `group-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
   };
   presetGroups.value = [...presetGroups.value, newGroup];
-  if (pendingGroupJoinMsg.value) {
-    pendingGroupJoinMsg.value.groupId = newGroup.id;
-    pendingGroupJoinMsg.value = null;
-  }
+  const member = localMessages.value.find(
+    (message) => message.id === pendingGroupJoinId.value
+  );
+  if (member) member.groupId = newGroup.id;
+  pendingGroupJoinId.value = undefined;
   await syncToParent();
   customMessage.success(`已创建组"${newGroup.name}"`);
 }
@@ -1262,6 +1282,11 @@ function handleOpenBatchManager() {
 }
 
 async function handleBatchSave(newMessages: ChatMessageNode[]) {
+  if (
+    inAgentSettings &&
+    JSON.stringify(newMessages) === JSON.stringify(localMessages.value)
+  )
+    return;
   localMessages.value.forEach(rememberSource);
   localMessages.value = newMessages;
   await syncToParent();

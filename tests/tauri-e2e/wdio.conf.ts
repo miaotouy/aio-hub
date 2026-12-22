@@ -129,10 +129,10 @@ export const config: WebdriverIO.Config = {
         return style.display !== "none" && style.visibility !== "hidden";
       };
 
-      const editorCancel = document.querySelector<HTMLElement>(
-        '[data-testid="agent-editor-cancel"]'
+      const editorClose = document.querySelector<HTMLElement>(
+        '[data-testid="agent-editor-close"], [data-testid="agent-editor-cancel"]'
       );
-      if (editorCancel && isVisible(editorCancel)) editorCancel.click();
+      if (editorClose && isVisible(editorClose)) editorClose.click();
 
       for (const closeButton of document.querySelectorAll<HTMLElement>(
         ".base-dialog-backdrop .dialog-close-btn"

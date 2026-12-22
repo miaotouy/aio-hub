@@ -57,16 +57,19 @@ export const editing = group(
     action(
       "editing.save",
       "保存智能体",
-      "编辑已有智能体时点击右下角「保存修改」，新建时点击「立即创建」。",
-      "校验并保存当前智能体，成功后关闭编辑器；失败时保留草稿。",
+      "编辑已有智能体时点「关闭」、右上角叉号或按 Esc。新建时点「立即创建」。",
+      "关闭或切换角色时保存本次修改和文件待办；保存失败可在原处重试。",
       { condition: "名称非空，已选择渠道与模型，且保存内容未被其他窗口更新。" }
     ),
     action(
       "editing.cancel",
-      "取消编辑",
-      "点击底部「取消」。",
-      "关闭编辑器，当前未保存的编辑草稿随之结束。",
-      { persistence: "已完成的独立资产或共享数据操作按各自保存规则保留。" }
+      "取消局部编辑与撤销",
+      "编辑消息时点「取消」放弃本次输入。回到角色设置或资产管理可点「撤销」「重做」。",
+      "预设消息点保存后成为一步修改。Ctrl+S 将当前内容加入角色草稿，留在消息窗口继续编辑。",
+      {
+        persistence:
+          "撤销历史保留到关闭或切换角色。新建时点「取消」放弃整个新角色。",
+      }
     ),
     action(
       "editing.switch",
@@ -225,12 +228,12 @@ export const extensions = group(
       "打开当前智能体的资产工作区，管理图片、音频、分组、预设与开局内容。",
       {
         kind: "dialog",
-        condition: "先保存智能体，创建模式下尚未开放资产管理弹窗。",
         sources: [
           section("AgentAssetsSection"),
           "src/tools/agent-manager/components/assets/AgentAssetsDialog.vue",
         ],
-        persistence: "资产工作区按各自操作保存；返回后继续保存智能体配置。",
+        persistence:
+          "点「文件待办」可撤回添加或恢复移除的文件。关闭资产管理后可继续编辑角色，关闭角色设置、切换角色或确认创建时处理文件。",
       }
     ),
     action(

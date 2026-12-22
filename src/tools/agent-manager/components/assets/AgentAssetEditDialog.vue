@@ -36,6 +36,7 @@ interface Props {
     signal: AbortSignal
   ) => AssetDescriptionOperation<string>;
   generationDisabled?: boolean;
+  staged?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -84,7 +85,13 @@ const cancelGeneration = async () => {
 };
 
 const generate = async () => {
-  if (!props.asset || generating.value || props.generationDisabled) return;
+  if (
+    !props.asset ||
+    generating.value ||
+    props.generationDisabled ||
+    props.staged
+  )
+    return;
   const asset = { ...props.asset, group: form.value.group };
   const originalDescription = form.value.description;
   const current = new AbortController();
@@ -146,7 +153,7 @@ const handleSave = () => {
           :rows="2"
           placeholder="资产描述（可选）"
         />
-        <div class="description-actions">
+        <div v-if="!staged" class="description-actions">
           <el-button
             size="small"
             :icon="MagicStick"

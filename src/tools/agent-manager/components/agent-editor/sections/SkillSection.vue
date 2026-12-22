@@ -10,10 +10,7 @@ import {
   SKILL_AGENT_TOOL_ID,
   type SkillCatalogEntry,
 } from "@/shared/runtime/skills";
-import {
-  migrateSkillAgentConfig,
-  type AgentSkillAccess,
-} from "@/shared/skills/agent-access";
+import { type AgentSkillAccess } from "@/shared/skills/agent-access";
 
 const editForm = inject<ChatAgent>("agent-edit-form")!;
 const catalog = ref<SkillCatalogEntry[]>([]);
@@ -21,9 +18,8 @@ const loading = ref(false);
 const error = ref("");
 const macro = "{{skill_list}}";
 const settings = computed(() => editForm.toolCallConfig?.skillAccess);
-const config = (editForm.toolCallConfig ??= structuredClone(
-  DEFAULT_TOOL_CALL_CONFIG
-));
+editForm.toolCallConfig ??= structuredClone(DEFAULT_TOOL_CALL_CONFIG);
+const config = computed(() => editForm.toolCallConfig!);
 const options = computed(() => {
   const items = new Map(catalog.value.map((skill) => [skill.name, skill]));
   return [
@@ -34,11 +30,11 @@ const options = computed(() => {
   ];
 });
 function access(): AgentSkillAccess {
-  return (config.skillAccess ??= { bindings: {} });
+  return (config.value.skillAccess ??= { bindings: {} });
 }
 function enableBinding(id: string, enabled: boolean) {
   const bindings = access().bindings;
-  config.skillAccess!.bindings = {
+  config.value.skillAccess!.bindings = {
     ...bindings,
     [id]: { autoApprove: false, ...bindings[id], enabled },
   };
@@ -74,7 +70,6 @@ async function refresh() {
     loading.value = false;
   }
 }
-migrateSkillAgentConfig(config);
 onMounted(refresh);
 </script>
 

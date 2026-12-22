@@ -13,15 +13,21 @@
 // limitations under the License.
 
 import { assetGroupIdIssue } from "@/shared/agents/assetGroupId";
-import { ref, watch, computed } from "vue";
+import {
+  ref,
+  shallowRef,
+  watch,
+  computed,
+  inject,
+  onScopeDispose,
+  type ShallowRef,
+} from "vue";
 import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
 import { showOpenDialog } from "@/platform/modules/dialog";
-import {
-  importAgentPrivateAsset,
-  removeAgentPrivateAssets,
-  getAgentPrivateAssetPath,
-} from "../../services/agentPrivateAssetClient";
+import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
+import type { AgentAssetDraft } from "../../services/agentAssetDraft";
+import { effectiveAssetGroup } from "@/shared/agents/asset-refs";
 import { convertFileSrc } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
 import { getAppConfigDir } from "@/utils/appPath";
@@ -30,11 +36,7 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import { useClipboard } from "@vueuse/core";
-import type {
-  AgentAsset,
-  AssetType,
-  AssetGroup,
-} from "../../../../shared/agents/types";
+import type { AgentAsset, AssetGroup } from "../../../../shared/agents/types";
 
 const errorHandler = createModuleErrorHandler("AgentAssetsManager");
 const logger = createModuleLogger("AgentAssetsManager");
@@ -47,14 +49,39 @@ interface Props {
   active?: boolean;
 }
 
-export function useAgentAssetsManager(props: Props, emit: any) {
+interface Emit {
+  (event: "update:modelValue", assets: AgentAsset[]): void;
+  (event: "update:assetGroups", groups: AssetGroup[]): void;
+}
+
+const sameAsset = (asset: AgentAsset, snapshot: AgentAsset) =>
+  asset.path === snapshot.path &&
+  (snapshot.entryId
+    ? asset.entryId === snapshot.entryId
+    : asset.id === snapshot.id);
+
+function createOperationScope() {
+  return {
+    uploadQueue: Promise.resolve(),
+    uploadingNames: new Set<string>(),
+    removing: false,
+  };
+}
+
+export function useAgentAssetsManager(props: Props, emit: Emit) {
   const { copy } = useClipboard();
+  const assetDraft = inject<ShallowRef<AgentAssetDraft | undefined>>(
+    "agent-asset-draft",
+    shallowRef()
+  );
+  const confirmAssetRemoval = inject<
+    ((assets: AgentAsset[]) => Promise<boolean>) | undefined
+  >("agent-confirm-asset-removal", undefined);
 
   const assets = ref<AgentAsset[]>([]);
   const assetGroups = ref<AssetGroup[]>([]);
   const isUploading = ref(false);
-  const pendingUploadFileNames = new Set<string>();
-  let uploadQueue: Promise<void> = Promise.resolve();
+  let operationScope = createOperationScope();
   const searchQuery = ref("");
   const selectedGroup = ref("all");
   const sortBy = ref("default");
@@ -65,6 +92,31 @@ export function useAgentAssetsManager(props: Props, emit: any) {
 
   // 拖拽状态
   const draggingAssetId = ref<string | null>(null);
+
+  const canEdit = computed(
+    () =>
+      !!assetDraft.value &&
+      !!props.agentId &&
+      !props.disabled &&
+      props.active !== false
+  );
+  const isCurrent = (scope: typeof operationScope) =>
+    scope === operationScope && canEdit.value;
+  watch(
+    [() => props.agentId, () => props.active, () => props.disabled, assetDraft],
+    () => {
+      operationScope = createOperationScope();
+      isUploading.value = false;
+      draggingAssetId.value = null;
+      isSelectionMode.value = false;
+      selectedAssetIds.value.clear();
+      selectedGroup.value = "all";
+    },
+    { flush: "sync" }
+  );
+  onScopeDispose(() => {
+    operationScope = createOperationScope();
+  });
 
   // 同步外部数据
   watch(
@@ -94,6 +146,19 @@ export function useAgentAssetsManager(props: Props, emit: any) {
 
   // 获取分组的 ID 列表（用于判断是否存在）
   const groupIds = computed(() => new Set(assetGroups.value.map((g) => g.id)));
+
+  watch(assets, (current) => {
+    const ids = new Set(current.map((asset) => asset.id));
+    for (const id of selectedAssetIds.value) {
+      if (!ids.has(id)) selectedAssetIds.value.delete(id);
+    }
+    if (draggingAssetId.value && !ids.has(draggingAssetId.value))
+      draggingAssetId.value = null;
+  });
+  watch(groupIds, (ids) => {
+    if (selectedGroup.value !== "default" && !ids.has(selectedGroup.value))
+      selectedGroup.value = "all";
+  });
 
   // 检查是否存在未定义分组的资产（用于显示"未分组"）
   const hasUngroupedAssets = computed(() => {
@@ -171,12 +236,14 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   });
 
   // 更新数据到父组件
-  const notifyUpdate = () => {
-    emit("update:modelValue", assets.value);
+  const updateAssets = (next: AgentAsset[]) => {
+    assets.value = next;
+    emit("update:modelValue", next);
   };
 
-  const notifyGroupsUpdate = () => {
-    emit("update:assetGroups", assetGroups.value);
+  const updateGroups = (next: AssetGroup[]) => {
+    assetGroups.value = next;
+    emit("update:assetGroups", next);
   };
 
   // 切换选择模式
@@ -219,142 +286,87 @@ export function useAgentAssetsManager(props: Props, emit: any) {
 
   // 处理放置到分组
   const handleDropOnGroup = (group: string) => {
+    if (!canEdit.value) return;
     const targetGroup = group === "all" ? "default" : group;
-
-    // 确定要移动的资产 ID 列表
-    let idsToMove: string[] = [];
-
-    if (
-      draggingAssetId.value &&
-      selectedAssetIds.value.has(draggingAssetId.value)
-    ) {
-      idsToMove = Array.from(selectedAssetIds.value);
-    } else if (draggingAssetId.value) {
-      idsToMove = [draggingAssetId.value];
-    }
-
-    if (idsToMove.length === 0) return;
-
-    let movedCount = 0;
-    assets.value.forEach((asset) => {
-      if (idsToMove.includes(asset.id)) {
-        if (asset.group !== targetGroup) {
-          asset.group = targetGroup;
-          movedCount++;
-        }
-      }
-    });
-
-    if (movedCount > 0) {
-      notifyUpdate();
-      const displayName = getGroupDisplayName(targetGroup);
-      customMessage.success(`已将 ${movedCount} 个资产移动到 "${displayName}"`);
-    }
-
+    const draggedId = draggingAssetId.value;
     draggingAssetId.value = null;
+    if (!draggedId) return;
+    const ids = selectedAssetIds.value.has(draggedId)
+      ? selectedAssetIds.value
+      : new Set([draggedId]);
+    moveAssets(ids, targetGroup);
   };
 
   // 批量删除
-  const handleBatchDelete = async () => {
-    if (selectedAssetIds.value.size === 0) return;
-
-    const deleteAgentId = props.agentId;
-    const assetsToDelete = assets.value.filter((a) =>
-      selectedAssetIds.value.has(a.id)
+  const handleBatchDelete = () =>
+    deleteAssets(
+      assets.value.filter((asset) => selectedAssetIds.value.has(asset.id))
     );
-    try {
-      await ElMessageBox.confirm(
-        `确定要删除选中的 ${selectedAssetIds.value.size} 个资产吗？文件将移入系统回收站。`,
-        "批量删除确认",
-        {
-          confirmButtonText: "确定删除",
-          cancelButtonText: "取消",
-          type: "warning",
-          lockScroll: false, // 遵守规范：Tauri 环境下必须设置 lockScroll: false
-        }
-      );
-    } catch {
-      return;
-    }
 
-    if (props.agentId !== deleteAgentId) return;
-    await deleteAssets(deleteAgentId, assetsToDelete);
+  const deleteAssets = async (snapshots: AgentAsset[]) => {
+    const draft = assetDraft.value;
+    const scope = operationScope;
+    if (!draft || !canEdit.value || scope.removing || !snapshots.length) return;
+
+    const matches = (asset: AgentAsset) =>
+      snapshots.some((snapshot) => sameAsset(asset, snapshot));
+    scope.removing = true;
+    try {
+      const current = assets.value.filter(matches);
+      if (
+        !current.length ||
+        (confirmAssetRemoval && !(await confirmAssetRemoval(current)))
+      )
+        return;
+      if (!isCurrent(scope)) return;
+
+      for (const asset of current) {
+        await draft.markRemoval(asset);
+        if (!isCurrent(scope)) return;
+      }
+      updateAssets(assets.value.filter((asset) => !matches(asset)));
+      for (const { id } of current) selectedAssetIds.value.delete(id);
+      if (!selectedAssetIds.value.size) isSelectionMode.value = false;
+      customMessage.success(`已移除 ${current.length} 个资产，可撤销`);
+    } catch (error) {
+      if (isCurrent(scope) && error !== "cancel" && error !== "close")
+        errorHandler.error(error, "删除资产失败");
+    } finally {
+      scope.removing = false;
+    }
   };
 
-  const deleteAssets = async (agentId: string, snapshots: AgentAsset[]) => {
-    let result;
-    try {
-      result = await removeAgentPrivateAssets(
-        agentId,
-        snapshots.map((a) => a.path)
-      );
-    } catch (error) {
-      const partial = (
-        error as {
-          details?: {
-            removed?: string[];
-            failed?: { path: string; message: string }[];
-          };
-        }
-      )?.details;
-      if (partial?.removed)
-        result = { removed: partial.removed, failed: partial.failed ?? [] };
-      errorHandler.error(error, "删除资产失败");
-    }
-    if (!result || props.agentId !== agentId) return;
-    const removed = new Set(result.removed);
-    const matches = (a: AgentAsset) =>
-      removed.has(a.path) &&
-      snapshots.some((s) => s.id === a.id && s.path === a.path);
-    const count = assets.value.filter(matches).length;
-    assets.value = assets.value.filter((a) => !matches(a));
-    if (count) {
-      notifyUpdate();
-      emit("physical-change");
-      customMessage.success("已移入回收站 " + count + " 个资产");
-    }
-    selectedAssetIds.value = new Set(
-      assets.value
-        .filter((a) => selectedAssetIds.value.has(a.id))
-        .map((a) => a.id)
+  const moveAssets = (ids: Set<string>, group: string) => {
+    let count = 0;
+    const next = assets.value.map((asset) => {
+      if (!ids.has(asset.id) || getEffectiveGroup(asset) === group)
+        return asset;
+      count++;
+      return { ...asset, group };
+    });
+    if (!count) return;
+    updateAssets(next);
+    customMessage.success(
+      `已移动 ${count} 个资产到“${getGroupDisplayName(group)}”`
     );
-    if (!selectedAssetIds.value.size) isSelectionMode.value = false;
-    if (result.failed.length)
-      customMessage.warning(
-        result.failed.map((f) => f.path + "：" + f.message).join("；")
-      );
   };
 
   // 执行批量移动
   const handleBatchMove = (targetGroup: string) => {
-    if (!targetGroup) {
+    if (!canEdit.value) return;
+    if (targetGroup !== "default" && !groupIds.value.has(targetGroup)) {
       customMessage.warning("请选择目标分组");
       return;
     }
 
-    let count = 0;
-    assets.value.forEach((asset) => {
-      if (selectedAssetIds.value.has(asset.id)) {
-        if (asset.group !== targetGroup) {
-          asset.group = targetGroup;
-          count++;
-        }
-      }
-    });
-
-    notifyUpdate();
-    const displayName = getGroupDisplayName(targetGroup);
-    customMessage.success(`已移动 ${count} 个资产到 "${displayName}"`);
+    moveAssets(selectedAssetIds.value, targetGroup);
     selectedAssetIds.value.clear();
     isSelectionMode.value = false;
   };
 
   const reorderGroups = (groups: AssetGroup[]) => {
-    assetGroups.value = groups.map((group, sortOrder) => ({
-      ...group,
-      sortOrder,
-    }));
-    notifyGroupsUpdate();
+    if (!canEdit.value) return;
+    updateGroups(groups.map((group, sortOrder) => ({ ...group, sortOrder })));
   };
 
   // 保存分组（创建或更新）
@@ -362,6 +374,7 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     groupForm: Omit<AssetGroup, "sortOrder">,
     isEdit: boolean
   ) => {
+    if (!canEdit.value) return false;
     const { id, displayName, description, icon } = groupForm;
 
     if (!id.trim()) {
@@ -387,10 +400,17 @@ export function useAgentAssetsManager(props: Props, emit: any) {
       icon: icon || undefined,
     };
     if (isEdit) {
-      const index = assetGroups.value.findIndex((g) => g.id === id);
-      if (index < 0) return false;
-      assetGroups.value[index] = { ...assetGroups.value[index], ...group };
-      notifyGroupsUpdate();
+      const previous = assetGroups.value.find((g) => g.id === id);
+      if (!previous) return false;
+      if (
+        previous.displayName === displayName &&
+        (previous.description || undefined) === group.description &&
+        (previous.icon || undefined) === group.icon
+      )
+        return true;
+      updateGroups(
+        assetGroups.value.map((g) => (g.id === id ? { ...g, ...group } : g))
+      );
       customMessage.success("分组已更新");
     } else {
       if (groupIds.value.has(id)) {
@@ -414,43 +434,46 @@ export function useAgentAssetsManager(props: Props, emit: any) {
 
   // 删除分组
   const deleteGroup = async (group: AssetGroup) => {
+    if (!canEdit.value) return;
+    const scope = operationScope;
     const assetsInGroup = assets.value.filter(
       (a) => a.group === group.id
     ).length;
     const message =
       assetsInGroup > 0
-        ? `确定要删除分组 "${group.displayName}" 吗？其中的 ${assetsInGroup} 个资产将移至"未分组"。<br>`
-        : `确定要删除分组 "${group.displayName}" 吗？`;
+        ? `确定要删除分组“${group.displayName}”吗？其中的 ${assetsInGroup} 个资产将移至“未分组”。`
+        : `确定要删除分组“${group.displayName}”吗？`;
 
     try {
-      await ElMessageBox.confirm(message, "删除分组确认", {
-        confirmButtonText: "确定删除",
-        cancelButtonText: "取消",
-        type: "warning",
-        dangerouslyUseHTMLString: true,
-        lockScroll: false, // 遵守规范：Tauri 环境下必须设置 lockScroll: false
-      });
+      await ElMessageBox.confirm(
+        message + "如果此分组已开启自动收藏，删除时会关闭收藏授权。",
+        "删除分组",
+        {
+          confirmButtonText: "确定删除",
+          cancelButtonText: "取消",
+          type: "warning",
+          lockScroll: false,
+        }
+      );
     } catch {
       return;
     }
 
-    assets.value.forEach((asset) => {
-      if (asset.group === group.id) {
-        asset.group = "default";
-      }
-    });
-
-    const index = assetGroups.value.findIndex((g) => g.id === group.id);
-    if (index > -1) {
-      assetGroups.value.splice(index, 1);
-    }
-
+    if (!isCurrent(scope) || !groupIds.value.has(group.id)) return;
     if (selectedGroup.value === group.id) {
       selectedGroup.value = "all";
     }
 
-    notifyUpdate();
-    notifyGroupsUpdate();
+    if (assets.value.some((asset) => asset.group === group.id)) {
+      updateAssets(
+        assets.value.map((asset) =>
+          asset.group === group.id ? { ...asset, group: "default" } : asset
+        )
+      );
+    }
+    updateGroups(
+      assetGroups.value.filter((candidate) => candidate.id !== group.id)
+    );
     customMessage.success("分组已删除");
   };
 
@@ -460,102 +483,48 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     const group = assetGroups.value.find((g) => g.id === groupId);
     return group?.displayName || groupId;
   };
+  const getEffectiveGroup = (asset: AgentAsset) =>
+    effectiveAssetGroup(asset, { assetGroups: assetGroups.value });
 
   // 打开资产目录
   const handleOpenAssetsDir = async () => {
+    const agentId = props.agentId;
     try {
       const appDir = await getAppConfigDir();
       const assetsPath = await join(
         appDir,
-        getAgentStorageSubdirectory(props.agentId, "assets")
+        getAgentStorageSubdirectory(agentId, "assets")
       );
       logger.info("尝试打开资产目录", {
         appDir,
-        agentId: props.agentId,
+        agentId,
         assetsPath,
       });
       await invoke("open_file_directory", { filePath: assetsPath });
     } catch (error) {
-      logger.error("打开资产目录失败", error);
       errorHandler.error(error, "打开资产目录失败");
     }
   };
 
   // 获取资产的真实 URL
-  const getAssetUrl = async (asset: AgentAsset) => {
+  const getDraftPreview = (path: string) => assetDraft.value?.preview(path);
+  const getAssetUrl = async (path: string) => {
+    const scope = operationScope;
     try {
-      const fullPath = await getAgentPrivateAssetPath(
-        props.agentId,
-        asset.path
-      );
-      return convertFileSrc(fullPath);
+      const preview = getDraftPreview(path);
+      if (preview) return preview;
+      const fullPath = await getAgentPrivateAssetPath(props.agentId, path);
+      return isCurrent(scope) ? convertFileSrc(fullPath) : "";
     } catch (error) {
-      logger.error("获取资产路径失败", error);
+      if (isCurrent(scope)) errorHandler.error(error, "获取资产预览失败");
       return "";
     }
   };
 
-  const extractBaseName = (fileName: string): string => {
-    const lastDot = fileName.lastIndexOf(".");
-    if (lastDot > 0) {
-      return fileName.substring(0, lastDot);
-    }
-    return fileName;
-  };
-
-  const inferAssetType = (mimeType: string): AssetType => {
-    if (mimeType.startsWith("image/")) return "image";
-    if (mimeType.startsWith("audio/")) return "audio";
-    if (mimeType.startsWith("video/")) return "video";
-    return "file";
-  };
-
-  const saveAssetInput = async (
-    agentId: string,
-    fileName: string,
-    input: File | string,
-    group: string
-  ) => {
-    const info = await importAgentPrivateAsset(
-      agentId,
-      fileName,
-      input,
-      extractBaseName(fileName)
-    );
-    // Late completion belongs to the original editor; the background receipt retains its result.
-    if (props.agentId !== agentId) return false;
-    const base = extractBaseName(info.filename);
-    const handles = new Set(assets.value.map((asset) => asset.id));
-    let id = base;
-    for (let i = 1; handles.has(id); i++) id = `${base}-${i}`;
-    const newAsset: AgentAsset = {
-      entryId: crypto.randomUUID(),
-      id,
-      path: info.path,
-      filename: fileName,
-      type: inferAssetType(info.mimeType),
-      size: info.size,
-      mimeType: info.mimeType,
-      usage: "inline",
-      group,
-      thumbnailPath: info.thumbnailPath,
-    };
-    assets.value.push(newAsset);
-    if (info.warning) customMessage.warning(info.warning);
-    return true;
-  };
-
-  const getSelectedUploadGroup = () =>
-    selectedGroup.value === "all" || selectedGroup.value === "default"
-      ? "default"
-      : selectedGroup.value;
-
   const finalizeUpload = (successCount: number, skipCount: number) => {
     if (successCount > 0) {
-      notifyUpdate();
-      emit("physical-change");
       customMessage.success(
-        `成功上传 ${successCount} 个资产${skipCount > 0 ? `（跳过 ${skipCount} 个同名资产）` : ""}`
+        `已添加 ${successCount} 个资产${skipCount > 0 ? `（跳过 ${skipCount} 个同名资产）` : ""}`
       );
     } else if (skipCount > 0) {
       customMessage.warning(`所选资产已全部存在，已跳过`);
@@ -568,59 +537,71 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   }
 
   const queueAssetUploads = async (uploads: AssetUpload[]) => {
-    if (props.disabled || props.active === false || !props.agentId) return;
+    const draft = assetDraft.value;
+    const scope = operationScope;
+    if (!draft || !canEdit.value) return;
 
     const queuedUploads: AssetUpload[] = [];
-    let existingAssetCount = 0;
-    const uploadGroup = getSelectedUploadGroup();
-    const uploadAgentId = props.agentId;
+    const uploadGroup = selectedGroup.value;
 
     for (const upload of uploads) {
-      if (assets.value.some((asset) => asset.filename === upload.fileName)) {
-        existingAssetCount++;
-        continue;
-      }
-      if (pendingUploadFileNames.has(uploadAgentId + ":" + upload.fileName)) {
-        continue;
-      }
-
-      pendingUploadFileNames.add(uploadAgentId + ":" + upload.fileName);
+      if (scope.uploadingNames.has(upload.fileName)) continue;
+      scope.uploadingNames.add(upload.fileName);
       queuedUploads.push(upload);
     }
 
-    if (queuedUploads.length === 0) {
-      finalizeUpload(0, existingAssetCount);
-      return;
-    }
-
+    if (!queuedUploads.length) return;
     isUploading.value = true;
-    let applied = 0;
-    const uploadTask = uploadQueue.then(async () => {
+    const uploadTask = scope.uploadQueue.then(async () => {
+      const staged: AgentAsset[] = [];
+      let skipped = 0;
       for (const upload of queuedUploads) {
-        if (
-          await saveAssetInput(
-            uploadAgentId,
-            upload.fileName,
-            upload.input,
-            uploadGroup
-          )
-        )
-          applied++;
+        if (!isCurrent(scope)) return;
+        const current = [...assets.value, ...staged];
+        if (current.some((asset) => asset.filename === upload.fileName)) {
+          skipped++;
+          continue;
+        }
+        try {
+          staged.push(
+            await draft.stage(
+              upload.fileName,
+              upload.input,
+              groupIds.value.has(uploadGroup) ? uploadGroup : "default",
+              current
+            )
+          );
+        } catch (error) {
+          if (isCurrent(scope))
+            errorHandler.error(error, `添加资产“${upload.fileName}”失败`);
+        }
       }
+      if (!isCurrent(scope)) return;
+
+      // 撤销或编辑可能在暂存期间恢复同名素材或占用同一 ID。
+      const next = [...assets.value];
+      for (const asset of staged) {
+        if (next.some((existing) => existing.filename === asset.filename)) {
+          skipped++;
+          continue;
+        }
+        let id = asset.id;
+        for (let i = 1; next.some((existing) => existing.id === id); i++)
+          id = `${asset.id}-${i}`;
+        next.push({ ...asset, id, group: getEffectiveGroup(asset) });
+      }
+      const count = next.length - assets.value.length;
+      if (count) updateAssets(next);
+      finalizeUpload(count, skipped);
     });
-    uploadQueue = uploadTask.catch(() => undefined);
+    scope.uploadQueue = uploadTask.catch(() => undefined);
 
     try {
       await uploadTask;
-    } catch (error) {
-      errorHandler.error(error, "上传资产失败");
     } finally {
-      if (props.agentId === uploadAgentId)
-        finalizeUpload(applied, existingAssetCount);
-      queuedUploads.forEach((upload) =>
-        pendingUploadFileNames.delete(uploadAgentId + ":" + upload.fileName)
-      );
-      isUploading.value = pendingUploadFileNames.size > 0;
+      for (const { fileName } of queuedUploads)
+        scope.uploadingNames.delete(fileName);
+      if (isCurrent(scope)) isUploading.value = scope.uploadingNames.size > 0;
     }
   };
 
@@ -635,22 +616,22 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   };
 
   const selectAssetFiles = async () => {
-    if (props.disabled || props.active === false || !props.agentId) return;
-    const agentId = props.agentId;
+    if (!canEdit.value) return;
+    const scope = operationScope;
     try {
       const selected = await showOpenDialog({
         multiple: true,
         directory: false,
       });
-      if (!selected || props.agentId !== agentId) return;
+      if (!selected || !isCurrent(scope)) return;
       await handleFileUpload(Array.isArray(selected) ? selected : [selected]);
     } catch (error) {
-      errorHandler.error(error, "选择资产文件失败");
+      if (isCurrent(scope)) errorHandler.error(error, "选择资产文件失败");
     }
   };
 
   const handlePaste = async (event: ClipboardEvent) => {
-    if (props.disabled || props.active === false || !props.agentId) return;
+    if (!canEdit.value) return;
     const files = Array.from(event.clipboardData?.items ?? [])
       .filter((item) => item.kind === "file")
       .map((item) => item.getAsFile())
@@ -672,84 +653,79 @@ export function useAgentAssetsManager(props: Props, emit: any) {
   };
 
   // 删除资产
-  const handleDeleteAsset = async (asset: AgentAsset) => {
-    const deleteAgentId = props.agentId;
-    try {
-      await ElMessageBox.confirm(
-        `确定要删除资产 "${asset.filename}" 吗？文件将移入系统回收站。`,
-        "删除确认",
-        {
-          confirmButtonText: "确定删除",
-          cancelButtonText: "取消",
-          type: "warning",
-          lockScroll: false, // 遵守规范：Tauri 环境下必须设置 lockScroll: false
-        }
-      );
+  const handleDeleteAsset = (asset: AgentAsset) => deleteAssets([asset]);
 
-      if (props.agentId === deleteAgentId)
-        await deleteAssets(deleteAgentId, [asset]);
-    } catch (error) {
-      if (error === "cancel") return;
-      errorHandler.error(error, "删除资产失败");
-    }
-  };
-
-  // Metadata updates stay in the agent editor draft.
-  const applyGeneratedDescription = (
-    snapshot: AgentAsset,
-    description: string
+  const findAsset = (snapshot: AgentAsset) =>
+    assets.value.find((asset) => sameAsset(asset, snapshot));
+  const descriptionMatches = (asset: AgentAsset, snapshot: AgentAsset) =>
+    sameAsset(asset, snapshot) &&
+    asset.id === snapshot.id &&
+    (asset.description || "") === (snapshot.description || "");
+  const canApplyGeneratedDescription = (snapshot: AgentAsset) =>
+    canEdit.value &&
+    assets.value.some((asset) => descriptionMatches(asset, snapshot));
+  const applyGeneratedDescriptions = (
+    descriptions: Map<string, { snapshot: AgentAsset; description: string }>
   ) => {
-    const index = assets.value.findIndex(
-      (asset) => asset.path === snapshot.path && asset.id === snapshot.id
-    );
-    const current = assets.value[index];
-    if (
-      !current ||
-      (current.description || "") !== (snapshot.description || "")
-    )
-      return false;
-    assets.value = assets.value.map((asset, position) =>
-      position === index ? { ...asset, description } : asset
-    );
-    notifyUpdate();
-    return true;
+    const skipped = new Set<string>();
+    if (!canEdit.value || !descriptions.size) return skipped;
+    for (const [path, { snapshot }] of descriptions) {
+      if (!canApplyGeneratedDescription(snapshot)) skipped.add(path);
+    }
+    const next = assets.value.map((asset) => {
+      const change = descriptions.get(asset.path);
+      return change &&
+        descriptionMatches(asset, change.snapshot) &&
+        (asset.description || "") !== change.description
+        ? { ...asset, description: change.description }
+        : asset;
+    });
+    if (next.some((asset, index) => asset !== assets.value[index]))
+      updateAssets(next);
+    return skipped;
   };
 
   const saveEdit = (
     editingAsset: AgentAsset,
     editForm: { id: string; description: string; group: string }
   ) => {
+    if (!canEdit.value) return false;
     if (!editForm.id.trim()) {
       customMessage.warning("请输入资产 ID");
       return false;
     }
-    const index = assets.value.findIndex((asset) =>
-      editingAsset.entryId
-        ? asset.entryId === editingAsset.entryId
-        : asset.path === editingAsset.path
-    );
-    if (index < 0) {
+    const current = findAsset(editingAsset);
+    if (!current) {
       customMessage.warning("资产已被移除，请关闭编辑窗口");
       return false;
     }
     if (
       assets.value.some(
-        (asset, position) => asset.id === editForm.id && position !== index
+        (asset) => asset.id === editForm.id && asset !== current
       )
     ) {
       customMessage.warning("该 ID 已存在，请使用唯一的 ID");
       return false;
     }
-    assets.value = assets.value.map((asset, position) =>
-      position === index ? { ...asset, ...editForm } : asset
+    if (
+      current.id === editForm.id &&
+      (current.description || "") === editForm.description &&
+      getEffectiveGroup(current) === editForm.group
+    )
+      return true;
+    updateAssets(
+      assets.value.map((asset) =>
+        asset === current ? { ...asset, ...editForm } : asset
+      )
     );
-    notifyUpdate();
     customMessage.success("资产信息已更新");
     return true;
   };
   return {
     assets,
     assetGroups,
+    assetDraft,
+    canEdit,
     isUploading,
     searchQuery,
     selectedGroup,
@@ -777,12 +753,15 @@ export function useAgentAssetsManager(props: Props, emit: any) {
     getGroupDisplayName,
     handleOpenAssetsDir,
     getAssetUrl,
+    getDraftPreview,
     handleFileUpload,
     handleFileObjectsUpload,
     selectAssetFiles,
     handlePaste,
     handleDeleteAsset,
     saveEdit,
-    applyGeneratedDescription,
+    findAsset,
+    canApplyGeneratedDescription,
+    applyGeneratedDescriptions,
   };
 }

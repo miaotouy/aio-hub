@@ -4,6 +4,7 @@ import {
   ref,
   computed,
   provide,
+  inject,
   nextTick,
   watch,
   onBeforeUnmount,
@@ -36,6 +37,8 @@ import { toolPresentationRegistry } from "@/presentation/tools";
 import type { JsonValue } from "@aiohub/llm-core";
 import UserProfileSection from "./sections/UserProfileSection.vue";
 import ApprovalSettingsDialog from "@/tools/tool-calling/components/ApprovalSettingsDialog.vue";
+import type { AgentAsset } from "@/shared/agents/types";
+import { initAgentAssetCache } from "../../utils/agentAssetUtils";
 import AgentAssetsDialog from "../assets/AgentAssetsDialog.vue";
 function sectionView(loader: AsyncComponentLoader) {
   return defineAsyncComponent({
@@ -113,7 +116,16 @@ const props = defineProps<{
   mode: "create" | "edit";
   initialLocation?: AgentEditorLocation;
 }>();
-const emit = defineEmits(["update:modelValue", "save"]);
+const updateAssets = inject<(assets: AgentAsset[]) => void>(
+  "agent-update-assets",
+  (assets) => {
+    props.modelValue.assets = assets;
+  }
+);
+// The lobby can open before chat has initialized the synchronous media URLs.
+void initAgentAssetCache().catch(() => {
+  /* The cache owner already reported the error. */
+});
 const containerRef = ref<HTMLElement>();
 const { width: containerWidth } = useElementSize(containerRef);
 const isMobileMode = computed(() => containerWidth.value < 640);
@@ -521,11 +533,12 @@ defineExpose({
     <WorldbookManagerDialog v-model:visible="worldbookManagerVisible" />
 
     <AgentAssetsDialog
-      v-if="mode === 'edit' && agent?.id"
+      v-if="modelValue.id"
       v-model="assetsDialogVisible"
-      v-model:assets="modelValue.assets"
+      :assets="modelValue.assets"
+      @update:assets="updateAssets"
       v-model:asset-groups="modelValue.assetGroups"
-      :agent-id="agent.id"
+      :agent-id="modelValue.id"
       :agent-name="modelValue.displayName || modelValue.name"
     />
     <ApprovalSettingsDialog v-model="approvalDialogVisible" />

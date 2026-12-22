@@ -65,7 +65,7 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 describe("backend session repository", () => {
-  it("orders sessions by user sends across branches, including pre-existing headers", async () => {
+  it("orders sessions by user sends across branches after backfilling legacy and missing headers", async () => {
     const owner = repository();
     const first = sessionFixture("first");
     first.updatedAt = "2026-11-12";
@@ -109,7 +109,7 @@ describe("backend session repository", () => {
     );
     try {
       db.exec(
-        "UPDATE session_headers SET index_json=json_remove(index_json,'$.lastUserMessageAt')"
+        "UPDATE session_headers SET index_json=json_remove(index_json,'$.lastUserMessageAt') WHERE id='first'; DELETE FROM session_headers WHERE id='second';"
       );
     } finally {
       db.close();

@@ -254,7 +254,11 @@ export class SessionRepository {
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, index_json TEXT NOT NULL, document_json TEXT, content_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS session_headers(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,index_json TEXT NOT NULL,content_hash TEXT NOT NULL,deleted INTEGER NOT NULL);
       DROP INDEX IF EXISTS session_headers_updated_at;
-      INSERT OR IGNORE INTO session_headers(id,revision,index_json,content_hash,deleted) SELECT id,revision,index_json,content_hash,document_json IS NULL FROM sessions;
+      -- Compare the ID indexes first, then read session rows only for missing headers.
+      INSERT OR IGNORE INTO session_headers(id,revision,index_json,content_hash,deleted)
+        SELECT s.id,s.revision,s.index_json,s.content_hash,s.document_json IS NULL
+        FROM (SELECT id FROM sessions EXCEPT SELECT id FROM session_headers) missing
+        JOIN sessions s ON s.id=missing.id;
       CREATE TABLE IF NOT EXISTS session_body_hashes(id TEXT PRIMARY KEY,body_hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS metadata(id TEXT PRIMARY KEY, value_json TEXT NOT NULL);

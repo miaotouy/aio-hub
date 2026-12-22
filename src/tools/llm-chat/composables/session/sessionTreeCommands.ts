@@ -18,7 +18,8 @@ const errorHandler = createModuleErrorHandler("llm-chat/tree-commands");
 export async function executeSessionTreeCommand(
   index: ChatSessionIndex,
   detail: ChatSessionDetail,
-  mutation: SessionTreeMutation
+  mutation: SessionTreeMutation,
+  operation?: object
 ): Promise<void> {
   try {
     if (isSessionVolatile(index.id)) {
@@ -55,7 +56,12 @@ export async function executeSessionTreeCommand(
       sessionViews.remember(detail);
       await saveNewSessionDraft({ index, detail });
     } else {
-      await useChatStorageSeparated().mutateTree(index, detail, mutation);
+      await useChatStorageSeparated().mutateTree(
+        index,
+        detail,
+        mutation,
+        operation
+      );
     }
   } catch (error) {
     errorHandler.handle(error as Error, {

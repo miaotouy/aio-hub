@@ -29,6 +29,7 @@ import MessageGroupFooter from "./MessageGroupFooter.vue";
 import MessageStatistics from "./MessageStatistics.vue";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
+import type { MessageEditHandler } from "../../utils/messageEditAttempt";
 
 const props = defineProps<{
   sessionIndex: ChatSessionIndex | null;
@@ -51,7 +52,10 @@ const props = defineProps<{
   presentation: MessagePresentationRow;
   group: MessagePresentationGroup;
   characterCounts: Map<string, number>;
-  actions?: Record<string, (...args: any[]) => unknown>;
+  actions?: Record<string, (...args: any[]) => unknown> & {
+    edit?: MessageEditHandler;
+    "save-to-branch"?: MessageEditHandler;
+  };
   embedded?: boolean;
   toolbarHost?: HTMLElement | null;
   pairedToolResult?: ChatMessageNode;
@@ -214,7 +218,9 @@ const forwardedActions = computed(() => {
         : ![
             "update-content",
             "update-role",
-            ...(props.message.role === "tool" ? ["reparse-tools"] : []),
+            ...(props.message.role === "tool"
+              ? ["reparse-tools"]
+              : ["edit", "save-to-branch"]),
           ].includes(name)
     )
   );
@@ -365,6 +371,8 @@ const common = computed(() => ({
             :inline-status="bubbleLayout.mode === 'bubble'"
             :hide-statistics="grouped"
             :compact-actions="grouped && !presentation.last"
+            :on-edit="actions?.edit"
+            :on-save-to-branch="actions?.['save-to-branch']"
             v-on="forwardedActions"
           />
           <ToolResultMedia

@@ -39,6 +39,22 @@ let wrapper: ReturnType<typeof mount<typeof ChatCodeMirrorEditor>>;
 afterEach(() => wrapper?.unmount());
 
 describe("chat editor text insertion", () => {
+  it("keeps the displayed draft while disabled, then allows editing again", async () => {
+    wrapper = mount(ChatCodeMirrorEditor, { props: { value: "draft" } });
+    const editor = wrapper.vm;
+    const view = EditorView.findFromDOM(
+      wrapper.get(".cm-editor").element as HTMLElement
+    )!;
+    editor.insertText(" before save", 5);
+    await wrapper.setProps({ disabled: true });
+    expect(undo(view)).toBe(false);
+    expect(editor.getValue()).toBe("draft before save");
+
+    await wrapper.setProps({ disabled: false });
+    expect(undo(view)).toBe(true);
+    expect(editor.getValue()).toBe("draft");
+  });
+
   // Protects attachment restoration: imported line endings must preserve content,
   // place the caret after the inserted text, and remain undoable in the real editor.
   it.each([

@@ -174,6 +174,7 @@ interface Props {
   pairedToolResult?: ChatMessageNode;
   message: ChatMessageNode;
   isEditing?: boolean;
+  savingEdit?: "edit" | "branch";
   isTranslating?: boolean;
   translationContent?: string;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
@@ -511,6 +512,7 @@ const editingContent = computed({
     draftParts.value.find((part) => part.id === editingPartId.value)?.text ??
     "",
   set: (text: string) => {
+    if (props.savingEdit) return;
     const part = draftParts.value.find(
       (item) => item.id === editingPartId.value
     );
@@ -719,8 +721,8 @@ const editSaveBlockedReason = computed(() => {
   return "";
 });
 
-function canSaveEdit() {
-  if (isSessionReadOnly.value) return false;
+function prepareEditSave() {
+  if (isSessionReadOnly.value || props.savingEdit) return false;
   const invalid = draftCalls.value.find((call) =>
     call.arguments !== call.original && !parseNativeArguments(call.arguments));
   if (invalid) {
@@ -732,6 +734,9 @@ function canSaveEdit() {
     customMessage.warning(editSaveBlockedReason.value);
     return false;
   }
+  const latestText = editorRef.value?.getValue?.();
+  if (!editingCall.value && typeof latestText === "string")
+    editingContent.value = latestText;
   return true;
 }
 
@@ -773,7 +778,7 @@ const initEditMode = () => {
 
 // 保存编辑
 const saveEdit = () => {
-  if (!canSaveEdit()) return;
+  if (!prepareEditSave()) return;
   emit(
     "save-edit",
     draftParts.value.map((part) => ({ ...part })),
@@ -785,6 +790,7 @@ const saveEdit = () => {
 
 // 取消编辑
 const cancelEdit = () => {
+  if (props.savingEdit) return;
   draftParts.value = [];
   draftCalls.value = [];
   editingPartId.value = "";
@@ -794,7 +800,7 @@ const cancelEdit = () => {
 
 // 保存到新分支
 const saveToBranch = () => {
-  if (!canSaveEdit()) return;
+  if (!prepareEditSave()) return;
   emit(
     "save-to-branch",
     draftParts.value.map((part) => ({ ...part })),
@@ -928,12 +934,12 @@ const closeDocumentPreview = () => {
 };
 
 async function handleEditFilePaths(paths: string[]) {
-  if (!props.isEditing) return;
+  if (!props.isEditing || props.savingEdit) return;
   await attachmentManager.addAttachments(paths);
 }
 
 function handleEditFileAssets(assets: Asset[]) {
-  if (!props.isEditing) return;
+  if (!props.isEditing || props.savingEdit) return;
   logger.info("编辑模式粘贴文件", { count: assets.length });
   let successCount = 0;
   for (const asset of assets) {
@@ -1519,7 +1525,9 @@ reportMessageCharacterCount(() => props.message, charCount);
         <VirtualTextAttachments
           v-if="visibleTextAttachments?.length"
           :attachments="visibleTextAttachments"
-          :removable="isEditing && !isSessionReadOnly && !screenshotMode"
+          :removable="
+            isEditing && !savingEdit && !isSessionReadOnly && !screenshotMode
+          "
           @remove="removedTextIds.add($event.id)"
           inline
           :editable="!isSessionReadOnly && !isEditing && !screenshotMode"
@@ -1539,6 +1547,7 @@ reportMessageCharacterCount(() => props.message, charCount);
       v-if="isEditing && !props.screenshotMode"
       ref="editFileAreaRef"
       class="edit-mode"
+      :aria-busy="!!savingEdit"
       :handle-paths="handleEditFilePaths"
       :handle-assets="handleEditFileAssets"
       @mousedown="handleEditAreaMouseDown"
@@ -1546,6 +1555,7 @@ reportMessageCharacterCount(() => props.message, charCount);
       <div
         v-if="draftCalls.length || draftParts.length !== 1 || draftParts[0]?.type === 'reasoning'"
         class="message-part-edit-bar"
+        :inert="!!savingEdit"
       >
         <el-select
           v-if="draftParts.length || draftCalls.length"
@@ -1583,6 +1593,7 @@ reportMessageCharacterCount(() => props.message, charCount);
         v-if="attachmentManager.hasAttachments.value"
         class="attachments-section edit-attachments"
         :class="{ 'is-sorting': sortingFiles }"
+        :inert="!!savingEdit"
       >
         <EditableAttachmentList
           :sorting="sortingFiles"
@@ -1665,7 +1676,9 @@ reportMessageCharacterCount(() => props.message, charCount);
       <NativeToolArgumentEditor
         v-if="editingCall"
         :key="editingCall.id"
-        v-model="editingCall.arguments"
+        :model-value="editingCall.arguments"
+        :readonly="!!savingEdit"
+        @update:model-value="(value) => { if (!savingEdit && editingCall) editingCall.arguments = value; }"
         @save="saveEdit"
         @cancel="cancelEdit"
       />
@@ -1673,6 +1686,7 @@ reportMessageCharacterCount(() => props.message, charCount);
         v-else-if="!settings.uiPreferences.useNativeTextarea"
         ref="editorRef"
         :value="editingContent"
+        :disabled="!!savingEdit"
         placeholder="编辑消息内容、拖入或粘贴文件..."
         height="auto"
         max-height="600px"
@@ -1689,6 +1703,7 @@ reportMessageCharacterCount(() => props.message, charCount);
         v-else
         ref="editorRef"
         :value="editingContent"
+        :disabled="!!savingEdit"
         placeholder="编辑消息内容、拖入或粘贴文件..."
         height="auto"
         max-height="600px"
@@ -1723,17 +1738,21 @@ reportMessageCharacterCount(() => props.message, charCount);
             @click="saveEdit"
             type="primary"
             size="small"
-            :disabled="!!editSaveBlockedReason"
+            :disabled="!!savingEdit || !!editSaveBlockedReason"
+            :loading="savingEdit === 'edit'"
             >保存 (Ctrl+Enter)</el-button
           >
           <el-button
             @click="saveToBranch"
             size="small"
             :icon="GitBranch"
-            :disabled="!!editSaveBlockedReason"
+            :disabled="!!savingEdit || !!editSaveBlockedReason"
+            :loading="savingEdit === 'branch'"
             >保存到分支</el-button
           >
-          <el-button @click="cancelEdit" size="small">取消 (Esc)</el-button>
+          <el-button @click="cancelEdit" size="small" :disabled="!!savingEdit"
+            >取消 (Esc)</el-button
+          >
         </div>
       </div>
     </MessageEditFileArea>

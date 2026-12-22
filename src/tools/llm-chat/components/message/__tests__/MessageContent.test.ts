@@ -5,7 +5,7 @@ import ElementPlus from "element-plus";
 import { nextTick, reactive, ref } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
-import { textMessageParts } from "@/shared/chat/content";
+import { getMessageText, textMessageParts } from "@/shared/chat/content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import {
   disposeStreamingMessageSource,
@@ -13,6 +13,8 @@ import {
   setStreamingArtifact,
 } from "../../../composables/chat/useStreamingMessageSources";
 import MessageContent from "../MessageContent.vue";
+import ChatMessage from "../ChatMessage.vue";
+import type { MessageEditHandler } from "../../../utils/messageEditAttempt";
 import MessageEditFileArea from "../MessageEditFileArea.vue";
 import ChatTextareaEditor from "../../message-input/ChatTextareaEditor.vue";
 import AttachmentCard from "../../AttachmentCard.vue";
@@ -48,6 +50,9 @@ vi.mock("../../../composables/ui/useModelReselection", () => ({
 vi.mock("../../../composables/features/useTranscriptionManager", () => ({
   useTranscriptionManager: () => ({}),
 }));
+vi.mock("../../../composables/chat/useTranslation", () => ({
+  useTranslation: () => ({}),
+}));
 vi.mock("@/composables/useImageViewer", () => ({
   useImageViewer: () => ({ state: ref({ visible: false }) }),
 }));
@@ -68,6 +73,14 @@ vi.mock("../../../utils/chatRegexUtils", () => ({
   filterRulesByDepth: () => [],
 }));
 vi.mock("../MessageStatistics.vue", () => ({
+  default: { template: "<div />" },
+}));
+vi.mock("../MessageHeader.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("../MessageMenubar.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("../NativeRecordCards.vue", () => ({
+  default: { template: "<div />" },
+}));
+vi.mock("../MessageKnowledgeReference.vue", () => ({
   default: { template: "<div />" },
 }));
 vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
@@ -91,11 +104,17 @@ vi.mock("../../message-input/ChatCodeMirrorEditor.vue", () => ({
 }));
 vi.mock("../../message-input/ChatTextareaEditor.vue", () => ({
   default: {
-    props: ["value"],
-    emits: ["submit", "update:value"],
-    methods: { focus() {}, setSelectionRange() {} },
+    props: ["value", "disabled"],
+    emits: ["submit", "update:value", "keydown"],
+    methods: {
+      focus() {},
+      setSelectionRange() {},
+      getValue(this: { $el: HTMLTextAreaElement }) {
+        return this.$el.value;
+      },
+    },
     template:
-      '<textarea :value="value" @keydown.ctrl.enter="$emit(\'submit\')" @input="$emit(\'update:value\', $event.target.value)" />',
+      '<textarea :value="value" :disabled="disabled" @keydown="$emit(\'keydown\', $event)" @keydown.ctrl.enter="$emit(\'submit\')" @input="$emit(\'update:value\', $event.target.value)" />',
   },
 }));
 
@@ -369,6 +388,91 @@ it("keeps a failed upload in the editor and allows saving after removing it", as
     .trigger("keydown", { key: "Enter", ctrlKey: true });
   expect(view.emitted("save-edit")![0][1]).toEqual([]);
 });
+
+it.each(["edit", "branch"] as const)(
+  "keeps the %s draft through a pending save and a conflict, then closes on acceptance",
+  async (mode) => {
+    fileInteraction.state = {
+      isDraggingOver: ref(false),
+      isPasting: ref(false),
+      isProcessing: ref(false),
+    };
+    const message: ChatMessageNode = {
+      id: "edited-message",
+      parentId: "parent",
+      childrenIds: [],
+      role: "user",
+      status: "complete",
+      content: textMessageParts("original"),
+    };
+    let fail!: (error: Error) => void;
+    let accept!: () => void;
+    const save = vi
+      .fn<MessageEditHandler>()
+      .mockReturnValueOnce(
+        new Promise<void>((_, reject) => {
+          fail = reject;
+        })
+      )
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          accept = resolve;
+        })
+      );
+    const view = mount(ChatMessage, {
+      props: {
+        message,
+        sessionIndex: null,
+        sessionDetail: null,
+        siblings: [message],
+        currentSiblingIndex: 0,
+        onEdit: mode === "edit" ? save : undefined,
+        onSaveToBranch: mode === "branch" ? save : undefined,
+      },
+      global: { plugins: [ElementPlus] },
+    });
+    wrapper = view;
+    view.vm.startEdit();
+    await nextTick();
+    view.get("textarea").element.value = "unsaved draft";
+    const buttonIndex = mode === "edit" ? 0 : 1;
+    const submit = () =>
+      view.findAll(".edit-buttons button")[buttonIndex].trigger("click");
+    await submit();
+    expect(view.get("textarea").element.value).toBe("unsaved draft");
+    expect(getMessageText({ content: save.mock.calls[0][0] })).toBe(
+      "unsaved draft"
+    );
+    expect(view.get("textarea").element.disabled).toBe(true);
+    expect(
+      view.findAll<HTMLButtonElement>(".edit-buttons button")[2].element.disabled
+    ).toBe(true);
+    const editor = view.getComponent(ChatTextareaEditor);
+    editor.vm.$emit("keydown", new KeyboardEvent("keydown", { key: "Escape" }));
+    editor.vm.$emit("submit");
+    editor.vm.$emit("update:value", "late input");
+    expect(save).toHaveBeenCalledOnce();
+    fail(
+      Object.assign(new Error("Revision conflict"), {
+        code: "SESSION_REVISION_CONFLICT",
+      })
+    );
+    await flushPromises();
+    expect(view.get("textarea").element.value).toBe("unsaved draft");
+    expect(view.get("textarea").element.disabled).toBe(false);
+    const retryDraft = mode === "edit" ? "amended draft" : "unsaved draft";
+    await view.get("textarea").setValue(retryDraft);
+    await submit();
+    expect(getMessageText({ content: save.mock.calls[1][0] })).toBe(retryDraft);
+    expect(save.mock.calls[1][4] === save.mock.calls[0][4]).toBe(
+      mode === "branch"
+    );
+    expect(view.get("textarea").element.value).toBe(retryDraft);
+    accept();
+    await flushPromises();
+    expect(view.find("textarea").exists()).toBe(false);
+  }
+);
 
 it("binds only complete assistant markers to saved works and keeps surrounding prose in order", async () => {
   fileInteraction.state = {

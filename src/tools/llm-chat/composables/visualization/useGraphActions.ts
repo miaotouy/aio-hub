@@ -40,12 +40,13 @@ export function useGraphActions(
   async function execute(
     nodeId: string,
     mutation: SessionTreeMutation,
-    sessionId?: string | null
+    sessionId?: string | null,
+    operation?: object
   ): Promise<void> {
     const detail = resolveSession(nodeId, sessionId);
     const index = detail && sessionIndexMap?.value.get(detail.id);
     if (!detail || !index) throw new Error("会话已被删除，请重新打开会话");
-    await executeSessionTreeCommand(index, detail, mutation);
+    await executeSessionTreeCommand(index, detail, mutation, operation);
   }
   async function editMessage(
     nodeId: string,
@@ -53,7 +54,8 @@ export function useGraphActions(
     attachments?: Asset[],
     sessionId?: string | null,
     virtualAttachments?: ChatMessageNode["virtualAttachments"],
-    nativeArgumentEdits?: NativeArgumentEdit[]
+    nativeArgumentEdits?: NativeArgumentEdit[],
+    operation?: object
   ): Promise<void> {
     if (nodeId.startsWith("preset-")) {
       if (
@@ -77,7 +79,8 @@ export function useGraphActions(
         ...(virtualAttachments === undefined ? {} : { virtualAttachments }),
         ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
       },
-      sessionId
+      sessionId,
+      operation
     );
   }
   function switchBranch(nodeId: string, sessionId?: string | null): void {
@@ -107,8 +110,10 @@ export function useGraphActions(
     updateNodeData: (
       nodeId: string,
       updates: Partial<ChatMessageNode>,
-      sessionId?: string | null
-    ) => execute(nodeId, { kind: "update", nodeId, updates }, sessionId),
+      sessionId?: string | null,
+      operation?: object
+    ) =>
+      execute(nodeId, { kind: "update", nodeId, updates }, sessionId, operation),
     deleteMessage: (nodeId: string, sessionId?: string | null) =>
       control(nodeId, { kind: "delete", nodeId }, sessionId),
     switchBranch,
@@ -151,7 +156,8 @@ export function useGraphActions(
       attachments?: Asset[],
       sessionId?: string | null,
       nodeData?: Partial<ChatMessageNode>,
-      nativeArgumentEdits?: NativeArgumentEdit[]
+      nativeArgumentEdits?: NativeArgumentEdit[],
+      operation?: object
     ) =>
       execute(
         nodeId,
@@ -163,7 +169,8 @@ export function useGraphActions(
           ...(nodeData === undefined ? {} : { nodeData }),
           ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
         },
-        sessionId
+        sessionId,
+        operation
       ),
     toggleNodeEnabled: (nodeId: string, sessionId?: string | null) => {
       if (nodeId.startsWith("preset-")) {

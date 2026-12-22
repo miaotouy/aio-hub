@@ -58,11 +58,20 @@ function rememberBaseline(id: string, revision: number, hash: string) {
 }
 // Keep an immutable command until its acknowledgement is observed. A later
 // edit first resolves the preceding command, then uses that draft's new baseline.
-const pending = new Map<
-  string,
-  { action: () => Promise<void>; kind: string }
->();
-async function flushPending(scope: string): Promise<string | undefined> {
+interface PendingWrite {
+  action: () => Promise<void>;
+  kind: string;
+  tree?: {
+    detail: ChatSessionDetail;
+    mutation: SessionTreeMutation;
+    operation?: object;
+  };
+  uncertain?: boolean;
+  acknowledged?: boolean;
+}
+const pending = new Map<string, PendingWrite>();
+const acknowledgedTreeOperations = new WeakSet<object>();
+async function flushPending(scope: string): Promise<PendingWrite | undefined> {
   const attempt = pending.get(scope);
   if (!attempt) return;
   try {
@@ -73,17 +82,22 @@ async function flushPending(scope: string): Promise<string | undefined> {
     // Transport failures keep their operation id until the receipt is observed.
     if (code && /^(SESSION_|INVALID_|FRAME_TOO_LARGE$)/.test(code))
       pending.delete(scope);
+    else attempt.uncertain = true;
     throw error;
   }
   pending.delete(scope);
-  return attempt.kind;
+  attempt.acknowledged = true;
+  if (attempt.tree?.operation)
+    acknowledgedTreeOperations.add(attempt.tree.operation);
+  return attempt;
 }
 async function submit(
   scope: string,
   attempt: () => Promise<void>,
-  kind = "write"
+  kind = "write",
+  tree?: PendingWrite["tree"]
 ) {
-  pending.set(scope, { action: attempt, kind });
+  pending.set(scope, { action: attempt, kind, tree });
   await flushPending(scope);
 }
 // Only this client's acknowledged metadata writes may advance an associated content draft.
@@ -140,7 +154,7 @@ async function persistSession(
   const snapshot = runtimeDraft(index, detail);
   return enqueue(index.id, async () => {
     const recovered = await flushPending(index.id);
-    if (recovered === "tree") return;
+    if (!importing && recovered?.tree?.detail === toRaw(detail)) return;
     if (!importing && deleted.has(index.id))
       throw new Error("会话已删除，请保留当前内容并重新加载");
     const expectedRevision = contentBaseline(index, detail);
@@ -182,14 +196,31 @@ function draftChanged(): never {
 async function mutateTree(
   index: ChatSessionIndex,
   detail: ChatSessionDetail,
-  mutation: SessionTreeMutation
+  mutation: SessionTreeMutation,
+  operation?: object
 ): Promise<void> {
   let snapshot = runtimeDraft(index, detail);
   const intent = clone(mutation);
+  const draft = toRaw(detail);
+  // Controls without an editor token retry a matching failure already visible
+  // to this draft. Actions queued while the original command runs are new.
+  const previous = pending.get(index.id);
+  const retry =
+    !operation &&
+    previous?.uncertain &&
+    previous.tree?.detail === draft &&
+    !previous.tree.operation &&
+    isEqual(previous.tree.mutation, intent)
+      ? previous
+      : undefined;
   return enqueue(index.id, async () => {
-    // An uncertain tree command is resolved before any later action. Retrying a
-    // toggle/branch must not apply it twice after the first response was lost.
-    if ((await flushPending(index.id)) === "tree") return;
+    const alreadyAccepted = () =>
+      operation
+        ? acknowledgedTreeOperations.has(operation)
+        : retry?.acknowledged;
+    if (alreadyAccepted()) return;
+    await flushPending(index.id);
+    if (alreadyAccepted()) return;
     let serialized = await contentKey(snapshot);
     const currentKey = () => contentKey(runtimeDraft(index, detail));
     const current = await currentKey();
@@ -282,14 +313,15 @@ async function mutateTree(
           hash: acceptedKey,
         });
       },
-      "tree"
+      "tree",
+      { detail: draft, mutation: intent, operation }
     );
   });
 }
 async function loadSession(id: string, reload = false) {
   if (reload) {
     await enqueue(id, async () => {
-      if ((await flushPending(id)) === "refresh") return;
+      if ((await flushPending(id))?.kind === "refresh") return;
       const revision = lastRead.get(id);
       if (revision === undefined)
         throw new Error("请先加载会话后再导入文件修改");
@@ -567,7 +599,9 @@ export function useChatStorageSeparated() {
     createDebouncedSave: (delay = 500) => useDebounceFn(saveSessions, delay),
     flushSession: async (id: string) => {
       await queues.get(id);
-      await flushPending(id);
+      await enqueue(id, async () => {
+        await flushPending(id);
+      });
     },
     releaseIfSaved: async (
       index: ChatSessionIndex,
@@ -592,7 +626,7 @@ export function useChatStorageSeparated() {
       release();
     },
     flushAll: async () => {
-      await Promise.all([...queues.values()]);
+      await Promise.all(queues.values());
     },
     getRecoveryState: () => recovery,
   };

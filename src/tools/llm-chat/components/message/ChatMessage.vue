@@ -53,6 +53,10 @@ import { useTranslation } from "../../composables/chat/useTranslation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { customMessage } from "@/utils/customMessage";
 import { resolveMessageDisplayStatus } from "../../../../shared/chat/message-status";
+import {
+  createMessageEditAttempt,
+  type MessageEditHandler,
+} from "../../utils/messageEditAttempt";
 
 interface Props {
   continuous?: boolean;
@@ -83,6 +87,8 @@ interface Props {
   /** 阻断所有消息写操作，用于会话只读透视 */
   readonly?: boolean;
   pairedToolResult?: ChatMessageNode;
+  onEdit?: MessageEditHandler;
+  onSaveToBranch?: MessageEditHandler;
 }
 
 type NativeArgumentEdit = import("@/shared/chat/native-tool-history").NativeArgumentEdit;
@@ -92,13 +98,6 @@ interface Emits {
   (e: "switch-sibling", direction: "prev" | "next"): void;
   (e: "switch-branch", nodeId: string): void;
   (e: "toggle-enabled"): void;
-  (
-    e: "edit",
-    newContent: ChatMessageNode["content"],
-    attachments?: Asset[],
-    virtualAttachments?: ChatMessageNode["virtualAttachments"],
-    nativeArgumentEdits?: NativeArgumentEdit[]
-  ): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
   (e: "create-branch"): void;
@@ -106,13 +105,6 @@ interface Emits {
   (
     e: "reparse-tools",
     options?: { modelId?: string; profileId?: string }
-  ): void;
-  (
-    e: "save-to-branch",
-    newContent: ChatMessageNode["content"],
-    attachments?: Asset[],
-    virtualAttachments?: ChatMessageNode["virtualAttachments"],
-    nativeArgumentEdits?: NativeArgumentEdit[]
   ): void;
   (
     e: "update-translation",
@@ -137,6 +129,8 @@ const translationContent = ref("");
 
 // 编辑状态
 const isEditing = ref(false);
+const savingEdit = ref<"edit" | "branch">();
+let editAttempt = createMessageEditAttempt();
 const sourceEditorOpen = ref(false);
 
 // 计算属性
@@ -182,44 +176,48 @@ const showMessageBody = useMessageBodyPresence(
 );
 // 开始编辑
 const startEdit = () => {
-  if (isSessionReadOnly.value) return;
+  if (isSessionReadOnly.value || isEditing.value) return;
   if (props.message.presetComposition && props.message.metadata?.agentId) {
     sourceEditorOpen.value = true;
     return;
   }
+  editAttempt = createMessageEditAttempt();
   isEditing.value = true;
 };
 
-// 保存编辑
-const saveEdit = (
+const submitEdit = async (
+  mode: "edit" | "branch",
   newContent: ChatMessageNode["content"],
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
   nativeArgumentEdits?: NativeArgumentEdit[]
 ) => {
-  if (isSessionReadOnly.value) {
+  if (savingEdit.value || isSessionReadOnly.value || !isEditing.value) return;
+  const save = mode === "edit" ? props.onEdit : props.onSaveToBranch;
+  if (!save) return;
+  savingEdit.value = mode;
+  try {
+    const input = [
+      newContent,
+      attachments,
+      virtualAttachments,
+      nativeArgumentEdits,
+    ] as const;
+    const operation = editAttempt(
+      mode,
+      props.sessionDetail?.id,
+      props.message.id,
+      ...input
+    );
+    const job = save(...input, operation);
+    if (!job) return;
+    await job;
     isEditing.value = false;
-    return;
+  } catch {
+    // The tree command reports the failure. Keep the form and draft in place.
+  } finally {
+    savingEdit.value = undefined;
   }
-  emit("edit", newContent, attachments, virtualAttachments,
-    ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : []));
-  isEditing.value = false;
-};
-
-// 保存到分支
-const onSaveToBranch = (
-  newContent: ChatMessageNode["content"],
-  attachments?: Asset[],
-  virtualAttachments?: ChatMessageNode["virtualAttachments"],
-  nativeArgumentEdits?: NativeArgumentEdit[]
-) => {
-  if (isSessionReadOnly.value) {
-    isEditing.value = false;
-    return;
-  }
-  emit("save-to-branch", newContent, attachments, virtualAttachments,
-    ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : []));
-  isEditing.value = false;
 };
 
 // 事件处理函数（避免模板中的隐式 any）
@@ -238,7 +236,7 @@ const onSwitchBranch = (nodeId: string) => {
 
 // 取消编辑
 const cancelEdit = () => {
-  isEditing.value = false;
+  if (!savingEdit.value) isEditing.value = false;
 };
 
 // 暴露给虚拟列表用于精确测量的 ref
@@ -316,6 +314,7 @@ const handleToggleTranslationVisible = () => {
 
 // 暴露方法供父组件调用
 defineExpose({
+  isSaving: computed(() => !!savingEdit.value),
   openContextMenu,
   startEdit,
   getElement,
@@ -374,6 +373,7 @@ defineExpose({
           :session-detail="props.sessionDetail"
           :message="message"
           :is-editing="isEditing"
+          :saving-edit="savingEdit"
           :paired-tool-result="pairedToolResult"
           :is-translating="isTranslating"
           :translation-content="translationContent"
@@ -385,9 +385,9 @@ defineExpose({
           :hide-streaming-indicator="hideStreamingIndicator"
           :screenshot-mode="props.screenshotMode"
           :readonly="isSessionReadOnly"
-          @save-edit="saveEdit"
+          @save-edit="(...args) => submitEdit('edit', ...args)"
           @cancel-edit="cancelEdit"
-          @save-to-branch="onSaveToBranch"
+          @save-to-branch="(...args) => submitEdit('branch', ...args)"
         />
         <NativeRecordCards
           v-if="inlineRecords && showMessageBody && !isEditing"

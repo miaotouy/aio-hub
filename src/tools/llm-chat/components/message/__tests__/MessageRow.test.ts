@@ -28,16 +28,21 @@ const layout: BubbleLayoutConfig = {
 
 vi.mock("../ChatMessage.vue", () => ({
   default: defineComponent({
-    props: ["hideHeader", "hideDiagnostics", "hideStreamingIndicator"],
-    emits: ["edit"],
-    setup(_, { emit }) {
+    props: [
+      "hideHeader",
+      "hideDiagnostics",
+      "hideStreamingIndicator",
+      "onEdit",
+      "onSaveToBranch",
+    ],
+    setup(props) {
       const draft = ref("");
       return () =>
         h("input", {
           value: draft.value,
           onInput: (e: Event) => {
             draft.value = (e.target as HTMLInputElement).value;
-            emit("edit", draft.value);
+            props.onEdit?.(draft.value);
           },
         });
     },
@@ -103,8 +108,10 @@ function rowProps() {
 it("切换内外头栏与连续布局时保留正文实例和编辑状态，动作始终转发给源消息", async () => {
   const props = rowProps();
   const edit = vi.fn();
+  const branchReply = Promise.resolve();
+  const saveToBranch = vi.fn(() => branchReply);
   const wrapper = mount(MessageRow, {
-    props: { ...props, actions: { edit } },
+    props: { ...props, actions: { edit, "save-to-branch": saveToBranch } },
   });
   try {
     const input = wrapper.get("input");
@@ -119,6 +126,10 @@ it("切换内外头栏与连续布局时保留正文实例和编辑状态，动�
     expect(wrapper.get("input").element).toBe(input.element);
     expect((input.element as HTMLInputElement).value).toBe("保留草稿");
     expect(edit).toHaveBeenLastCalledWith("保留草稿");
+    const child = wrapper.getComponent(ChatMessage);
+    expect(
+      child.props("onSaveToBranch")?.(textMessageParts("保留草稿"))
+    ).toBe(branchReply);
   } finally {
     wrapper.unmount();
   }

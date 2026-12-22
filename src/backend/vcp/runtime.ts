@@ -130,6 +130,7 @@ export class VcpRuntime {
       exposedTools: [],
       pendingExposedTools: [],
       bridgeManifests: [],
+      bridgeRevision: 0,
       bridgeStatus: "idle",
     },
   };
@@ -419,6 +420,7 @@ export class VcpRuntime {
             if (field.secret || field.type === "password") delete field.default;
           return value;
         }),
+        bridgeRevision: this.bridge.catalogRevision,
         bridgeStatus: this.bridge.status,
       },
     });

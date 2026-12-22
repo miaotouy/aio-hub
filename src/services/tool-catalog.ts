@@ -29,6 +29,12 @@ export function createToolCatalogClient(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    // An in-flight read may predate the backend change. Concurrent invalidations
+    // join one follow-up read, including when the first request failed.
+    refreshAfterChange(): Promise<void> {
+      const refresh = () => this.refresh();
+      return pending ? pending.then(refresh, refresh) : refresh();
+    },
     refresh(): Promise<void> {
       return (pending ??= Promise.resolve()
         .then(load)

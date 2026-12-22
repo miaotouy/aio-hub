@@ -4,6 +4,7 @@ import { flushPromises } from "@vue/test-utils";
 import type { StartupEnableCommand } from "@/shared/runtime/startup";
 import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
 const {
+  listTools,
   loadConfig,
   saveConfig,
   readRuntime,
@@ -13,6 +14,7 @@ const {
   saveStartup,
   handlers,
 } = vi.hoisted(() => ({
+  listTools: vi.fn(),
   loadConfig: vi.fn(),
   saveConfig: vi.fn(),
   readRuntime: vi.fn(),
@@ -42,6 +44,7 @@ vi.mock("@/platform/native/events", () => ({
 vi.mock("@/services/background-js-runtime-bridge", () => ({
   backgroundJsRuntimeBridge: {
     call(method: string, payload: unknown) {
+      if (method === "tools.list") return listTools();
       if (method === "startup.read" && payload === null) return readStartup();
       if (method === "startup.setEnabled") return saveStartup(payload);
       throw Error(`Unexpected backend method: ${method}`);
@@ -67,6 +70,7 @@ vi.mock("@/composables/useDetachedManager", async () => {
   const { ref } = await import("vue");
   return { useDetachedManager: () => ({ detachedComponents: ref([]) }) };
 });
+import { toolCatalog } from "@/services/tool-catalog";
 import { useStartupStore } from "@/stores/startupStore";
 import { useVcpStore } from "../stores/vcpConnectorStore";
 import { useVcpRuntimeStore } from "../stores/vcpRuntimeStore";
@@ -95,6 +99,7 @@ function snapshot(sequence = 0): VcpRuntimeSnapshot {
       exposedTools: [],
       pendingExposedTools: [],
       bridgeManifests: [],
+      bridgeRevision: 0,
       bridgeStatus: "idle",
     },
   };
@@ -253,6 +258,34 @@ describe("VCP window projection", () => {
     disposePinia(pinia);
     expect(handlers.has("vcp-runtime://changed")).toBe(false);
     expect(command).not.toHaveBeenCalled();
+  });
+  it("updates an open tool list when a bridge connects during a catalog read, then removes disconnected tools", async () => {
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    const slow = deferred<[]>();
+    const tool = { id: "vcp:Notes", methods: [], enabled: true };
+    listTools.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([tool]);
+    const opening = toolCatalog.refresh();
+    const ready = snapshot(1);
+    ready.distributed.bridgeRevision = 1;
+    readRuntime.mockResolvedValue(ready);
+    await runtime.refresh();
+    slow.resolve([]);
+    await opening;
+    await flushPromises();
+    expect(toolCatalog.get(tool.id)).toEqual(tool);
+
+    readRuntime.mockResolvedValue({ ...ready, revision: 2 });
+    await runtime.refresh();
+    await flushPromises();
+    expect(listTools).toHaveBeenCalledTimes(2);
+    listTools.mockResolvedValueOnce([]);
+    const offline = snapshot(3);
+    offline.distributed.bridgeRevision = 2;
+    readRuntime.mockResolvedValue(offline);
+    await runtime.refresh();
+    await flushPromises();
+    expect(toolCatalog.get(tool.id)).toBeUndefined();
   });
   it("keeps displayed message identity across heartbeat snapshots", async () => {
     readRuntime.mockResolvedValue(snapshot(2));

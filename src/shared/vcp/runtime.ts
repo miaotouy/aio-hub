@@ -25,6 +25,8 @@ export interface VcpRuntimeSnapshot {
     lastHeartbeat: number | null;
     pendingExposedTools: VcpToolManifest[];
     bridgeManifests: VcpBridgeManifest[];
+    /** Changes only when the registered tool catalog changes within this generation. */
+    bridgeRevision: number;
     bridgeStatus: "idle" | "fetching" | "ready" | "error";
   };
 }

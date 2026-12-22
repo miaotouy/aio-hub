@@ -18,7 +18,8 @@
 import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
-import { computed, markRaw, ref } from "vue";
+import { computed, markRaw, ref, watch } from "vue";
+import { toolCatalog } from "@/services/tool-catalog";
 import { ElSwitch, ElEmpty, ElIcon, ElTooltip, ElInput } from "element-plus";
 import {
   Cpu,
@@ -69,6 +70,19 @@ const currentAgent = computed(() => {
 const config = computed(() => {
   return currentAgent.value?.toolCallConfig || DEFAULT_TOOL_CALL_CONFIG;
 });
+
+const catalogError = toolCatalog.error;
+function refreshTools() {
+  // The catalog keeps the last successful result and exposes failures inline.
+  void toolCatalog.refresh().catch(() => {});
+}
+watch(
+  () => config.value.enabled,
+  (enabled) => {
+    if (enabled) refreshTools();
+  },
+  { immediate: true }
+);
 
 const discoveredTools = computed(() => {
   if (!config.value.enabled) return [];
@@ -452,7 +466,15 @@ const effectiveIsVcp = computed(() => {
     </div>
     <template #footer>
       <div class="settings-footer">
-        <!-- 渠道状态与高级操作共享底栏 -->
+        <button
+          v-if="config.enabled && catalogError"
+          class="advanced-btn"
+          type="button"
+          :title="catalogError"
+          @click="refreshTools"
+        >
+          工具列表更新失败，点击重试
+        </button>
         <el-tooltip v-if="effectiveIsVcp" placement="bottom" :show-after="400">
           <template #content>
             <div style="max-width: 260px; line-height: 1.5">

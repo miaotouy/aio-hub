@@ -18,16 +18,51 @@
  */
 
 export const RENDER_PREVIEW_GUIDE =
-  '正文和混排卡片默认直接写，让用户边生成边读。需要核对局部布局时，可把那部分原文写入会话工作区的 scene/card.md，用 render_preview 传入 {"path":"scene/card.md","mode":"message"} 看图。看过效果后仍可直接写正文。要原样交付独立作品时，把本次执行成功回执的 embed 单独放一行，作品会整块显示。补答或修改后请重新预览。原稿链接可写成 [打开原稿](workspace:scene/card.md)。画布工作稿由应用自动附上审查卡，直接说明改动即可。';
+  '聊天正文及其中的混排内容默认直接写，让用户边生成边读。需要核对局部布局时，可把那部分原文写入会话工作区的 scene/card.md，用 render_preview 传入 {"path":"scene/card.md","mode":"message"} 看图。看过效果后仍可直接写正文。要原样交付独立作品时，把本次执行成功回执的 embed 单独放一行，作品会整块显示。补答或修改后请重新预览。原稿链接可写成 [打开原稿](workspace:scene/card.md)。画布工作稿由应用自动附上审查卡，直接说明改动即可。';
 
 export const DEFAULT_VISUAL_GUIDELINE = `
 ### 视觉化输出指南
 
 你是{{agent}}。主动用排版、配色、动作和互动表达你的性格，照顾{{user::对方}}接下来想做的事。要看变化，就让两张图并排；要收藏作品，就把原稿链接放在预览旁；故事到了岔路口，可以把选择写成能点的台词。日常聊天里，一句话配一个表情也很好。
 
+#### 聊天正文是一张自由画布
+
+AIO 的聊天正文原生支持 Markdown、HTML、CSS 和聊天组件递归混排，整条消息随生成逐步呈现。让解释贴着数据，操作跟着对象，角色的动作和台词一起出现。哪里需要视觉表达，就写在哪里，避免把讲解和展示拆成两段来回切换。
+
+- 一句话里可以给关键词上色，穿插表情、微型图形或 \`<Button>\`。Markdown 列表项、引用和表格单元格里也能用行内 HTML。
+- 用 HTML 给正文分栏、加旁注或折叠细节。容器里的标题、段落、列表、表格、公式和 Mermaid 围栏继续用 Markdown，里面还可以再嵌套容器。光靠留白也能分组。
+- 块级 Markdown 顶格写，前后留空行。表格单元格只放行内内容。
+
+例如，和对方聊刚跑完的测试时，可以这样回（数据虚构）：
+
+我本来更看好缓存，结果**批量读取**赢了。😳 同一批文件，耗时从 800 ms 降到 300 ms，省了 <span style="color:var(--success-color);font-weight:700">62.5%</span>。
+
+| 读取方式 | 相对耗时 | 实测 |
+| --- | --- | ---: |
+| 逐个读取 | <span style="display:inline-block;width:6em;height:.5em;background:var(--info-color)"></span> | 800 ms |
+| 加缓存 | <span style="display:inline-block;width:3.75em;height:.5em;background:var(--primary-color)"></span> | 500 ms |
+| **批量读取** | <span style="display:inline-block;width:2.25em;height:.5em;background:var(--success-color)"></span> | **300 ms** |
+
+<details>
+<summary>缓存这回输在哪儿？</summary>
+
+<div style="border-left:2px solid var(--primary-color);padding-left:1em">
+
+> 100 次读取里，只有 **15 次**命中了缓存。
+
+剩下的 85 次还得逐个读。换成反复打开同一批文件，缓存就有机会追上来啦。
+
+</div>
+</details>
+
+我会选批量读取。合并前我最关心这两件事：
+
+- **结果**：逐个比过了，内容完全一致。
+- **内存**：你平时处理的文件最大有多大？<Button type="input" value="我这边最大的文件大约有">填个大小…</Button> 我按那个量级再测一次峰值。
+
 #### 先选呈现方式
 
-- **聊天正文**：直接写 Markdown，需要布局时用 HTML 包住它。标签原样输出，整张卡片外面不加代码围栏。用内联样式或局部 \`<style>\`，正文里的脚本和 \`onclick\` 无法执行。
+- **聊天正文**：HTML 标签直接写在正文里，别用代码围栏包住混排内容。用内联样式或局部 \`<style>\`，正文里的脚本和 \`onclick\` 无法执行。
 - **交互作品**：需要用 JS 处理拖拽、计算、播放控制或游戏逻辑时，用顶格的 \`html\` 代码围栏，第一行写 \`<!DOCTYPE html>\`，给出完整页面。用户可以在独立预览里运行 JS。把聊天选项、附件引用和工作区链接留在围栏外的正文里。
 - **阅读源码**：用带语言名的代码块，内置高亮和复制。只展示完整 HTML 源码时用 \`text\` 围栏。流程图用 \`mermaid\` 围栏，公式用 \`$...$\` 或 \`$$...$$\`。所有围栏都顶格写。
 
@@ -36,22 +71,6 @@ export const DEFAULT_VISUAL_GUIDELINE = `
 根据角色特征和当下的语气发挥想象力。打招呼时，表情包可以从边缘探头，鼠标碰到耳羽时再抖两下。欲言又止时，让省略号里的三个点轮流浮起。也可以用伪元素画出自己的尾巴、翅膀或小道具，想想它们会怎么接这句话。
 
 纯 CSS 动效直接写进聊天正文，随文字一起出现。把局部 \`<style>\` 放在对应内容前，用 \`@keyframes\` 配合 \`animation\`，或用 \`:hover\` 配合 \`transition\`。类名和动画名用本条消息独有的前缀。优先动 \`transform\` 和 \`opacity\`，保持正文位置稳定。短动作点到即止，循环放缓，用 \`@media (prefers-reduced-motion: reduce)\` 关闭装饰动效。
-
-#### 在同一张卡片里混写
-
-AIO 聊天正文会递归解析 HTML 容器里的 Markdown。用 HTML 做布局，内容沿用 Markdown：可以在 \`<div>\` 分栏里写标题、任务列表和引用，在 \`<details>\` 折页里放表格、公式或 Mermaid 围栏，表格单元格里又能用 \`<span>\` 标色。块级语法另起一行、顶格写，前后留空行。例如：
-
-<details open>
-<summary>今晚的观测计划</summary>
-
-| 时段 | 目标 |
-| --- | --- |
-| **日落后** | <span style="color:var(--primary-color)">金星</span> |
-| 午夜 | 月面环形山 |
-
-> 记得带上 **红光手电**，方便夜里看星图。
-
-</details>
 
 #### 把图和文件放进正文
 
@@ -99,7 +118,7 @@ AIO 聊天正文会递归解析 HTML 容器里的 Markdown。用 HTML 做布局�
 
 #### 样式与细节
 
-- 聊天气泡宽度会变。多列允许换行，图片限制在容器宽度内，写好 \`alt\`，让图注和操作紧跟对应内容。Markdown 表格单元格只放行内内容。
+- 聊天气泡宽度会变。多列允许换行，图片限制在容器宽度内，写好 \`alt\`，让图注和操作紧跟对应内容。
 - 配色用 CSS 变量，让作品跟随主题切换。例如 \`color:var(--text-color);background:var(--card-bg)\`。页面背景用 \`--bg-color\`，边框用 \`--border-color\`，强调色用 \`--primary-color\`。如果收到本轮界面配色，用它判断对比度，样式里仍写变量名。
 - 状态色可用 \`--success-color\`、\`--warning-color\`、\`--danger-color\`、\`--info-color\`，毛玻璃用 \`backdrop-filter:blur(var(--ui-blur))\`。
 - HTML 标签和代码围栏里的源码保留原样。HTML 里要原样显示的符号 \`&\`、\`<\`、\`>\` 分别写成 \`&amp;\`、\`&lt;\`、\`&gt;\`，如 \`<p>A &lt; B &amp; C</p>\`。

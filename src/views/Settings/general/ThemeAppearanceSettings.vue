@@ -71,7 +71,11 @@
                     >
                       <div v-if="!currentWallpaper" class="empty-state">
                         <el-icon><Picture /></el-icon>
-                        <span>无壁纸</span>
+                        <span>{{
+                          wallpaperSource === "builtin"
+                            ? "请至少选择一张轮播壁纸"
+                            : "无壁纸"
+                        }}</span>
                       </div>
                     </div>
                   </el-tooltip>
@@ -214,22 +218,7 @@
               />
             </el-form-item>
 
-            <!-- 内置壁纸选择 -->
-            <div
-              v-if="wallpaperSource === 'builtin'"
-              class="builtin-wallpaper-grid"
-            >
-              <div
-                v-for="wp in BUILTIN_WALLPAPERS"
-                :key="wp.filename"
-                class="builtin-wallpaper-item"
-                :class="{ active: currentBuiltinWallpaperName === wp.filename }"
-                @click="selectBuiltinWallpaper(wp.filename)"
-              >
-                <img :src="`/wallpapers/${wp.filename}`" loading="lazy" />
-                <div class="wallpaper-name">{{ wp.name }}</div>
-              </div>
-            </div>
+            <BuiltinWallpaperGallery v-if="wallpaperSource === 'builtin'" />
 
             <el-form-item
               v-if="wallpaperMode === 'static' && wallpaperSource === 'custom'"
@@ -742,11 +731,9 @@ import {
 } from "@element-plus/icons-vue";
 import { ElMessageBox } from "element-plus";
 import { useThemeAppearance } from "@/composables/useThemeAppearance";
-import {
-  type WallpaperFit,
-  type BlendMode,
-  BUILTIN_WALLPAPERS,
-} from "@/utils/appSettings";
+import { type WallpaperFit, type BlendMode } from "@/utils/appSettings";
+import { builtinByUrl } from "@/utils/builtinWallpapers";
+import BuiltinWallpaperGallery from "./BuiltinWallpaperGallery.vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { type } from "@/platform/native/os";
 import { revealItemInDir } from "@/platform/native/opener";
@@ -760,7 +747,6 @@ const {
   isShuffleEnabled,
   updateAppearanceSetting,
   selectWallpaper,
-  selectBuiltinWallpaper,
   selectWallpaperDirectory,
   clearWallpaper,
   playNextWallpaper,
@@ -890,7 +876,7 @@ const visibleThumbnails = computed(() => {
     const path = list[originalIndex];
     thumbnails.push({
       path,
-      url: path.startsWith("/wallpapers/") ? path : convertFileSrc(path),
+      url: builtinByUrl.get(path)?.previewUrl ?? convertFileSrc(path),
       originalIndex,
       isActive: originalIndex === currentIndex.value,
     });
@@ -981,38 +967,6 @@ const wallpaperMode = computed({
 const wallpaperSource = computed({
   get: () => appearanceSettings.value.wallpaperSource ?? "builtin",
   set: (val) => updateAppearanceSetting({ wallpaperSource: val }),
-});
-
-const currentBuiltinWallpaperName = computed(() => {
-  const settings = appearanceSettings.value;
-
-  // 如果处于内置壁纸的轮播模式
-  if (
-    settings.wallpaperMode === "slideshow" &&
-    settings.wallpaperSource === "builtin"
-  ) {
-    const list = currentWallpaperList.value;
-    const index = settings.wallpaperSlideshowCurrentIndex ?? 0;
-
-    if (list && list.length > index) {
-      const currentUrl = list[index];
-      // 内置壁纸 URL 格式通常是 /wallpapers/xxx.jpg
-      // 我们需要提取文件名与 BUILTIN_WALLPAPERS 中的 filename 进行匹配
-      if (currentUrl) {
-        return currentUrl.split("/").pop();
-      }
-    }
-  }
-
-  return appearanceSettings.value.builtinWallpaperName;
-});
-
-// 在壁纸模式切换到 'slideshow' 时，主动刷新壁纸列表
-watch(wallpaperMode, async (newMode) => {
-  if (newMode === "slideshow") {
-    await nextTick(); // 等待 DOM 更新
-    refreshWallpaperList();
-  }
 });
 
 const wallpaperSlideshowInterval = computed({
@@ -1555,66 +1509,5 @@ const wallpaperPreviewStyle = computed(() => {
   border: 1px solid var(--border-color);
   margin-right: 4px;
   flex-shrink: 0;
-}
-
-.builtin-wallpaper-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 12px;
-  margin-bottom: 22px;
-}
-
-.builtin-wallpaper-item {
-  cursor: pointer;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 2px solid transparent;
-  transition:
-    border-color 0.2s ease,
-    background-color 0.2s ease,
-    color 0.2s ease,
-    opacity 0.2s ease;
-  position: relative;
-  aspect-ratio: 16 / 9;
-  background-color: var(--card-bg);
-}
-
-.builtin-wallpaper-item:hover {
-  border-color: var(--el-color-primary);
-}
-
-.builtin-wallpaper-item.active {
-  border-color: var(--el-color-primary);
-  box-shadow: inset 0 0 0 2px var(--el-color-primary-light-5);
-}
-
-.builtin-wallpaper-item img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.wallpaper-name {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: rgba(0, 0, 0, 0.6);
-  color: white;
-  font-size: 12px;
-  padding: 6px;
-  text-align: center;
-  backdrop-filter: blur(4px);
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  /* 修复圆角溢出问题：父元素 radius 8px - border 2px = 6px */
-  border-bottom-left-radius: 6px;
-  border-bottom-right-radius: 6px;
-}
-
-.builtin-wallpaper-item:hover .wallpaper-name,
-.builtin-wallpaper-item.active .wallpaper-name {
-  opacity: 1;
 }
 </style>

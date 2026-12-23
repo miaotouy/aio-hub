@@ -19,8 +19,13 @@ import {
   type WindowEffect,
   type BlendMode,
   defaultAppearanceSettings,
-  BUILTIN_WALLPAPERS,
 } from "@/utils/appSettings";
+import {
+  BUILTIN_WALLPAPERS,
+  builtinByUrl,
+  initializeBuiltinWallpapers,
+  resolveBuiltin,
+} from "@/utils/builtinWallpapers";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { invoke, convertFileSrc } from "@/platform/native/core";
 import { useTheme } from "@/composables/useTheme";
@@ -38,15 +43,6 @@ import {
 } from "@/utils/themeColors";
 import ColorThief from "color-thief-ts";
 import { Vibrant } from "node-vibrant/browser";
-
-/**
- * 获取内置壁纸的完整 URL
- */
-function getBuiltinWallpaperUrl(filename: string): string {
-  // 在 Tauri/Vite 环境中，public 目录下的资源可以直接通过根路径访问
-  // 注意：生产构建后，这些资源位于资源根目录
-  return `/wallpapers/${filename}`;
-}
 
 // --- 颜色混合工具 ---
 
@@ -648,10 +644,20 @@ async function _switchToWallpaper(index: number, settings: AppearanceSettings) {
       settings.wallpaperSource === "custom"
         ? { url: convertFileSrc(imagePath), path: imagePath }
         : { url: imagePath };
+    const displayedUrl = displayedWallpaper.value.url;
     _updateCssVariables(settings);
 
     // 更新并保存当前索引
-    if (appearanceSettings.value.wallpaperSlideshowCurrentIndex !== index) {
+    const builtinId =
+      settings.wallpaperSource === "custom"
+        ? undefined
+        : builtinByUrl.get(imagePath)?.id;
+    if (
+      appearanceSettings.value.wallpaperSlideshowCurrentIndex !== index ||
+      (builtinId &&
+        (appearanceSettings.value.builtinWallpaperSlideshowId !== builtinId ||
+          appearanceSettings.value.builtinWallpaperSlideshowIndex !== index))
+    ) {
       const updates: Partial<AppearanceSettings> = {
         wallpaperSlideshowCurrentIndex: index,
       };
@@ -660,6 +666,7 @@ async function _switchToWallpaper(index: number, settings: AppearanceSettings) {
       const source = settings.wallpaperSource ?? "builtin";
       if (source === "builtin") {
         updates.builtinWallpaperSlideshowIndex = index;
+        updates.builtinWallpaperSlideshowId = builtinId;
       } else {
         updates.customWallpaperSlideshowIndex = index;
       }
@@ -674,6 +681,7 @@ async function _switchToWallpaper(index: number, settings: AppearanceSettings) {
       const extractedColor = await _extractColorFromWallpaper(
         currentWallpaper.value
       );
+      if (currentWallpaper.value !== displayedUrl) return;
       if (extractedColor) {
         updateAppearanceSetting({
           wallpaperExtractedColor: extractedColor,
@@ -688,6 +696,7 @@ async function _switchToWallpaper(index: number, settings: AppearanceSettings) {
         currentWallpaper.value
       );
       logger.info("[_switchToWallpaper] 提取到主题色", { extractedThemeColor });
+      if (currentWallpaper.value !== displayedUrl) return;
       if (extractedThemeColor) {
         updateAppearanceSetting({
           wallpaperExtractedThemeColor: extractedThemeColor,
@@ -717,9 +726,9 @@ async function _startSlideshow(settings: AppearanceSettings) {
   try {
     if (source === "builtin") {
       // 内置壁纸模式：直接使用内置列表
-      wallpaperList.value = BUILTIN_WALLPAPERS.map((w) =>
-        getBuiltinWallpaperUrl(w.filename)
-      );
+      wallpaperList.value = BUILTIN_WALLPAPERS.filter(
+        ({ id }) => settings.builtinWallpaperSelection?.[id] ?? true
+      ).map((w) => w.url);
       logger.info("加载内置轮播列表", { count: wallpaperList.value.length });
     } else {
       // 自定义模式：扫描目录
@@ -773,7 +782,10 @@ async function _startSlideshow(settings: AppearanceSettings) {
       // 如果没找到（说明是首次启动或文件已丢失），则尝试恢复保存的索引
       if (targetIndex === -1) {
         if (source === "builtin") {
-          targetIndex = settings.builtinWallpaperSlideshowIndex ?? 0;
+          targetIndex = list.findIndex(
+            (url) =>
+              builtinByUrl.get(url)?.id === settings.builtinWallpaperSlideshowId
+          );
         } else {
           targetIndex = settings.customWallpaperSlideshowIndex ?? 0;
         }
@@ -784,23 +796,33 @@ async function _startSlideshow(settings: AppearanceSettings) {
         targetIndex = 0;
       }
 
-      // 目录换了，原来的索引也可能恰好落在另一张图上。
+      // 先登记定时器，避免等待异步取色期间再次勾选留下重复的定时器。
+      let switching: Promise<void> | undefined;
       if (
         list[targetIndex] !== currentSource ||
         appearanceSettings.value.wallpaperSlideshowCurrentIndex !== targetIndex
       ) {
-        await _switchToWallpaper(targetIndex, settings);
+        switching = _switchToWallpaper(targetIndex, settings);
       }
 
       // 启动定时器
-      if (settings.enableWallpaper && wallpaperSlideshowInterval > 0) {
+      if (
+        settings.enableWallpaper &&
+        wallpaperSlideshowInterval > 0 &&
+        (source === "custom" || list.length > 1)
+      ) {
         slideshowTimer = window.setInterval(
           playNext,
           wallpaperSlideshowInterval * 60 * 1000
         );
       }
+      await switching;
     } else {
-      logger.warn("幻灯片列表为空", { source, path: wallpaperSlideshowPath });
+      if (source === "builtin") {
+        displayedWallpaper.value = undefined;
+      } else {
+        logger.warn("幻灯片列表为空", { source, path: wallpaperSlideshowPath });
+      }
       wallpaperList.value = [];
       shuffledList.value = [];
     }
@@ -1016,9 +1038,9 @@ async function _updateWallpaper(
           ? { url: convertFileSrc(path), path }
           : undefined;
       } else {
-        const filename =
-          settings.builtinWallpaperName || BUILTIN_WALLPAPERS[0].filename;
-        displayedWallpaper.value = { url: getBuiltinWallpaperUrl(filename) };
+        displayedWallpaper.value = {
+          url: resolveBuiltin(settings.builtinWallpaperName).url,
+        };
       }
 
       if (currentWallpaper.value) {
@@ -1078,7 +1100,7 @@ async function _updateWallpaper(
     shuffledList.value = [];
     logger.info("当前壁纸模式无有效路径，壁纸已清除");
   }
-  _updateCssVariables(settings);
+  _updateCssVariables(appearanceSettings.value);
 }
 
 async function _applyWindowEffect(effect: WindowEffect, enabled: boolean) {
@@ -1121,7 +1143,20 @@ export async function initThemeAppearance(isDetached = false) {
 
     const settings = appSettingsStore.settings;
     if (settings.appearance) {
-      appearanceSettings.value = { ...settings.appearance };
+      const loaded = initializeBuiltinWallpapers(settings.appearance);
+      appearanceSettings.value = loaded;
+      // 将这一版看到的新 ID 固化，后续开关只作用于下一批。
+      if (
+        !isDetached &&
+        (loaded.builtinWallpaperName !==
+          settings.appearance.builtinWallpaperName ||
+          BUILTIN_WALLPAPERS.some(
+            ({ id }) =>
+              settings.appearance?.builtinWallpaperSelection?.[id] == null
+          ))
+      ) {
+        appSettingsStore.update({ appearance: loaded });
+      }
       logger.info("外观设置已加载", settings.appearance);
 
       // 初始化设置
@@ -1222,6 +1257,10 @@ export async function initThemeAppearance(isDetached = false) {
           newSettings.wallpaperMode !== old.wallpaperMode ||
           newSettings.wallpaperSource !== old.wallpaperSource ||
           newSettings.builtinWallpaperName !== old.builtinWallpaperName ||
+          (newSettings.wallpaperSource !== "custom" &&
+            newSettings.wallpaperMode === "slideshow" &&
+            newSettings.builtinWallpaperSelection !==
+              old.builtinWallpaperSelection) ||
           newSettings.wallpaperPath !== old.wallpaperPath ||
           newSettings.wallpaperSlideshowPath !== old.wallpaperSlideshowPath ||
           newSettings.wallpaperSlideshowInterval !==
@@ -1385,7 +1424,7 @@ export function useThemeAppearance() {
    */
   const selectBuiltinWallpaper = (filename: string) => {
     const settings = appearanceSettings.value;
-    const targetUrl = getBuiltinWallpaperUrl(filename);
+    const targetUrl = resolveBuiltin(filename).url;
 
     // 如果当前已经在内置轮播模式，则尝试在当前列表中跳转，保持轮播状态
     if (
@@ -1404,8 +1443,8 @@ export function useThemeAppearance() {
           builtinWallpaperSlideshowIndex: index,
         });
         logger.info("已在轮播模式下跳转到指定壁纸", { filename, index });
-        return;
       }
+      return;
     }
 
     // 其他情况（静态模式，或从自定义模式切换过来），切换到静态模式

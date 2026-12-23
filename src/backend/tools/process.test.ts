@@ -119,7 +119,11 @@ it("keeps both ends of failed command output in chat and the entire capture in h
     { agent: { id: agent.id }, config, signal: AbortSignal.timeout(5000) }
   );
   const output = JSON.parse(reply.result);
-  expect(output).toMatchObject({ exitCode: 2, stdout: "working" });
+  expect(output).toMatchObject({
+    exitCode: 2,
+    commandSucceeded: false,
+    stdout: "working",
+  });
   expect(output.stderr).toMatch(/^first error[\s\S]*final cause$/);
   expect(output.stderr.length).toBeLessThan(stderr.length);
   const { snapshot } = await fixture.client.read(

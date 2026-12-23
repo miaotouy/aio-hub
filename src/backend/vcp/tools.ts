@@ -22,7 +22,6 @@ export interface VcpCallbackCaller {
   agent: Pick<ToolAgentReference, "id">;
   owner: ToolTaskOwner;
   referenceMediaAssetIds?: readonly string[];
-  collectibleMediaAssetIds?: readonly string[];
   recentUserMessage?: string;
   conversation?: ApprovalConversationContext;
 }
@@ -34,7 +33,6 @@ export type VcpImageResultProjection = (
 ) => Promise<{
   value: unknown;
   assetIds: string[];
-  collectibleMediaAssetIds?: string[];
 }>;
 
 export interface VerifiedVcpCallback extends VcpCallbackCaller {
@@ -168,7 +166,6 @@ export class BackendVcpTools {
               agent,
               owner: callback!.owner,
               referenceMediaAssetIds: callback!.referenceMediaAssetIds,
-              collectibleMediaAssetIds: callback!.collectibleMediaAssetIds,
               recentUserMessage: callback!.recentUserMessage,
               conversation: callback!.conversation,
             }

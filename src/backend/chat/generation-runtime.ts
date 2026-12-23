@@ -130,6 +130,7 @@ export class ChatGenerationRuntime {
             "当前消息仍在生成，请等待完成或停止后重试"
           );
         pipeline = await this.pipelines.createScope({
+          sessionId: session.id,
           agent: command.agent,
           themeVariables,
           profileId: command.modelOverride?.profileId,
@@ -500,7 +501,8 @@ export class ChatGenerationRuntime {
         this.backend.visualPreviews.begin(
           owner.receipt.id,
           branchOwner,
-          display
+          display,
+          canDeliverPreviews(pipeline, owner.snapshot.binding.modelId)
         )
       );
       const execution = this.singleNodes.createScope(owner, { pipeline });

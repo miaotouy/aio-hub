@@ -17,6 +17,8 @@ import {
   imageBackgroundRule,
   imageTransparency,
 } from "../../shared/image-transparency";
+import type { createImageInfoReader } from "../agents/image-inspection";
+import type { ImageInfo } from "../../background-runtime/context/image-inspection";
 import type { AgentImageReader } from "../agents/image-access";
 import {
   imageReferenceCapabilities,
@@ -52,6 +54,7 @@ import {
 
 export interface MediaAgentPorts {
   agentImages?: AgentImageReader;
+  imageInfo?: ReturnType<typeof createImageInfoReader>;
   exports?: Pick<MediaFileExports, "prepare">;
   settings(): Promise<Readonly<ToolArguments>>;
   profiles(signal: AbortSignal): Promise<LlmProfile[]>;
@@ -664,6 +667,7 @@ function buildMethods(
         const returnImages =
           context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
         const localMedia: LocalMediaReference[] = [];
+        const measured = new Map<string, ImageInfo>();
         for (const asset of assets) {
           if (
             asset.type !== "image" &&
@@ -672,6 +676,10 @@ function buildMethods(
           )
             continue;
           const path = await ports.resolveAssetPath(asset.path, context.signal);
+          if (asset.type === "image" && ports.imageInfo) {
+            const info = await ports.imageInfo(path, context.signal);
+            if (info) measured.set(asset.id, info);
+          }
           localMedia.push({
             id: asset.id,
             type: asset.type,
@@ -683,9 +691,6 @@ function buildMethods(
             ...(kind === "image" && asset.type === "image"
               ? {
                   agentImageResult: returnImages ? "auto" : "receipt",
-                  ...(context.chatSessionId && context.agent
-                    ? { generatedByAgentId: context.agent.id }
-                    : {}),
                 }
               : {}),
           });
@@ -717,6 +722,7 @@ function buildMethods(
             path: `appdata://${asset.path}`,
             ...(asset.type === "image"
               ? {
+                  ...measured.get(asset.id),
                   ...(asset.metadata?.width && asset.metadata.height
                     ? {
                         actual_size: `${asset.metadata.width}x${asset.metadata.height}`,

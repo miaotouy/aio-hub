@@ -47,17 +47,18 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 - **展开结果**: 向 LLM 描述资产的引用格式、类型及用途。
 - **引导**: LLM 会根据上下文，在合适的时候输出 `![ok](agent-asset://self/emojis/ok)` 或 `<audio src="agent-asset://self/bgm/sad" autoplay></audio>`。
 
-### 4.2 换会话继续用自己生成的图片
+### 4.2 换会话继续用收藏的图片
 
 1. 在角色编辑器中打开资产管理器，创建 `handmade` 分组。在「自主收藏」选中该组并开启授权，按需填写条数或容量上限。在工具调用中启用「智能体私有资产」。
-2. 生图后让角色选中一张，调用 `collect_asset`，传入回执中的 `asset_id`、`group`、`name` 和可选 `description`。重复收藏同图会返回已有地址。用户也能从聊天图片或画廊的菜单手动收图。
-3. 新会话用 `query_assets` 指定 `group: "handmade"`，按名称或描述查找。直接使用结果中的 `ref`。角色收藏保存私有副本，原生成记录清理后仍可使用。
+2. 调用 `collect_asset({source: "workspace:蹲一个.webp", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`，也可将 `source` 换成当前聊天可读的图片资产 ID。旧调用可继续传 `asset_id` 和匹配的 `group`。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
+3. `{{assets}}` 默认列出自己的收藏。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到收藏组的完整地址和使用场景。`query_assets` 默认包含收藏组，指定 `group: "handmade"` 还可查看用量。
 
 ### 4.3 让模型看图或据图生成
 
 看图、转写和生图使用各自配置的模型。后台按当前对话角色解析 `agent-asset://self/组/名称`，检查图片归属和文件类型。`render_preview` 也能在 Markdown、HTML 和 CSS 背景里使用角色图，发给聊天模型的是渲染后的截图。
 
-- 在「文件交互工具」中启用 `inspect_media`。传 `ref` 和可选的 `question`，后台单独发起一次视觉问答。智能转写优先用支持视觉的聊天模型；聊天模型看不了图，或设置了始终转写时，按聊天配置使用图片转写模型。OCR 模式会提示改用视觉模型。回执仅保留地址和文字回答，后续回放沿用文字。聊天附件仍传 `asset_id`。
+- 在「文件交互工具」中启用 `inspect_media`。用 `sources` 按顺序混排角色地址、聊天图片 ID 和 `workspace:` 图片；`view` 可选 `auto`、`contrast`、`info`。可直接接收图片的本地工具续轮使用临时视觉输入；其余按配置调用视觉分析，回执保存文字。兼容单项 `ref`、`asset_id`。音视频使用 `asset_id`。
+- 需要交给脚本时，用 `transfer` 的 `copy` 模式把可读的角色图片复制到当前会话工作区。
 - `generate` 选择 `kind: "image"` 后，`inputs.reference_images` 可混排角色地址和 `{"asset_id":"聊天图片ID"}`。角色图按本次用途读取，生成结果继续遵循原来的回图设置。模型调用可能产生费用。
 
 ## 5. 渲染场景

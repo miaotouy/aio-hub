@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import type { createImageInfoReader } from "../agents/image-inspection";
 import type { Asset } from "../../types/asset-management";
 import fs from "node:fs/promises";
 import type { LocalMediaReference } from "../../types/local-media";
@@ -42,20 +43,36 @@ export function assertChatMedia(
 export function inspectAssetMedia(
   ports: AssetMediaPorts,
   inspectImage?: (
-    ref: string,
+    sources: string[],
+    view: "auto" | "contrast" | "info",
     question: string,
     context: ToolCallContext
-  ) => Promise<JsonValue>
+  ) => Promise<JsonValue>,
+  imageInfo?: ReturnType<typeof createImageInfoReader>
 ): ToolMethod {
   return {
     metadata: {
       name: INSPECT_ASSET_MEDIA,
       displayName: "查看资产媒体",
       description:
-        "用 asset_id 查看当前聊天的图片、音视频，或用 ref 请视觉模型解答当前角色或已授权素材库中的图片。",
+        "看图或对比多图，返回按顺序编号的画面和实测信息。聊天音视频用 asset_id。",
       agentCallable: true,
       executionMode: "sync",
       parameters: [
+        {
+          name: "sources",
+          type: "array",
+          required: false,
+          description:
+            '1–12 张，可混用角色素材、工作区相对路径和聊天资产 ID，如 ["agent-asset://self/组/名称","workspace:成品.webp","图片ID"]。',
+        },
+        {
+          name: "view",
+          type: "string",
+          required: false,
+          description:
+            "auto 单图或编号拼板，contrast 浅深底对照，info 只查尺寸、格式、Alpha 和全透明比例",
+        },
         {
           name: "asset_id",
           type: "string",
@@ -73,7 +90,7 @@ export function inspectAssetMedia(
           name: "question",
           type: "string",
           required: false,
-          description: "仅 ref：想核对的细节",
+          description: "想核对的画面细节",
         },
       ],
       returnType: "object",
@@ -83,22 +100,50 @@ export function inspectAssetMedia(
       const ref = typeof args.ref === "string" ? args.ref.trim() : "";
       const question =
         typeof args.question === "string" ? args.question.trim() : "";
+      const view = args.view ?? "auto";
+      if (view !== "auto" && view !== "contrast" && view !== "info")
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "view 请选择 auto、contrast 或 info"
+        );
       if (
-        (args.asset_id !== undefined && args.ref !== undefined) ||
-        (!id && !ref)
+        [args.sources, args.ref, args.asset_id].filter((v) => v !== undefined)
+          .length !== 1
       )
         throw new ToolRuntimeError(
           "INVALID_ARGUMENTS",
-          "请在 asset_id 和 ref 中选择一项填写"
+          "请在 sources、asset_id 和 ref 中选择一项"
         );
-      if (ref) {
+      if (
+        args.sources !== undefined ||
+        args.ref !== undefined ||
+        view !== "auto"
+      ) {
+        const sources = args.sources === undefined ? [ref || id] : args.sources;
+        if (
+          !Array.isArray(sources) ||
+          !sources.length ||
+          sources.length > 12 ||
+          sources.some((v) => typeof v !== "string" || !v.trim())
+        )
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请提供 1 至 12 个图片来源字符串"
+          );
         if (!inspectImage)
           throw new ToolRuntimeError(
             "RUNTIME_UNAVAILABLE",
-            "当前环境无法查看角色图片"
+            "图片查看服务未就绪"
           );
-        return inspectImage(ref, question, context);
+        return inspectImage(
+          (sources as string[]).map((v) => v.trim()),
+          view,
+          question,
+          context
+        );
       }
+      if (!id)
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "请填写媒体资产 ID");
       assertChatMedia([id], context);
       const asset = await ports.getAsset(id, context.signal);
       if (
@@ -113,6 +158,10 @@ export function inspectAssetMedia(
           "该资产已移除或无法作为媒体读取，请重新发送附件"
         );
       const path = await ports.resolveAssetPath(asset.path, context.signal);
+      const info =
+        asset.type === "image"
+          ? await imageInfo?.(path, context.signal)
+          : undefined;
       const localMedia: LocalMediaReference[] = [
         {
           id: asset.id,
@@ -130,6 +179,7 @@ export function inspectAssetMedia(
       return {
         success: true,
         assetIds: [id],
+        ...(info ? { images: [{ source: id, ...info }] } : {}),
         ...(question ? { question } : {}),
         localMedia,
       } as unknown as JsonValue;

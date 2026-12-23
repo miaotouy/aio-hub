@@ -9,7 +9,10 @@ import { createFileOperatorTool, type FileOperatorPorts } from "./runtime";
 import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import type { ToolArguments } from "../../shared/runtime/tools";
+import type { ChatAgent } from "../../shared/agents/types";
+import { DEFAULT_AGENT_KNOWLEDGE_ACCESS } from "../../shared/agents/knowledge-access";
 import { stringifyToolResult } from "../../utils/toolResult";
+import { createAgentImageAccess } from "../agents/image-access";
 import { deferred } from "../tools/__tests__/fixture";
 let root: string,
   allowed: string,
@@ -159,6 +162,214 @@ it("applies the saved overwrite policy to full writes and reports the actual pat
   expect(overwritten.data.path).toBe(target);
   expect(await fs.readFile(target, "utf8")).toBe("replacement");
   expect(await fs.readdir(allowed)).toEqual(["notes(1).txt", "notes.txt"]);
+});
+it("resolves both workspace path forms for file operations and returns the renamed file", async () => {
+  const chat = { ...context(), chatSessionId: "chat" };
+  const relative = "notes/100%20 完成.txt";
+  const reference = "workspace:notes/100%2520%20完成.txt";
+  const first = await invoke(
+    "write",
+    { mode: "write", path: relative, content: "original" },
+    chat
+  );
+  const renamed = await invoke(
+    "write",
+    { mode: "write", path: reference, content: "new" },
+    chat
+  );
+  expect(renamed.data.path).toBe(
+    path.join(path.dirname(first.data.path), "100%20 完成(1).txt")
+  );
+  expect(stringifyToolResult(renamed)).toContain(renamed.data.path);
+  expect(
+    (await invoke("read_file", { path: reference }, chat)).data.content
+  ).toBe("original");
+  await invoke(
+    "apply_diff",
+    { path: relative, search: "original", replace: "processed" },
+    chat
+  );
+  await invoke("create_directory", { path: "workspace:out" }, chat);
+  const copied = await invoke(
+    "transfer",
+    {
+      mode: "copy",
+      sourcePath: reference,
+      targetPath: "out/copy.txt",
+    },
+    chat
+  );
+  expect(await fs.readFile(copied.data.targetPath, "utf8")).toBe("processed");
+  const listed = await invoke(
+    "inspect",
+    { mode: "list", path: "workspace:out" },
+    chat
+  );
+  expect(
+    listed.data.entries.map((entry: { path: string }) => entry.path)
+  ).toEqual([copied.data.targetPath]);
+  const found = await invoke(
+    "search_content",
+    { directoryPath: ".", query: "processed" },
+    chat
+  );
+  expect(found.data.matches).toHaveLength(2);
+  await invoke("delete_file", { path: "workspace:out/copy.txt" }, chat);
+  expect(ports.recycle).toHaveBeenCalledWith(
+    expect.objectContaining({ path: copied.data.targetPath }),
+    chat.signal
+  );
+});
+
+it("keeps workspace references inside the current session while preserving absolute path access", async () => {
+  const chat = { ...context(), chatSessionId: "one" };
+  const other = { ...context(), chatSessionId: "two" };
+  const write = await invoke(
+    "write",
+    { mode: "write", path: "secret.txt", content: "other session" },
+    other
+  );
+  const {
+    data: { path: workspace },
+  } = await invoke("get_working_directory", {}, chat);
+  await fs.writeFile(file("allowed.txt"), "allowed absolute file");
+  await fs.symlink(allowed, path.join(workspace, "alias"), "junction");
+  const escape = path
+    .relative(workspace, write.data.path)
+    .split(path.sep)
+    .join("/");
+  for (const filename of [
+    escape,
+    `workspace:%2e%2e/${escape.slice(3)}`,
+    "workspace:%2Fabsolute.txt",
+    "workspace:%ZZ.txt",
+    "alias/allowed.txt",
+  ]) {
+    await expect(
+      invoke("read_file", { path: filename }, chat)
+    ).rejects.toMatchObject({ code: "INVALID_FILE_PATH" });
+  }
+  await expect(
+    invoke("read_file", { path: write.data.path }, chat)
+  ).rejects.toThrow("只能访问当前会话");
+  await expect(
+    invoke("read_file", { path: "allowed.txt" })
+  ).rejects.toMatchObject({ code: "INVALID_FILE_PATH" });
+  expect(
+    (await invoke("read_file", { path: file("allowed.txt") }, chat)).data
+      .content
+  ).toBe("allowed absolute file");
+});
+
+it("copies authorized role images through transfer and keeps destination policy and rollback", async () => {
+  const bytes = Buffer.from([137, 80, 78, 71, 0, 255]);
+  const viewer: ChatAgent = {
+    id: "viewer",
+    name: "Viewer",
+    profileId: "profile",
+    modelId: "model",
+    createdAt: "2026-12-22",
+  };
+  const owner: ChatAgent = {
+    ...viewer,
+    id: "owner",
+    shortId: "library1",
+    assets: [
+      {
+        id: "face",
+        entryId: "portrait",
+        path: "assets/face.png",
+        filename: "face.png",
+        type: "image",
+      },
+    ],
+  };
+  let current = {
+    ...viewer,
+    assetLibraries: [{ agentId: owner.id, groupIds: ["default"] }],
+  };
+  const readImage = vi.fn(async () => ({
+    bytes,
+    mimeType: "image/png",
+    extension: "png",
+  }));
+  ports.agentImages = createAgentImageAccess(
+    async (id) =>
+      id === viewer.id ? current : id === owner.id ? owner : undefined,
+    { readImage }
+  ).readPreview;
+  const chat = {
+    ...context(),
+    chatSessionId: "chat",
+    agent: {
+      id: viewer.id,
+      revision: 1,
+      knowledgeAccess: DEFAULT_AGENT_KNOWLEDGE_ACCESS,
+    },
+  };
+  const {
+    data: { path: workspace },
+  } = await invoke("get_working_directory", {}, chat);
+  const target = path.join(workspace, "face.png");
+  const args = {
+    mode: "copy",
+    sourcePath: "agent-asset://library1/default/face",
+    targetPath: "workspace:face.png",
+  };
+
+  await expect(
+    invoke("transfer", { ...args, targetPath: file("outside.png") }, chat)
+  ).rejects.toMatchObject({ code: "INVALID_FILE_PATH" });
+  await expect(
+    invoke("transfer", { ...args, mode: "move" }, chat)
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  policy.blackListRules = [{ path: target, type: "approve" }];
+  approval.mockRejectedValueOnce(new Error("approval denied"));
+  await expect(invoke("transfer", args, chat)).rejects.toThrow(
+    "approval denied"
+  );
+  expect(readImage).not.toHaveBeenCalled();
+
+  const copy = await invoke("transfer", args, chat);
+  expect(copy.data).toMatchObject({
+    sourcePath: args.sourcePath,
+    targetPath: target,
+  });
+  expect(await fs.readFile(target)).toEqual(bytes);
+  await fs.writeFile(target, "existing");
+  policy.overwritePolicy = "never";
+  await expect(
+    invoke("transfer", { ...args, allowOverwrite: true }, chat)
+  ).rejects.toMatchObject({ code: "FILE_EXISTS" });
+  expect(await fs.readFile(target, "utf8")).toBe("existing");
+
+  policy.overwritePolicy = "always";
+  // A file destination typo must never replace the whole working directory.
+  await expect(
+    invoke("transfer", { ...args, targetPath: "workspace:." }, chat)
+  ).rejects.toMatchObject({ code: "INVALID_FILE" });
+  expect(await fs.readFile(target, "utf8")).toBe("existing");
+  const link = fs.link.bind(fs);
+  const failingLink = vi
+    .spyOn(fs, "link")
+    .mockImplementation(async (from, to) => {
+      if (String(to) === target && String(from).endsWith(".tmp"))
+        throw new Error("publish failed");
+      await link(from, to);
+    });
+  await expect(invoke("transfer", args, chat)).rejects.toThrow(
+    "publish failed"
+  );
+  failingLink.mockRestore();
+  expect(await fs.readFile(target, "utf8")).toBe("existing");
+  expect(await fs.readdir(workspace)).toEqual(["face.png"]);
+  await invoke("transfer", { ...args, targetPath: target }, chat);
+  expect(await fs.readFile(target)).toEqual(bytes);
+  current = { ...current, assetLibraries: [] };
+  await expect(invoke("transfer", args, chat)).rejects.toMatchObject({
+    code: "AGENT_IMAGE_ACCESS_DENIED",
+  });
+  expect(await fs.readFile(target)).toEqual(bytes);
 });
 it("applies the shared search/replace algorithm with CRLF preservation and rejects stale content versions", async () => {
   await fs.writeFile(file("notes.md"), "# title\r\noriginal\r\n");

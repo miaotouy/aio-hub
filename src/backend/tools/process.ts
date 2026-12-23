@@ -87,6 +87,7 @@ function outputValue(output: BinaryProcessOutput, durationMs: number) {
     stdout: output.stdout.toString("utf8"),
     stderr: output.stderr.toString("utf8"),
     exitCode: output.exitCode,
+    commandSucceeded: output.exitCode === 0,
     truncated: output.truncated ?? false,
     durationMs,
   };
@@ -487,6 +488,7 @@ export function createProcessTool(
           );
           return {
             ...output,
+            commandSucceeded: output.exitCode === 0,
             durationMs: Date.now() - started,
             sessionState: ended ? "ended" : current ? "reused" : "started",
             ...(ended

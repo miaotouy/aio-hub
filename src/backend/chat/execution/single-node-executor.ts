@@ -15,7 +15,7 @@
 import type { ToolMediaScope } from "../../tools/types";
 import type { LocalMediaReference } from "../../../types/local-media";
 import {
-  collectChatMediaScope,
+  collectMediaReferenceIds,
   extendMediaScope,
   isAgentImageDelivery,
 } from "../image-references";
@@ -431,11 +431,9 @@ export async function executeSingleNode(
   await ports.executePipeline(pipelineContext);
   throwIfCancelled();
   const messages = pipelineContext.messages;
-  const mediaScope = collectChatMediaScope(
-    messages,
-    session.nodes,
-    executionAgent.id
-  );
+  const mediaScope = {
+    referenceMediaAssetIds: collectMediaReferenceIds(messages),
+  };
 
   const snapshotSources =
     snapshotEpoch !== undefined
@@ -488,7 +486,7 @@ export async function executeSingleNode(
             content: [
               {
                 type: "text",
-                text: "以下是刚才预览工具返回的实际截图，顺序与成功的预览回执一致。",
+                text: "以下图片按刚才查看或预览工具的成功回执顺序排列。",
               },
               ...previewImages.map((imageBase64) => ({
                 type: "image" as const,
@@ -1331,7 +1329,7 @@ export async function executeSingleNode(
             }
           : response,
       messagesForRequest,
-      mediaScope: extendMediaScope(mediaScope, vcpMedia, executionAgent.id),
+      mediaScope: extendMediaScope(mediaScope, vcpMedia),
     };
   } finally {
     await Promise.allSettled(

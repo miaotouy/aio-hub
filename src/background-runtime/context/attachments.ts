@@ -12,6 +12,7 @@ import {
   applicationPath,
   relativeApplicationPath,
 } from "../host/application-files";
+import { sessionWorkspaces } from "../host/tool-work-directory";
 import { assetPath } from "../host/asset-path";
 import { FileSecurity, type AgentFileSecurity } from "../host/file-security";
 import { AsyncOperationOwner } from "../../utils/asyncOperationOwner";
@@ -23,6 +24,7 @@ const digest = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 
 export interface ContextAttachmentHost {
+  sessionId?: string;
   root: string;
   getAssetRoot(): Promise<string>;
   getLocalSecurity(): Promise<AgentFileSecurity>;
@@ -81,6 +83,12 @@ export class NodeContextAttachments {
       this.check();
       security = new FileSecurity({
         ...config,
+        ...(this.host.sessionId && {
+          sessionWorkspaces: await sessionWorkspaces(
+            this.host.root,
+            this.host.sessionId
+          ),
+        }),
         maxFileSize: Math.min(config.maxFileSize ?? MAX_BYTES, MAX_BYTES),
         approvalGranted: !source.vcpLocal && source.approvalGranted === true,
       });

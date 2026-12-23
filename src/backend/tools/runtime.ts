@@ -579,7 +579,6 @@ export class BackendToolRuntime {
       boundary,
       {
         referenceMediaAssetIds: boundary.referenceMediaAssetIds,
-        collectibleMediaAssetIds: boundary.collectibleMediaAssetIds,
       },
       boundary.conversation
     );
@@ -718,8 +717,6 @@ export class BackendToolRuntime {
       owner && mediaScope
         ? {
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
-            collectibleMediaAssetIds:
-              mediaScope.collectibleMediaAssetIds?.slice(),
           }
         : undefined;
     // Capture the caller's input before initialization or storage can yield.

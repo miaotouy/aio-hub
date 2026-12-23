@@ -190,6 +190,12 @@ function project(task: ToolTaskSnapshot): OperationLogEntry {
     safeParams["路径"] !== clean(object.path)
   )
     safeParams["实际路径"] = clean(object.path);
+  if (
+    task.status === "completed" &&
+    typeof object.targetPath === "string" &&
+    safeParams["目标路径"] !== clean(object.targetPath)
+  )
+    safeParams["实际目标路径"] = clean(object.targetPath);
   if (typeof object.size === "number" && Number.isSafeInteger(object.size))
     safeParams["文件字节数"] = object.size;
   const success = task.status === "completed";

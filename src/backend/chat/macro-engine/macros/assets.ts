@@ -68,15 +68,17 @@ function listLibrary(
   filter: string | undefined,
   format: string | undefined
 ): string {
+  const expanded = format === "desc" || format === "full";
   const collection = agent.assetCollection;
   const queryGroup =
     !filter &&
+    viewer.id !== agent.id &&
     collection?.enabled &&
     agent.assetGroups?.some((g) => g.id === collection.group)
       ? collection.group
       : undefined;
   const sections = new Map<string, AgentAsset[]>();
-  let canQueryCollection = viewer.id === agent.id;
+  let canQueryCollection = false;
   for (const asset of agent.assets ?? []) {
     if (!asset.id || !asset.path || !canReadAgentAsset(viewer, agent, asset))
       continue;
@@ -99,18 +101,17 @@ function listLibrary(
     if (context.assetList) context.assetList.exampleShown = true;
   }
   for (const [header, items] of sections) {
-    const body =
-      format === "desc" || format === "full"
-        ? items
-            .map((asset) => {
-              const name =
-                format === "full"
-                  ? buildAgentAssetRef(asset, agent, namespace)
-                  : encodeAssetSegment(asset.id);
-              return `- ${name}${asset.description ? `：${asset.description}` : ""}`;
-            })
-            .join("\n")
-        : compactNames(items);
+    const body = expanded
+      ? items
+          .map((asset) => {
+            const name =
+              format === "full"
+                ? buildAgentAssetRef(asset, agent, namespace)
+                : encodeAssetSegment(asset.id);
+            return `- ${name}${asset.description ? `：${asset.description}` : ""}`;
+          })
+          .join("\n")
+      : compactNames(items);
     lines.push(`${header}\n${body}`);
   }
   if (queryGroup && canQueryCollection)

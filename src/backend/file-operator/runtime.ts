@@ -19,6 +19,7 @@ import type { ToolCallContext, ToolService } from "../tools/types";
 import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { backendFileOperatorMethods } from "../../shared/tools/file-operator-methods";
+import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
 import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
@@ -27,13 +28,13 @@ import { utf8Prefix } from "../../shared/chat/request-budget";
 import { DEFAULT_MAX_READ_TEXT_BYTES } from "../../shared/file-operator/security-defaults";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { FileOperationLanes } from "./lanes";
+import type { PreviewAgentImageReader } from "./preview-images";
 import {
   createFileAccess,
   fileVersion as version,
-  targetPath,
   type FileAccess,
 } from "./file-access";
-import { relocate, publishFile } from "./transfer";
+import { copyFileBytes, relocate, publishFile } from "./transfer";
 import { createDirectory } from "./directory";
 import { searchFileContent } from "./search-content";
 import { searchFiles } from "./search-files";
@@ -45,6 +46,7 @@ import {
 import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
 export interface FileOperatorPorts {
+  agentImages?: PreviewAgentImageReader;
   renderPreview?: RenderPreviewPorts;
   replacementJournals?: FileReplacementJournals;
   summarizeRequest?(
@@ -138,7 +140,7 @@ export function createFileOperatorTool(
     ports.replacementJournals ?? new FileReplacementJournals(root);
   let legacyDocuments = new LegacyDocumentText(root);
   const files = createFileAccess(root, load);
-  const { authorize, readBytes } = files;
+  const { authorize, readBytes, resolvePath } = files;
   async function entries(
     directory: string,
     access: FileAccess,
@@ -195,26 +197,39 @@ export function createFileOperatorTool(
       !context.chatSessionId
     )
       fail("INVALID_ARGUMENTS", "请先打开聊天会话");
-    const filename =
-      method === "get_working_directory"
-        ? await getToolWorkDirectory(
-            root,
-            args.scope === "global" ? undefined : context.chatSessionId
-          )
-        : targetPath(
-            text(
-              method === "transfer"
-                ? args.sourcePath
-                : (args.path ?? args.directoryPath),
-              "路径"
-            )
-          );
-    const targets = [
-      filename,
-      ...(method === "transfer"
-        ? [targetPath(text(args.targetPath, "目标路径"))]
-        : []),
-    ];
+    const source =
+      method === "transfer" ? text(args.sourcePath, "源路径") : undefined;
+    const asset = source?.startsWith(AGENT_ASSET_PROTOCOL) ? source : undefined;
+    if (asset && args.mode !== "copy")
+      fail("INVALID_ARGUMENTS", "角色图片素材请选择 copy 模式");
+    const requested: Awaited<ReturnType<typeof resolvePath>>[] = [];
+    if (method === "get_working_directory")
+      requested.push({
+        filename: await getToolWorkDirectory(
+          root,
+          args.scope === "global" ? undefined : context.chatSessionId
+        ),
+        workspaceBound: false,
+      });
+    else if (source !== undefined) {
+      if (!asset) requested.push(await resolvePath(source, context));
+      requested.push(
+        await resolvePath(text(args.targetPath, "目标路径"), context, !!asset)
+      );
+    } else
+      requested.push(
+        await resolvePath(
+          text(args.path ?? args.directoryPath, "路径"),
+          context
+        )
+      );
+    const targets = requested.map(({ filename }) => filename);
+    const [filename, destination] = targets;
+    const workspacePaths = new Set(
+      requested
+        .filter(({ workspaceBound }) => workspaceBound)
+        .map(({ filename }) => filename)
+    );
     const mode = [
       "read_file",
       "inspect",
@@ -229,7 +244,13 @@ export function createFileOperatorTool(
       async () => {
         // Tree checks and recovery journals distinguish a move from a copy.
         const operation = method === "transfer" ? `${args.mode}_file` : method;
-        const access = await authorize(operation, targets, context, mode),
+        const access = await authorize(
+            operation,
+            targets,
+            context,
+            mode,
+            workspacePaths
+          ),
           real = access.paths.get(filename)!;
         switch (method) {
           case "get_working_directory":
@@ -433,6 +454,7 @@ export function createFileOperatorTool(
                     "FILE_APPROVAL_REQUIRED",
                     "重命名后的文件需要独立授权，请用该路径重新发起操作"
                   );
+                access.paths.set(target, target);
                 expected = null;
               }
             } else {
@@ -515,7 +537,12 @@ export function createFileOperatorTool(
                 "文件修改已保存，取消发生于发布完成后，请检查保存结果",
                 details
               );
-            return result("文件修改已保存", details);
+            return result(
+              saved === real
+                ? "文件修改已保存"
+                : `同名文件已保留，已另存到 ${saved}`,
+              details
+            );
           }
           case "delete_file": {
             const recycle = ports.recycle;
@@ -535,22 +562,42 @@ export function createFileOperatorTool(
             );
             return result("文件已移入回收站", { path: filename });
           }
-          case "transfer":
+          case "transfer": {
+            const overwrite =
+              access.overwritePolicy === "always" ||
+              (access.overwritePolicy === "follow" &&
+                bool(args.allowOverwrite));
+            if (asset) {
+              if (!ports.agentImages)
+                fail("AGENT_IMAGE_UNAVAILABLE", "当前无法读取角色图片素材");
+              const { bytes } = await ports.agentImages(asset, context);
+              const saved = await copyFileBytes(
+                filename,
+                bytes,
+                overwrite,
+                access,
+                context,
+                replacementJournals
+              );
+              return result("角色图片已复制到工作区", {
+                sourcePath: asset,
+                targetPath: saved,
+              });
+            }
             await relocate(
               operation,
               filename,
-              targets[1],
-              access.overwritePolicy === "always" ||
-                (access.overwritePolicy === "follow" &&
-                  bool(args.allowOverwrite)),
+              destination,
+              overwrite,
               access,
               context,
               replacementJournals
             );
             return result(
               args.mode === "copy" ? "文件复制已完成" : "文件移动已完成",
-              { sourcePath: filename, targetPath: targets[1] }
+              { sourcePath: filename, targetPath: destination }
             );
+          }
           case "search_content": {
             const search = await searchFileContent(
               real,
@@ -612,7 +659,8 @@ export function createFileOperatorTool(
                   name: "expectedContentHash",
                   type: "string",
                   required: false,
-                  description: "填 read_file 的 contentHash，版本变化时拒绝修改",
+                  description:
+                    "填 read_file 的 contentHash，版本变化时拒绝修改",
                 },
               ]
             : []),

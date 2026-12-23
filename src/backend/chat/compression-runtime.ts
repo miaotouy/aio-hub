@@ -179,6 +179,7 @@ export class ChatCompressionRuntime {
           fail("NODE_NOT_FOUND", "压缩目标已变化，请重新选择消息");
         source.detail.activeLeafId = target;
         pipeline = await this.pipelines.createScope({
+          sessionId: source.detail.id,
           agent: input.agent,
           profileId: input.modelOverride?.profileId,
           signal: controller.signal,

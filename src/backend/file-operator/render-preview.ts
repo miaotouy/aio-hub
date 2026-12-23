@@ -17,7 +17,11 @@ import {
   type ToolCallContext,
   type ToolMethod,
 } from "../tools/types";
-import { type createFileAccess, targetPath } from "./file-access";
+import {
+  type createFileAccess,
+  decodeWorkspaceReference,
+  targetPath,
+} from "./file-access";
 import type { AssetMediaPorts } from "./inspect-media";
 import type { FileOperationLanes } from "./lanes";
 import {
@@ -95,7 +99,8 @@ export function createRenderPreviewMethod(
           name: "path",
           type: "string",
           required: true,
-          description: "会话工作区相对路径，如 scene/card.md",
+          description:
+            "会话工作区相对路径，如 scene/card.md 或 workspace:scene/card.md",
         },
         {
           name: "mode",
@@ -114,14 +119,16 @@ export function createRenderPreviewMethod(
       returnType: "object",
     },
     async invoke(args, context) {
+      context.signal.throwIfAborted();
+      const file =
+        typeof args.path === "string"
+          ? decodeWorkspaceReference(args.path)
+          : args.path;
       try {
-        return await preview(args, context);
+        return await preview({ ...args, path: file }, context);
       } catch (error) {
         context.signal.throwIfAborted();
-        if (
-          typeof args.path !== "string" ||
-          !ports.hasPreview?.(args.path, context)
-        )
+        if (typeof file !== "string" || !ports.hasPreview?.(file, context))
           throw error;
         const reason = error instanceof Error ? error.message : "预览失败";
         throw new ToolRuntimeError(

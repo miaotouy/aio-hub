@@ -12,6 +12,7 @@ import type { ChatAgent } from "../../shared/agents/types";
 import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
+import { openWorkspaceDirectory } from "../../background-runtime/host/tool-work-directory";
 import { BackendServices } from "../services";
 import { sanitizeImportedAgent } from "./import-config";
 import { AgentPrivateAssets } from "./private-assets";
@@ -45,7 +46,6 @@ const request = {
 };
 const scope = {
   referenceMediaAssetIds: ["second", "other", "foreign"],
-  collectibleMediaAssetIds: ["second", "other", "hidden"],
 };
 const command = (method: string, args: ToolArguments) => ({
   operationId: crypto.randomUUID(),
@@ -129,7 +129,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it("requires a readable own generation, a permitted group and the narrow method", async () => {
+it("requires a readable source, a permitted group and the narrow method", async () => {
   await expect(
     client.submitAgent({
       ...command("collect", { agentId: "other" }),
@@ -137,10 +137,10 @@ it("requires a readable own generation, a permitted group and the narrow method"
     })
   ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
   for (const [args, code] of [
-    [{ asset_id: "foreign" }, "ASSET_NOT_COLLECTIBLE"],
     [{ asset_id: "hidden" }, "REFERENCE_NOT_IN_CONTEXT"],
     [{ group: "portrait" }, "ASSET_COLLECTION_DENIED"],
     [{ agent_id: "other" }, "INVALID_ARGUMENTS"],
+    [{ source: "foreign" }, "INVALID_ARGUMENTS"],
   ] as const) {
     expect(await run("collect_asset", { ...request, ...args })).toMatchObject({
       status: "failed",
@@ -148,6 +148,45 @@ it("requires a readable own generation, a permitted group and the narrow method"
     });
   }
   expect(readImage).not.toHaveBeenCalled();
+});
+
+it("collects a readable chat attachment with the configured group by default", async () => {
+  expect(
+    await run("collect_asset", { source: "foreign", name: "附件" })
+  ).toMatchObject({
+    status: "completed",
+    result: { status: "created", ref: "agent-asset://self/handmade/附件" },
+  });
+  expect(readImage.mock.calls[0]?.[0]).toBe("foreign");
+  const agent = (await owner.agents.get(target.id))!;
+  expect(agent.assets?.[0].collectionSource).toBe("chat");
+});
+
+it("collects an encoded workspace ref into an independent copy and deduplicates a later chat attachment", async () => {
+  const dir = await openWorkspaceDirectory(root, "visible");
+  const file = path.join(dir, "工作稿 v1.png");
+  const source = "workspace:工作稿%20v1.png";
+  const ref = "agent-asset://self/handmade/工作稿";
+  await fs.writeFile(file, "not an image");
+  expect(await run("collect_asset", { source, name: "工作稿" })).toMatchObject({
+    error: { code: "INVALID_IMAGE" },
+  });
+  await fs.writeFile(file, pixel);
+  expect(await run("collect_asset", { source, name: "工作稿" })).toMatchObject({
+    result: { status: "created", ref },
+  });
+  await fs.unlink(file);
+  const saved = (await owner.agents.get(target.id))!;
+  const entry = resolveAgentAssetRef(ref, saved)!;
+  expect(entry.collectionSource).toBe("workspace");
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", saved.id, entry.path)
+    )
+  ).toEqual(pixel);
+  expect(
+    await run("collect_asset", { source: "foreign", name: "聊天附件" })
+  ).toMatchObject({ result: { status: "existing", ref } });
 });
 
 it("reuses one private copy across a simultaneous edit and returns a live ref even at quota", async () => {
@@ -185,7 +224,7 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
   const added = resolveAgentAssetRef(ref, agent)!;
   expect(added).toMatchObject({
     entryId: expect.any(String),
-    collectionSource: "generated",
+    collectionSource: "chat",
     sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     collectedAt: expect.any(Number),
   });
@@ -195,12 +234,14 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
     )
   ).toEqual(pixel);
   readImage.mockClear();
-  expect(await run("query_assets", {})).toMatchObject({
-    result: { collectionGroup: "handmade", items: [] },
+  expect(
+    await run("query_assets", { name: "雨夜", description: "下雨" })
+  ).toMatchObject({
+    result: { collectionGroup: "handmade", items: [{ ref }] },
   });
   expect(
     await run("query_assets", {
-      group: "handmade",
+      group: "self/handmade",
       name: "雨夜",
       description: "下雨",
     })
@@ -279,6 +320,14 @@ it("queries a selected short code using only the current grants and returns usab
   });
   await edit({ assetLibraries: [{ agentId: source.id }] });
   expect(
+    await run("query_assets", { library: shortId, name: "隐藏" })
+  ).toMatchObject({
+    result: {
+      items: [{ ref: `agent-asset://${shortId}/handmade/隐藏` }],
+      total: 1,
+    },
+  });
+  expect(
     await run("query_assets", { library: shortId, group: "default" })
   ).toMatchObject({
     result: { items: [{ ref: `agent-asset://${shortId}/default/旧图` }] },
@@ -289,6 +338,16 @@ it("queries a selected short code using only the current grants and returns usab
   });
   expect(await run("query_assets", {})).toMatchObject({
     result: { libraries: [] },
+  });
+  await edit({
+    assetGroups: [
+      ...viewer.assetGroups!,
+      { id: "self/portrait", displayName: "旧分组" },
+    ],
+    assets: [...viewer.assets!, asset("旧立绘", "self/portrait")],
+  });
+  expect(await run("query_assets", { group: "self/portrait" })).toMatchObject({
+    result: { items: [{ ref: "agent-asset://self/self%2Fportrait/旧立绘" }] },
   });
 });
 
@@ -364,6 +423,7 @@ it("lets the user file an old attachment and recognizes the bytes of legacy entr
   });
   const agent = (await owner.agents.get(target.id))!;
   expect(agent.assets![0].collectionSource).toBe("manual");
+  agent.assets![0].collectionSource = "generated";
   delete agent.assets![0].sha256;
   delete agent.assets![0].size;
   await edit({ assets: agent.assets });
@@ -371,6 +431,9 @@ it("lets the user file an old attachment and recognizes the bytes of legacy entr
   expect(await add("foreign", "新图")).toMatchObject({
     result: { status: "existing", ref: "agent-asset://self/default/旧图" },
   });
+  expect(
+    (await owner.agents.get(target.id))!.assets?.[0].collectionSource
+  ).toBe("generated");
   expect(await run("query_assets", { limit: 1 })).toMatchObject({
     result: { total: 2, next_offset: 1, items: [{ name: "旧图" }] },
   });

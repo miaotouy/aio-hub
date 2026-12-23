@@ -41,7 +41,6 @@ import type {
 import type { LlmToolCall } from "@aiohub/llm-core";
 import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
-import { resultMedia } from "../image-references";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
@@ -960,8 +959,7 @@ export async function runChatOrchestration(
             : formatCycleResults(modelResults, requestToolConfig.protocol);
 
           const localMedia = cycleResult.executionResults.flatMap(
-            (result, index) =>
-              resultMedia(result, cycleResult.parsedRequests[index])
+            (result) => result.localMedia ?? []
           );
           const nativeExchange: NativeToolExchange | undefined =
             nativePlan && nativeResponse && toolNode

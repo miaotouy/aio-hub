@@ -38,7 +38,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { ToolMediaScope } from "../tools/types";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { VcpImageResultProjection } from "../vcp/tools";
-import { agentImageUnavailable, generatedImageIds } from "./image-references";
+import { agentImageUnavailable } from "./image-references";
 import { prepareTokenInput } from "./context-utils/token-input-runtime";
 import { chatMediaTokenOptions } from "./media-input";
 import { fail, sessionIndex } from "./document";
@@ -572,10 +572,6 @@ export class ChatSingleNodeRuntime {
                 }
                 return {
                   assetIds,
-                  collectibleMediaAssetIds:
-                    generated
-                      ? generatedImageIds(images, binding.agentId)
-                      : [],
                   value: notes.length
                     ? {
                         ...result,

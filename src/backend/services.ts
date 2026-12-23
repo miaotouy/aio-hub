@@ -15,7 +15,11 @@ import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { createAgentImageAccess } from "./agents/image-access";
-import { createAgentImageInspector } from "./agents/image-inspection";
+import { workspaceImageReader } from "./agents/workspace-image";
+import {
+  createAgentImageInspector,
+  createImageInfoReader,
+} from "./agents/image-inspection";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
@@ -717,13 +721,23 @@ export class BackendServices {
         (id) => agents.get(id),
         privateAssets
       );
+      const readWorkspaceImage = workspaceImageReader(
+        root,
+        loadPolicy ?? (async () => (await this.fileSettings.read()).config)
+      );
+      const imageInfo = createImageInfoReader(nativeRuntimeRoot);
       const inspectImage = createAgentImageInspector({
+        readWorkspaceImage,
+        runtimeRoot: nativeRuntimeRoot,
+        media: assetMedia,
+        previews: visualPreviews,
         images,
         models,
         generation: (id) => sessions.generations.get(id),
         chatSettings: assetMedia?.chatSettings,
       });
       const fileTool = createFileOperatorTool(root, {
+        agentImages: images.readPreview,
         ...(visualPreviews.available && {
           renderPreview: {
             ...visualPreviews.chat(assetMedia, images.recheck),
@@ -739,7 +753,7 @@ export class BackendServices {
       if (assetMedia)
         fileTool.methods.push(
           ...[
-            inspectAssetMedia(assetMedia, inspectImage),
+            inspectAssetMedia(assetMedia, inspectImage, imageInfo),
             getAssetMediaPath(assetMedia),
           ].map((method) => ({
             ...method,
@@ -864,6 +878,7 @@ export class BackendServices {
         ).tool(),
         assetDescriptions.tool(),
         createAgentAssetTool({
+          readWorkspaceImage,
           agents,
           assets: privateAssets,
           readImage: mediaAgent?.readReferenceImage,
@@ -941,6 +956,7 @@ export class BackendServices {
           ? [
               createMediaAgentTool({
                 ...mediaAgent,
+                imageInfo,
                 agentImages: images.read,
                 generate: (options, kind, context, check) =>
                   mediaAgent.generate(

@@ -243,6 +243,21 @@ const send: LlmTransport["send"] = async (request, options) => {
     })(),
   };
 };
+// The Node-based chat fixture has native tokenizers but no packaged Bun worker.
+// Exercise image delivery here; the decoder suite exercises the packaged worker.
+vi.mock("../../background-runtime/context/image-inspection", async () => {
+  const { readImageHeader } =
+    await import("../../background-runtime/context/image-inspection-header");
+  return {
+    inspectImages: async (_root: string, inputs: Buffer[]) => ({
+      images: inputs.map((bytes) => ({
+        ...readImageHeader(bytes),
+        transparent_ratio: 0,
+      })),
+    }),
+  };
+});
+
 let runtimeRoot: string, root: string, runtime: BackgroundRuntimeServices;
 let recall: import("../../background-runtime/host/context-recall").ContextRecallPort;
 let listLibraries: () => Promise<
@@ -1355,7 +1370,7 @@ it("limits the saved Agent callback grant to the active chat transport", async (
     bind.mockRestore();
   }
 });
-it("shares new hosted image receipts with mixed local calls and preserves the author across public edits", async () => {
+it("shares hosted image receipts with mixed local calls and saves them in chat", async () => {
   const backend = runtime.backend!;
   const bind = vi
     .spyOn(backend.vcpRuntime, "bindAgentCallback")
@@ -1370,49 +1385,32 @@ it("shares new hosted image receipts with mixed local calls and preserves the au
       path: "hosted.png",
       assetPath: "hosted.png",
       agentImageResult: "receipt",
-      generatedByAgentId: "agent",
     };
     frames = async function* () {
       const [, , signal, project] = bind.mock.calls[0];
       const receipt = { success: true, task_id: "task", localMedia: [image] };
-      const projected = await project!(
-        receipt,
-        signal,
-        vi.fn(),
-        "generate"
-      );
-      expect(projected.collectibleMediaAssetIds).toEqual([image.id]);
+      const projected = await project!(receipt, signal, vi.fn(), "generate");
+      expect(projected.assetIds).toEqual([image.id]);
       const inspection = await project!(
-        { ...receipt, localMedia: [{ ...image, id: "viewed" }] },
+        {
+          ...receipt,
+          localMedia: [{ ...image, id: "viewed", agentImageResult: "inspect" }],
+        },
         signal,
         vi.fn(),
         "inspect_media"
       );
-      expect(inspection.collectibleMediaAssetIds).toEqual([]);
+      expect(inspection.assetIds).toEqual(["viewed"]);
       yield frame("chatcmpl-answer", { content: "answer" }, "stop");
       yield "data: [DONE]\n\n";
     };
     const { owner, execute } = await scope();
     expect((await execute()).mediaScope).toEqual({
       referenceMediaAssetIds: [image.id],
-      collectibleMediaAssetIds: [image.id],
     });
     await owner.finish("completed");
     const saved = (await backend.sessions.get("session"))!;
-    const media = saved.detail.nodes.answer.localMedia!;
-    media[0].generatedByAgentId = "other";
-    media.push({ ...media[0], id: "injected" });
-    await backend.sessions.save({
-      session: { ...saved.index, ...saved.detail },
-      expectedRevision: saved.index.repositoryRevision!,
-      operationId: crypto.randomUUID(),
-    });
-    const edited = (await backend.sessions.get("session"))!;
-    expect(
-      edited.detail.nodes.answer.localMedia!.map(
-        (item) => item.generatedByAgentId
-      )
-    ).toEqual(["agent", undefined]);
+    expect(saved.detail.nodes.answer.localMedia).toEqual([image]);
   } finally {
     bind.mockRestore();
   }
@@ -3614,6 +3612,7 @@ it.each([
     });
     if (delivery === "status")
       expect(task.result).toMatchObject({
+        assets: [{ width: 1, height: 1, format: "png", transparent_ratio: 0 }],
         requested_size: "2560x1440",
         queue_ms: expect.any(Number),
         execution_ms: expect.any(Number),
@@ -3631,7 +3630,6 @@ it.each([
         agent: { id: agent.id },
         chatSessionId: "session",
         referenceMediaAssetIds: [assetId],
-        collectibleMediaAssetIds: [assetId],
       });
     }
     if (delivery === "status") {
@@ -3668,7 +3666,6 @@ it.each([
       expect.objectContaining({
         id: assetId,
         type: "image",
-        generatedByAgentId: agent.id,
       })
     );
     const nextModelRequest = JSON.stringify(
@@ -4137,6 +4134,7 @@ async function visionFixture(
         enabled: true,
         formatMode,
         maxIterations,
+        methodToggles: { "aio-file-operator_inspect_media": true },
         defaultToolEnabled: false,
         toolToggles: { [toolId]: true },
         defaultAutoApprove: true,
@@ -4146,13 +4144,55 @@ async function visionFixture(
   });
   return { backend, image };
 }
-function nativeCardPreview(id: string) {
+it.each(["read_file", "inspect_media"])(
+  "delivers a workspace image on the native %s follow-up with no extra model call",
+  async (method) => {
+    const { openWorkspaceDirectory } =
+      await import("../../background-runtime/host/tool-work-directory");
+    const { backend, image } = await visionFixture(
+      "native",
+      "aio-file-operator"
+    );
+    const directory = await openWorkspaceDirectory(root, "session");
+    await fs.writeFile(
+      path.join(directory, "photo.png"),
+      Buffer.from(image, "base64")
+    );
+    let round = 0;
+    frames = async function* () {
+      if (++round === 1) {
+        const args =
+          method === "read_file"
+            ? { path: "photo.png" }
+            : { sources: ["workspace:photo.png"] };
+        yield nativeFileCall("view", method, args);
+      } else yield frame("answer", { content: "done" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    const receipt = await generations.submit(await generationCommand());
+    await completed(receipt.id);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1].body)).toContain(image);
+    expect(
+      JSON.stringify([
+        await backend.sessions.get("session"),
+        await backend.tools.list(),
+      ])
+    ).not.toContain(image);
+  }
+);
+
+function nativeFileCall(
+  id: string,
+  method: string,
+  args: Record<string, unknown>
+) {
   const body = requests[0].body as {
     kind: "json";
     value: { tools: Array<{ function: { name: string } }> };
   };
   const name = body.value.tools.find((tool) =>
-    tool.function.name.startsWith("aio-file-operator__render_preview")
+    tool.function.name.startsWith(`aio-file-operator__${method}`)
   )?.function.name;
   return frame(
     "preview-call",
@@ -4164,7 +4204,7 @@ function nativeCardPreview(id: string) {
           type: "function",
           function: {
             name,
-            arguments: JSON.stringify({ path: "card.md" }),
+            arguments: JSON.stringify(args),
           },
         },
       ],
@@ -4193,7 +4233,7 @@ it.each(["native", "text"] as const)(
     frames = async function* () {
       if (++round === 1) {
         if (formatMode === "native") {
-          yield nativeCardPreview("card");
+          yield nativeFileCall("card", "render_preview", { path: "card.md" });
         } else
           yield frame(
             "preview-call",
@@ -4311,7 +4351,7 @@ it("offers a source link for an expired preview on manual native tool reply", as
   const sourceLink = "[打开原稿](workspace:card.md)";
   let round = 0;
   frames = async function* () {
-    if (++round === 1) yield nativeCardPreview("card");
+    if (++round === 1) yield nativeFileCall("card", "render_preview", { path: "card.md" });
     else yield frame("answer", { content: sourceLink }, "stop");
     yield "data: [DONE]\n\n";
   };
@@ -8910,6 +8950,7 @@ it("uses the configured vision and transcription models for a private portrait w
     success: true,
     ref,
     library: { name: agent.name, shortId: agent.shortId },
+    images: [expect.objectContaining({source:ref,width:1,height:1,format:"png"})],
     answer: "蓝色",
   };
   expect(await inspect({ ref, question, asset_id: "other" })).toMatchObject({

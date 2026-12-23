@@ -33,8 +33,6 @@ export interface LocalMediaReference {
   vcpLocal?: VcpLocalMediaBinding;
   /** Model delivery for image tool results. An explicit inspection has no separate chat gallery. */
   agentImageResult?: "auto" | "receipt" | "inspect";
-  /** Backend-authored generate_image receipt, including ID-only delivery. */
-  generatedByAgentId?: string;
   mimeType: string;
   size: number;
   /** 原始工具调用已对该文件完成审批。 */

@@ -8,7 +8,10 @@ import {
   loadAssetLibraries,
 } from "../../shared/agents/asset-refs";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
-import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
+import {
+  AGENT_ASSET_MAX_BYTES,
+  AGENT_ASSET_TOOL,
+} from "../../shared/runtime/agent-assets";
 import type {
   JsonValue,
   ToolArguments,
@@ -35,6 +38,10 @@ interface Ports {
   agents: AgentRepository;
   assets: AgentPrivateAssets;
   readImage?: MediaAgentPorts["readReferenceImage"];
+  readWorkspaceImage?(
+    source: string,
+    context: ToolCallContext
+  ): Promise<{ bytes: Buffer; mimeType: string; ext: string }>;
 }
 
 function invalid(message: string): never {
@@ -107,8 +114,7 @@ async function queryAssets(
 ) {
   const namespace =
     args.library === undefined ? "self" : text(args.library, "library");
-  const group =
-    args.group === undefined ? undefined : text(args.group, "group");
+  let group = args.group === undefined ? undefined : text(args.group, "group");
   const name =
     args.name === undefined ? "" : text(args.name, "name").toLowerCase();
   const description =
@@ -141,13 +147,19 @@ async function queryAssets(
       "素材库不可用，请查询 self 获取可读素材库的短码"
     );
   const [agent] = candidates;
+  if (
+    ownLibrary &&
+    group?.startsWith("self/") &&
+    !agent.assetGroups?.some(({ id }) => id === group)
+  )
+    group = text(group.slice("self/".length), "group");
   const collection = collectionGroup(agent);
   const groups = new Set(ownLibrary ? agent.assetGroups?.map((g) => g.id) : []);
   const matches = (agent.assets ?? []).filter((asset) => {
     if (!canReadAgentAsset(viewer, agent, asset)) return false;
     const current = effectiveAssetGroup(asset, agent);
     groups.add(current);
-    if (group ? current !== group : current === collection) return false;
+    if (group && current !== group) return false;
     return (
       asset.id.toLowerCase().includes(name) &&
       (asset.description ?? "").toLowerCase().includes(description)
@@ -187,24 +199,31 @@ async function queryAssets(
   };
 }
 
-function checkTarget(agent: ChatAgent, group: string, manual: boolean) {
-  if (!manual) {
-    assertAgentBinding(
-      admitAgentSnapshot(agent).policy,
-      AGENT_ASSET_TOOL,
-      "collect_asset"
-    );
-    if (collectionGroup(agent) !== group)
-      throw new ToolRuntimeError(
-        "ASSET_COLLECTION_DENIED",
-        "请让用户启用自主收藏并确认可写分组"
-      );
-  } else if (
-    group !== "default" &&
-    !agent.assetGroups?.some((g) => g.id === group)
-  ) {
-    invalid("分组已删除，请重新选择分组");
+function targetGroup(
+  agent: ChatAgent,
+  group: string | undefined,
+  manual: boolean
+) {
+  if (manual) {
+    if (
+      !group ||
+      (group !== "default" && !agent.assetGroups?.some((g) => g.id === group))
+    )
+      invalid("分组已删除，请重新选择分组");
+    return group;
   }
+  assertAgentBinding(
+    admitAgentSnapshot(agent).policy,
+    AGENT_ASSET_TOOL,
+    "collect_asset"
+  );
+  const configured = collectionGroup(agent);
+  if (!configured || (group !== undefined && group !== configured))
+    throw new ToolRuntimeError(
+      "ASSET_COLLECTION_DENIED",
+      "请让用户启用自主收藏并确认可写分组"
+    );
+  return configured;
 }
 
 /** Return an existing reference before checking the requested handle or quota. */
@@ -268,6 +287,23 @@ async function checkAddition(
   }
 }
 
+async function readWorkspaceImage(
+  ports: Ports,
+  source: string,
+  context: ToolCallContext
+) {
+  if (!ports.readWorkspaceImage)
+    throw new ToolRuntimeError(
+      "RUNTIME_UNAVAILABLE",
+      "当前环境无法读取工作区图片"
+    );
+  const image = await ports.readWorkspaceImage(source, context);
+  context.signal.throwIfAborted();
+  if (!image.bytes.length || image.bytes.length > AGENT_ASSET_MAX_BYTES)
+    invalid("请选择有内容且在 256 MiB 以内的图片");
+  return image;
+}
+
 async function collect(
   ports: Ports,
   args: ToolArguments,
@@ -275,36 +311,43 @@ async function collect(
   manual: boolean
 ) {
   const agentId = manual ? text(args.agentId, "agentId") : caller(context);
-  const sourceId = manual
-    ? text(args.assetId, "assetId")
-    : text(args.asset_id, "asset_id");
-  const group = text(args.group, "group"),
-    name = text(args.name, "name");
+  const sourceField = manual
+    ? "assetId"
+    : args.source === undefined && args.asset_id !== undefined
+      ? "asset_id"
+      : "source";
+  const source = text(args[sourceField], sourceField);
+  const requestedGroup =
+    manual || args.group !== undefined ? text(args.group, "group") : undefined;
+  const name = text(args.name, "name");
   if (Array.from(name).length > 128 || /[\x00-\x1f\x7f]/.test(name))
     invalid("名称限 128 个字符，请使用单行文字");
   if (args.description !== undefined && typeof args.description !== "string")
     invalid("description 需要字符串");
+  const workspace = sourceField === "source" && source.startsWith("workspace:");
   if (!manual) {
     if (
       Object.keys(args).some(
-        (key) => !["asset_id", "group", "name", "description"].includes(key)
+        (key) =>
+          !["source", "asset_id", "group", "name", "description"].includes(key)
       )
     )
-      invalid("自主收藏只接受 asset_id、group、name 和 description");
-    assertChatMedia([sourceId], context);
-    if (!context.collectibleMediaAssetIds?.includes(sourceId))
-      throw new ToolRuntimeError(
-        "ASSET_NOT_COLLECTIBLE",
-        "请选择自己在当前对话生成的图片，其他图片可由用户手动收藏"
+      invalid("自主收藏只接受 source、asset_id、group、name 和 description");
+    if (
+      args.source !== undefined &&
+      args.asset_id !== undefined &&
+      (workspace || text(args.asset_id, "asset_id") !== source)
+    )
+      invalid(
+        "请用 source 或 asset_id 指定同一张聊天图片，工作区图片请用 source"
       );
+    if (!workspace) assertChatMedia([source], context);
   }
   let agent = await load(ports, agentId);
-  checkTarget(agent, group, manual);
-  const { bytes, mimeType, ext } = await readAssetImage(
-    ports.readImage,
-    sourceId,
-    context.signal
-  );
+  const group = targetGroup(agent, requestedGroup, manual);
+  const { bytes, mimeType, ext } = workspace
+    ? await readWorkspaceImage(ports, source, context)
+    : await readAssetImage(ports.readImage, source, context.signal);
   const filename = `${randomUUID()}.${ext}`;
   const entry: AgentAsset = {
     id: name,
@@ -317,7 +360,7 @@ async function collect(
     ...(args.description ? { description: args.description } : {}),
     sha256: createHash("sha256").update(bytes).digest("hex"),
     collectedAt: Date.now(),
-    collectionSource: manual ? "manual" : "generated",
+    collectionSource: manual ? "manual" : workspace ? "workspace" : "chat",
   };
   let copied: Awaited<ReturnType<typeof copyAgentAssets>> | undefined;
   try {
@@ -361,7 +404,7 @@ async function collect(
         )
           throw error;
         agent = await load(ports, agentId);
-        checkTarget(agent, group, manual);
+        targetGroup(agent, group, manual);
       }
     }
   } catch (error) {
@@ -408,10 +451,13 @@ export function createAgentAssetTool(ports: Ports): ToolService {
           displayName: "查询角色素材",
           agentCallable: true,
           description:
-            "查询当前角色或已授权的素材库。默认查询 self，回执中的 libraries 列出可查询的外库短码。直接使用结果中的 ref。省略 group 时收藏组只列组名，指定当前角色的收藏组可查看额度。next_offset 非空时传给 offset 继续查询。",
+            "查询当前角色或已授权的素材库。默认查询 self 的所有分组（含收藏组），回执中的 libraries 列出可查询的外库短码。直接使用结果中的 ref。指定当前角色的收藏组可查看额度。next_offset 非空时传给 offset 继续查询。",
           parameters: [
             field("library", "默认 self，也可填写角色素材库短码"),
-            field("group", "分组 ID，未分组用 default"),
+            field(
+              "group",
+              "分组 ID，当前角色也可用 self/分组ID，未分组用 default"
+            ),
             field("name", "名称包含的文字"),
             field("description", "描述包含的文字"),
             field("offset", "起始位置，默认 0", false, "number"),
@@ -426,13 +472,14 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "collect_asset",
-          displayName: "收藏自己生成的图片",
+          displayName: "收藏图片到角色库",
           agentCallable: true,
           description:
-            "将当前对话中自己生成的一张图片追加到获准的收藏组。相同内容返回已有 ref，同名异图请改名。",
+            "将当前对话可读的图片或工作区图片存入配置的收藏组。用 source 指定图片，相同内容返回已有 ref，同名异图请改名。",
           parameters: [
-            field("asset_id", "当前对话生成结果的图片资产 ID", true),
-            field("group", "已授权的分组 ID", true),
+            field("source", "当前对话可读的图片资产 ID，或 workspace:相对路径"),
+            field("asset_id", "旧版参数，可代替 source 传入聊天图片资产 ID"),
+            field("group", "默认使用已配置的收藏组，显式填写时须与配置一致"),
             field("name", "素材名称，角色内唯一", true),
             field("description", "内容或适用场景"),
           ],

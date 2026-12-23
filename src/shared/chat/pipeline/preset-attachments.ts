@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import type { PresetAttachmentRef } from "../types/message";
-import type { AgentAsset } from "../../agents/types";
+import type { AgentAsset, ChatAgent } from "../../agents/types";
+import { resolvePresetAsset } from "../../agents/asset-refs";
 import type { AssetType } from "../../../types/asset-management";
 import type { PipelineAttachment } from "../pipeline-attachment";
 
@@ -21,8 +22,10 @@ import type { ContextLogger } from "./ports";
 
 export function createPresetAttachmentResolver({
   logger,
+  libraries = [],
 }: {
   logger: ContextLogger;
+  libraries?: readonly ChatAgent[];
 }) {
   /**
    * 将 AgentAsset.type ("image" | "audio" | "video" | "file")
@@ -83,49 +86,36 @@ export function createPresetAttachmentResolver({
     return mimeMap[ext || ""] || "application/octet-stream";
   }
 
-  /**
-   * 将预设附件引用解析为 PipelineAttachment 对象
-   *
-   * 从 Agent 的 assets 列表中查找对应的 AgentAsset，
-   * 构造一个 PipelineAttachment，使用 source.kind = "agent-private"
-   * 供下游 asset-resolver 通过 getAttachmentBuffer() 读取。
-   */
   function resolvePresetAttachments(
     refs: PresetAttachmentRef[] | undefined,
-    agentId: string,
-    agentAssets: AgentAsset[] | undefined
+    viewer: ChatAgent
   ): PipelineAttachment[] {
-    if (!refs || refs.length === 0) return [];
-    if (!agentAssets || agentAssets.length === 0) {
-      logger.warn("预设附件引用存在但 Agent 无资产列表", {
-        refCount: refs.length,
-        agentId,
-      });
-      return [];
-    }
-
     const results: PipelineAttachment[] = [];
 
-    for (const ref of refs) {
-      const agentAsset = agentAssets.find((a) => a.id === ref.assetId);
-      if (!agentAsset) {
-        logger.warn("预设附件引用的资产未找到", {
+    for (const ref of refs ?? []) {
+      const resolved = resolvePresetAsset(ref, viewer, libraries);
+      const entryId = resolved?.asset.entryId;
+      if (!resolved || !entryId) {
+        logger.warn("预设附件已缺失或超出素材库授权范围", {
           assetId: ref.assetId,
-          agentId,
+          agentId: viewer.id,
+          binding: ref.binding,
         });
         continue;
       }
 
+      const { owner, asset } = resolved;
       results.push({
-        id: `preset-${agentId}-${agentAsset.id}`,
-        type: mapAgentAssetType(agentAsset.type),
-        name: agentAsset.filename,
-        mimeType: agentAsset.mimeType || guessMimeType(agentAsset.filename),
-        size: agentAsset.size,
+        id: `preset:${owner.id}:${entryId}`,
+        type: mapAgentAssetType(asset.type),
+        name: asset.filename,
+        mimeType: asset.mimeType || guessMimeType(asset.filename),
+        size: asset.size,
         source: {
           kind: "agent-private",
-          agentId,
-          relativePath: agentAsset.path,
+          agentId: owner.id,
+          entryId,
+          relativePath: asset.path,
         },
       });
     }

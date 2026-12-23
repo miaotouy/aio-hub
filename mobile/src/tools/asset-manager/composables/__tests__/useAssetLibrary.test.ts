@@ -271,6 +271,42 @@ describe("asset library pagination", () => {
   });
 });
 
+describe("asset detail requests", () => {
+  it("keeps the sheet and detail action on the most recent selection", async () => {
+    let finishA!: (detail: { id: string }) => void;
+    service.getAssetDetail
+      .mockReturnValueOnce(new Promise((resolve) => { finishA = resolve; }))
+      .mockResolvedValueOnce({ id: "b" });
+    const library = useAssetLibrary();
+
+    const openingA = library.openDetail("a");
+    await library.openDetail("b");
+    finishA({ id: "a" });
+    await openingA;
+
+    expect(library.detail.value?.id).toBe("b");
+    await library.setDetailHidden(library.detail.value!.id, true);
+    expect(service.setAssetLibraryState).toHaveBeenCalledWith(["b"], "hidden");
+  });
+
+  it("ignores a failed read after closing and can open a new detail", async () => {
+    let rejectA!: (error: Error) => void;
+    service.getAssetDetail
+      .mockReturnValueOnce(new Promise((_resolve, reject) => { rejectA = reject; }))
+      .mockResolvedValueOnce({ id: "b" });
+    const library = useAssetLibrary();
+
+    const opening = library.openDetail("a");
+    await library.closeDetail();
+    rejectA(new Error("Read failed"));
+    await opening;
+
+    expect(library.detail.value).toBeNull();
+    await library.openDetail("b");
+    expect(library.detail.value?.id).toBe("b");
+  });
+});
+
 describe("asset selection actions", () => {
   it("dispatches hidden and restore states for the exact selection", async () => {
     const library = useAssetLibrary();
@@ -310,10 +346,11 @@ describe("asset selection actions", () => {
 
   it("updates and refreshes the open detail retention policy", async () => {
     const library = useAssetLibrary();
-    library.detail.value = {
+    service.getAssetDetail.mockResolvedValueOnce({
       id: "asset-detail",
       retentionPolicy: "reclaimable",
-    } as never;
+    });
+    await library.openDetail("asset-detail");
     service.setAssetRetentionPolicy.mockResolvedValue(1);
     service.listAssets.mockResolvedValue([
       { id: "asset-detail", retentionPolicy: "pinned" },
@@ -334,6 +371,28 @@ describe("asset selection actions", () => {
       (library.detail.value as { retentionPolicy?: string } | null)
         ?.retentionPolicy
     ).toBe("pinned");
+  });
+
+  it("keeps the sheet closed when a retention refresh finishes after closing", async () => {
+    const library = useAssetLibrary();
+    service.getAssetDetail.mockResolvedValueOnce({
+      id: "asset-detail",
+      retentionPolicy: "reclaimable",
+    });
+    service.setAssetRetentionPolicy.mockResolvedValue(1);
+    await library.openDetail("asset-detail");
+    let finishRefresh!: (detail: { id: string; retentionPolicy: string }) => void;
+    service.getAssetDetail.mockReturnValueOnce(new Promise((resolve) => {
+      finishRefresh = resolve;
+    }));
+    const pin = library.pinDetailAsset("asset-detail", true);
+    await vi.waitFor(() => expect(service.getAssetDetail).toHaveBeenCalledTimes(2));
+
+    await library.closeDetail();
+    finishRefresh({ id: "asset-detail", retentionPolicy: "pinned" });
+    await pin;
+
+    expect(library.detail.value).toBeNull();
   });
 
   it("runs detail deletion through the same impact analysis contract", async () => {

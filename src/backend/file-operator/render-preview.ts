@@ -31,6 +31,7 @@ export interface PreviewCaptureRequest extends PreviewArtifact {
 export interface RenderPreviewPorts {
   assetMedia?: AssetMediaPorts;
   readAgentImage?: PreviewAgentImageReader;
+  recheckAgentImages?(context: ToolCallContext): Promise<void>;
   capture(
     request: PreviewCaptureRequest,
     context: ToolCallContext
@@ -85,7 +86,7 @@ export function createRenderPreviewMethod(
       name: "render_preview",
       displayName: "预览聊天作品",
       description:
-        "回执附截图。展示作品时将本次的 embed 独占一行；补答或修改后重新预览。",
+        "回执附截图。作品内的角色图片可用 query_assets 返回的 ref。展示作品时将本次的 embed 独占一行；补答或修改后重新预览。",
       agentCallable: true,
       requiresVisualPreview: true,
       executionMode: "sync",
@@ -210,6 +211,7 @@ export function createRenderPreviewMethod(
       },
       "read"
     );
+    await ports.recheckAgentImages?.(context);
     signal.throwIfAborted();
     const capture = await ports.capture(
       {

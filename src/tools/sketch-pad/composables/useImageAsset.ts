@@ -26,8 +26,11 @@ import type { ImageObject, AssetRef } from "../types";
 const logger = createModuleLogger("SketchPad/ImageAsset");
 const errorHandler = createModuleErrorHandler("SketchPad/ImageAsset");
 
-/** 断链占位图的 Data URL（灰色背景 + 图片丢失图标） */
-const BROKEN_IMAGE_PLACEHOLDER = (() => {
+let brokenImagePlaceholder: HTMLCanvasElement | undefined;
+
+/** 断链占位图（灰色背景 + 图片丢失图标） */
+function getBrokenImagePlaceholder(): HTMLCanvasElement {
+  if (brokenImagePlaceholder) return brokenImagePlaceholder;
   const canvas = document.createElement("canvas");
   canvas.width = 200;
   canvas.height = 200;
@@ -57,8 +60,9 @@ const BROKEN_IMAGE_PLACEHOLDER = (() => {
   ctx.font = "12px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText("图片丢失", 100, 160);
-  return canvas.toDataURL("image/png");
-})();
+  brokenImagePlaceholder = canvas;
+  return canvas;
+}
 
 export interface ImageAssetContext {
   /** 当前工程的 assetRefs 引用表 */
@@ -241,6 +245,7 @@ export function useImageAsset() {
       konvaImage.setAttr("naturalWidth", imageObj.naturalWidth);
       konvaImage.setAttr("naturalHeight", imageObj.naturalHeight);
       konvaImage.setAttr("cachedRelativePath", imageObj.cachedRelativePath);
+      konvaImage.setAttr("locked", imageObj.locked);
 
       return konvaImage;
     } catch (error) {
@@ -255,9 +260,6 @@ export function useImageAsset() {
    * 创建断链占位图节点
    */
   function createBrokenImageNode(imageObj: ImageObject): Konva.Image {
-    const img = new Image();
-    img.src = BROKEN_IMAGE_PLACEHOLDER;
-
     const konvaImage = new Konva.Image({
       id: imageObj.id,
       name: "object-node",
@@ -266,11 +268,11 @@ export function useImageAsset() {
       width: imageObj.width,
       height: imageObj.height,
       rotation: imageObj.rotation,
-      opacity: imageObj.opacity * 0.6,
+      opacity: imageObj.opacity,
       scaleX: imageObj.scaleX ?? 1,
       scaleY: imageObj.scaleY ?? 1,
       draggable: !imageObj.locked,
-      image: img,
+      image: getBrokenImagePlaceholder(),
     });
 
     // 标记为断链状态
@@ -278,6 +280,8 @@ export function useImageAsset() {
     konvaImage.setAttr("isBroken", true);
     konvaImage.setAttr("naturalWidth", imageObj.naturalWidth);
     konvaImage.setAttr("naturalHeight", imageObj.naturalHeight);
+    konvaImage.setAttr("cachedRelativePath", imageObj.cachedRelativePath);
+    konvaImage.setAttr("locked", imageObj.locked);
 
     return konvaImage;
   }
@@ -297,7 +301,7 @@ export function useImageAsset() {
       opacity: node.opacity(),
       scaleX: node.scaleX(),
       scaleY: node.scaleY(),
-      locked: !node.draggable(),
+      locked: node.getAttr("locked") ?? !node.draggable(),
       assetId: node.getAttr("assetId") || "",
       cachedRelativePath: node.getAttr("cachedRelativePath"),
       naturalWidth: node.getAttr("naturalWidth") || node.width(),

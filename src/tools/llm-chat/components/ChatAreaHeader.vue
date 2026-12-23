@@ -18,7 +18,6 @@
 import { computed, inject, ref } from "vue";
 import { ElTooltip, ElIcon } from "element-plus";
 import {
-  FolderOpen,
   UserRoundPlus,
   Settings2,
   AlertCircle,
@@ -34,32 +33,12 @@ import {
   useThemeAppearance,
   getBlendedBackgroundColor,
 } from "@/composables/useThemeAppearance";
-import { openPath } from "@/platform/native/opener";
-import { backendSessionsClient } from "@/services/backend-sessions-client";
-import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { useLlmChatStore } from "../stores/llmChatStore";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useChatAreaContext } from "../composables/useChatAreaContext";
 import ViewModeSwitcher from "./message/ViewModeSwitcher.vue";
 import QuickAgentSwitch from "@/tools/agent-manager/components/selectors/QuickAgentSwitch.vue";
 import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
 import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
-const chat = useLlmChatStore();
-const workspaceError = createModuleErrorHandler("llm-chat/workspace");
-async function openWorkspace(scope: "session" | "global") {
-  const id = scope === "session" ? chat.currentSessionId : undefined;
-  if (scope === "session" && !id) return;
-  try {
-    await openPath(
-      await backendSessionsClient.workspace(id ?? undefined, true)
-    );
-  } catch (error) {
-    workspaceError.handle(error, {
-      userMessage: "打开工作区失败",
-      showToUser: true,
-    });
-  }
-}
 const workspace = useChatWorkspace();
 const workspaceContext = inject(CHAT_WORKSPACE_CONTEXT);
 const paneExpanded = computed(
@@ -326,30 +305,6 @@ defineExpose({ headerRef });
     <div class="header-actions">
       <ViewModeSwitcher :show-label="showViewModeText" />
 
-      <el-dropdown
-        trigger="click"
-        placement="bottom-end"
-        @command="openWorkspace"
-      >
-        <button
-          type="button"
-          class="header-action-button"
-          title="工作区"
-          aria-label="工作区"
-        >
-          <FolderOpen :size="18" />
-        </button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item
-              command="session"
-              :disabled="!chat.currentSessionId"
-              >打开当前会话工作区</el-dropdown-item
-            >
-            <el-dropdown-item command="global">查看全局工作区</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
       <el-tooltip content="聊天设置" placement="bottom" :show-after="500">
         <button
           type="button"

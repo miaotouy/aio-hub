@@ -19,6 +19,7 @@ import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import {
   isSameHost,
+  isVcpRequestChannel,
   resolveChannelToolHandling,
 } from "@/shared/chat/channel-tool-handling";
 
@@ -37,7 +38,7 @@ export function useIsVcpChannel(
   const vcpStore = useVcpStore();
   const { getProfileById } = useLlmProfiles();
 
-  const channelToolHandling = computed(() => {
+  const profile = computed(() => {
     const profileId =
       typeof overrideProfileId === "object"
         ? overrideProfileId.value
@@ -47,16 +48,18 @@ export function useIsVcpChannel(
       (currentAgentId.value
         ? agentStore.getAgentById(currentAgentId.value)?.profileId
         : undefined);
-    const profile = targetProfileId
-      ? getProfileById(targetProfileId)
-      : undefined;
-
-    return resolveChannelToolHandling(profile, vcpStore.config.wsUrl);
+    return targetProfileId ? getProfileById(targetProfileId) : undefined;
   });
 
+  const channelToolHandling = computed(() =>
+    resolveChannelToolHandling(profile.value, vcpStore.config.wsUrl)
+  );
+  const usesVcpChannel = computed(() =>
+    isVcpRequestChannel(profile.value, vcpStore.config.wsUrl)
+  );
   const isVcpChannel = computed(
     () => channelToolHandling.value.isVcpTextChannel
   );
 
-  return { isVcpChannel, channelToolHandling };
+  return { isVcpChannel, usesVcpChannel, channelToolHandling };
 }

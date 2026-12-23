@@ -19,7 +19,8 @@ import {
   buildAgentAssetRef,
   effectiveAssetGroup,
 } from "@/shared/agents/asset-refs";
-import { computed, ref, watch, onBeforeUnmount } from "vue";
+import { useAgentAssetContext } from "../../composables/useAgentAssetContext";
+import { ref, watch, onBeforeUnmount } from "vue";
 import { MagicStick } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -36,6 +37,7 @@ interface Props {
     signal: AbortSignal
   ) => AssetDescriptionOperation<string>;
   generationDisabled?: boolean;
+  staged?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -84,7 +86,13 @@ const cancelGeneration = async () => {
 };
 
 const generate = async () => {
-  if (!props.asset || generating.value || props.generationDisabled) return;
+  if (
+    !props.asset ||
+    generating.value ||
+    props.generationDisabled ||
+    props.staged
+  )
+    return;
   const asset = { ...props.asset, group: form.value.group };
   const originalDescription = form.value.description;
   const current = new AbortController();
@@ -111,12 +119,13 @@ const generate = async () => {
     }
   }
 };
-const previewRef = computed(() =>
+const { viewer } = useAgentAssetContext();
+const previewRef = (namespace = "self") =>
   buildAgentAssetRef(
     { id: form.value.id || "ID", group: form.value.group },
-    { assetGroups: props.sortedGroups }
-  )
-);
+    { assetGroups: props.sortedGroups },
+    namespace
+  );
 
 const handleSave = () => {
   emit("save", { ...form.value });
@@ -134,9 +143,10 @@ const handleSave = () => {
       <el-form-item label="ID" required>
         <el-input v-model="form.id" placeholder="唯一标识符，用于引用" />
         <div class="form-tip">
-          在对话中使用
-          <code>{{ previewRef }}</code>
-          引用此资产
+          当前角色：<code>{{ previewRef() }}</code>
+          <div v-if="viewer?.shortId">
+            指定角色：<code>{{ previewRef(viewer.shortId) }}</code>
+          </div>
         </div>
       </el-form-item>
       <el-form-item label="描述">
@@ -146,7 +156,7 @@ const handleSave = () => {
           :rows="2"
           placeholder="资产描述（可选）"
         />
-        <div class="description-actions">
+        <div v-if="!staged" class="description-actions">
           <el-button
             size="small"
             :icon="MagicStick"

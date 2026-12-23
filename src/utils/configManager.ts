@@ -23,7 +23,8 @@
 
 import { invoke } from "@/platform/native/core";
 import { join } from "@/platform/native/path";
-import { writeTextFile, rename, remove } from "@/platform/native/fs";
+import { writeTextFile } from "@/platform/native/fs";
+import { writeTextFileAtomic } from "./atomicTextFile";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
 import { getAppConfigDir } from "./appPath";
 import * as yaml from "js-yaml";
@@ -363,15 +364,8 @@ export class ConfigManager<T extends Record<string, any>> {
 
       // 使用 plugin-fs.writeTextFile 直传字符串，避免 Uint8Array→IPC JSON 数字数组的膨胀开销
       const invokeStart = performance.now();
-      if (this.atomicSave) {
-        const temporary = configPath + "." + crypto.randomUUID() + ".tmp";
-        try {
-          await writeTextFile(temporary, content);
-          await rename(temporary, configPath);
-        } finally {
-          await remove(temporary).catch(() => {});
-        }
-      } else await writeTextFile(configPath, content);
+      if (this.atomicSave) await writeTextFileAtomic(configPath, content);
+      else await writeTextFile(configPath, content);
       const invokeEnd = performance.now();
       if (invokeEnd - invokeStart > 300) {
         logger.warn(

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { isMessageParts } from "../chat/message-parts";
+import { isAgentId } from "./identity";
 
 import { AgentExchangeError, readAgentSchemaVersion } from "./agent-schema";
 export { AgentExchangeError } from "./agent-schema";
@@ -16,6 +17,82 @@ export const LEGACY_AGENT_EXPORT = "AIO_Agent_Export";
 export const ORDERED_AGENT_EXPORT = "AIO_Agent_Ordered_Export";
 export const ORDERED_AGENT_EXPORT_VERSION = 1;
 export const ORDERED_AGENT_FEATURE = "ordered-message-content-v1";
+export const AGENT_ASSET_NAMESPACE_FEATURE = "agent-asset-namespaces-v1";
+
+/** Source identity belongs to the card, independent of the import target and preflight ID. */
+export interface AgentAssetIdentity {
+  agentId: string;
+  shortId?: string;
+  name?: string;
+}
+
+export interface AgentAssetExchangeMetadata {
+  assetNamespace?: AgentAssetIdentity;
+  assetDependencies?: AgentAssetIdentity[];
+}
+
+export const isAgentShortId = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[a-z0-9]{8}$/.test(value) &&
+  value.length === 8;
+
+/** Full-ID qualifiers keep foreign addresses separate from local short-code lookup. */
+export function qualifiedAssetNamespace({
+  agentId,
+  shortId,
+}: AgentAssetIdentity) {
+  const encoded = encodeURIComponent(agentId).replace(
+    /[!'()*~]/g,
+    (c) => `%${c.charCodeAt(0).toString(16)}`
+  );
+  return `${shortId ?? "id"}~${encoded}`;
+}
+
+export function parseQualifiedAssetNamespace(
+  namespace: string
+): AgentAssetIdentity | undefined {
+  const [shortId, encoded, extra] = namespace.split("~");
+  if (
+    extra !== undefined ||
+    !encoded ||
+    (shortId !== "id" && !isAgentShortId(shortId))
+  )
+    return;
+  try {
+    const agentId = decodeURIComponent(encoded);
+    if (isAgentId(agentId))
+      return shortId === "id" ? { agentId } : { agentId, shortId };
+  } catch {
+    return;
+  }
+}
+
+export function readAgentAssetExchange(
+  source: object
+): AgentAssetExchangeMetadata {
+  const { assetNamespace, assetDependencies } = source as Record<
+    string,
+    unknown
+  >;
+  const isIdentity = (value: unknown): value is AgentAssetIdentity => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return false;
+    const { agentId, shortId, name } = value as Record<string, unknown>;
+    return (
+      isAgentId(agentId) &&
+      (shortId === undefined || isAgentShortId(shortId)) &&
+      (name === undefined || typeof name === "string")
+    );
+  };
+  if (
+    (assetNamespace !== undefined && !isIdentity(assetNamespace)) ||
+    (assetDependencies !== undefined &&
+      (!Array.isArray(assetDependencies) ||
+        assetDependencies.some((item) => !isIdentity(item))))
+  )
+    throw new AgentExchangeError("导出包的素材库身份无效，请重新导出");
+  return { assetNamespace, assetDependencies };
+}
 
 export type AgentPackageHeader =
   | (typeof CURRENT_AGENT_PACKAGE_HEADER & { version?: never })
@@ -76,6 +153,7 @@ export function assertAgentExchange(
     throw new AgentExchangeError("智能体导出包版本暂未支持，请更新应用后重试");
   const supported = new Set([
     "preset-composition-v1",
+    AGENT_ASSET_NAMESPACE_FEATURE,
     ...(ordered ? [ORDERED_AGENT_FEATURE] : []),
   ]);
   if (
@@ -97,6 +175,7 @@ export function assertAgentExchange(
     if (!agent || typeof agent !== "object" || Array.isArray(agent))
       throw new AgentExchangeError("导出包中的智能体配置无效");
     readAgentSchemaVersion(agent);
+    readAgentAssetExchange(agent);
     if (current && agent.agentSchemaVersion === undefined)
       throw new AgentExchangeError("导出包缺少角色结构版本，请重新导出");
     if (ordered) {

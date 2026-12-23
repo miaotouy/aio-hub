@@ -369,7 +369,7 @@ const generationFields: ToolParameter[] = [
     type: "object",
     required: false,
     description:
-      '仅图片，如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://self/setting/标准立绘"],"mask_asset_id":"遮罩ID"}',
+      '仅图片，角色素材直接用 query_assets 返回的 ref。例如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://k7m3x9pa/setting/标准立绘"],"mask_asset_id":"遮罩ID"}',
   },
   {
     name: "params",
@@ -397,7 +397,7 @@ const imageInputs: ToolParameter[] = [
     type: "array",
     required: false,
     description:
-      '按顺序混用角色素材地址与聊天图片，重复项保留。例如 ["agent-asset://self/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
+      '按顺序混用 query_assets 返回的 ref 与聊天图片，支持 self 和已授权的角色短码，重复项保留。例如 ["agent-asset://k7m3x9pa/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
   },
   {
     name: referenceIdsField,

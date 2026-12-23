@@ -64,7 +64,13 @@ function command(action: AgentManagementAction | "pin" | "move") {
         <span class="lobby-heading">
           <Pin v-if="pinned" class="lobby-pin" :size="14" aria-label="已固定" />
           <span data-part="title" :title="title">{{ title }}</span>
-          <span v-if="agent.category || version" data-part="meta">
+          <span
+            v-if="agent.category || version || agent.shortId"
+            data-part="meta"
+          >
+            <span v-if="agent.shortId" title="素材库短 ID">{{
+              agent.shortId
+            }}</span>
             <span v-if="agent.category">{{
               AgentCategoryLabels[agent.category] || agent.category
             }}</span>

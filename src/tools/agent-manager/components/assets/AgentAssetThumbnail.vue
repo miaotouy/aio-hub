@@ -15,15 +15,20 @@
 -->
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { inject, ref, watch, type ShallowRef } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { createModuleLogger } from "@/utils/logger";
 import { getAgentPrivateAssetPath } from "../../services/agentPrivateAssetClient";
+import type { AgentAssetDraft } from "../../services/agentAssetDraft";
 
 const props = defineProps<{
   agentId: string;
   assetPath: string;
 }>();
+const assetDraft = inject<ShallowRef<AgentAssetDraft | undefined> | undefined>(
+  "agent-asset-draft",
+  undefined
+);
 
 const src = ref("");
 const failed = ref(false);
@@ -31,8 +36,9 @@ const retry = ref(0);
 const logger = createModuleLogger("AgentAssetThumbnail");
 
 watch(
-  () => [props.agentId, props.assetPath, retry.value] as const,
-  async ([agentId, assetPath], _previous, onCleanup) => {
+  () =>
+    [props.agentId, props.assetPath, assetDraft?.value, retry.value] as const,
+  async ([agentId, assetPath, draft], _previous, onCleanup) => {
     let active = true;
     onCleanup(() => {
       active = false;
@@ -40,6 +46,11 @@ watch(
     src.value = "";
     failed.value = false;
     try {
+      const preview = draft?.preview(assetPath);
+      if (preview) {
+        src.value = preview;
+        return;
+      }
       const path = await getAgentPrivateAssetPath(agentId, assetPath);
       if (active) src.value = convertFileSrc(path);
     } catch (error) {

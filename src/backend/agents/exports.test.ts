@@ -600,6 +600,66 @@ it("exports ordered preset content losslessly and projects it only for legacy fi
   ).toEqual(parts);
 });
 
+it("exports source identity and human-readable referenced libraries without permissions", async () => {
+  const textOwner = await save(fixture("text-library", "Text library"));
+  const fixedOwner = await save(fixture("fixed-library", "Fixed library"));
+  const body = `![example](agent-asset://${textOwner.shortId}/default/happy)`;
+  const agent = await save({
+    ...fixture(),
+    assetLibraries: [
+      { agentId: fixedOwner.id, groupIds: ["emotes"] },
+      { agentId: "unused-library" },
+    ],
+    greetings: [{ id: "greeting", role: "assistant", content: body }],
+    presetMessages: [
+      {
+        id: "attachment",
+        role: "system",
+        parentId: null,
+        childrenIds: [],
+        status: "complete",
+        content: [],
+        presetAttachments: [
+          {
+            assetId: "happy",
+            binding: { agentId: fixedOwner.id, entryId: "specific-entry" },
+          },
+        ],
+      },
+    ],
+  });
+  const task = await run(command([agent]));
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const exported = (await config(await bundle(), "Agent.agent.json")).agents[0];
+  const fixed = {
+    agentId: fixedOwner.id,
+    shortId: fixedOwner.shortId,
+    name: "Fixed library",
+  };
+  expect(exported.assetNamespace).toEqual({
+    agentId: agent.id,
+    shortId: agent.shortId,
+    name: agent.name,
+  });
+  expect(exported.assetDependencies).toEqual(
+    expect.arrayContaining([
+      fixed,
+      {
+        agentId: textOwner.id,
+        shortId: textOwner.shortId,
+        name: "Text library",
+      },
+    ])
+  );
+  expect(exported.assetDependencies).toHaveLength(2);
+  expect(exported.presetMessages[0].presetAttachments[0].binding).toEqual({
+    ...fixed,
+    entryId: "specific-entry",
+  });
+  expect(exported.greetings[0].content).toBe(body);
+  expect(exported).not.toHaveProperty("assetLibraries");
+});
+
 it("exports the knowledge macro without local grants or unshared worldbooks", async () => {
   const data = {
     ...fixture(),

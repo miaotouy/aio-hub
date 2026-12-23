@@ -82,7 +82,7 @@ it("preserves each list location and emits one real example per expansion includ
   expect(first).toContain("![雨夜.v2](agent-asset://self/full/雨夜.v2)");
   expect(second).toContain('[self/faces · 图片]\n["笑、眨眼"]');
   expect(second).toContain("[self/faces · 音频]\n笑声");
-  expect(third).toBe("[self/full · 图片]\n雨夜.v2");
+  expect(third).toBe("Agent\n\n[self/full · 图片]\n雨夜.v2");
   expect(output.match(/agent-asset:\/\//g)).toHaveLength(1);
   expect(await expand()).toBe(output);
 });

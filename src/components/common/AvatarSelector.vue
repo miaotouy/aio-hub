@@ -71,6 +71,12 @@ interface Props {
    * 如果不传，组件会基于 storageSubdirectory 自动拼接 appdata:// 路径。
    */
   resolveAvatarSrc?: (icon: string) => string;
+  /** Optional file handling for callers that save an editor draft as a whole. */
+  fileDraft?: {
+    stage(input: string | Blob, extension: string): Promise<string>;
+    markRemoval(filename: string): Promise<void>;
+    preview(filename: string): string | undefined;
+  };
   /** 用于 Avatar 的回退文本，建议使用 name 而非 displayName */
   nameForFallback?: string;
 }
@@ -206,16 +212,24 @@ const deleteHistoryAvatar = async (filename: string, event: Event) => {
 
     const directory = props.storageSubdirectory;
     const source = resolveAvatarSource(filename);
-    const prefix = `appdata://${directory}/`;
-    const name = source.startsWith(prefix) ? source.slice(prefix.length) : "";
-    const owned =
-      name &&
-      isLikelyFilename(name) &&
-      (await listAvatarFiles(directory)).includes(name);
-    if (owned) {
-      await removeFileOrDir(`${directory}/${name}`, {
-        baseDir: BaseDirectory.AppData,
-      });
+    const draft = props.fileDraft;
+    let deletedFile = false;
+    if (draft) {
+      await draft.markRemoval(filename);
+      if (props.fileDraft !== draft) return;
+    } else {
+      const prefix = `appdata://${directory}/`;
+      const name = source.startsWith(prefix) ? source.slice(prefix.length) : "";
+      if (
+        name &&
+        isLikelyFilename(name) &&
+        (await listAvatarFiles(directory)).includes(name)
+      ) {
+        await removeFileOrDir(`${directory}/${name}`, {
+          baseDir: BaseDirectory.AppData,
+        });
+        deletedFile = true;
+      }
     }
 
     emit(
@@ -223,7 +237,7 @@ const deleteHistoryAvatar = async (filename: string, event: Event) => {
       props.avatarHistory.filter((h) => resolveAvatarSource(h) !== source)
     );
     if (resolvedAvatarSrc.value === source) emitIconChange("");
-    customMessage.success(owned ? "已删除历史头像" : "已移除头像记录");
+    customMessage.success(deletedFile ? "已删除历史头像" : "已移除头像记录");
   } catch (error) {
     errorHandler.error(error, "删除头像失败");
   } finally {
@@ -234,7 +248,7 @@ const deleteHistoryAvatar = async (filename: string, event: Event) => {
 // 打开历史头像对话框
 const openHistoryDialog = () => {
   showHistoryDialog.value = true;
-  loadHistoryAvatars();
+  if (!props.fileDraft) loadHistoryAvatars();
 };
 
 // 打开预设图标选择器
@@ -250,8 +264,17 @@ const selectPresetIcon = (icon: any) => {
   customMessage.success("已选择预设图标");
 };
 
+function selectUploadedAvatar(filename: string) {
+  emitIconChange(filename);
+  emit("update:avatarHistory", [
+    filename,
+    ...props.avatarHistory.filter((entry) => entry !== filename),
+  ]);
+}
+
 // 上传自定义图像
 const uploadCustomImage = async () => {
+  const draft = props.fileDraft;
   try {
     const selectedPath = await showOpenDialog({
       multiple: false,
@@ -263,7 +286,12 @@ const uploadCustomImage = async () => {
       ],
     });
 
-    if (!selectedPath || Array.isArray(selectedPath)) return;
+    if (
+      !selectedPath ||
+      Array.isArray(selectedPath) ||
+      props.fileDraft !== draft
+    )
+      return;
 
     if (!props.entityId || !props.storageSubdirectory) {
       errorHandler.error("缺少 entityId 或 storageSubdirectory", "上传失败");
@@ -273,6 +301,13 @@ const uploadCustomImage = async () => {
     isUploadingImage.value = true;
 
     const extension = await getExtname(selectedPath);
+    if (draft) {
+      const filename = await draft.stage(selectedPath, extension);
+      if (props.fileDraft !== draft) return;
+      selectUploadedAvatar(filename);
+      customMessage.success("已添加头像");
+      return;
+    }
     // 使用时间戳作为文件名的一部分，解决缓存问题并保留历史
     const timestamp = Date.now();
     const newFilename = `avatar-${timestamp}${extension ? `.${extension}` : ""}`;
@@ -283,16 +318,7 @@ const uploadCustomImage = async () => {
       newFilename,
     });
 
-    // v-model 只存储文件名
-    emitIconChange(newFilename);
-
-    // 更新历史记录
-    const newHistory = [
-      newFilename,
-      ...props.avatarHistory.filter((h) => h !== newFilename),
-    ];
-    emit("update:avatarHistory", newHistory);
-
+    selectUploadedAvatar(newFilename);
     customMessage.success("专属头像上传成功");
   } catch (error) {
     errorHandler.error(error, "上传图像失败");
@@ -311,6 +337,7 @@ const pasteImageFromClipboard = async () => {
   }
 
   isPastingImage.value = true;
+  const draft = props.fileDraft;
 
   try {
     const clipboardItems = await getBrowserClipboard().read();
@@ -344,6 +371,14 @@ const pasteImageFromClipboard = async () => {
       "image/svg+xml": "svg",
     };
     const ext = extMap[mimeType] || "png";
+    if (props.fileDraft !== draft) return;
+    if (draft) {
+      const filename = await draft.stage(imageBlob, ext);
+      if (props.fileDraft !== draft) return;
+      selectUploadedAvatar(filename);
+      customMessage.success("已从剪贴板粘贴头像");
+      return;
+    }
 
     // 转换为 Uint8Array
     const arrayBuffer = await imageBlob.arrayBuffer();
@@ -360,16 +395,7 @@ const pasteImageFromClipboard = async () => {
       subdirectory: props.storageSubdirectory,
     });
 
-    // 更新 v-model
-    emitIconChange(newFilename);
-
-    // 更新历史记录
-    const newHistory = [
-      newFilename,
-      ...props.avatarHistory.filter((h) => h !== newFilename),
-    ];
-    emit("update:avatarHistory", newHistory);
-
+    selectUploadedAvatar(newFilename);
     customMessage.success("已从剪贴板粘贴头像");
   } catch (error: any) {
     // 用户拒绝权限或其他错误
@@ -394,6 +420,9 @@ const clearIcon = () => {
 const resolveAvatarSource = (rawIcon: string) => {
   const icon = rawIcon?.trim();
   if (!icon) return "";
+
+  const preview = props.fileDraft?.preview(icon);
+  if (preview) return preview;
 
   // 优先使用调用方提供的自定义解析函数
   if (props.resolveAvatarSrc) {
@@ -424,7 +453,8 @@ const isImagePath = computed(() => {
       s.startsWith("appdata://") ||
       s.startsWith("http://") ||
       s.startsWith("https://") ||
-      s.startsWith("data:"))
+      s.startsWith("data:") ||
+      (props.fileDraft && s.startsWith("blob:")))
   );
 });
 
@@ -526,7 +556,9 @@ const handleIconClick = async () => {
 
             <el-tooltip
               v-if="entityId && storageSubdirectory"
-              content="上传专属头像 (存入 AppData)"
+              :content="
+                fileDraft ? '上传专属头像' : '上传专属头像 (存入 AppData)'
+              "
               placement="top"
               :show-after="300"
             >
@@ -647,7 +679,9 @@ const handleIconClick = async () => {
           </div>
 
           <div class="history-hint">
-            点击选择头像，悬停显示删除按钮。删除操作不可恢复。
+            点击选择头像，悬停显示删除按钮。{{
+              fileDraft ? "移除后可撤销。" : "删除操作不可恢复。"
+            }}
           </div>
         </div>
       </template>

@@ -746,19 +746,26 @@ it("exports identical self links by speaker and pinned entry, even when author l
       },
     ],
   });
-  const first = author("first"),
+  const external = { ...author("external"), shortId: "k7m3x9pa" };
+  const foreignRef = `agent-asset://${external.shortId}/setting/标准立绘`;
+  const first = {
+      ...author("first"),
+      assetLibraries: [{ agentId: external.id, groupIds: ["setting"] }],
+    },
     second = author("second");
   vi.spyOn(runtime.backend!.agents, "get").mockImplementation(
     async (id) =>
-      (id === first.id
-        ? first
-        : second) as import("../../shared/agents/types").ChatAgent
+      (id === external.id
+        ? external
+        : id === first.id
+          ? first
+          : second) as import("../../shared/agents/types").ChatAgent
   );
   doc.nodes.user = {
     ...doc.nodes.user,
     role: "assistant",
     metadata: { agentId: first.id },
-    content: textMessageParts(`![甲](${ref})`),
+    content: textMessageParts(`![甲](${ref}) ![丙](${foreignRef})`),
   };
   doc.nodes.assistant = {
     ...doc.nodes.assistant,
@@ -768,10 +775,14 @@ it("exports identical self links by speaker and pinned entry, even when author l
   await saveDocument(doc);
   first.assets.push({ ...first.assets[0], entryId: "replacement" });
   first.assets[0].id = "原图";
+  external.assets[0].id = "重命名";
   const input = await branchOptions();
   input.options.includeAgentInfo = false;
   const branch = await branchPreview(input);
   for (const result of [branch, await preview(await options())]) {
+    expect(result.content).toContain(
+      "![丙](agent-asset-entry://external/external-original)"
+    );
     expect(result.content).toContain(
       "![甲](agent-asset-entry://first/first-original)"
     );

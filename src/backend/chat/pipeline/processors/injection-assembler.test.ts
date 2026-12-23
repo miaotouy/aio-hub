@@ -483,8 +483,14 @@ describe("desktop dynamic message injections", () => {
       [preset("base"), message]
     );
     ctx.agentConfig.assets = [
-      { id: "asset", type: "image", filename: "test.png", path: "test.png" },
-    ] as any;
+      {
+        id: "asset",
+        entryId: "local-entry",
+        type: "image",
+        filename: "test.png",
+        path: "assets/test.png",
+      },
+    ];
     await injectionAssembler.execute(ctx);
     expect(ctx.messages.map((m) => m.sourceId)).toEqual([
       "base",
@@ -497,7 +503,16 @@ describe("desktop dynamic message injections", () => {
       sourceType: "anchor_injection",
       sourceIndex: 1,
     });
-    expect(ctx.messages[1]._attachments).toHaveLength(1);
+    expect(ctx.messages[1]._attachments).toEqual([
+      expect.objectContaining({
+        source: {
+          kind: "agent-private",
+          agentId: "agent",
+          entryId: "local-entry",
+          relativePath: "assets/test.png",
+        },
+      }),
+    ]);
   });
 
   it("skips missing assistant targets and makes the cause available to context analysis", async () => {

@@ -42,12 +42,13 @@ const logger = createModuleLogger("vcp-connector/store");
 
 export const useVcpStore = defineStore("vcp-connector", () => {
   const startup = useStartupStore();
+  const startupTask = computed(() =>
+    startup.snapshot?.tasks.find((task) => task.id === "vcp-connector")
+  );
   const autoConnect = computed({
-    get: () =>
-      startup.snapshot?.tasks.find((t) => t.id === "vcp-connector")?.state
-        .enabled ?? false,
+    get: () => startupTask.value?.state.enabled ?? false,
     set: (enabled: boolean) => {
-      void startup.setEnabled("vcp-connector", enabled);
+      void setAutoConnect(enabled);
     },
   });
 
@@ -87,6 +88,33 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   const isDistributedConnecting = computed(
     () => runtime.snapshot?.endpoints.distributed === "connecting"
   );
+  const selectedStatuses = computed(() => {
+    const endpoints = runtime.snapshot?.endpoints;
+    if (!endpoints) return [];
+    switch (savedConfig.value.mode) {
+      case "observer":
+        return [endpoints.observer, endpoints.log];
+      case "distributed":
+        return [endpoints.distributed];
+      default:
+        return Object.values(endpoints);
+    }
+  });
+  const connectionError = computed(() => {
+    const snapshot = runtime.snapshot;
+    const statuses = selectedStatuses.value;
+    if (!snapshot || statuses.every((status) => status === "connected"))
+      return "";
+    if (statuses.includes("connecting")) return "";
+    if (
+      snapshot.desired &&
+      statuses.some((status) => status === "error" || status === "disconnected")
+    )
+      return "VCP 连接未就绪，请检查服务端地址、密钥和网络后重试";
+    if (startupTask.value?.state.autoDisabled)
+      return "VCP 自动连接已停用。可手动重连，或重新勾选自动连接。";
+    return startupTask.value?.state.lastError ?? "";
+  });
   const filter = ref<FilterState>({
     types: [
       "RAG_RETRIEVAL_DETAILS",
@@ -383,21 +411,27 @@ export const useVcpStore = defineStore("vcp-connector", () => {
   }
 
   let commandEpoch = 0;
-  async function connect() {
+  async function requestConnection(method: "connect" | "reconnect") {
     const epoch = ++commandEpoch;
     if ((await settings.flush()) && epoch === commandEpoch)
-      return runtime.command("connect");
+      return runtime.command(method);
     return false;
+  }
+  async function setAutoConnect(enabled: boolean) {
+    const epoch = commandEpoch;
+    if (!(await startup.setEnabled("vcp-connector", enabled))) return;
+    if (!enabled || epoch !== commandEpoch) return;
+    const statuses = selectedStatuses.value;
+    if (
+      statuses.includes("connecting") ||
+      (statuses.length > 0 && statuses.every((status) => status === "connected"))
+    )
+      return;
+    await requestConnection("connect");
   }
   function disconnect() {
     commandEpoch++;
     return runtime.command("disconnect");
-  }
-  async function reconnect() {
-    const epoch = ++commandEpoch;
-    if ((await settings.flush()) && epoch === commandEpoch)
-      return runtime.command("reconnect");
-    return false;
   }
   async function clearMessages() {
     if (!(await runtime.clearMessages())) return false;
@@ -443,6 +477,7 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     isDetachedMonitor,
     isMonitorDetached,
     runtimeLoading: computed(() => runtime.loading),
+    connectionError,
     runtimeError: computed(
       () =>
         runtime.error ||
@@ -459,9 +494,9 @@ export const useVcpStore = defineStore("vcp-connector", () => {
     initPromise,
     updateConfig,
     updateNotificationMode,
-    connect,
+    connect: () => requestConnection("connect"),
     disconnect,
-    reconnect,
+    reconnect: () => requestConnection("reconnect"),
     isConnecting,
     isDistributedConnecting,
     clearMessages,

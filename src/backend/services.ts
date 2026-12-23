@@ -513,7 +513,13 @@ export class BackendServices {
     });
     repositoryArchives.setImportScope(async (action) => {
       try {
-        return await this.repositoryAccess.restore(action);
+        return await this.repositoryAccess.restore(async () => {
+          try {
+            return await action();
+          } finally {
+            agents.invalidateAfterRestore();
+          }
+        });
       } finally {
         // Notify after restore admission is released, including a replay or repaired rollback.
         try {
@@ -708,7 +714,7 @@ export class BackendServices {
       const fileTool = createFileOperatorTool(root, {
         ...(visualPreviews.available && {
           renderPreview: {
-            ...visualPreviews.chat(assetMedia),
+            ...visualPreviews.chat(assetMedia, images.recheck),
             readAgentImage: images.readPreview,
           },
         }),
@@ -1090,6 +1096,7 @@ export class BackendServices {
       const logger = createModuleLogger("backend/chat/macros");
       const scope = createBackendMacroScope({
         discovery,
+        getAssetAgent: (id) => this.agents.get(id),
         workspacePath: (id) => getToolWorkDirectory(this.root, id),
         themeVariables,
         listKnowledgeLibraries: this.listKnowledgeLibraries,

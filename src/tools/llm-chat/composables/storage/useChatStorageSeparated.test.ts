@@ -462,6 +462,70 @@ describe("accepted tree projection adapter", () => {
     );
     expect(current.detail.repositoryRevision).toBe(2);
   });
+  it.each(["editor retry", "autosave", "new editor"] as const)(
+    "recovers a branch via %s and accepts an independent identical branch",
+    async (recovery) => {
+      const owner = await storage();
+      const current = (await owner.loadSession("session"))!;
+      const first = accepted();
+      const second = accepted();
+      second.receipt.revision = 3;
+      second.snapshot.index.repositoryRevision =
+        second.snapshot.detail.repositoryRevision = 3;
+      const mutation = {
+        kind: "branchFromEdit",
+        nodeId: "a",
+        content: "Same branch content",
+      } as const;
+      function addBranch(reply: typeof first, id: string) {
+        const nodes = reply.snapshot.detail.nodes;
+        nodes[id] = {
+          ...nodes.a,
+          id,
+          content: textMessageParts(mutation.content),
+        };
+        nodes.root.childrenIds.push(id);
+        reply.receipt.targetNodeId = id;
+      }
+      addBranch(first, "first-branch");
+      addBranch(second, "first-branch");
+      addBranch(second, "second-branch");
+      state.client.mutateTree
+        .mockRejectedValueOnce(new Error("Connection lost"))
+        .mockResolvedValueOnce(first)
+        .mockResolvedValueOnce(second);
+
+      const original = {};
+      await expect(
+        owner.mutateTree(current.index, current.detail, mutation, original)
+      ).rejects.toThrow("Connection lost");
+      if (recovery === "autosave")
+        await owner.persistSession(current.index, current.detail);
+      if (recovery !== "new editor") {
+        await owner.mutateTree(current.index, current.detail, mutation, original);
+        expect(current.detail.nodes.root.childrenIds).toEqual([
+          "a",
+          "b",
+          "first-branch",
+        ]);
+      }
+
+      await owner.mutateTree(current.index, current.detail, mutation, {});
+      expect(current.detail.nodes.root.childrenIds).toEqual([
+        "a",
+        "b",
+        "first-branch",
+        "second-branch",
+      ]);
+      expect(state.client.mutateTree).toHaveBeenCalledTimes(3);
+      const [lost, replay, fresh] = state.client.mutateTree.mock.calls.map(
+        ([command]) => command
+      );
+      expect(replay.operationId).toBe(lost.operationId);
+      expect(fresh.operationId).not.toBe(lost.operationId);
+      expect(fresh.expectedRevision).toBe(2);
+    }
+  );
   it("preserves content changed during an accepted command without rebasing the local draft", async () => {
     const owner = await storage(),
       current = (await owner.loadSession("session"))!;
@@ -511,61 +575,69 @@ describe("accepted tree projection adapter", () => {
   });
 });
 
-it("serializes consecutive tree intents through only this draft's own accepted projections", async () => {
-  const owner = await storage(),
-    current = (await owner.loadSession("session"))!;
-  const first = snapshot(),
-    second = snapshot();
-  first.index.repositoryRevision = first.detail.repositoryRevision = 2;
-  first.detail.nodes.a.content = textMessageParts("First command");
-  second.index.repositoryRevision = second.detail.repositoryRevision = 3;
-  second.detail.nodes.a.content = textMessageParts("First command");
-  second.detail.nodes.b.content = textMessageParts("Second command");
-  state.client.mutateTree
-    .mockResolvedValueOnce({
-      receipt: {
-        id: "session",
-        revision: 2,
-        contentHash: "first",
-        deleted: false,
-      },
-      snapshot: first,
-    })
-    .mockResolvedValueOnce({
-      receipt: {
-        id: "session",
-        revision: 3,
-        contentHash: "second",
-        deleted: false,
-      },
-      snapshot: second,
-    });
-  await Promise.all([
-    owner.mutateTree(current.index, current.detail, {
+it.each(["normal receipt", "lost receipt"] as const)(
+  "serializes consecutive tree intents through this draft's own accepted projections (%s)",
+  async (delivery) => {
+    const owner = await storage(),
+      current = (await owner.loadSession("session"))!;
+    const first = snapshot(),
+      second = snapshot();
+    first.index.repositoryRevision = first.detail.repositoryRevision = 2;
+    first.detail.nodes.a.content = textMessageParts("First command");
+    second.index.repositoryRevision = second.detail.repositoryRevision = 3;
+    second.detail.nodes.a.content = textMessageParts("First command");
+    second.detail.nodes.b.content = textMessageParts("Second command");
+    if (delivery === "lost receipt")
+      state.client.mutateTree.mockRejectedValueOnce(new Error("Connection lost"));
+    state.client.mutateTree
+      .mockResolvedValueOnce({
+        receipt: {
+          id: "session",
+          revision: 2,
+          contentHash: "first",
+          deleted: false,
+        },
+        snapshot: first,
+      })
+      .mockResolvedValueOnce({
+        receipt: {
+          id: "session",
+          revision: 3,
+          contentHash: "second",
+          deleted: false,
+        },
+        snapshot: second,
+      });
+    const a = owner.mutateTree(current.index, current.detail, {
       kind: "edit",
       nodeId: "a",
       content: "First command",
-    }),
-    owner.mutateTree(current.index, current.detail, {
-      kind: "edit",
-      nodeId: "b",
-      content: "Second command",
-    }),
-  ]);
-  expect(
-    state.client.mutateTree.mock.calls.map(
-      ([command]) => command.expectedRevision
-    )
-  ).toEqual([1, 2]);
-  expect(current.detail.nodes.a.content).toEqual(
-    textMessageParts("First command")
-  );
-  expect(current.detail.nodes.b.content).toEqual(
-    textMessageParts("Second command")
-  );
-  expect(current.detail.repositoryRevision).toBe(3);
-  expect(state.client.save).not.toHaveBeenCalled();
-});
+    });
+    if (delivery === "lost receipt")
+      await expect(a).rejects.toThrow("Connection lost");
+    await Promise.all([
+      ...(delivery === "normal receipt" ? [a] : []),
+      owner.mutateTree(current.index, current.detail, {
+        kind: "edit",
+        nodeId: "b",
+        content: "Second command",
+      }),
+    ]);
+    expect(
+      state.client.mutateTree.mock.calls.map(
+        ([command]) => command.expectedRevision
+      )
+    ).toEqual(delivery === "lost receipt" ? [1, 1, 2] : [1, 2]);
+    expect(current.detail.nodes.a.content).toEqual(
+      textMessageParts("First command")
+    );
+    expect(current.detail.nodes.b.content).toEqual(
+      textMessageParts("Second command")
+    );
+    expect(current.detail.repositoryRevision).toBe(3);
+    expect(state.client.save).not.toHaveBeenCalled();
+  }
+);
 
 describe("backend generation projections", () => {
   async function live() {

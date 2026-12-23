@@ -836,66 +836,85 @@ it("keeps token enrichment outside active generation ownership and commits only 
   expect(applied!.detail.nodes.user.content).toEqual(textMessageParts("Hello"));
 });
 
-it("binds streamed references at completion and preserves identity across edits, branches and undo", async () => {
-  const ref = "agent-asset://self/setting/雨夜.v2";
-  const original = {
-    id: "雨夜.v2",
-    entryId: "original",
-    group: "setting",
-    filename: "night.png",
-    path: "assets/night.png",
-    type: "image" as const,
-  };
-  const author = {
-    id: "agent",
-    assetGroups: [{ id: "setting" }],
-    assets: [original],
-  } as import("../../shared/agents/types").ChatAgent;
-  const owner = repository(async () => author);
-  const { journal, run } = await start(owner);
-  const draft = await document(owner);
-  const streamed = await startPart(
-    journal,
-    run,
-    `![夜](${ref})<img src="${ref}">`
-  );
-  draft.nodes.assistant.status = "complete";
-  draft.nodes.assistant.metadata = { agentId: author.id };
-  await journal.checkpoint({
-    ...checkpoint(streamed),
-    status: "completed",
-    session: draft,
-  });
-  const bindings = { [ref]: { agentId: "agent", entryId: "original" } };
-  const read = async (id = "assistant") =>
-    (await document(owner)).nodes[id].metadata?.assetBindings;
-  expect(await read()).toEqual(bindings);
-  author.assets = [
-    { ...original, id: "旧名" },
-    { ...original, entryId: "new" },
-  ];
-  const mutate = async (
-    mutation: import("../../shared/chat/tree").SessionTreeMutation
-  ) =>
-    owner.mutateTree({
-      id: "session",
-      operationId: crypto.randomUUID(),
-      expectedRevision: (await owner.get("session"))!.index.repositoryRevision!,
-      mutation,
+it.each(["self", "k7m3x9pa"])(
+  "binds streamed %s references at completion and preserves identity across edits, branches and undo",
+  async (namespace) => {
+    const ref = `agent-asset://${namespace}/setting/雨夜.v2`;
+    const original = {
+      id: "雨夜.v2",
+      entryId: "original",
+      group: "setting",
+      filename: "night.png",
+      path: "assets/night.png",
+      type: "image" as const,
+    };
+    const author = {
+      id: "agent",
+      assetGroups: [{ id: "setting" }],
+      assets: [original],
+    } as import("../../shared/agents/types").ChatAgent;
+    const library =
+      namespace === "self"
+        ? author
+        : {
+            ...author,
+            id: "library",
+            shortId: namespace,
+            assets: [original],
+          };
+    if (library !== author) {
+      author.assets = [{ ...original, entryId: "other" }];
+      author.assetLibraries = [{ agentId: library.id, groupIds: ["setting"] }];
+    }
+    const owner = repository(async (id) =>
+      id === author.id ? author : library
+    );
+    const { journal, run } = await start(owner);
+    const draft = await document(owner);
+    const streamed = await startPart(
+      journal,
+      run,
+      `![夜](${ref})<img src="${ref}">`
+    );
+    draft.nodes.assistant.status = "complete";
+    draft.nodes.assistant.metadata = { agentId: author.id };
+    await journal.checkpoint({
+      ...checkpoint(streamed),
+      status: "completed",
+      session: draft,
     });
-  const copy = await mutate({
-    kind: "branchFromEdit",
-    nodeId: "assistant",
-    content: `修改 ![夜](${ref})`,
-  });
-  const nodeId = copy.receipt.targetNodeId!;
-  expect(await read(nodeId)).toEqual(bindings);
-  await mutate({ kind: "edit", nodeId, content: "清空引用" });
-  expect(await read(nodeId)).toBeUndefined();
-  await mutate({ kind: "undo" });
-  expect(await read(nodeId)).toEqual(bindings);
-  await mutate({ kind: "redo" });
-  await mutate({ kind: "edit", nodeId, content: `![新版](${ref})` });
-  expect((await read(nodeId))?.[ref].entryId).toBe("new");
-  expect(await read()).toEqual(bindings);
-});
+    const bindings = { [ref]: { agentId: library.id, entryId: "original" } };
+    const read = async (id = "assistant") =>
+      (await document(owner)).nodes[id].metadata?.assetBindings;
+    expect(await read()).toEqual(bindings);
+    library.assets = [
+      { ...original, id: "旧名" },
+      { ...original, entryId: "new" },
+    ];
+    const mutate = async (
+      mutation: import("../../shared/chat/tree").SessionTreeMutation
+    ) =>
+      owner.mutateTree({
+        id: "session",
+        operationId: crypto.randomUUID(),
+        expectedRevision: (await owner.get("session"))!.index
+          .repositoryRevision!,
+        mutation,
+      });
+    const copy = await mutate({
+      kind: "branchFromEdit",
+      nodeId: "assistant",
+      content: `修改 ![夜](${ref})`,
+    });
+    const nodeId = copy.receipt.targetNodeId!;
+    expect(await read(nodeId)).toEqual(bindings);
+    await mutate({ kind: "edit", nodeId, content: "清空引用" });
+    expect(await read(nodeId)).toBeUndefined();
+    await mutate({ kind: "undo" });
+    expect(await read(nodeId)).toEqual(bindings);
+    await mutate({ kind: "redo" });
+    await mutate({ kind: "edit", nodeId, content: `![新版](${ref})` });
+    expect((await read(nodeId))?.[ref].entryId).toBe("new");
+    expect(await read()).toEqual(bindings);
+  }
+);

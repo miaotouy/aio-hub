@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { resolveAgentAssetRef } from "../../shared/agents/asset-refs";
+import {
+  loadAssetLibraries,
+  resolveOwnedAssetRef,
+} from "../../shared/agents/asset-refs";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
@@ -23,15 +26,16 @@ function denied(message: string): never {
   throw new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", message);
 }
 
-/** 模型发送前复核本次读取的角色图片仍指向同一条目。 */
+/** 模型发送和预览截图前复核素材的归属及当前授权。 */
 export function createAgentImageAccess(
-  getAgent: (id: string) => Promise<ChatAgent | null>,
+  getAgent: (id: string) => Promise<ChatAgent | null | undefined>,
   files: Pick<AgentPrivateAssets, "readImage">
 ) {
   const reads = new WeakMap<
     ToolCallContext,
     {
       ref: string;
+      ownerId: string;
       entryId: string;
       path: string;
       position?: string;
@@ -45,15 +49,25 @@ export function createAgentImageAccess(
       (await getAgent(context.agent.id)) ?? denied("角色已移除，请重新选择")
     );
   }
-  async function load(ref: string, context: ToolCallContext) {
-    const agent = await current(context);
-    const asset =
-      /^agent-asset:\/\/self\/[^/]+\/[^/]+$/.test(ref) &&
-      resolveAgentAssetRef(ref, agent);
-    if (!asset || !asset.entryId || asset.type !== "image")
-      denied("未找到当前角色的图片，请用 query_assets 重新查询地址");
+  async function load(
+    ref: string,
+    context: ToolCallContext,
+    position?: string
+  ) {
+    const viewer = await current(context);
+    const namespace = /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
+    const libraries =
+      namespace && namespace !== "self" && namespace !== viewer.shortId
+        ? await loadAssetLibraries(viewer, getAgent)
+        : [];
+    const owned = namespace && resolveOwnedAssetRef(ref, viewer, libraries);
+    if (!owned || !owned.asset.entryId || owned.asset.type !== "image")
+      denied("图片不可用，请用 query_assets 查询可读的图片地址");
+    const { owner, asset } = owned;
+    const entryId = owned.asset.entryId;
+    context.signal.throwIfAborted();
     const data = await files
-      .readImage(agent.id, asset, context.signal)
+      .readImage(owner.id, asset, context.signal)
       .catch(() => {
         context.signal.throwIfAborted();
         throw new ToolRuntimeError(
@@ -61,51 +75,75 @@ export function createAgentImageAccess(
           "角色图片无法读取，请检查文件和图片格式"
         );
       });
-    return { agentId: agent.id, entryId: asset.entryId, asset, data };
-  }
-  const read: AgentImageReader = async (ref, context, position) => {
-    const { agentId, entryId, asset, data } = await load(ref, context);
+    context.signal.throwIfAborted();
     const items = reads.get(context) ?? [];
     items.push({
       ref,
+      ownerId: owner.id,
       entryId,
       path: asset.path,
       position,
     });
     reads.set(context, items);
+    return { owner, entryId, asset, data };
+  }
+  async function readForInspection(
+    ref: string,
+    context: ToolCallContext,
+    position?: string
+  ) {
+    const { owner, entryId, asset, data } = await load(ref, context, position);
     return {
-      type: "image",
-      id: `agent-asset-entry://${encodeURIComponent(agentId)}/${encodeURIComponent(entryId)}`,
-      name: asset.id,
-      mimeType: data.mimeType,
-      size: data.bytes.length,
-      b64: `data:${data.mimeType};base64,${data.bytes.toString("base64")}`,
+      library: {
+        name: owner.displayName || owner.name,
+        shortId: owner.shortId ?? null,
+      },
+      image: {
+        type: "image" as const,
+        id: `agent-asset-entry://${encodeURIComponent(owner.id)}/${encodeURIComponent(entryId)}`,
+        name: asset.id,
+        mimeType: data.mimeType,
+        size: data.bytes.length,
+        b64: `data:${data.mimeType};base64,${data.bytes.toString("base64")}`,
+      },
     };
-  };
+  }
+  const read: AgentImageReader = async (ref, context, position) =>
+    (await readForInspection(ref, context, position)).image;
+
+  async function recheck(context: ToolCallContext) {
+    const items = reads.get(context);
+    if (!items?.length) return;
+    const viewer = await current(context);
+    const libraries = items.some((item) => item.ownerId !== viewer.id)
+      ? await loadAssetLibraries(viewer, getAgent)
+      : [];
+    context.signal.throwIfAborted();
+    for (const item of items) {
+      const owned = resolveOwnedAssetRef(item.ref, viewer, libraries);
+      if (
+        !owned ||
+        owned.owner.id !== item.ownerId ||
+        owned.asset.type !== "image" ||
+        owned.asset.entryId !== item.entryId ||
+        owned.asset.path !== item.path
+      ) {
+        const prefix = item.position ? `${item.position}：` : "";
+        denied(`${prefix}角色图片已变更或不可访问，请重新查询：${item.ref}`);
+      }
+    }
+  }
   function guard(
     context: ToolCallContext,
     check?: BeforeModelRequest
   ): BeforeModelRequest {
     return async (profile, modelId) => {
       await check?.(profile, modelId);
-      const items = reads.get(context);
-      if (!items?.length) return;
-      const agent = await current(context);
-      for (const item of items) {
-        const prefix = item.position ? `${item.position}：` : "";
-        const asset = resolveAgentAssetRef(item.ref, agent);
-        if (
-          !asset ||
-          asset.type !== "image" ||
-          asset.entryId !== item.entryId ||
-          asset.path !== item.path
-        )
-          denied(`${prefix}角色图片已变更，请重新选择：${item.ref}`);
-      }
+      await recheck(context);
     };
   }
   async function readPreview(ref: string, context: ToolCallContext) {
     return (await load(ref, context)).data;
   }
-  return { read, guard, readPreview };
+  return { read, readForInspection, guard, readPreview, recheck };
 }

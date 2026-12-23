@@ -62,6 +62,7 @@ appDataDir/sketch-pad/
 | `layer-remove`    | 删除图层       | 图层完整数据 + 位置 + ImageData       |
 | `layer-reorder`   | 图层排序       | 前后的 ID 顺序列表                    |
 | `layer-modify`    | 修改图层属性   | 变更前后的属性差异                    |
+| `layer-merge`     | 向下合并       | 上层快照、下层 ID 和位图交换缓冲      |
 | `layer-rasterize` | 栅格化对象图层 | 原始对象图层 + 新位图图层 + ImageData |
 
 - **最大深度**: 默认保留 80 步历史记录。
@@ -69,7 +70,7 @@ appDataDir/sketch-pad/
 
 ### 1.5. 图片资产系统 (Image Asset System)
 
-画板中的图片对象不直接嵌入像素数据，而是通过**资产管理器**进行统一管理：
+本机草图中的图片对象按 ID 引用资产库原图。导出项目时再把原图放进包内。
 
 - **导入流程**: 文件选择/拖拽/粘贴 → 注册到全局 Asset Manager → 获取 `assetId` → 创建 `ImageObject` 引用。
 - **资产引用表 (AssetRefs)**: manifest 中维护一张引用表，记录工程依赖了哪些资产及其使用者。
@@ -78,7 +79,7 @@ appDataDir/sketch-pad/
 
 ### 1.6. 导入/导出 (Import/Export)
 
-- **项目文件格式 (.aiosk)**: 基于 ZIP 的自包含格式，内含 manifest.json、缩略图和所有图层文件。
+- **项目文件格式 (.aiosk)**: ZIP 包内保存项目清单、缩略图、图层和图层实际引用的原图。旧包只含图片 ID，导入时沿用本地资产库。
 - **图片导出**: 支持 PNG / JPG / WebP 三种格式，导出时以 2x 分辨率渲染。
 - **增量保存**: 创建当前项目的副本，保留原项目不变。
 - **发送到对话**: 将当前画布导出为 2x 分辨率的 PNG，注册为 Asset 后自动添加到 LLM Chat 的附件列表。
@@ -100,6 +101,7 @@ src/tools/sketch-pad/
 │   ├── brush-engine.ts                  # 画笔引擎（perfect-freehand 封装）
 │   ├── konva-export.ts                  # Konva 舞台导出工具
 │   ├── sketch-packager.ts               # .aiosk 打包/解包
+│   ├── sketch-package-assets.ts         # 原图打包与跨库引用映射
 │   └── viewport-math.ts                 # 视口坐标变换
 ├── composables/                         # Vue Composables（状态 + 逻辑）
 │   ├── useEditorSession.ts              # ★ 核心：编辑器会话（State/Runtime/Actions）
@@ -243,7 +245,7 @@ interface EditorSession {
 2. 组合各功能模块（lifecycle、export、keyboard、autoSave、layerOps、historyApplicator）
 3. 注册 historyApplicator 到 runtime
 4. 通过额外的 `provide("sketchPadContext", ...)` 暴露模块方法给子组件
-5. 在 `onMounted` 中执行初始化（加载设置、同步索引、启动自动保存）
+5. 在 `onMounted` 中执行初始化（加载设置、同步索引），自动保存随编辑视图和设置启停。
 
 ## 3. 数据流
 
@@ -327,11 +329,14 @@ sequenceDiagram
         Storage->>FS: writeTextFile(layers/{id}.json)
     end
 
-    Storage->>FS: writeTextFile(sketch.json) [manifest]
+    Storage->>FS: 同目录暂存后替换 sketch.json
     Storage->>Storage: stage.toDataURL() [生成缩略图]
     Storage->>FS: writeFile(thumbnails/{id}.png)
-    Storage->>Storage: 更新 index.json
-    Export->>Session: state.isDirty = false
+    Storage->>FS: 同目录暂存后替换 index.json
+    Storage->>Storage: 发布画廊列表
+    opt 项目和编辑版本仍与保存时一致
+        Export->>Session: state.isDirty = false
+    end
 ```
 
 ### 3.4. 撤销/重做流程
@@ -360,7 +365,7 @@ sequenceDiagram
 
 **Pinia 全局状态管理器**，管理跨组件共享的持久化数据。
 
-- **项目索引**: `projects` 列表，供画廊展示。
+- **项目索引**: 画廊直接展示存储引擎的 `projects`。手动保存、定时保存、副本和改名共用同一份索引。
 - **全局设置**: 委托 `useSketchSettings` 管理，包含画布默认值、工具默认值、行为设置。
 - **存储引擎**: 内部持有 `useSketchStorage` 实例，供 session 内部使用。
 - **项目级操作**: `syncIndex()`、`deleteProject()`、`renameProject()`。
@@ -379,9 +384,9 @@ sequenceDiagram
 
 **项目生命周期编排器**。
 
-- `openProject(id)`: 加载 manifest → 设置状态 → 切换到编辑视图 → 异步加载位图像素数据。
+- `openProject(id)`: 读清单和位图 → 解码 PNG → 切换到编辑视图 → 画布挂载后立即填入像素。加载期间若改选草图，仅最后一次选择生效。
 - `createProject(data)`: 创建元数据 → 根据设置创建默认图层（填充 + 位图 + 可选对象）→ 切换到编辑视图。
-- `importProject(bytes)`: 解包 .aiosk → 生成新 ID → 设置状态 → 写入位图数据。
+- `importProject(bytes)`: 解包 .aiosk → 注册内嵌原图并重建引用 → 生成新项目 ID → 复用打开草图的位图恢复流程。新副本标记为待保存，自动保存或返回画廊时走普通草稿流程。
 - `goBack(saveCallback)`: 带未保存提示的返回画廊逻辑。
 
 ### 4.4. useEditorExport
@@ -391,7 +396,7 @@ sequenceDiagram
 - `handleSave()`: 同步矢量数据 → 调用 storage.saveProject → 更新索引，返回保存是否完成。保存失败或保存期间继续编辑时保留脏状态，“保存并退出”继续停留在编辑器。
 - `handleIncrementalSave()`: 先保存当前 → 创建副本项目。
 - `handleExport(format)`: 支持 aiosk / png / jpg / webp 文件导出，以及 clipboard-png 图片复制。剪贴板复制沿用 PNG 文件导出的透明背景、完整画布范围和 2x 分辨率，通过系统图片剪贴板写入，成功或失败均显示操作结果。
-- `handleSendToChat()`: 导出 2x PNG → 注册资产 → 添加到 Chat 附件。
+- `handleSendToChat()`: 按画布原始尺寸导出 PNG → 注册资产 → 添加到 Chat 附件。
 - `handleImportImage()`: 从文件对话框导入图片到当前对象图层。
 - `handleAutoSave()`: 静默保存，成功且编辑版本未变化后清除脏状态。手动、自动与副本保存共用保存占用标记，避免交错写入；初次保存失败时中止副本保存。
 - `syncObjectLayersBeforeSave()`: 从 Konva 运行时序列化矢量数据回数据模型。
@@ -408,7 +413,7 @@ sequenceDiagram
 
 **自动保存系统 + 智能图层切换**。
 
-- **定时器管理**: 根据设置间隔定时检查脏状态，触发静默保存。
+- **定时器管理**: 观察编辑视图、开关和间隔。设置变化立即重排定时器；返回画廊、关掉开关或卸载时清理旧定时器。
 - **脏状态 watcher**: 监听 `layers` 深层变化，自动标记 `isDirty`（初始化期间跳过）。
 - **智能图层切换**: 监听 `activeTool` 变化，当工具与当前图层类型不匹配时自动切换/创建合适的图层。
 
@@ -419,20 +424,21 @@ sequenceDiagram
 将 undo/redo 操作分发到具体的 Konva 画布和图层数据模型上：
 
 - `raster-pixels`: 恢复/应用 ImageData 到对应 Canvas。
-- `object-add/remove`: 创建/销毁 Konva 节点。
+- `object-add/remove`: 打开项目和历史回放共用 `addObjectNode`，图片保留资产 ID 和变换，异步补上原图。
 - `object-modify`: 逐属性设置 Konva 节点属性（含特殊映射如 Text.content → text()）。
 - `object-reorder`: 调整节点 zIndex。
-- `layer-add/remove/reorder/modify`: 操作图层栈数据模型。
+- `layer-add/remove/reorder/modify`: 面板操作记录前后状态，回放时直接应用到图层栈。撤销删除会在原位置恢复对象或位图像素。
 - `layer-rasterize`: 图层类型替换 + 像素数据恢复。
+- `layer-merge`: 合并记为一步，撤销时在目标层上方恢复原层。目标为位图时，回放将当前像素与历史缓冲交换；上层为位图时另存其删除前的像素。两个对象层之间按对象 ID 移回原节点，保留叠放顺序和已解码图片。
 
 ### 4.8. useLayerOperations
 
 **高级图层操作**（需要操作 Konva 运行时）。
 
-- `rasterizeLayer(id)`: 对象图层 → 导出 DataURL → 创建位图图层 → 替换 → 绘制像素 → 记录历史。
-- `mergeDown(id)`: 向下合并，支持三种组合：
+- `rasterizeLayer(id)`: 按文档尺寸渲染对象层，替换为位图层，同步写入像素并记录历史。
+- `mergeDown(id)`: 上下层都可见时才能合并，支持三种组合：
   - Raster + Raster: 直接 drawImage 合并。
-  - Object + Raster: 导出对象层为图片后合并到位图。
+  - Object + Raster: 按文档坐标绘入目标位图。图层中有图片正在加载时保留对象层，提示稍后再试。
   - Object + Object: 移动 Konva 节点 + 合并 objects 数组。
   - Raster + Object: 不支持（提示用户先栅格化）。
 
@@ -464,6 +470,7 @@ sequenceDiagram
 - `syncIndex()`: 启动时校验索引与目录一致性。
 - `saveProject()`: 完整的保存流程（图层文件 + manifest + 缩略图 + 索引更新）。
 - `loadProject()` + `loadRasterLayers()`: 分步加载（先 manifest 后像素数据）。
+- `renameProject()`: 写回项目名与修改时间，保留原有图层和缩略图；索引替换失败时尝试恢复原清单。
 - `deleteProject()`: 调用 Rust 后端安全删除。
 
 ### 4.12. useKonvaStage
@@ -490,7 +497,7 @@ sequenceDiagram
 
 - `createKonvaNode(obj)`: 根据 `SketchObject` 类型分发创建对应的 Konva 节点。
 - `serializeKonvaNode(node)`: 将运行时 Konva 节点反序列化为可持久化的 `SketchObject`。
-- 支持图片占位节点（异步加载前的虚线矩形）。
+- 图片加载期间使用 `Konva.Image` 占位，保存时仍序列化为图片。
 
 ### 4.15. useTransformer
 
@@ -520,7 +527,7 @@ sequenceDiagram
 - `Ctrl` / `Cmd`：临时移除矩形、椭圆和星形的填充，只显示轮廓。
 - 滚轮：拖拽圆角矩形时调整圆角半径；拖拽星形时调整内角半径（尖角程度），并暂停常规视图缩放。
 
-`Ctrl`/`Cmd`+`D` 会在原对象图层创建一个偏移 20px 的副本并选中副本。对象对齐、分布和通过右键菜单锁定/解锁均会记录历史，可撤销。
+`Ctrl`/`Cmd`+`D` 会在原对象图层创建一个偏移 20px 的副本并选中副本。对象对齐、分布和通过右键菜单锁定/解锁均会记录历史，可撤销。节点使用 `locked` 保存锁定意图，当前工具和活动层仅影响拖动与变换。
 
 ### 4.17. useSketchSettings
 
@@ -543,7 +550,7 @@ sequenceDiagram
 
 **跨工具协作桥梁**。
 
-- 将当前画布导出为 2x PNG。
+- 将当前画布按原始尺寸导出为 PNG。
 - 通过 `useAssetManager` 注册为系统资产。
 - 调用 `llmChatRegistry.addAssets()` 添加到 Chat 附件。
 - 自动路由跳转到 `/llm-chat`。
@@ -561,15 +568,17 @@ sequenceDiagram
 
 Konva 舞台导出工具函数。
 
+- `getStageImageExportWarning(target)`: 发送、复制和导出图片前检查可见图片的加载及断链状态。单层栅格化与合并到位图前检查目标对象层，避免把占位图写进成品。
 - `exportStageToCanvas(stage, options)`: 临时重置舞台变换（平移/缩放），以文档坐标导出指定区域为 Canvas 元素。导出后自动恢复原始变换。
+- `exportLayerToCanvas(stage, layer, width, height)`: 与舞台导出共用文档坐标，合并与栅格化只渲染目标图层。
 - `canvasToBlob(canvas, mimeType, quality)`: Canvas → Blob 的 Promise 封装。
 
 ### 5.3. sketch-packager.ts
 
 `.aiosk` 文件格式的打包/解包器。
 
-- `packageSketch()`: 项目 → ZIP (Uint8Array)。包含 manifest.json + thumbnail.png + layers/。
-- `unpackageSketch()`: ZIP (Uint8Array) → PackagedSketch。返回 manifest、缩略图 DataURL 和位图图层数据 Map。
+- `packageSketch()`: 按对象引用收集图片，每个资产只写入一次 `assets/`。`manifest.json` 标记 `embeddedAssets: true`，同时写入 `thumbnail.png`、`layers/`。
+- `unpackageSketch()`: 将内嵌图片交给目标库注册和去重，按返回的 ID 改写每个图片对象及引用表。返回清单和位图图层数据。旧包缺失的图片保留占位并提示用户。
 
 ### 5.4. viewport-math.ts
 
@@ -588,7 +597,7 @@ Konva 舞台导出工具函数。
 - **组合功能模块**: 实例化 lifecycle、export、keyboard、autoSave、layerOps、historyApplicator。
 - **注册 historyApplicator** 到 session.runtime。
 - **暴露 SketchPadContext**: 通过额外的 provide 将模块方法暴露给子组件。
-- **初始化**: onMounted 中加载设置、同步索引、启动自动保存。
+- **初始化**: onMounted 中加载设置、同步画廊索引。进入编辑器时按当前设置安排自动保存。
 - **双视图切换**: `gallery`（项目列表）和 `editor`（编辑界面）。
 
 ### 6.2. KonvaCanvas.vue

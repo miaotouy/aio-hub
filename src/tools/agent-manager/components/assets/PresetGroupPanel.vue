@@ -310,7 +310,7 @@ async function handleDeleteGroup(group: PresetMessageGroup) {
             style:
               "color:var(--el-color-danger);margin-top:8px;font-size:12px;",
           },
-          "注意：此操作不可撤销。"
+          "解散会保留组内消息，彻底删除会一并删除消息。"
         ),
       ]),
       "删除预设组",
@@ -334,7 +334,6 @@ async function handleDeleteGroup(group: PresetMessageGroup) {
           "update:presetGroups",
           props.presetGroups.filter((g) => g.id !== group.id)
         );
-        emit("sync");
         customMessage.success("已解散预设组");
         expandedGroups.delete(group.id);
       })
@@ -349,7 +348,6 @@ async function handleDeleteGroup(group: PresetMessageGroup) {
             "update:presetGroups",
             props.presetGroups.filter((g) => g.id !== group.id)
           );
-          emit("sync");
           customMessage.success("已彻底删除组及组内消息");
           expandedGroups.delete(group.id);
         }

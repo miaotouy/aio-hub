@@ -26,6 +26,9 @@ export interface ContextAttachmentHost {
   root: string;
   getAssetRoot(): Promise<string>;
   getLocalSecurity(): Promise<AgentFileSecurity>;
+  authorizeAgentAsset?(
+    source: Extract<PipelineAttachment["source"], { kind: "agent-private" }>
+  ): Promise<void>;
   resolveVcpToolMedia?(location: {
     path: string;
     vcpLocal: VcpLocalMediaBinding;
@@ -92,6 +95,10 @@ export class NodeContextAttachments {
     } else if (source.kind === "asset-library") {
       file = await assetPath(await this.host.getAssetRoot(), source.path);
     } else if (source.kind === "agent-private") {
+      if (!this.host.authorizeAgentAsset)
+        throw new ContextDependencyError("请在角色聊天中读取预设附件");
+      await this.host.authorizeAgentAsset(source);
+      this.check();
       const id = relativeApplicationPath(source.agentId);
       if (id.includes("/")) throw new Error("智能体标识无效");
       file = await containedApplicationPath(

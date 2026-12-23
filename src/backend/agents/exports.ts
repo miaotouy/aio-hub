@@ -159,7 +159,8 @@ export class AgentExports {
   private images: Pick<NodeContextImages, "encodeImage" | "shutdown">;
   constructor(
     private root: string,
-    private agents: Pick<AgentRepository, "get">,
+    private agents: Pick<AgentRepository, "get"> &
+      Partial<Pick<AgentRepository, "listAssetIdentities">>,
     private worldbooks: (
       ids: string[],
       signal: AbortSignal
@@ -336,13 +337,21 @@ export class AgentExports {
     const bookKeys = new Map(
       wbIds.map((id, index) => [id, `book-${index + 1}`])
     );
+    const libraries = new Map(
+      ((await this.agents.listAssetIdentities?.()) ?? []).map((agent) => [
+        agent.id,
+        agent,
+      ])
+    );
+    for (const agent of snapshots) libraries.set(agent.id, agent);
+    const libraryIdentities = [...libraries.values()];
     const outputs: string[] = [];
     const expected = new Map<string, string | null>();
     let index = 0;
     for (const agent of snapshots) {
       context.signal.throwIfAborted();
       const name = uniqueName(agent.displayName || agent.name, names);
-      const data = portableAgent(agent);
+      const data = portableAgent(agent, libraryIdentities);
       const includeFiles = command.includeAssets && type !== "file";
       const copied = new Map<string, string>();
       const assetPrefix =

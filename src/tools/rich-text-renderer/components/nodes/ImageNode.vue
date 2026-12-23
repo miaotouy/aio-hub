@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import {
@@ -124,6 +125,7 @@ const props = defineProps<{
 const resources = inject(messageResourcesKey, undefined);
 const context = inject<RichTextContext | null>(RICH_TEXT_CONTEXT_KEY, null);
 // 注入当前 Agent（由 MessageContent 提供，用于解析 agent-asset:// URL）
+const { libraries: assetLibraries } = useAgentAssetContext();
 const assetBindings = inject<ComputedRef<
   import("@/shared/agents/asset-bindings").AgentAssetBindings | undefined
 > | null>("messageAssetBindings", null);
@@ -188,7 +190,12 @@ const resolveUrl = async () => {
       // 降级使用同步解析（依赖缓存）
       const agent = currentAgent?.value;
       if (agent) {
-        src = resolveAgentAssetUrlSync(src, agent, assetBindings?.value);
+        src = resolveAgentAssetUrlSync(
+          src,
+          agent,
+          assetBindings?.value,
+          assetLibraries.value
+        );
       } else {
         console.warn(
           `[ImageNode] No agent context or resolveAsset hook for agent-asset:// URL: ${src}`
@@ -344,7 +351,7 @@ watch(
 
 // Agent 上下文变化时重新解析（仅针对 agent-asset:// 协议）
 watch(
-  () => [currentAgent?.value, assetBindings?.value],
+  () => [currentAgent?.value, assetBindings?.value, assetLibraries.value],
   () => {
     if (!isActive) return; // 组件已停用，跳过
     if (props.src.startsWith("agent-asset://")) {
@@ -386,7 +393,8 @@ const convertToPreviewUrl = async (src: string): Promise<string> => {
         finalSrc = resolveAgentAssetUrlSync(
           finalSrc,
           agent,
-          assetBindings?.value
+          assetBindings?.value,
+          assetLibraries.value
         );
       }
     }
@@ -527,7 +535,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: inline-block;
   vertical-align: middle;
-  max-width: 100%;
+  max-width: min(100%, var(--rich-text-image-max-width, 100%));
   line-height: 0; /* 避免图片下方出现额外空隙 */
   user-select: none; /* 防止选中图片 */
 }

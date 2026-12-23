@@ -60,6 +60,7 @@ import {
   Paperclip,
 } from "lucide-vue-next";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { processMessageAssetsSync } from "../../utils/agentAssetUtils";
@@ -568,6 +569,10 @@ const currentAgent = computed(() => {
 
 // ----- 内容解析与正则规则 -----
 provide("currentAgent", currentAgent);
+const { libraries: assetLibraries } = provideAgentAssetContext(
+  () => currentAgent.value,
+  () => agentStore.agents
+);
 provide(
   "messageAssetBindings",
   computed(() => props.message.metadata?.assetBindings)
@@ -576,7 +581,8 @@ const resolveAsset = (content: string) => {
   return processMessageAssetsSync(
     content,
     currentAgent.value,
-    props.message.metadata?.assetBindings
+    props.message.metadata?.assetBindings,
+    assetLibraries.value
   );
 };
 

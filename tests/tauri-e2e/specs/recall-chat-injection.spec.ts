@@ -355,7 +355,7 @@ async function verifyAgentRecallBinding(): Promise<void> {
     (await binding.getAttribute("data-binding-enabled")) === "true",
     "Seeded Agent Recall binding is disabled."
   );
-  await $('[data-testid="agent-editor-cancel"]').click();
+  await $('[data-testid="agent-editor-close"]').click();
   await editor.waitForDisplayed({ reverse: true, timeout: 20_000 });
 }
 

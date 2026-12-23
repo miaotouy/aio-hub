@@ -28,8 +28,9 @@ function scroll() {
   measure();
 }
 // Keep the live viewport from shrinking between the preview and its receipt.
-// Explicit disclosure clicks, closing the group and leaving the live tail release it.
-const liveHeight = ref(0);
+// After a click, let disclosure transitions settle at their natural height
+// until the group is reopened or becomes active again.
+const liveHeight = ref<number | null>(0);
 watch(
   () => props.process.active && props.process.expanded,
   () => {
@@ -38,7 +39,11 @@ watch(
 );
 function resize(entries: ResizeObserverEntry[]) {
   const el = viewport.value;
-  if (props.process.active && props.process.expanded) {
+  if (
+    liveHeight.value !== null &&
+    props.process.active &&
+    props.process.expanded
+  ) {
     for (const entry of entries) {
       if (entry.target === el)
         liveHeight.value = Math.max(liveHeight.value, entry.contentRect.height);
@@ -132,7 +137,7 @@ onBeforeUnmount(() => observer?.disconnect());
       ref="viewport"
       class="process-viewport"
       :style="liveHeight ? { '--live-height': liveHeight + 'px' } : undefined"
-      @click.capture="liveHeight = 0"
+      @click.capture="liveHeight = null"
       :class="{ 'has-above': top, 'has-below': bottom }"
       tabindex="0"
       role="region"

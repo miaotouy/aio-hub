@@ -67,6 +67,7 @@ export const DEFAULT_SETTINGS: ChatSettings = {
     markdownStyle: undefined, // 默认不设置全局样式
     enableContentWidthLimit: false, // 默认不限制宽度
     contentMaxWidth: 800, // 默认最大宽度 800px
+    messageImageMaxWidth: 640,
     rendererThrottleMs: 80, // AST 节流值
     smoothingEnabled: true, // 流式平滑化
     throttleEnabled: true, // AST 节流开关

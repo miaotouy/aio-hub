@@ -1,7 +1,10 @@
 import { shallowMount, flushPromises } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
+import ElementPlus from "element-plus";
 import PresetMessageEditor from "./PresetMessageEditor.vue";
 import PresetCompositionEditor from "./PresetCompositionEditor.vue";
+import AgentGreetingEditor from "../assets/AgentGreetingEditor.vue";
+import type { GreetingMessage } from "../../../../shared/agents/types";
 import {
   compilePresetComposition,
   type PresetComposition,
@@ -9,12 +12,29 @@ import {
 
 const { askToLeave } = vi.hoisted(() => ({ askToLeave: vi.fn() }));
 vi.mock("@/utils/monaco", () => ({}));
-vi.mock("@/components/common/RichCodeEditor.vue", () => ({ default: {} }));
+vi.mock("@/components/common/RichCodeEditor.vue", () => ({
+  default: {
+    inheritAttrs: false,
+    props: ["modelValue"],
+    emits: ["update:modelValue"],
+    template:
+      '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
+}));
+vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
+  useUserProfileStore: () => ({ getEffectiveProfile: () => null }),
+}));
 vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
   default: {},
 }));
 vi.mock("./PresetBodyToolbar.vue", () => ({ default: {} }));
-vi.mock("./PresetAttachmentPicker.vue", () => ({ default: {} }));
+vi.mock("./PresetAttachmentPicker.vue", () => ({
+  default: {
+    name: "PresetAttachmentPicker",
+    methods: { resetSearch() {} },
+    template: "<div />",
+  },
+}));
 vi.mock("./PresetCompositionEditor.vue", () => ({
   default: {
     props: ["modelValue", "initialPartId"],
@@ -202,3 +222,121 @@ it.each(["", "  <description>原文</description> {{CHAR}}\n"])(
     expect(wrapper.emitted("update:visible")).toBeUndefined();
   }
 );
+
+it("keeps one confirmed new greeting across Ctrl+S, cancel and reopening", async () => {
+  const wrapper = shallowMount(AgentGreetingEditor, {
+    global: {
+      plugins: [ElementPlus],
+      provide: { "agent-editor-history": {}, "agent-edit-form": {} },
+      stubs: {
+        PresetMessageEditor: false,
+        RichCodeEditor: false,
+        PresetBodyToolbar: { inheritAttrs: false, template: "<div />" },
+        BaseDialog: {
+          props: ["modelValue"],
+          template:
+            '<div v-if="modelValue"><slot name="content" /><slot name="footer" /></div>',
+        },
+        ElButton: { template: "<button><slot /></button>" },
+      },
+    },
+  });
+  wrappers.push(wrapper);
+  const button = (text: string) =>
+    wrapper.findAll("button").find((button) => button.text() === text)!;
+  const saves = () =>
+    (wrapper.emitted("update:modelValue") ?? []).map(
+      ([greetings]) => greetings as GreetingMessage[]
+    );
+  const saveShortcut = async () => {
+    await wrapper
+      .get("textarea")
+      .trigger("keydown", { key: "s", ctrlKey: true });
+    await flushPromises();
+  };
+
+  await button("添加").trigger("click");
+  await wrapper.get("textarea").setValue("first");
+  await saveShortcut();
+  await wrapper.setProps({ modelValue: saves()[0] });
+  await saveShortcut();
+  expect(saves()).toHaveLength(1);
+
+  await wrapper.get("textarea").setValue("second");
+  await saveShortcut();
+  expect(saves()[1]).toEqual([{ ...saves()[0][0], content: "second" }]);
+  await wrapper.setProps({ modelValue: saves()[1] });
+  await wrapper.get("textarea").setValue("discard this");
+  await button("取消").trigger("click");
+  await flushPromises();
+  expect(wrapper.find("textarea").exists()).toBe(false);
+  expect(saves()).toHaveLength(2);
+
+  await wrapper.get(".greeting-item").trigger("click");
+  expect(wrapper.get("textarea").element.value).toBe("second");
+  await button("保存").trigger("click");
+  await flushPromises();
+  expect(saves()).toHaveLength(2);
+
+  await wrapper.setProps({ modelValue: saves()[0] });
+  await wrapper.get(".greeting-item").trigger("click");
+  expect(wrapper.get("textarea").element.value).toBe("first");
+});
+
+it("discards an unconfirmed composition after a Ctrl+S in agent settings", async () => {
+  const saveMessage = vi.fn();
+  const initialForm = {
+    role: "system" as const,
+    content: "",
+    presetAttachments: [{ assetId: "picture" }],
+    presetComposition: {
+      version: 1 as const,
+      separator: "",
+      parts: [
+        {
+          id: "text",
+          kind: "choice" as const,
+          selectedOptionId: "version",
+          options: [{ id: "version", content: "original" }],
+        },
+      ],
+    },
+  };
+  const wrapper = shallowMount(PresetMessageEditor, {
+    props: { visible: true, isEditMode: true, initialForm, saveMessage },
+    global: {
+      provide: { "agent-editor-history": {} },
+      stubs: {
+        BaseDialog: {
+          name: "BaseDialog",
+          props: ["beforeClose"],
+          template: '<div><slot name="content" /><slot name="footer" /></div>',
+        },
+        PresetCompositionEditor: false,
+        PresetAttachmentPicker: false,
+      },
+    },
+  });
+  wrappers.push(wrapper);
+  const input = wrapper.get("textarea");
+  await input.setValue("confirmed");
+  await input.trigger("keydown", { key: "s", ctrlKey: true });
+  await flushPromises();
+  await input.setValue("unconfirmed");
+  const guard = wrapper
+    .getComponent({ name: "BaseDialog" })
+    .props("beforeClose");
+  expect(await guard()).toBe(true);
+  expect(saveMessage).toHaveBeenCalledTimes(1);
+  expect(initialForm.presetComposition.parts[0].options[0].content).toBe(
+    "original"
+  );
+  const [saved] = saveMessage.mock.calls[0];
+  expect(compilePresetComposition(saved.presetComposition).content).toBe(
+    "confirmed"
+  );
+  expect(saved.presetAttachments).toEqual([{ assetId: "picture" }]);
+  await wrapper.setProps({ visible: false, initialForm: saved });
+  await wrapper.setProps({ visible: true });
+  expect(input.element.value).toBe("confirmed");
+});

@@ -67,13 +67,17 @@ export interface NativeToolCallFields {
 /**
  * 预设消息附件引用
  *
- * 通过 AgentAsset 的 ID (handle) 引用智能体资产，
- * 在发送管道中被解析为实际的二进制内容。
- * 随 Agent 导入导出时自动跟随。
+ * 默认按 Handle 跟随当前角色。固定项仅按完整身份解析，名称供展示。
  */
 export interface PresetAttachmentRef {
   /** 引用的 AgentAsset ID (handle) */
   assetId: string;
+  binding?: {
+    agentId: string;
+    entryId: string;
+    shortId?: string;
+    name?: string;
+  };
   /** 附件用途描述（可选，供 UI 展示和调试） */
   description?: string;
 }

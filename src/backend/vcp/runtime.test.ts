@@ -4,12 +4,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { WebSocketServer } from "ws";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../shared/agents/types";
 import { createSkillTools } from "../skills/management";
 import { BackendServices } from "../services";
+import { BackendStartupRuntime } from "../startup/runtime";
 import { until } from "../tools/__tests__/fixture";
 import { vcpEndpointUrl } from "./runtime";
 import type { ToolDescriptor, ToolTaskSnapshot } from "../../shared/runtime/tools";
@@ -632,6 +634,109 @@ it("uses managed startup policy for boot and rechecks it before queued retries",
   );
   expect((await state()).endpoints.distributed).toBe("connected");
 });
+it("starts from saved policy and recovers when a local peer closes its WebSocket cleanly", async () => {
+  vi.unstubAllGlobals();
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing WS port");
+    const paths: string[] = [];
+    server.on("connection", (_socket, request) => paths.push(request.url!));
+    await saved("connection", {
+      wsUrl: `ws://127.0.0.1:${address.port}/fixture`,
+    });
+    const task = (await services.startup.read()).tasks[0];
+    await services.startup.setEnabled({
+      id: task.id,
+      expectedRevision: task.revision,
+      operationId: crypto.randomUUID(),
+      enabled: true,
+    });
+    await services.shutdown();
+    services = new BackendServices({ root });
+    await services.initialize();
+    await services.startup.start();
+    expect((await services.startup.read()).tasks[0].execution?.status).toBe(
+      "completed"
+    );
+    expect(paths.sort()).toEqual([
+      "/fixture/VCPlog/VCP_Key=fixture-private",
+      "/fixture/vcp-distributed-server/VCP_Key=fixture-private",
+      "/fixture/vcpinfo/VCP_Key=fixture-private",
+    ]);
+    for (const peer of server.clients) peer.close(1001, "fixture restart");
+    await until(state, (s) =>
+      Object.values(s.endpoints).every((status) => status === "disconnected")
+    );
+    await until(state, (s) =>
+      Object.values(s.endpoints).every((status) => status === "connected")
+    );
+    expect(paths).toHaveLength(6);
+    await services.call("vcpRuntime.reconnect", {});
+    await until(state, (s) =>
+      Object.values(s.endpoints).every((status) => status === "connected")
+    );
+    expect(paths).toHaveLength(9);
+  } finally {
+    for (const peer of server.clients) peer.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+it.each([0, 2])(
+  "cleans up a timed-out startup and respects the saved retry policy after %i earlier failures",
+  async (consecutiveFailures) => {
+    FixtureSocket.autoOpen = false;
+    const startupRoot = path.join(root, "short-startup");
+    await fs.mkdir(path.join(startupRoot, "app-settings"), { recursive: true });
+    await fs.writeFile(
+      path.join(startupRoot, "app-settings/settings.json"),
+      JSON.stringify({
+        startupTasks: { "vcp-connector": { enabled: true, consecutiveFailures } },
+      })
+    );
+    const startup = new BackendStartupRuntime(startupRoot, [
+      {
+        id: "vcp-connector",
+        label: "VCP",
+        timeoutMs: 150,
+        run: (signal) => services.vcpRuntime.connectAtStartup(signal),
+      },
+    ]);
+    const policy = vi
+      .spyOn(services.startup, "isEnabled")
+      .mockImplementation((id) => startup.isEnabled(id));
+    try {
+      await startup.start();
+      expect(FixtureSocket.sockets).toHaveLength(3);
+      expect(FixtureSocket.sockets.every((s) => s.readyState === 3)).toBe(true);
+      expect((await state()).desired).toBe(false);
+      const task = (await startup.read()).tasks[0];
+      expect(task.execution?.status).toBe("failed");
+      expect(task.state.consecutiveFailures).toBe(consecutiveFailures + 1);
+      FixtureSocket.autoOpen = true;
+      if (consecutiveFailures === 2) {
+        expect(task.state).toMatchObject({ enabled: false, autoDisabled: true });
+        const checked = await until(() => policy.mock.results[0], Boolean);
+        await expect(checked.value).resolves.toBe(false);
+        expect(FixtureSocket.sockets).toHaveLength(3);
+        await services.call("vcpRuntime.reconnect", {});
+      }
+      await until(state, (s) =>
+        Object.values(s.endpoints).every((status) => status === "connected")
+      );
+      expect(FixtureSocket.sockets).toHaveLength(6);
+      expect((await startup.read()).tasks[0]).toEqual(task);
+    } finally {
+      await services.vcpRuntime.disconnect();
+      policy.mockRestore();
+      await startup.shutdown();
+    }
+  }
+);
 // Protects manual takeover while automatic startup is still connecting.
 it("keeps manual connections alive when they supersede a pending startup attempt", async () => {
   const task = (await services.startup.read()).tasks[0];
@@ -679,6 +784,21 @@ it("drains the previous physical generation before opening its replacement", asy
   await pending;
   expect(FixtureSocket.sockets).toHaveLength(6);
   expect((await state()).endpoints.distributed).toBe("connected");
+});
+it("honors a disconnect queued while reconnect is closing the old socket", async () => {
+  await connect();
+  const old = socket();
+  let closing = false;
+  old.close = () => {
+    closing = true;
+  };
+  const reconnect = services.vcpRuntime.reconnect();
+  await until(() => closing, Boolean);
+  const disconnect = services.vcpRuntime.disconnect();
+  old.end(true);
+  await Promise.all([reconnect, disconnect]);
+  expect((await state()).desired).toBe(false);
+  expect(FixtureSocket.sockets.every((s) => s.readyState === 3)).toBe(true);
 });
 it("reports safe connection errors without publishing the credential URL", async () => {
   vi.stubGlobal(

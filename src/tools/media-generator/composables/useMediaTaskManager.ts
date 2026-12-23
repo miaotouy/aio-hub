@@ -22,6 +22,19 @@ import {
 } from "../../../shared/runtime/media-concurrency";
 
 export const MEDIA_TASK_AUTO_CLEAN_DELAY_MS = 5 * 60 * 1000;
+const RESTART_ERRORS = {
+  pending: "应用重启，排队任务未恢复",
+  processing: "应用重启，生成中断",
+};
+
+export function isRestartInterruptedTask(task: MediaTask): boolean {
+  return (
+    task.status === "error" &&
+    task.error === task.statusText &&
+    (task.error === RESTART_ERRORS.pending ||
+      task.error === RESTART_ERRORS.processing)
+  );
+}
 
 export interface MediaTaskRuntimeSettings {
   maxConcurrentTasks: number;
@@ -111,17 +124,12 @@ function createMediaTaskManager() {
               normalizedTask.status === "processing"
             ) {
               recoveredCount += 1;
+              const error = RESTART_ERRORS[normalizedTask.status];
               return {
                 ...normalizedTask,
                 status: "error" as const,
-                error:
-                  normalizedTask.status === "processing"
-                    ? "应用重启，生成中断"
-                    : "应用重启，排队任务未恢复",
-                statusText:
-                  normalizedTask.status === "processing"
-                    ? "应用重启，生成中断"
-                    : "应用重启，排队任务未恢复",
+                error,
+                statusText: error,
               };
             }
             return normalizedTask;
@@ -172,20 +180,24 @@ function createMediaTaskManager() {
     }
   };
 
-  const scheduleCompletedCleanup = (taskId: string) => {
+  const scheduleCompletedCleanup = (taskId: string, retry = false) => {
     if (!runtimeSettings.autoCleanCompleted || cleanupTimers.has(taskId))
       return;
     cleanupTimers.set(
       taskId,
-      setTimeout(() => {
+      setTimeout(async () => {
         cleanupTimers.delete(taskId);
-        const task = globalTasks.value.find((item) => item.id === taskId);
+        const task = getTask(taskId);
+        if (task?.status !== "completed" || !runtimeSettings.autoCleanCompleted)
+          return;
+        const removed = await removeTask(taskId, true);
         if (
-          task?.status === "completed" &&
-          runtimeSettings.autoCleanCompleted
-        ) {
-          void removeTask(taskId, true);
-        }
+          !removed &&
+          !retry &&
+          getTask(taskId) === task &&
+          task.status === "completed"
+        )
+          scheduleCompletedCleanup(taskId, true);
       }, MEDIA_TASK_AUTO_CLEAN_DELAY_MS)
     );
   };

@@ -34,6 +34,7 @@ import type {
   RecallPresetId,
   RecallPresetSummary,
 } from "@/shared/recall/types/pipeline";
+import { profileDefaults } from "@/shared/recall/retrieval-policy";
 import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import type { RecallBinding } from "@/shared/agents/types";
 import type { SettingItem } from "@/types/settings-renderer";
@@ -79,27 +80,6 @@ const ensureConfig = () => {
 
 // 初始化
 ensureConfig();
-
-// 初始化 Recall 设置；旧版字段只在迁移阶段收敛，这里不创建 Knowledge 配置。
-if (!editForm.recallSettings) {
-  editForm.recallSettings = {
-    defaultPresetId: "comprehensive",
-    defaultLimit: 5,
-    maxRecallChars: 0,
-    defaultMinScore: 0.3,
-    resultTemplate: "---\n### 相关内容 (共 {count} 条)\n\n{items}\n---",
-    emptyText: "（未检索到相关内容）",
-    gateScanDepth: 3,
-    enableCache: true,
-  };
-} else {
-  if (editForm.recallSettings.gateScanDepth === undefined) {
-    editForm.recallSettings.gateScanDepth = 3;
-  }
-  if (editForm.recallSettings.enableCache === undefined) {
-    editForm.recallSettings.enableCache = true;
-  }
-}
 
 const presetSummaries = ref<RecallPresetSummary[]>([]);
 const presetLoadError = ref("");
@@ -307,6 +287,9 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
 
       component: "SliderWithInput",
       modelPath: "recallSettings.defaultLimit",
+      defaultValue:
+        limitOverride.value.defaultValue ??
+        profileDefaults(editForm.recallSettings.defaultProfile).limit,
       hint: "检索结果的数量上限。实际截断以最低分数为主要依据——即使设为 50，只有超过分数阈值的条目才会被召回。",
 
       props: {
@@ -325,6 +308,8 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
 
       component: "SliderWithInput",
       modelPath: "recallSettings.defaultMinScore",
+      defaultValue: profileDefaults(editForm.recallSettings.defaultProfile)
+        .minScore,
       hint: "低于此相关度分数的条目直接丢弃。这是实际的截断依据，比召回上限更重要。",
 
       props: { min: 0, max: 1, step: 0.05, controlsPosition: "right" },
@@ -338,6 +323,7 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
 
       component: "SliderWithInput",
       modelPath: "recallSettings.maxRecallChars",
+      defaultValue: 0,
       hint: "检索结果的总字数上限，0 表示不限制。超出部分将被丢弃。",
 
       props: { min: 0, step: 100, controlsPosition: "right" },
@@ -351,6 +337,7 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
 
       component: "SliderWithInput",
       modelPath: "recallSettings.gateScanDepth",
+      defaultValue: 3,
       hint: "标签门控 (gate) 模式下，扫描最近多少条消息以匹配关键词",
 
       props: { min: 1, max: 20, step: 1, controlsPosition: "right" },
@@ -365,6 +352,7 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
       layout: "inline",
       component: "ElSwitch",
       modelPath: "recallSettings.enableCache",
+      defaultValue: true,
       hint: "精确文本匹配缓存：同一查询文本直接复用结果，避免重复检索。适用于同轮多占位符和重试场景。",
 
       groupCollapsible: {

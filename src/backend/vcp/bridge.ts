@@ -72,6 +72,7 @@ export class VcpBridge {
   private pending = new Map<string, Pending>();
   private jobs = new Map<string, Pending>();
   private registryQueue: Promise<unknown> = Promise.resolve();
+  catalogRevision = 0;
   private registered = false;
   private functionCall = false;
   private epoch = 0;
@@ -324,6 +325,7 @@ export class VcpBridge {
       if (this.registered) {
         await this.registry.unregisterFactory("vcp-bridge");
         this.registered = false;
+        this.catalogRevision++;
       }
       if (!config.enableBridge || !this.current() || epoch !== this.epoch)
         return;
@@ -439,6 +441,7 @@ export class VcpBridge {
         create: () => services,
       });
       this.registered = true;
+      this.catalogRevision++;
       this.appliedFingerprint = fingerprint;
     });
   }
@@ -622,6 +625,7 @@ export class VcpBridge {
       if (this.registered) {
         await this.registry.unregisterFactory("vcp-bridge");
         this.registered = false;
+        this.catalogRevision++;
       }
     });
     this.changed();

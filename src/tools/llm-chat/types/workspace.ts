@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-export type ChatPanelType = "parameters" | "companion" | "tasks";
+export const sharedPanelTypes = ["parameters", "workspace"] as const;
+type SharedPanelType = (typeof sharedPanelTypes)[number];
+type SharedPanelState = { active: boolean; index: number };
+export type ChatPanelType = SharedPanelType | "companion" | "tasks";
 export interface ChatPanelDescriptor {
   id: string;
   type: ChatPanelType;
@@ -18,7 +21,8 @@ export interface ChatSessionWorkspace {
   activeView: string;
 }
 export interface ChatWorkspaceUi {
-  parameters: { active: boolean; index: number } | null;
+  parameters: SharedPanelState | null;
+  workspace: SharedPanelState | null;
   revealRequest: number;
   sessions: Record<string, ChatSessionWorkspace>;
   expanded: boolean;
@@ -47,6 +51,7 @@ export const panelId = (type: ChatPanelType, childSessionId?: string) =>
   type === "companion" ? `companion:${childSessionId}` : type;
 export const createWorkspaceUi = (): ChatWorkspaceUi => ({
   parameters: null,
+  workspace: null,
   sessions: {},
   expanded: false,
   preferredWidth: 420,
@@ -63,21 +68,36 @@ export function visibleWorkspace(
     panels: [],
     activeView: START_VIEW,
   };
-  if (!state.parameters) return session;
-  const panels = [...session.panels];
-  const before = panels.filter((p) => p.placement === "pane")[
-    state.parameters.index
-  ];
-  panels.splice(before ? panels.indexOf(before) : panels.length, 0, {
-    id: "parameters",
-    type: "parameters",
-    sourceSessionId: sessionId,
-    placement: "pane",
+  const sharedPanels = sharedPanelTypes.flatMap((type) => {
+    const panel = state[type];
+    return panel ? [{ ...panel, type }] : [];
   });
+  if (!sharedPanels.length) return session;
+
+  const panels = [...session.panels];
+  for (const { type, index } of sharedPanels.sort(
+    (a, b) => a.index - b.index
+  )) {
+    const before = panels.filter((p) => p.placement === "pane")[index];
+    panels.splice(before ? panels.indexOf(before) : panels.length, 0, {
+      id: type,
+      type,
+      sourceSessionId: sessionId,
+      placement: "pane",
+    });
+  }
   return {
     panels,
-    activeView: state.parameters.active ? "parameters" : session.activeView,
+    activeView:
+      sharedPanels.find((panel) => panel.active)?.type ?? session.activeView,
   };
+}
+
+function selectSharedPanel(state: ChatWorkspaceUi, selected?: SharedPanelType) {
+  for (const type of sharedPanelTypes) {
+    const panel = state[type];
+    if (panel) panel.active = type === selected;
+  }
 }
 
 /** Changes describe views only. Closing a view never touches a session or task. */
@@ -120,21 +140,38 @@ export function applyWorkspaceAction(
   }
   const sessionId =
     action.kind === "open" ? action.panel.sourceSessionId : action.sessionId;
-  if (action.kind === "open" && action.panel.type === "parameters") {
-    state.parameters ??= {
-      active: true,
-      index:
-        state.sessions[sessionId]?.panels.filter((p) => p.placement === "pane")
-          .length ?? 0,
-    };
-    state.parameters.active = true;
-    state.expanded = true;
-    return;
-  }
-  if ("panelId" in action && action.panelId === "parameters") {
-    if (action.kind === "close") state.parameters = null;
-    if (action.kind === "activate" && state.parameters) {
-      state.parameters.active = true;
+  const targetId =
+    action.kind === "open"
+      ? action.panel.type
+      : "panelId" in action
+        ? action.panelId
+        : undefined;
+  const sharedType = sharedPanelTypes.find((type) => type === targetId);
+  if (sharedType) {
+    if (action.kind === "open") {
+      state[sharedType] ??= {
+        active: false,
+        index: Math.max(
+          visibleWorkspace(state, sessionId).panels.filter(
+            (p) => p.placement === "pane"
+          ).length,
+          ...sharedPanelTypes.map((type) => (state[type]?.index ?? -1) + 1)
+        ),
+      };
+    }
+    if (action.kind === "close") {
+      const closed = state[sharedType];
+      state[sharedType] = null;
+      for (const type of sharedPanelTypes) {
+        const panel = state[type];
+        if (closed && panel && panel.index > closed.index) panel.index--;
+      }
+    }
+    if (
+      (action.kind === "open" || action.kind === "activate") &&
+      state[sharedType]
+    ) {
+      selectSharedPanel(state, sharedType);
       state.expanded = true;
     }
     return;
@@ -154,18 +191,21 @@ export function applyWorkspaceAction(
       Object.assign(existing, incoming);
     } else session.panels.push(incoming);
     if (incoming.placement === "pane") {
-      if (state.parameters) state.parameters.active = false;
+      selectSharedPanel(state);
       session.activeView = incoming.id;
       state.expanded = true;
     }
   } else if (action.kind === "start") {
-    if (state.parameters) state.parameters.active = false;
+    selectSharedPanel(state);
     session.activeView = START_VIEW;
     state.expanded = true;
   } else if (action.kind === "reorder") {
-    const index = action.panelIds.indexOf("parameters");
-    if (state.parameters && index >= 0) state.parameters.index = index;
     const order = new Map(action.panelIds.map((id, index) => [id, index]));
+    for (const type of sharedPanelTypes) {
+      const panel = state[type];
+      const index = order.get(type);
+      if (panel && index !== undefined) panel.index = index;
+    }
     session.panels.sort(
       (a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity)
     );
@@ -175,7 +215,7 @@ export function applyWorkspaceAction(
     if (!panel) return;
     if (action.kind === "close") session.panels.splice(index, 1);
     if (action.kind === "activate" && panel.placement === "pane") {
-      if (state.parameters) state.parameters.active = false;
+      selectSharedPanel(state);
       session.activeView = panel.id;
       state.expanded = true;
     }
@@ -185,7 +225,7 @@ export function applyWorkspaceAction(
       panel.windowLabel = action.windowLabel;
       if (action.scrollTop !== undefined) panel.scrollTop = action.scrollTop;
       if (panel.placement === "pane") {
-        if (state.parameters) state.parameters.active = false;
+        selectSharedPanel(state);
         session.activeView = panel.id;
         state.expanded = true;
       }

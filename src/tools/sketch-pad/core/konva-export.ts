@@ -24,11 +24,56 @@ export interface StageImageExportOptions {
   quality?: number;
 }
 
+export function getStageImageExportWarning(
+  target: Konva.Stage | Konva.Layer
+): string | undefined {
+  // 单层栅格化会临时显示目标层。
+  const visibleOnly = target.getType() === "Stage";
+  let loading = false;
+  for (const node of target.find<Konva.Image>("Image")) {
+    if (visibleOnly && !node.isVisible()) continue;
+    if (node.getAttr("isBroken")) {
+      return visibleOnly
+        ? "有可见图片缺失或无法读取，请替换图片或隐藏所在图层后重试"
+        : "图层中的图片缺失或无法读取，请替换图片后重试";
+    }
+    if (!node.image()) loading = true;
+  }
+  if (loading) return "图片正在加载，请稍后重试";
+}
+
 /**
  * Export document coordinates, not the currently panned/zoomed editor viewport.
  */
 export function exportStageToCanvas(
   stage: Konva.Stage,
+  options: StageImageExportOptions
+): HTMLCanvasElement {
+  return renderInDocumentSpace(stage, stage, options);
+}
+
+export function exportLayerToCanvas(
+  stage: Konva.Stage,
+  layer: Konva.Layer,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const opacity = layer.opacity();
+  const visible = layer.visible();
+  try {
+    // 图层属性会应用到目标位图，导出时只烘焙对象自身的属性。
+    layer.opacity(1);
+    layer.visible(true);
+    return renderInDocumentSpace(stage, layer, { width, height });
+  } finally {
+    layer.opacity(opacity);
+    layer.visible(visible);
+  }
+}
+
+function renderInDocumentSpace(
+  stage: Konva.Stage,
+  node: Konva.Node,
   options: StageImageExportOptions
 ): HTMLCanvasElement {
   const originalTransform = {
@@ -42,7 +87,7 @@ export function exportStageToCanvas(
     stage.position({ x: 0, y: 0 });
     stage.scale({ x: 1, y: 1 });
 
-    return stage.toCanvas({
+    return node.toCanvas({
       x: options.x ?? 0,
       y: options.y ?? 0,
       width: options.width,

@@ -8,6 +8,8 @@ import { isAgentId } from "../../shared/agents/identity";
 import { createModuleLogger } from "../logging";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomInt } from "node:crypto";
+import { isAgentShortId } from "../../shared/agents/exchange-format";
 import {
   encodeProjection,
   hash,
@@ -60,6 +62,10 @@ interface RecordFile {
   id: string;
   revision: number;
   document: ChatAgent | null;
+  /** Keep a deleted role's namespace retired. */
+  shortId?: string;
+  /** Assigned forward references can outlive a partially completed import. */
+  importShortIds?: string[];
   projection: JsonProjection;
   operations: Record<
     string,
@@ -67,6 +73,25 @@ interface RecordFile {
   >;
 }
 const queues = new Map<string, Promise<unknown>>();
+type AssetIdentity = Pick<ChatAgent, "id" | "shortId" | "name" | "displayName">;
+interface ShortIdIndex {
+  used: Set<string>;
+  identities: Map<string, AssetIdentity>;
+  reserved: Map<string, string>;
+  reservedCodes: Set<string>;
+}
+const shortIdIndexes = new Map<string, ShortIdIndex>();
+function allocateShortId(
+  { used, reservedCodes }: ShortIdIndex,
+  preferred?: string
+) {
+  let code = preferred ?? "";
+  while (!code || used.has(code) || reservedCodes.has(code))
+    code = randomInt(36 ** 8)
+      .toString(36)
+      .padStart(8, "0");
+  return code;
+}
 const fail = (code: string, message: string): never => {
   throw new AgentRepositoryError(code, message);
 };
@@ -87,6 +112,28 @@ function document(value: unknown, id: string): ChatAgent {
   if (!value || typeof value !== "object" || Array.isArray(value))
     fail("INVALID_AGENT", "智能体配置格式无效");
   const agent = JSON.parse(JSON.stringify(value)) as ChatAgent;
+  if (
+    agent.assetLibraries !== undefined &&
+    (!Array.isArray(agent.assetLibraries) ||
+      agent.assetLibraries.some(
+        (grant) =>
+          !grant ||
+          typeof grant !== "object" ||
+          !isAgentId(grant.agentId) ||
+          Object.keys(grant).some(
+            (key) => key !== "agentId" && key !== "groupIds"
+          ) ||
+          (grant.groupIds !== undefined &&
+            (!Array.isArray(grant.groupIds) ||
+              grant.groupIds.some(
+                (group) => typeof group !== "string" || !group.trim()
+              )))
+      ))
+  )
+    fail("INVALID_AGENT", "素材库授权格式无效，请重新选择角色和分组");
+  delete (agent as ChatAgent & { assetNamespace?: unknown }).assetNamespace;
+  delete (agent as ChatAgent & { assetDependencies?: unknown })
+    .assetDependencies;
   const moduleError = validateAgentModuleConfig(agent.moduleConfig);
   if (moduleError) fail("INVALID_AGENT", moduleError);
   const inherited = agent.subAgentConfig?.modelBindingMode === "inherit_caller";
@@ -155,11 +202,31 @@ export class AgentRepository {
       throw error;
     }
   }
+  private get rootKey() {
+    const root = path.resolve(this.root);
+    return process.platform === "win32" ? root.toLowerCase() : root;
+  }
+  private get shortIds(): ShortIdIndex {
+    const key = this.rootKey;
+    let index = shortIdIndexes.get(key);
+    if (!index) {
+      index = {
+        used: new Set(),
+        identities: new Map(),
+        reserved: new Map(),
+        reservedCodes: new Set(),
+      };
+      shortIdIndexes.set(key, index);
+    }
+    return index;
+  }
+  /** Archive restore replaces repository files under the backend's exclusive maintenance scope. */
+  invalidateAfterRestore() {
+    this.initialized = undefined;
+    this.pendingMigrations.clear();
+  }
   private async transaction<T>(operation: () => Promise<T>): Promise<T> {
-    const key =
-      process.platform === "win32"
-        ? path.resolve(this.root).toLowerCase()
-        : path.resolve(this.root);
+    const key = this.rootKey;
     const task = (queues.get(key) ?? Promise.resolve())
       .catch(() => {})
       .then(operation);
@@ -185,6 +252,9 @@ export class AgentRepository {
         !record.operations ||
         typeof record.operations !== "object" ||
         Array.isArray(record.operations) ||
+        (record.importShortIds !== undefined &&
+          (!Array.isArray(record.importShortIds) ||
+            !record.importShortIds.every(isAgentShortId))) ||
         !record.projection
       )
         throw new Error();
@@ -203,12 +273,65 @@ export class AgentRepository {
       );
     }
   }
+  async listAssetIdentities(): Promise<AssetIdentity[]> {
+    await this.initialize();
+    return this.transaction(async () => [...this.shortIds.identities.values()]);
+  }
+  private indexShortIds(record: RecordFile) {
+    const index = this.shortIds;
+    const agent = record.document;
+    if (agent) {
+      const { id, shortId, name, displayName } = agent;
+      index.identities.set(id, { id, shortId, name, displayName });
+    } else index.identities.delete(record.id);
+    const code = agent?.shortId ?? record.shortId;
+    if (isAgentShortId(code)) index.used.add(code);
+    if (Array.isArray(record.importShortIds))
+      for (const referenced of record.importShortIds)
+        if (isAgentShortId(referenced)) index.used.add(referenced);
+  }
+  /** Reserve all new member identities before rewriting forward references in a batch. */
+  async reserveImportShortIds(
+    members: ReadonlyMap<string, string | undefined>
+  ) {
+    await this.initialize();
+    return this.transaction(async () => {
+      const index = this.shortIds;
+      const shortIds = new Map<string, string>();
+      const reserve = (id: string, code: string) => {
+        index.reserved.set(id, code);
+        index.reservedCodes.add(code);
+        shortIds.set(id, code);
+      };
+      // Give available package codes priority over generated fallback codes.
+      for (const [id, preferred] of members) {
+        if (
+          isAgentShortId(preferred) &&
+          !index.used.has(preferred) &&
+          !index.reservedCodes.has(preferred)
+        )
+          reserve(id, preferred);
+      }
+      for (const id of members.keys())
+        if (!shortIds.has(id)) reserve(id, allocateShortId(index));
+      return {
+        shortIds,
+        release: () => {
+          for (const [id, code] of shortIds) {
+            index.reserved.delete(id);
+            index.reservedCodes.delete(code);
+          }
+        },
+      };
+    });
+  }
   private async commit(record: RecordFile, removedBindings: string[] = []) {
     record.operations = boundedOperationReceipts(record.operations);
     await writeAtomic(
       await this.filename(record.id),
       JSON.stringify(record, null, 2)
     );
+    this.indexShortIds(record);
     if (record.document && removedBindings.length) {
       const changes =
         this.pendingMigrations.get(record.id)?.changes ?? new Set<string>();
@@ -227,6 +350,9 @@ export class AgentRepository {
   private snapshot(record: RecordFile): ChatAgent | null {
     if (!record.document) return null;
     const agent = document(record.document, record.id);
+    const code = this.shortIds.identities.get(record.id)?.shortId;
+    if (code) agent.shortId = code;
+    else delete agent.shortId;
     // 只归一化快照，读取旧角色时保持原版本与外部文件不变。
     ensureAgentAssetEntryIds(agent);
     migrateDistilleryAgentConfig(agent.toolCallConfig);
@@ -267,12 +393,17 @@ export class AgentRepository {
       })
     );
   }
-  private async cleanSavedBindings(record: RecordFile) {
+  private async migrateSavedDocument(record: RecordFile, shortId: string) {
     if (!record.document) return;
     const { id } = record;
     const cleaned = structuredClone(record.document);
+    cleaned.shortId = shortId;
     const removed = pruneRetiredAgentBindings(cleaned);
-    if (!removed.length) return;
+    if (!removed.length) {
+      if (record.document.shortId !== shortId)
+        await this.commit({ ...record, document: cleaned });
+      return;
+    }
     const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
     const { state, observed } = await inspectJsonProjection(
       this.projectionPath(id),
@@ -473,20 +604,34 @@ export class AgentRepository {
           const id = entry.name.slice(0, -5);
           if (!candidates.has(id)) candidates.set(id, []);
         }
-        for (const [id, sources] of candidates) {
-          // Tombstones are retained too: a legacy source can never resurrect an accepted deletion.
-          let existing: RecordFile | null;
+        const records = new Map<string, RecordFile | null>();
+        const owners = new Map<string, string>();
+        const index = this.shortIds;
+        index.used.clear();
+        index.identities.clear();
+        for (const id of candidates.keys()) {
           try {
-            existing = await this.readRecord(id);
-            if (existing?.document === null) continue;
+            const record = await this.readRecord(id);
+            records.set(id, record);
+            if (record) this.indexShortIds(record);
+            const code = record?.document?.shortId ?? record?.shortId;
+            if (
+              isAgentShortId(code) &&
+              (!owners.has(code) || record?.document === null)
+            )
+              owners.set(code, id);
           } catch (error) {
             this.issues.push({
               id,
               message:
                 error instanceof Error ? error.message : "读取智能体失败",
             });
-            continue;
           }
+        }
+        for (const [id, sources] of candidates) {
+          const existing = records.get(id);
+          // Tombstones and unreadable records take priority over legacy sources.
+          if (existing === undefined || existing?.document === null) continue;
           for (const source of sources) {
             if (
               !source.endsWith("/agent.json") ||
@@ -508,10 +653,24 @@ export class AgentRepository {
               });
             }
           }
-          if (existing) {
-            await this.cleanSavedBindings(existing).catch((error) =>
-              this.logger.warn("清理旧工具绑定失败", { id, error })
-            );
+          if (existing?.document) {
+            const code = existing.document.shortId;
+            const shortId =
+              isAgentShortId(code) && owners.get(code) === id
+                ? code
+                : allocateShortId(index);
+            try {
+              await this.migrateSavedDocument(existing, shortId);
+            } catch (error) {
+              if (code !== shortId) {
+                delete index.identities.get(id)?.shortId;
+                this.issues.push({
+                  id,
+                  message: "角色短 ID 暂未保存，请检查目录权限后重试",
+                });
+              }
+              this.logger.warn("角色配置迁移失败", { id, error });
+            }
             continue;
           }
           let migrated = false;
@@ -523,6 +682,10 @@ export class AgentRepository {
                 raw,
                 id,
                 source.slice(0, source.lastIndexOf("/"))
+              );
+              agent.shortId = allocateShortId(
+                index,
+                isAgentShortId(agent.shortId) ? agent.shortId : undefined
               );
               await this.backup(id, raw);
               const projection = await this.optional(
@@ -661,7 +824,10 @@ export class AgentRepository {
         "智能体已在其他窗口更新，请保留草稿并重新加载后合并"
       );
   }
-  async save(command: AgentWriteCommand): Promise<AgentWriteReceipt> {
+  async save(
+    command: AgentWriteCommand,
+    importReferences?: ReadonlySet<string>
+  ): Promise<AgentWriteReceipt> {
     this.operation(command, true);
     identity(command.agent?.id);
     const agent = document(command.agent, command.agent.id);
@@ -676,7 +842,12 @@ export class AgentRepository {
     return this.transaction(async () => {
       const record = await this.readRecord(agent.id);
       const replay = this.replay(record, command.operationId, fingerprint);
-      if (replay) return replay;
+      if (replay)
+        return {
+          ...replay,
+          shortId:
+            replay.shortId ?? this.shortIds.identities.get(agent.id)?.shortId,
+        };
       this.compare(record, command.expectedRevision);
       const before = record ? await this.materialize(record) : null;
       if (
@@ -685,8 +856,22 @@ export class AgentRepository {
           null
       )
         fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+      const index = this.shortIds;
+      agent.shortId =
+        index.identities.get(agent.id)?.shortId ??
+        index.reserved.get(agent.id) ??
+        allocateShortId(index);
+      const importShortIds = new Set(record?.importShortIds);
+      for (const code of importReferences ?? [])
+        if (
+          code !== agent.shortId &&
+          index.reservedCodes.has(code) &&
+          !index.used.has(code)
+        )
+          importShortIds.add(code);
       const receipt = {
         id: agent.id,
+        shortId: agent.shortId,
         revision: (record?.revision ?? 0) + 1,
         deleted: false,
       };
@@ -700,6 +885,7 @@ export class AgentRepository {
         id: agent.id,
         revision: receipt.revision,
         document: agent,
+        ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
         projection: await pendingProjection(
           this.projectionPath(agent.id),
           before,
@@ -734,12 +920,16 @@ export class AgentRepository {
       );
       if (!record && external !== null)
         fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+      agent.shortId = record?.shortId ?? allocateShortId(this.shortIds);
       const removed = pruneRetiredAgentBindings(agent);
       const next: RecordFile = {
         schema: 1,
         id: agent.id,
         revision: (record?.revision ?? 0) + 1,
         document: agent,
+        ...(record?.importShortIds?.length
+          ? { importShortIds: record.importShortIds }
+          : {}),
         projection: await pendingProjection(
           this.projectionPath(agent.id),
           external === null ? null : hash(external),
@@ -777,6 +967,7 @@ export class AgentRepository {
       await this.commit({
         ...record,
         revision: receipt.revision,
+        shortId: this.shortIds.identities.get(record.id)?.shortId,
         document: null,
         operations: boundedOperationReceipts(record.operations, {
           id: command.operationId,
@@ -843,6 +1034,9 @@ export class AgentRepository {
       )
         fail("AGENT_EXTERNAL_CHANGED", "文件再次发生变化，请核对最新内容");
       const agent = await this.normalize(raw, command.id);
+      agent.shortId =
+        this.shortIds.identities.get(command.id)?.shortId ??
+        allocateShortId(this.shortIds);
       const removed = pruneRetiredAgentBindings(agent);
       const receipt = {
         id: command.id,

@@ -118,7 +118,7 @@ import { inspectAssetMedia } from "./asset-media";
 import { ConfigArchive } from "./config-archive";
 import { parseNativeDragDrop } from "./drag-drop";
 import { FileWatches } from "./file-watches";
-import { ImageClipboard } from "./image-clipboard";
+import { ImageClipboard, imageClipboardFormats } from "./image-clipboard";
 import { ClipboardMonitor } from "./clipboard-monitor";
 import {
   allowLocalFonts,
@@ -360,13 +360,9 @@ const imageClipboard = new ImageClipboard({
       throw new Error("剪贴板图片过大，请缩小后重试");
     return new Uint8Array(await blob.arrayBuffer());
   },
-  write: (png) =>
+  write: (bytes, original) =>
     clipboard.write([
-      new ClipboardItem({
-        "image/png": new Blob([new Uint8Array(png).buffer as ArrayBuffer], {
-          type: "image/png",
-        }),
-      }),
+      new ClipboardItem(imageClipboardFormats(bytes, original)),
     ]),
   decode: (bytes) => {
     const image = nativeImage.createFromBuffer(Buffer.from(bytes));
@@ -1905,7 +1901,7 @@ async function operation(
     case "clipboard.readImage":
       return imageClipboard.read();
     case "clipboard.writeImage":
-      return imageClipboard.write(args.image);
+      return imageClipboard.write(args.image, args.preserveAnimation === true);
     case "clipboard.readText":
       return clipboard.readText();
     case "clipboard.hasQqRichContent":

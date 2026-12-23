@@ -3,6 +3,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import {
   ElButton,
+  ElCheckbox,
   ElInput,
   ElInputNumber,
   ElSelect,
@@ -48,11 +49,14 @@ it("requires explicit permission and stores optional limits independently in byt
         mode: "edit",
         "assets-dialog-visible": ref(false),
       },
-      components: { ElButton, ElSelect, ElInputNumber, ElSwitch },
+      components: { ElButton, ElSelect, ElInputNumber, ElSwitch, ElCheckbox },
       stubs: { ElIcon: true, ElOption: true },
     },
   });
-  wrapper.getComponent(ElSelect).vm.$emit("change", group.id);
+  wrapper
+    .get('[data-setting-id="assetCollection"]')
+    .getComponent(ElSelect)
+    .vm.$emit("change", group.id);
   await nextTick();
   expect(form.assetCollection?.enabled).toBe(false);
   await wrapper.getComponent(ElSwitch).trigger("click");

@@ -42,6 +42,7 @@ import type { ProcessableMessage } from "../../../../shared/chat/context";
 import type { LlmModelInfo, LlmProfile } from "../../../../types/llm-profiles";
 import { ANCHOR_IDS } from "../../../../shared/chat/context";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import type { ChatAgent } from "../../../../shared/agents/types";
 import type { InjectionMessage } from "../../../../shared/chat/context";
 import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../shared/chat/anchors";
 import {
@@ -222,15 +223,12 @@ export function createInjectionAssembler({
     sourceType: "depth_injection" | "anchor_injection",
     processedContents: Map<string, string>,
     presetMessages: ChatMessageNode[],
-    agentId: string,
-    agentAssets:
-      import("../../../../shared/agents/types").AgentAsset[] | undefined
+    agent: ChatAgent
   ): ProcessableMessage => {
     // 解析预设附件引用
     const resolved = resolvePresetAttachments(
       injection.message.presetAttachments,
-      agentId,
-      agentAssets
+      agent
     );
     return {
       role: injection.message.role,
@@ -751,9 +749,6 @@ export function createInjectionAssembler({
       const activeDepthInjections = depthInjections.filter(
         (inj) => inj.message.isEnabled !== false
       );
-      // 提取 agent 信息，用于预设附件解析
-      const agentId = agentConfig.id;
-      const agentAssets = agentConfig.assets;
 
       // 4. 组装最终消息列表
       const finalMessages: ProcessableMessage[] = [];
@@ -783,11 +778,8 @@ export function createInjectionAssembler({
             message.id === "auto-tool-macro") &&
           toolMacrosForCleanup.test(getMessageText(message)) &&
           processedContents.get(message.id)?.trim() === "" &&
-          resolvePresetAttachments(
-            message.presetAttachments,
-            agentId,
-            agentAssets
-          ).length === 0
+          resolvePresetAttachments(message.presetAttachments, agentConfig)
+            .length === 0
         );
       };
       const historyInjections = [
@@ -817,8 +809,7 @@ export function createInjectionAssembler({
                   : "anchor_injection",
                 processedContents,
                 presetMessages,
-                agentId,
-                agentAssets
+                agentConfig
               ),
         (diagnostic) => {
           diagnostics.push(diagnostic);
@@ -870,8 +861,7 @@ export function createInjectionAssembler({
             "anchor_injection",
             processedContents,
             presetMessages,
-            agentId,
-            agentAssets
+            agentConfig
           )
         );
       };
@@ -891,8 +881,7 @@ export function createInjectionAssembler({
         // 解析预设附件引用
         const resolved = resolvePresetAttachments(
           msg.presetAttachments,
-          agentId,
-          agentAssets
+          agentConfig
         );
         if (
           (suppressTools ||

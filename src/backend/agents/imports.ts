@@ -32,16 +32,28 @@ import {
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import { readAgentSchemaVersion } from "../../shared/agents/agent-schema";
-import { clearExchangeMetadata } from "../../shared/agents/exchange-policy";
+import {
+  agentAssetIdentity,
+  clearExchangeMetadata,
+} from "../../shared/agents/exchange-policy";
+import {
+  readAgentAssetExchange,
+  type AgentAssetExchangeMetadata,
+} from "../../shared/agents/exchange-format";
 import { importModuleConfig } from "../../shared/agents/module-contributions";
 import { applyAgentResourceChanges } from "../../shared/agents/resource-references";
 import { normalizeWorldbook } from "../../shared/worldbooks/import";
 import type { STWorldbook } from "../../shared/worldbook/types";
-import { validateAgentRestoreInput } from "./asset-restore";
+import {
+  prepareAgentAssetRestore,
+  validateAgentRestoreInput,
+} from "./asset-restore";
 import {
   sanitizeImportedAgent,
   mergeAgentUpgrade,
   importedCategory,
+  remapImportedAssetReferences,
+  type ImportedAssetNamespace,
 } from "./import-config";
 function invalid(message = "智能体导入参数无效，请重新选择导入包"): never {
   throw new ToolRuntimeError("AGENT_IMPORT_INVALID", message);
@@ -180,6 +192,8 @@ interface Plan {
   // Restore only the incoming slots, never an unrelated file belonging to the target.
   config: Partial<ChatAgent>;
   document: ChatAgent;
+  exchange: AgentAssetExchangeMetadata;
+  assetEntries: Map<string, string | null>;
   books: { name: string; content: STWorldbook }[];
   start: number;
   size: number;
@@ -194,6 +208,7 @@ export class AgentImports {
   ) {}
   private async plan(
     entries: AgentImportEntry[],
+    bytes: Uint8Array,
     signal: AbortSignal
   ): Promise<Plan[]> {
     const result: Plan[] = [];
@@ -212,8 +227,10 @@ export class AgentImports {
       const config = json(entry.config) as Partial<ChatAgent> &
         Record<string, unknown>;
       readAgentSchemaVersion(config);
+      const exchange = readAgentAssetExchange(config);
       clearExchangeMetadata(config);
       // 包内条目属于来源角色；确认复用目标角色原文件时再沿用本地身份。
+      const oldEntryIds = config.assets?.map((asset) => asset.entryId);
       for (const asset of config.assets ?? []) asset.entryId = randomUUID();
       if (config.moduleConfig)
         config.moduleConfig = importModuleConfig(
@@ -225,6 +242,10 @@ export class AgentImports {
         "repositoryRevision",
         "presetOrigin",
         "assetCollection",
+        "assetLibraries",
+        "shortId",
+        "assetNamespace",
+        "assetDependencies",
         "assetImageAccess",
         "createdAt",
         "lastUsedAt",
@@ -288,7 +309,42 @@ export class AgentImports {
               worldbookIds: [],
             };
       const document = validateAgentDocument(sanitizeImportedAgent(draft), id);
-      result.push({ entry, id, current, config, document, books, start, size });
+      if (current?.assetLibraries !== undefined)
+        document.assetLibraries = current.assetLibraries;
+      if (exchange.assetNamespace && current && config.assets) {
+        // Resolve reused local entries before any member can save an incoming reference.
+        const { changes } = prepareAgentAssetRestore(
+          config,
+          entry.files,
+          bytes.subarray(start, start + size),
+          id,
+          "assets/import-preview"
+        );
+        await this.assets.relinkImportedAssets(
+          current,
+          document.assets,
+          { directory: null, changes },
+          signal
+        );
+      }
+      const assetEntries = new Map<string, string | null>();
+      for (const [index, previous] of (oldEntryIds ?? []).entries()) {
+        const next = document.assets?.[index]?.entryId;
+        if (typeof previous === "string" && previous && next)
+          assetEntries.set(previous, assetEntries.has(previous) ? null : next);
+      }
+      result.push({
+        entry,
+        id,
+        current,
+        config,
+        document,
+        exchange,
+        assetEntries,
+        books,
+        start,
+        size,
+      });
       start += size;
     }
     return result;
@@ -319,10 +375,45 @@ export class AgentImports {
         "已有导入任务正在处理，请稍后重试"
       );
     this.active++;
+    let releaseShortIds: (() => void) | undefined;
     try {
       const bytes = await readBytes();
       if (bytes.length !== command.size) invalid("资源内容与清单长度不一致");
-      const plans = await this.plan(command.entries, context.signal);
+      const plans = await this.plan(command.entries, bytes, context.signal);
+      const creates = new Map(
+        plans
+          .filter((plan) => !plan.current)
+          .map(({ id, exchange }) => [id, exchange.assetNamespace?.shortId])
+      );
+      const reserved = await this.agents.reserveImportShortIds(creates);
+      releaseShortIds = reserved.release;
+      const members = new Map<string, ImportedAssetNamespace | null>();
+      const destinations = plans.map((plan) => {
+        const shortId = plan.current?.shortId ?? reserved.shortIds.get(plan.id);
+        const target = {
+          ...agentAssetIdentity({ ...plan.document, shortId }),
+          entries: plan.assetEntries,
+        };
+        const origin = plan.exchange.assetNamespace?.agentId;
+        if (origin) members.set(origin, members.has(origin) ? null : target);
+        return target;
+      });
+      const local = new Map(
+        (await this.agents.listAssetIdentities()).map((agent) => [
+          agent.id,
+          agentAssetIdentity(agent),
+        ])
+      );
+      const references = plans.map((plan, index) =>
+        remapImportedAssetReferences(
+          plan.document,
+          plan.config,
+          plan.exchange,
+          destinations[index],
+          members,
+          local
+        )
+      );
       const result: AgentImportResult = {
         saved: [],
         failed: [],
@@ -370,7 +461,7 @@ export class AgentImports {
             !restored.changes.some(({ slot }) => slot === "icon")
           )
             await this.assets.relinkAvatar(current, agent, context.signal);
-          if (current && plan.config.assets)
+          if (current && plan.config.assets && !plan.exchange.assetNamespace)
             await this.assets.relinkImportedAssets(
               current,
               agent.assets,
@@ -387,11 +478,14 @@ export class AgentImports {
             ...new Set([...(agent.worldbookIds ?? []), ...books.ids]),
           ];
           // Repository CAS and external-editor checks remain the durable acceptance boundary.
-          const receipt = await this.agents.save({
-            operationId: randomUUID(),
-            expectedRevision: current?.repositoryRevision ?? null,
-            agent: json(agent),
-          });
+          const receipt = await this.agents.save(
+            {
+              operationId: randomUUID(),
+              expectedRevision: current?.repositoryRevision ?? null,
+              agent: json(agent),
+            },
+            references[index]
+          );
           result.saved.push({
             index,
             id,
@@ -451,6 +545,7 @@ export class AgentImports {
         throw new ToolRuntimeError(error.code, error.message);
       throw error;
     } finally {
+      releaseShortIds?.();
       this.active--;
     }
   }

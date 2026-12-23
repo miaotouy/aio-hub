@@ -14,6 +14,7 @@ export interface AgentIdentityCommand {
 }
 export interface AgentWriteReceipt {
   id: string;
+  shortId?: string;
   revision: number;
   deleted: boolean;
 }

@@ -21,6 +21,7 @@
     width="80vw"
     height="80vh"
     :destroy-on-close="true"
+    :before-close="() => !isSaving"
     @close="handleClose"
   >
     <div class="data-editor-container">
@@ -37,10 +38,12 @@
       </div>
       <RichCodeEditor
         ref="editorRef"
-        v-model="jsonData"
+        :model-value="jsonData"
         class="data-source-editor"
         language="json"
         editor-type="codemirror"
+        :read-only="isSaving"
+        @update:model-value="(value) => { if (!isSaving) jsonData = value; }"
       />
       <div v-if="parseError" class="error-message">
         <p>JSON 解析失败:</p>
@@ -50,7 +53,7 @@
 
     <template #footer>
       <div class="footer-actions">
-        <el-button @click="handleClose">取消</el-button>
+        <el-button :disabled="isSaving" @click="handleClose">取消</el-button>
         <el-button
           :disabled="isSaving || !canSaveToBranch"
           @click="handleSave(true)"
@@ -77,6 +80,7 @@ import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
+import { createMessageEditAttempt } from "../../utils/messageEditAttempt";
 
 const errorHandler = createModuleErrorHandler("LlmChat/MessageDataEditor");
 
@@ -102,6 +106,8 @@ const jsonData = ref("");
 const originalNodeData = ref<Partial<ChatMessageNode> | null>(null);
 const parseError = ref<string | null>(null);
 const isSaving = ref(false);
+let editAttempt = createMessageEditAttempt();
+let submitted = false;
 const canSaveToBranch = computed(() => !!originalNodeData.value?.parentId);
 
 const showDialog = computed({
@@ -113,6 +119,8 @@ watch(
   () => props.modelValue,
   (isOpening) => {
     if (isOpening && props.messageId) {
+      editAttempt = createMessageEditAttempt();
+      submitted = false;
       const session = scopedSession.value;
       if (session && session.nodes && session.nodes[props.messageId]) {
         const node = session.nodes[props.messageId];
@@ -180,7 +188,11 @@ const handleSave = async (saveToBranch = false) => {
   delete (newComparable as any).childrenIds;
   delete (newComparable as any).updatedAt;
 
-  if (JSON.stringify(originalComparable) === JSON.stringify(newComparable)) {
+  // A previous submission may already have changed the stored node.
+  if (
+    !submitted &&
+    JSON.stringify(originalComparable) === JSON.stringify(newComparable)
+  ) {
     customMessage.info("未检测到数据更改。");
     handleClose();
     return;
@@ -188,19 +200,30 @@ const handleSave = async (saveToBranch = false) => {
 
   isSaving.value = true;
   try {
+    const sessionId = scopedSession.value?.id ?? null;
+    const operation = editAttempt(
+      saveToBranch,
+      sessionId,
+      props.messageId,
+      parsedData
+    );
+    submitted = true;
     if (saveToBranch) {
       await store.createBranchFromEdit(
         props.messageId,
         parsedData.content!,
         parsedData.attachments,
-        scopedSession.value?.id ?? null,
-        parsedData
+        sessionId,
+        parsedData,
+        undefined,
+        operation
       );
     } else {
       await store.updateNodeData(
         props.messageId,
         parsedData,
-        scopedSession.value?.id ?? null
+        sessionId,
+        operation
       );
     }
     customMessage.success(

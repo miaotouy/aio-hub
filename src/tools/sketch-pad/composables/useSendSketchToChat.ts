@@ -18,7 +18,11 @@ import { useRouter } from "vue-router";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { generateDefaultSketchName } from "../constants";
-import { canvasToBlob, exportStageToCanvas } from "../core/konva-export";
+import {
+  canvasToBlob,
+  exportStageToCanvas,
+  getStageImageExportWarning,
+} from "../core/konva-export";
 import type Konva from "konva";
 
 const logger = createModuleLogger("SketchPad/SendToChat");
@@ -36,6 +40,12 @@ export function useSendSketchToChat() {
     projectName: string,
     options: SendSketchToChatOptions = {}
   ) {
+    const warning = getStageImageExportWarning(stage);
+    if (warning) {
+      customMessage.warning(warning);
+      return;
+    }
+
     const startedAt = performance.now();
     const overlay = stage.findOne(".overlay");
     const borderLayer = stage.findOne("#border-layer");

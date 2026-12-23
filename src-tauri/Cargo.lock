@@ -87,6 +87,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
+ "clipboard-win",
  "cocoa 0.26.1",
  "content_inspector",
  "dirs-next",

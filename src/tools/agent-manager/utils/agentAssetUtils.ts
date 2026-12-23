@@ -27,6 +27,20 @@ import { resolveResourceLabel } from "@/tools/rich-text-renderer/utils/resourceL
 
 const logger = createModuleLogger("agentAssetUtils");
 
+export const AGENT_ASSET_DRAFT_PREFIX = "agent-asset-draft:";
+const draftPreviews = new Map<string, string>();
+
+/** Draft paths are unique across editors, including previews of unsaved agents. */
+export function registerAgentAssetDraftPreview(
+  path: string,
+  url: string
+): () => void {
+  draftPreviews.set(path, url);
+  return () => {
+    draftPreviews.delete(path);
+  };
+}
+
 /** 紫黑缺失纹理由元素背景绘制，供 HTML 占位与 Markdown 图片节点共用。 */
 export const MISSING_IMAGE_PLACEHOLDER_BACKGROUND =
   "repeating-conic-gradient(var(--rich-text-image-placeholder-checker-purple, #b000c8) 0% 25%, var(--rich-text-image-placeholder-checker-black, #17111c) 25% 50%) 0 0 / 24px 24px";
@@ -171,7 +185,7 @@ export function buildAgentAssetPath(
   agentId: string,
   assetPath: string
 ): string | null {
-  if (!_cachedAppDataDir) {
+  if (!_cachedAppDataDir || assetPath.startsWith(AGENT_ASSET_DRAFT_PREFIX)) {
     return null;
   }
 
@@ -195,6 +209,8 @@ export function convertAgentAssetToUrl(
   agentId: string,
   assetPath: string
 ): string | null {
+  if (assetPath.startsWith(AGENT_ASSET_DRAFT_PREFIX))
+    return draftPreviews.get(assetPath) ?? null;
   const fullPath = buildAgentAssetPath(agentId, assetPath);
   if (!fullPath) {
     return null;
@@ -203,7 +219,7 @@ export function convertAgentAssetToUrl(
   return convertFileSrc(fullPath);
 }
 
-/** 已匹配条目的预览地址；这里仅处理随包资源和当前窗口的路径缓存。 */
+/** 已匹配条目的预览地址，包含随包资源、会话草稿和已保存文件。 */
 export function buildAgentAssetUrlSync(
   asset: AgentAsset,
   agent: Pick<ChatAgent, "id">
@@ -218,11 +234,14 @@ export function buildAgentAssetUrlSync(
 export function resolveAgentAssetUrlSync(
   assetUrl: string,
   agent: ChatAgent,
-  bindings?: AgentAssetBindings
+  bindings?: AgentAssetBindings,
+  libraries: readonly ChatAgent[] = []
 ): string {
   if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
-  const asset = resolveMessageAsset(assetUrl, agent, bindings);
-  return (asset && buildAgentAssetUrlSync(asset, agent)) ?? assetUrl;
+  const match = resolveMessageAsset(assetUrl, agent, bindings, libraries);
+  return (
+    (match && buildAgentAssetUrlSync(match.asset, match.owner)) ?? assetUrl
+  );
 }
 
 /**
@@ -238,7 +257,8 @@ export function resolveAgentAssetUrlSync(
 export function processMessageAssetsSync(
   content: string,
   agent?: ChatAgent,
-  bindings?: AgentAssetBindings
+  bindings?: AgentAssetBindings,
+  libraries: readonly ChatAgent[] = []
 ): string {
   const hasAgentAsset = content.includes("agent-asset://");
   const hasFileAsset = content.includes("file://");
@@ -261,7 +281,7 @@ export function processMessageAssetsSync(
     const mdImagePattern = /!\[(.*?)\]\((agent-asset:\/\/[^)]+)\)/g;
     // 单个 URL 交给节点判断缺失状态，保留原始来源。
     const replaceAssetUrl = (url: string) =>
-      agent ? resolveAgentAssetUrlSync(url, agent, bindings) : url;
+      agent ? resolveAgentAssetUrlSync(url, agent, bindings, libraries) : url;
     // 一次扫描图片标签与其他链接，避免再次改写占位元素 title 中的原始 URL。
     const imageOrAssetPattern = new RegExp(
       `${mdImagePattern.source}|<(?:img|span)\\b(?:[^"'<>]|"[^"]*"|'[^']*')*>|${assetPattern.source}`,

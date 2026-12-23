@@ -1,11 +1,18 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { v5 as uuidv5 } from "uuid";
+import type { PresetAttachmentRef } from "../chat/types/message";
 import type { AgentAsset, ChatAgent } from "./types";
 
 export const AGENT_ASSET_PROTOCOL = "agent-asset://";
 const ENTRY_NAMESPACE = "6d31b8cf-21fa-422a-a11b-a9f679ced4cc";
-type Library = Pick<ChatAgent, "assets" | "assetGroups">;
+
+type Library = Pick<ChatAgent, "assets" | "assetGroups" | "shortId">;
+export type AssetViewer = Library & Pick<ChatAgent, "id" | "assetLibraries">;
+export type OwnedAsset<T extends AssetViewer = ChatAgent> = {
+  owner: T;
+  asset: AgentAsset;
+};
 type Handle = Pick<AgentAsset, "id" | "group">;
 
 /** 旧配置只在内存补齐，沿用角色下一次正常保存。路径和名称都取首次加载时的值。 */
@@ -53,8 +60,12 @@ export function encodeAssetSegment(value: string): string {
   );
 }
 
-export function buildAgentAssetRef(asset: Handle, agent: Library): string {
-  return `${AGENT_ASSET_PROTOCOL}self/${encodeAssetSegment(effectiveAssetGroup(asset, agent))}/${encodeAssetSegment(asset.id)}`;
+export function buildAgentAssetRef(
+  asset: Handle,
+  agent: Library,
+  namespace = "self"
+): string {
+  return `${AGENT_ASSET_PROTOCOL}${namespace}/${encodeAssetSegment(effectiveAssetGroup(asset, agent))}/${encodeAssetSegment(asset.id)}`;
 }
 
 const mediaSuffix =
@@ -76,7 +87,7 @@ export function resolveAgentAssetRef(
   }
   if (segments.length === 3) {
     const [namespace, group, handle] = segments;
-    if (namespace !== "self") return;
+    if (namespace !== "self" && namespace !== agent.shortId) return;
     const exact = (id: string) =>
       agent.assets?.find(
         (asset) =>
@@ -89,6 +100,84 @@ export function resolveAgentAssetRef(
   }
   const [group, id] = segments.length === 2 ? segments : ["", segments[0]];
   return resolveLegacy(agent.assets, group, group ? withoutExtension(id) : id);
+}
+
+/** 外库只按完整角色 ID 授权。每次读取按条目当前所在分组判断范围。 */
+export function canReadAgentAsset(
+  viewer: AssetViewer,
+  owner: AssetViewer,
+  asset: AgentAsset
+): boolean {
+  return (
+    viewer.id === owner.id ||
+    !!viewer.assetLibraries?.some(
+      (grant) =>
+        grant.agentId === owner.id &&
+        (grant.groupIds === undefined ||
+          grant.groupIds.includes(effectiveAssetGroup(asset, owner)))
+    )
+  );
+}
+
+export async function loadAssetLibraries(
+  viewer: ChatAgent,
+  getAgent: (id: string) => Promise<ChatAgent | null | undefined>
+): Promise<ChatAgent[]> {
+  const ids = new Set(
+    viewer.assetLibraries
+      ?.filter((grant) => grant.groupIds?.length !== 0)
+      .map((grant) => grant.agentId)
+  );
+  ids.delete(viewer.id);
+  const libraries = await Promise.all([...ids].map((id) => getAgent(id)));
+  return libraries.filter(
+    (owner): owner is ChatAgent => !!owner && ids.has(owner.id)
+  );
+}
+
+/** 只有三段式短码地址可以切换归属。旧地址及 self 只查当前角色。 */
+export function resolveOwnedAssetRef<T extends AssetViewer>(
+  ref: string,
+  viewer: T,
+  libraries: readonly T[]
+): OwnedAsset<T> | undefined {
+  const namespace = /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
+  let owner = viewer;
+  if (namespace && namespace !== "self" && namespace !== viewer.shortId) {
+    if (!/^[a-z0-9]{8}$/.test(namespace)) return;
+    const candidates = libraries.filter((item) => item.shortId === namespace);
+    if (candidates.length !== 1) return;
+    owner = candidates[0];
+  }
+  const asset = resolveAgentAssetRef(ref, owner);
+  if (asset && canReadAgentAsset(viewer, owner, asset)) return { owner, asset };
+}
+
+/** 已经绑定过的条目即使缺失，也不能退回 Handle 或短码查找。 */
+export function resolveAssetBinding<T extends AssetViewer>(
+  binding: NonNullable<PresetAttachmentRef["binding"]>,
+  viewer: T,
+  libraries: readonly T[]
+): OwnedAsset<T> | undefined {
+  if (!binding?.agentId || !binding.entryId) return;
+  const owner =
+    binding.agentId === viewer.id
+      ? viewer
+      : libraries.find((item) => item.id === binding.agentId);
+  const asset = owner?.assets?.find((item) => item.entryId === binding.entryId);
+  if (owner && asset && canReadAgentAsset(viewer, owner, asset))
+    return { owner, asset };
+}
+
+export function resolvePresetAsset<T extends AssetViewer>(
+  ref: PresetAttachmentRef,
+  viewer: T,
+  libraries: readonly T[]
+): OwnedAsset<T> | undefined {
+  if (ref.binding !== undefined)
+    return resolveAssetBinding(ref.binding, viewer, libraries);
+  const matches = viewer.assets?.filter((item) => item.id === ref.assetId);
+  if (matches?.length === 1) return { owner: viewer, asset: matches[0] };
 }
 
 function withoutExtension(filename: string): string {

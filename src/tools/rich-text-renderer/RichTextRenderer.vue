@@ -187,6 +187,7 @@ const props = withDefaults(
     version?: RendererVersion; // 渲染器版本
     llmThinkRules?: LlmThinkRule[]; // LLM 思考节点规则配置
     styleOptions?: RichTextRendererStyleOptions; // 样式配置
+    imageMaxWidth?: number;
     generationMeta?: any; // 生成元数据（用于计时）
     isStreaming?: boolean; // 是否处于流式传输中（用于控制思考块的闭合状态）
     defaultRenderHtml?: boolean; // 是否默认渲染 HTML 代码块
@@ -253,6 +254,10 @@ const props = withDefaults(
 const cssVariables = computed(() => {
   const vars: Record<string, string> = {};
   const opts = props.styleOptions;
+  const imageMaxWidth = props.imageMaxWidth;
+  if (imageMaxWidth && imageMaxWidth > 0 && Number.isFinite(imageMaxWidth)) {
+    vars["--rich-text-image-max-width"] = `${imageMaxWidth}px`;
+  }
 
   if (!opts) return vars;
 
@@ -941,12 +946,16 @@ defineExpose({
   vertical-align: middle;
 }
 
-/* 无自定义尺寸的图片：添加安全约束，防止超大图撑爆容器 */
+/* Markdown images limit their wrapper so the toolbar stays next to the image. */
+.rich-text-renderer
+  :deep(img:where(:not([width], [data-explicit-image-width], .markdown-image))) {
+  max-width: min(100%, var(--rich-text-image-max-width, 100%));
+}
+
 .rich-text-renderer
   :deep(
-    img:not([width]):not([height]):not([style*="width"]):not([style*="height"])
+    img:where(:not([width], [height], [data-explicit-image-width], [style*="height" i]))
   ) {
-  max-width: 100%;
   max-height: 720px;
   height: auto;
 }

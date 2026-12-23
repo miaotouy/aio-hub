@@ -61,7 +61,7 @@ const formatSize = (bytes?: number) => {
     <div class="assets-grid">
       <div
         v-for="asset in assets"
-        :key="asset.path"
+        :key="asset.entryId ?? asset.path"
         class="asset-card"
         :class="{
           'is-selected': selectedAssetIds.has(asset.id),

@@ -568,6 +568,10 @@ export interface AgentBaseConfig {
  * 并在会话中快速切换
  */
 export interface ChatAgent extends AgentBaseConfig {
+  /** 本机唯一的可读素材命名空间，仓储分配。 */
+  shortId?: string;
+  /** 允许此角色读取的本机素材库。省略 groupIds 表示全库，空数组表示未选组。 */
+  assetLibraries?: { agentId: string; groupIds?: string[] }[];
   /** Local reminder baseline, independent of the editable author version. */
   presetOrigin?: {
     id: string;

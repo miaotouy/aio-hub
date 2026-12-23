@@ -21,7 +21,8 @@ import { useDebounceFn } from "@vueuse/core";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { UserProfile } from "@/shared/user-profiles/types";
-import type { AgentAsset } from "../../../../shared/agents/types";
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { resolveEditorPresetAsset } from "../editors/presetAttachmentAssets";
 import {
   MacroProcessor,
   createMacroContext,
@@ -40,7 +41,7 @@ export function usePresetTokenCalculator(options: {
   agentName: Ref<string>;
   effectiveUserProfile: ComputedRef<UserProfile | undefined>;
   agent: Ref<any>;
-  onSyncNeeded: () => void;
+  onSyncNeeded?: () => void;
 }) {
   const {
     localMessages,
@@ -52,6 +53,25 @@ export function usePresetTokenCalculator(options: {
   } = options;
   const chatStore = useLlmChatStore();
   const anchorRegistry = useAnchorRegistry();
+  const { viewer, libraries } = useAgentAssetContext();
+  const currentAgent = computed(() => viewer.value ?? agent.value);
+  const attachmentSignatures = computed(() =>
+    JSON.stringify(
+      localMessages.value.map(({ presetAttachments }) =>
+        (presetAttachments ?? []).map((reference) => {
+          const resolved = resolveEditorPresetAsset(
+            reference,
+            viewer.value,
+            libraries.value,
+            agent.value ?? {}
+          );
+          return resolved
+            ? [resolved.owner.id, resolved.asset.entryId, resolved.asset.type]
+            : null;
+        })
+      )
+    )
+  );
 
   const messageTokens = ref<Map<string, number>>(new Map());
   const isCalculatingTokens = ref(false);
@@ -104,14 +124,14 @@ export function usePresetTokenCalculator(options: {
     const baseContext = createMacroContext({
       charName: agentName.value || "Assistant",
       userProfile: effectiveUserProfile.value || undefined,
-      agent: agent.value as any,
+      agent: currentAgent.value,
     });
 
     if (chatStore.currentFullSession) {
       const sessionContext = extractContextFromSession(
         chatStore.currentFullSession.index,
         chatStore.currentFullSession.detail,
-        agent.value as any,
+        currentAgent.value,
         effectiveUserProfile.value || undefined
       );
       Object.assign(baseContext, sessionContext);
@@ -126,7 +146,6 @@ export function usePresetTokenCalculator(options: {
     // Agent presets only receive a model ID here. Use the default estimator rather
     // than re-reading mutable global metadata at runtime.
     const visionTokenCost = undefined;
-    const agentAssets: AgentAsset[] = agent.value?.assets || [];
 
     let normalized: ChatMessageNode[];
     try {
@@ -159,14 +178,27 @@ export function usePresetTokenCalculator(options: {
         )
           return;
 
-        // 构建包含附件信息的 hash key
-        const attachmentIds = (message.presetAttachments || [])
-          .map((ref) => ref.assetId)
-          .sort()
-          .join(",");
+        const resolvedAttachments = (message.presetAttachments ?? []).flatMap(
+          (reference) => {
+            const resolved = resolveEditorPresetAsset(
+              reference,
+              viewer.value,
+              libraries.value,
+              agent.value ?? {}
+            );
+            return resolved ? [resolved] : [];
+          }
+        );
+        const attachmentIds = JSON.stringify(
+          resolvedAttachments.map(({ owner, asset }) => [
+            owner.id,
+            asset.entryId,
+            asset.type,
+          ])
+        );
         const contextKey = `${effectiveUserProfile.value?.id || "default"}:${agentName.value}`;
-        const rawHashKey = `v4:${tokenizerName}:${template || ""}:${contextKey}:${attachmentIds}`;
-        const contentHash = `v4:${tokenizerName}:${await calculateShortHash(rawHashKey)}`;
+        const rawHashKey = `v5:${tokenizerName}:${template || ""}:${contextKey}:${attachmentIds}`;
+        const contentHash = `v5:${tokenizerName}:${await calculateShortHash(rawHashKey)}`;
 
         if (
           message.metadata?.lastCalcHash === contentHash &&
@@ -189,41 +221,37 @@ export function usePresetTokenCalculator(options: {
 
         // 估算预设附件 token
         let attachmentTokenCount = 0;
-        if (message.presetAttachments && message.presetAttachments.length > 0) {
-          for (const ref of message.presetAttachments) {
-            const agentAsset = agentAssets.find((a) => a.id === ref.assetId);
-            if (!agentAsset) continue;
-
-            if (agentAsset.type === "image") {
-              if (visionTokenCost) {
-                // 图片没有精确尺寸信息，使用默认估算
-                attachmentTokenCount +=
-                  tokenCalculatorEngine.calculateImageTokens(
-                    1024,
-                    1024,
-                    visionTokenCost
-                  );
-              } else {
-                attachmentTokenCount += 1000; // 无视觉能力时的粗略估算
-              }
-            } else if (agentAsset.type === "audio") {
-              // 音频默认按 30 秒估算
+        for (const { asset: agentAsset } of resolvedAttachments) {
+          if (agentAsset.type === "image") {
+            if (visionTokenCost) {
+              // 图片没有精确尺寸信息，使用默认估算
               attachmentTokenCount +=
-                tokenCalculatorEngine.calculateAudioTokens(30);
-            } else if (agentAsset.type === "video") {
-              // 视频默认按 30 秒估算
-              attachmentTokenCount +=
-                tokenCalculatorEngine.calculateVideoTokens(30);
+                tokenCalculatorEngine.calculateImageTokens(
+                  1024,
+                  1024,
+                  visionTokenCost
+                );
             } else {
-              // 文档等其他类型
-              attachmentTokenCount += 500;
+              attachmentTokenCount += 1000; // 无视觉能力时的粗略估算
             }
+          } else if (agentAsset.type === "audio") {
+            // 音频默认按 30 秒估算
+            attachmentTokenCount +=
+              tokenCalculatorEngine.calculateAudioTokens(30);
+          } else if (agentAsset.type === "video") {
+            // 视频默认按 30 秒估算
+            attachmentTokenCount +=
+              tokenCalculatorEngine.calculateVideoTokens(30);
+          } else {
+            // 文档等其他类型
+            attachmentTokenCount += 500;
           }
         }
 
         const totalTokenCount = textTokenCount + attachmentTokenCount;
         newTokens.set(message.id, totalTokenCount);
 
+        if (!onSyncNeeded) return;
         if (!message.metadata) message.metadata = {};
         if (
           message.metadata.contentTokens !== totalTokenCount ||
@@ -245,7 +273,7 @@ export function usePresetTokenCalculator(options: {
     messageTokens.value = newTokens;
     isCalculatingTokens.value = false;
 
-    if (hasChanges) onSyncNeeded();
+    if (hasChanges) onSyncNeeded?.();
   };
 
   const debouncedCalculateTokens = useDebounceFn(calculateAllTokens, 300);
@@ -258,7 +286,12 @@ export function usePresetTokenCalculator(options: {
 
   watch(
     () =>
-      [localMessages.value, modelId.value, effectiveUserProfile.value] as const,
+      [
+        localMessages.value,
+        modelId.value,
+        effectiveUserProfile.value,
+        attachmentSignatures.value,
+      ] as const,
     () => {
       if (modelId.value) debouncedCalculateTokens();
     },

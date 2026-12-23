@@ -78,6 +78,8 @@ describe("Agent authoritative repository", () => {
     const identity = current.assets![0].entryId;
     expect(identity).toBeTruthy();
     expect(first.assets![0].entryId).toBe(identity);
+    expect(first.shortId).toMatch(/^[a-z0-9]{8}$/);
+    expect(current.shortId).toBe(first.shortId);
     expect(current.repositoryRevision).toBe(1);
     expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(legacy);
     current.assets![0].id = "teatime";
@@ -85,6 +87,44 @@ describe("Agent authoritative repository", () => {
     expect(JSON.parse(await fs.readFile(file, "utf8")).assets[0].entryId).toBe(
       identity
     );
+  });
+  it("preserves a restored short ID, repairs old duplicates and owns IDs on every save", async () => {
+    const repository = new AgentRepository(root);
+    const restored = { ...fixture("agent-a"), shortId: "abc123xy" };
+    await put("agent-manager/agents/agent-a/agent.json", restored);
+    for (const id of ["agent-b", "agent-c"]) {
+      await put(`agent-manager/repository/${id}.json`, {
+        schema: 1,
+        id,
+        revision: 2,
+        operations: {},
+        document: { ...fixture(id), shortId: "dup123xy" },
+        projection: { before: null, after: null },
+      });
+    }
+    const snapshot = await repository.list();
+    const codes = snapshot.agents.map((agent) => agent.shortId);
+    expect(new Set(codes).size).toBe(3);
+    expect(codes).toContain("abc123xy");
+    expect(codes).toContain("dup123xy");
+    const target = snapshot.agents.find(({ id }) => id === restored.id)!;
+    const restarted = new AgentRepository(root);
+    expect((await restarted.get(target.id))?.shortId).toBe("abc123xy");
+    const draft = { ...target, name: "Renamed", shortId: "dup123xy" };
+    const operationId = crypto.randomUUID();
+    const receipt = await save(restarted, draft, 1, operationId);
+    expect(receipt.shortId).toBe("abc123xy");
+    expect(await save(repository, draft, 1, operationId)).toEqual(receipt);
+    await expect(
+      save(
+        repository,
+        {
+          ...target,
+          assetLibraries: [{ agentId: "agent-b", groupIds: [""] }],
+        },
+        2
+      )
+    ).rejects.toMatchObject({ code: "INVALID_AGENT" });
   });
   it("migrates legacy details and assets once, preserving originals and explicit deletion across restarts", async () => {
     const legacy = {
@@ -436,7 +476,7 @@ describe("Agent authoritative repository", () => {
     const repository = new AgentRepository(root);
     await save(repository, fixture());
     const draft = (await repository.get("agent-1"))!;
-    const external = { ...fixture(), name: "External" };
+    const external = { ...fixture(), name: "External", shortId: "foreign1" };
     const filename = await put(
       "agent-manager/agents/agent-1/agent.json",
       external
@@ -447,6 +487,7 @@ describe("Agent authoritative repository", () => {
     ).rejects.toMatchObject({ code: "AGENT_EXTERNAL_CHANGED" });
     const preview = await repository.previewFile(draft.id);
     expect(preview.document.name).toBe("External");
+    expect(preview.document.shortId).toBe(draft.shortId);
     expect((await repository.get(draft.id))?.name).toBe("Agent");
     await fs.writeFile(
       filename,
@@ -468,6 +509,7 @@ describe("Agent authoritative repository", () => {
     });
     expect(refreshed.agent).toMatchObject({
       name: "External",
+      shortId: draft.shortId,
       repositoryRevision: 2,
     });
     await expect(save(repository, draft)).rejects.toMatchObject({

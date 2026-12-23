@@ -1,7 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { createPinia, setActivePinia } from "pinia";
+import { useSketchPadStore } from "../stores/sketchPadStore";
 import { Blob as NodeBlob } from "node:buffer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type Konva from "konva";
 import { createEditorSession } from "./useEditorSession";
 import { useLayerOperations } from "./useLayerOperations";
@@ -11,6 +13,7 @@ import type { SketchProject } from "../types";
 const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   readFails: false,
+  failIndexReplace: false,
   invoke: vi.fn(),
 }));
 vi.mock("@/utils/appPath", () => ({
@@ -23,6 +26,15 @@ vi.mock("@/platform/native/core", () => ({ invoke: disk.invoke }));
 vi.mock("@/platform/native/fs", () => ({
   exists: async (path: string) => disk.files.has(path),
   mkdir: async () => {},
+  rename: async (src: string, dest: string) => {
+    if (disk.failIndexReplace && dest === indexPath)
+      throw Error("index replacement failed");
+    disk.files.set(dest, disk.files.get(src)!);
+    disk.files.delete(src);
+  },
+  remove: async (path: string) => {
+    disk.files.delete(path);
+  },
   readTextFile: async (path: string) => {
     if (disk.readFails) throw new Error("index read failed");
     return disk.files.get(path)!;
@@ -74,8 +86,18 @@ const stage = {
     selector === ".overlay"
       ? null
       : {
-          toDataURL: () => "data:image/png;base64,K3VwcGVy",
+          getType: () => "Layer",
+          find: () => [],
+          toCanvas: () => canvas("+upper"),
+          visible: () => true,
+          opacity: () => 1,
         },
+  x: () => 0,
+  y: () => 0,
+  scaleX: () => 1,
+  scaleY: () => 1,
+  position: vi.fn(),
+  scale: vi.fn(),
   batchDraw: vi.fn(),
   toDataURL: () => "data:image/png;base64,eA==",
 } as unknown as Konva.Stage;
@@ -85,10 +107,11 @@ function canvas(pixels: string) {
     height: 1,
     pixels,
     getContext: () => ({
+      getImageData: () => ({ pixels: value.pixels }),
       save() {},
       restore() {},
-      drawImage(source: { pixels: string }) {
-        value.pixels += source.pixels;
+      drawImage(source: { pixels: string }, x: number, y: number) {
+        if (x === 0 && y === 0) value.pixels += source.pixels;
       },
     }),
     toBlob: (callback: BlobCallback) =>
@@ -99,26 +122,16 @@ function canvas(pixels: string) {
 beforeEach(() => {
   disk.files.clear();
   disk.readFails = false;
+  disk.failIndexReplace = false;
   vi.clearAllMocks();
 });
-afterEach(() => vi.unstubAllGlobals());
 
 // Save/reload must retain both raster and object content merged into an existing canvas.
 it.each(["raster", "object"] as const)(
   "persists a saved raster after merging an upper %s layer",
   async (upperType) => {
-    let finishImage: (() => void) | undefined;
-    vi.stubGlobal(
-      "Image",
-      class {
-        pixels = "+upper";
-        onload: (() => void) | null = null;
-        set src(_value: string) {
-          finishImage = () => this.onload?.();
-        }
-      }
-    );
     const editor = createEditorSession();
+    editor.state.project.value = project();
     const lower = editor.actions.addLayer("raster", "lower");
     const upper = editor.actions.addLayer(upperType, "upper");
     const canvases = new Map([
@@ -140,7 +153,6 @@ it.each(["raster", "object"] as const)(
     expect(await save()).toBe(true);
     editor.state.isDirty.value = false;
     await useLayerOperations(editor).mergeDown(upper.id);
-    finishImage?.();
     expect(editor.state.isDirty.value).toBe(true);
     expect(await save()).toBe(true);
     const reloaded = await storage.loadProject("project");
@@ -185,4 +197,24 @@ it("preserves project files when deletion or synchronization cannot read the ind
   await expect(storage.syncIndex()).rejects.toThrow();
   expect(disk.files).toEqual(before);
   expect(disk.invoke).not.toHaveBeenCalled();
+});
+
+it("keeps the gallery, index and reopened name in sync across failed and successful renames", async () => {
+  setActivePinia(createPinia());
+  const store = useSketchPadStore();
+  await store.storage.saveProject(project(), [], new Map(), stage);
+  const names = async () => {
+    const fresh = useSketchStorage();
+    return [
+      store.projects[0].name,
+      (await fresh.loadIndex()).projects[0].name,
+      (await fresh.loadProject("project"))?.project.name,
+    ];
+  };
+  disk.failIndexReplace = true;
+  expect(await store.renameProject("project", "New")).toBe(false);
+  expect(await names()).toEqual(["Sketch", "Sketch", "Sketch"]);
+  disk.failIndexReplace = false;
+  expect(await store.renameProject("project", "New")).toBe(true);
+  expect(await names()).toEqual(["New", "New", "New"]);
 });

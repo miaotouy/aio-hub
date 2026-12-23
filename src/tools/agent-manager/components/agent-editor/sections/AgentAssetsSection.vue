@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) — SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import AgentAssetLibraries from "./AgentAssetLibraries.vue";
 import { inject, computed } from "vue";
 import { Folder, Collection } from "@element-plus/icons-vue";
 import type { AgentEditData } from "@/shared/agents/types";
@@ -8,7 +9,7 @@ const editForm = inject<
   Required<Pick<AgentEditData, "assetGroups" | "assets">> &
     Pick<AgentEditData, "assetCollection">
 >("agent-edit-form")!;
-const mode = inject<any>("mode");
+
 const assetsDialogVisible = inject<any>("assets-dialog-visible");
 const assetGroupStats = computed(() => {
   const counts: Record<string, number> = {};
@@ -62,24 +63,10 @@ function setLimit(
         上传图片、音频或创建分组。角色调用看图、转写或生图工具时，所选模型会收到使用的图片。
       </div>
       <div style="display: flex; align-items: center; gap: 16px">
-        <el-button
-          type="primary"
-          plain
-          @click="assetsDialogVisible = true"
-          :disabled="mode === 'create'"
-        >
+        <el-button type="primary" plain @click="assetsDialogVisible = true">
           打开资产管理器
         </el-button>
-        <span
-          v-if="mode === 'create'"
-          style="font-size: 12px; color: var(--el-color-warning)"
-        >
-          请先保存智能体后再管理资产
-        </span>
-        <span
-          v-else
-          style="font-size: 12px; color: var(--el-text-color-secondary)"
-        >
+        <span style="font-size: 12px; color: var(--el-text-color-secondary)">
           当前包含 {{ editForm.assets.length }} 个资产
         </span>
       </div>
@@ -120,6 +107,8 @@ function setLimit(
         </div>
       </div>
     </div>
+
+    <AgentAssetLibraries />
 
     <div class="section-group" data-setting-id="assetCollection">
       <div class="section-group-title">自主收藏</div>

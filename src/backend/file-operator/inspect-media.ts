@@ -52,7 +52,7 @@ export function inspectAssetMedia(
       name: INSPECT_ASSET_MEDIA,
       displayName: "查看资产媒体",
       description:
-        "二选一：asset_id 查看当前聊天的图片、音视频；ref 调用一次视觉模型，返回角色图片的文字解答。",
+        "用 asset_id 查看当前聊天的图片、音视频，或用 ref 请视觉模型解答当前角色或已授权素材库中的图片。",
       agentCallable: true,
       executionMode: "sync",
       parameters: [
@@ -66,7 +66,8 @@ export function inspectAssetMedia(
           name: "ref",
           type: "string",
           required: false,
-          description: "agent-asset://self/组/名称",
+          description:
+            "直接使用 query_assets 返回的 ref，如 agent-asset://角色短码/组/名称",
         },
         {
           name: "question",

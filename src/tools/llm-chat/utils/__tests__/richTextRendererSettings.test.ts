@@ -25,6 +25,7 @@ describe("buildRichTextRendererSettings", () => {
   it("maps every llm-chat renderer preference to the renderer prop name", () => {
     const preferences = {
       rendererVersion: "test-renderer-version",
+      messageImageMaxWidth: 480,
       defaultRenderHtml: true,
       seamlessMode: true,
       defaultCodeBlockExpanded: true,
@@ -44,6 +45,7 @@ describe("buildRichTextRendererSettings", () => {
 
     expect(buildRichTextRendererSettings(preferences)).toEqual({
       version: preferences.rendererVersion,
+      imageMaxWidth: 480,
       toolDisplay: { global: { tool: "collapsed" }, agent: {} },
       defaultRenderHtml: true,
       seamlessMode: true,

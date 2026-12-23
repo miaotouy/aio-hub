@@ -4,6 +4,7 @@ import { flushPromises } from "@vue/test-utils";
 import type { StartupEnableCommand } from "@/shared/runtime/startup";
 import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
 const {
+  listTools,
   loadConfig,
   saveConfig,
   readRuntime,
@@ -13,6 +14,7 @@ const {
   saveStartup,
   handlers,
 } = vi.hoisted(() => ({
+  listTools: vi.fn(),
   loadConfig: vi.fn(),
   saveConfig: vi.fn(),
   readRuntime: vi.fn(),
@@ -42,6 +44,7 @@ vi.mock("@/platform/native/events", () => ({
 vi.mock("@/services/background-js-runtime-bridge", () => ({
   backgroundJsRuntimeBridge: {
     call(method: string, payload: unknown) {
+      if (method === "tools.list") return listTools();
       if (method === "startup.read" && payload === null) return readStartup();
       if (method === "startup.setEnabled") return saveStartup(payload);
       throw Error(`Unexpected backend method: ${method}`);
@@ -67,6 +70,7 @@ vi.mock("@/composables/useDetachedManager", async () => {
   const { ref } = await import("vue");
   return { useDetachedManager: () => ({ detachedComponents: ref([]) }) };
 });
+import { toolCatalog } from "@/services/tool-catalog";
 import { useStartupStore } from "@/stores/startupStore";
 import { useVcpStore } from "../stores/vcpConnectorStore";
 import { useVcpRuntimeStore } from "../stores/vcpRuntimeStore";
@@ -95,6 +99,7 @@ function snapshot(sequence = 0): VcpRuntimeSnapshot {
       exposedTools: [],
       pendingExposedTools: [],
       bridgeManifests: [],
+      bridgeRevision: 0,
       bridgeStatus: "idle",
     },
   };
@@ -192,6 +197,54 @@ describe("VCP window projection", () => {
     expect(command).toHaveBeenCalledWith("connect");
     expect(store.autoConnect).toBe(false);
   });
+  it("connects with the saved draft when auto-connect is enabled in the connector", async () => {
+    const store = useVcpStore();
+    await store.initPromise;
+    store.updateConfig({ wsUrl: "ws://updated.invalid" });
+    const held = deferred<{ revision: string }>();
+    saveConfig.mockReturnValueOnce(held.promise);
+    store.autoConnect = true;
+    await flushPromises();
+    expect(store.autoConnect).toBe(true);
+    expect(saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: expect.objectContaining({ wsUrl: "ws://updated.invalid" }),
+      })
+    );
+    expect(command).not.toHaveBeenCalled();
+    held.resolve({ revision: "saved" });
+    await flushPromises();
+    expect(command).toHaveBeenCalledExactlyOnceWith("connect");
+  });
+  it("reports a failed selected endpoint and retries with the current draft", async () => {
+    const partial = snapshot();
+    partial.desired = true;
+    partial.connection.status = "connected";
+    partial.endpoints = {
+      observer: "connected",
+      log: "disconnected",
+      distributed: "connected",
+    };
+    const recovered = snapshot();
+    recovered.desired = true;
+    recovered.revision = 1;
+    recovered.connection.status = "connected";
+    recovered.endpoints = {
+      observer: "connected",
+      log: "connected",
+      distributed: "connected",
+    };
+    readRuntime.mockResolvedValue(partial);
+    command.mockResolvedValue(recovered);
+    const store = useVcpStore();
+    await store.initPromise;
+    expect(store.connectionError).toBeTruthy();
+    store.updateConfig({ vcpKey: "updated-fixture-key" });
+    expect(await store.reconnect()).toBe(true);
+    expect(saveConfig).toHaveBeenCalledBefore(command);
+    expect(command).toHaveBeenCalledExactlyOnceWith("reconnect");
+    expect(store.connectionError).toBe("");
+  });
   it("pause freezes only this view, resuming catches up and disposal releases observation", async () => {
     readRuntime.mockResolvedValue(snapshot(1));
     const store = useVcpStore();
@@ -205,6 +258,34 @@ describe("VCP window projection", () => {
     disposePinia(pinia);
     expect(handlers.has("vcp-runtime://changed")).toBe(false);
     expect(command).not.toHaveBeenCalled();
+  });
+  it("updates an open tool list when a bridge connects during a catalog read, then removes disconnected tools", async () => {
+    const runtime = useVcpRuntimeStore();
+    await runtime.initPromise;
+    const slow = deferred<[]>();
+    const tool = { id: "vcp:Notes", methods: [], enabled: true };
+    listTools.mockReturnValueOnce(slow.promise).mockResolvedValueOnce([tool]);
+    const opening = toolCatalog.refresh();
+    const ready = snapshot(1);
+    ready.distributed.bridgeRevision = 1;
+    readRuntime.mockResolvedValue(ready);
+    await runtime.refresh();
+    slow.resolve([]);
+    await opening;
+    await flushPromises();
+    expect(toolCatalog.get(tool.id)).toEqual(tool);
+
+    readRuntime.mockResolvedValue({ ...ready, revision: 2 });
+    await runtime.refresh();
+    await flushPromises();
+    expect(listTools).toHaveBeenCalledTimes(2);
+    listTools.mockResolvedValueOnce([]);
+    const offline = snapshot(3);
+    offline.distributed.bridgeRevision = 2;
+    readRuntime.mockResolvedValue(offline);
+    await runtime.refresh();
+    await flushPromises();
+    expect(toolCatalog.get(tool.id)).toBeUndefined();
   });
   it("keeps displayed message identity across heartbeat snapshots", async () => {
     readRuntime.mockResolvedValue(snapshot(2));

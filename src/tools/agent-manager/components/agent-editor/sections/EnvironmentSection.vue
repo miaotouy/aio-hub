@@ -77,7 +77,6 @@ const ensureConfig = () => {
 };
 
 onMounted(() => {
-  ensureConfig();
   void refreshCatalog();
 });
 

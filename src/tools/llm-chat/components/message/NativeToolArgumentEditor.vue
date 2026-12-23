@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { parseNativeArguments } from "@/shared/chat/native-tool-history";
 
 const raw = defineModel<string>({ required: true });
+defineProps<{ readonly?: boolean }>();
 defineEmits<{ save: []; cancel: [] }>();
 const args = computed(() => parseNativeArguments(raw.value));
 const mode = ref(
@@ -28,6 +29,7 @@ function setField(key: string, value: string) {
       v-if="mode === 'json' || !args"
       v-model="raw"
       type="textarea"
+      :readonly="readonly"
       aria-label="工具参数 JSON"
       :autosize="{ minRows: 5, maxRows: 20 }"
       spellcheck="false"
@@ -39,6 +41,7 @@ function setField(key: string, value: string) {
           v-if="typeof value === 'string'"
           :model-value="value"
           type="textarea"
+          :readonly="readonly"
           :autosize="{ minRows: 1, maxRows: 16 }"
           spellcheck="false"
           @update:model-value="(text: string) => setField(key, text)"

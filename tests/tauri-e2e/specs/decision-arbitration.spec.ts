@@ -243,7 +243,7 @@ describeDeterministic("JEV decision arbitration", () => {
     await click(
       '[role="dialog"][aria-label="审批模型设置"] button[aria-label="关闭"]'
     );
-    await click('[data-testid="agent-editor-cancel"]');
+    await click('[data-testid="agent-editor-close"]');
     await $('[data-testid="agent-editor"]').waitForDisplayed({ reverse: true });
     await selectAgentAndNewSession(AGENT_ID);
     await sendMarker("[e2e:jev:llm-approve]");

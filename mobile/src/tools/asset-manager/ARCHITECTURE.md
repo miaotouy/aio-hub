@@ -80,6 +80,7 @@ AppData/assets/
 - `asset_list` 支持 visible/hidden/all、创建月份、来源类型、来源模块、保留策略（reclaimable/pinned）和使用影响（used/unused）筛选；旧 `includeHidden` 参数继续兼容。
 - 月份与来源 facets 只聚合 ready 资产。来源聚合在同一来源类型/模块内按资产去重；同一资产属于多个来源分组时允许重复计入，各分组不可直接相加推导总占用。
 - hidden 只影响普通资产列表与默认 facets，不改变资产可用性。恢复仅把 `library_state` 改回 visible。
+- 详情只接收最后一次打开对应的查询结果。关闭详情或离开页面会作废当前查询和保留策略刷新，并撤销预览。详情操作使用当前面板的资产 ID。
 
 ## 9. 原生资产读取
 

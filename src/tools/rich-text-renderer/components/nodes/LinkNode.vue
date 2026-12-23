@@ -18,7 +18,7 @@
   <a
     :href="local ? '#' : href"
     :data-message-resource="local ? href : undefined"
-    :title="title"
+    :title="linkDetails(href, title)"
     class="markdown-link"
     :target="local ? undefined : '_blank'"
     rel="noopener noreferrer"
@@ -31,6 +31,7 @@
 import { computed, inject } from "vue";
 import {
   isResourceLink,
+  linkDetails,
   messageResourcesKey,
 } from "../../utils/messageResources";
 

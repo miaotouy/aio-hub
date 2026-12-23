@@ -206,6 +206,40 @@ describe("message image asset fallback", () => {
     ).toBeTruthy();
   });
 
+  it("renders external bindings from the owner directory and rechecks the group after a move", () => {
+    const ref = "agent-asset://k7m3x9pa/faces/开心";
+    const asset: AgentAsset = {
+      id: "开心",
+      entryId: "kept",
+      type: "image",
+      group: "faces",
+      filename: "tea.png",
+      path: "assets/tea.png",
+    };
+    const owner = {
+      ...agent,
+      id: "foreign",
+      shortId: "k7m3x9pa",
+      assetGroups: [{ id: "faces", displayName: "表情" }],
+      assets: [asset],
+    };
+    const viewer = {
+      ...agent,
+      assets: [{ ...asset }],
+      assetLibraries: [{ agentId: owner.id, groupIds: ["faces"] }],
+    };
+    const renderImage = () =>
+      processMessageAssetsSync(
+        `![开心](${ref})`,
+        viewer,
+        { [ref]: { agentId: owner.id, entryId: "kept" } },
+        [owner]
+      );
+    expect(renderImage()).toContain("/agents/foreign/assets/tea.png");
+    asset.group = "default";
+    expect(renderImage()).toContain("data-agent-asset-missing");
+  });
+
   it("still resolves available HTML and Markdown assets", () => {
     const currentAgent = {
       ...agent,

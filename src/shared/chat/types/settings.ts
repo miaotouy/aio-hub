@@ -218,6 +218,8 @@ export interface ChatSettings {
     enableContentWidthLimit: boolean;
     /** 内容最大宽度 (px) */
     contentMaxWidth: number;
+    /** 正文图片的兜底宽度上限 (px)，0 表示随消息宽度。 */
+    messageImageMaxWidth: number;
     /** 渲染器更新节流时间 (ms) */
     rendererThrottleMs: number;
     /** 是否启用流式平滑化 */

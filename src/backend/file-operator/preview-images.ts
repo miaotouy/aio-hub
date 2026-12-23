@@ -250,7 +250,7 @@ export async function snapshotPreviewImages(
       if (!loaded.has(key) && warnings.length < 8)
         warnings.push(
           ref.startsWith(AGENT_ASSET_PROTOCOL)
-            ? `角色图片加载失败：${ref.slice(0, 160)}，请用 query_assets 核对当前角色的图片地址`
+            ? `角色图片加载失败：${ref.slice(0, 160)}，请用 query_assets 核对地址和素材库权限`
             : `图片加载失败：${ref.slice(0, 160)}，请检查文件、大小和访问权限`
         );
       loaded.set(key, undefined);

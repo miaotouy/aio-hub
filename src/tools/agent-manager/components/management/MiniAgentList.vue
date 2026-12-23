@@ -45,6 +45,7 @@ const filteredAgents = computed(() => {
     result = result.filter(
       (agent) =>
         agent.name.toLowerCase().includes(query) ||
+        agent.shortId?.includes(query) ||
         (agent.displayName &&
           agent.displayName.toLowerCase().includes(query)) ||
         (agent.description && agent.description.toLowerCase().includes(query))
@@ -121,6 +122,9 @@ const handleCreate = () => {
                 <span class="agent-name">{{
                   agent.displayName || agent.name
                 }}</span>
+                <small v-if="agent.shortId" class="agent-desc">{{
+                  agent.shortId
+                }}</small>
               </div>
               <div
                 v-if="agent.description"

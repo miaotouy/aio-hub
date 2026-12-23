@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { loadAssetLibraries } from "../../shared/agents/asset-refs";
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import {
@@ -1060,6 +1061,7 @@ export class ChatGenerationJournal {
           ? this.projection(command.id)
           : undefined;
       let author: ChatAgent | null = null;
+      let libraries: ChatAgent[] = [];
       if (projection && this.ports.getAgent && command.session) {
         const run = this.expected(
           command.id,
@@ -1076,6 +1078,10 @@ export class ChatGenerationJournal {
           )
         )
           author = await this.ports.getAgent(run.binding.agentId);
+        if (author?.assetLibraries?.length)
+          libraries = await loadAssetLibraries(author, (id) =>
+            this.ports.getAgent!(id)
+          );
       }
       return this.ports.atomic(() => {
         const record = this.expected(
@@ -1152,7 +1158,7 @@ export class ChatGenerationJournal {
               node.content = mergeStreamParts(node.content, stream.parts);
             }
             if (final && (author || node.metadata?.assetBindings))
-              bindMessageAssets(node, author);
+              bindMessageAssets(node, author, undefined, libraries);
             this.setStream(record, id, node.content);
           }
           record.nodeIds = [...ids];

@@ -208,13 +208,17 @@ regenerateFromNode(messageId, temporaryModel?)
 
 ### 2.5. 会话切换
 
-`switchSession` 按需读取目标详情、核对历史结果，等待上一会话的草稿写入完成，再恢复目标的分支、正文、宫格和附件。生成配置沿用工作台全局设置。只有切换和新建会话设置当前选择，其他会话的后台写入保留这一选择。
+`switchSession` 按需读取目标详情、核对历史结果，等待上一会话的草稿写入完成，再恢复目标的分支、正文、宫格和附件。连续切换时，界面和索引以最后一次选择为准。生成配置沿用工作台全局设置，其他会话的后台写入保留当前选择。
+
+删除当前会话后先清空编辑器，再按索引顺序打开第一份可读的会话详情。剩余会话都读取失败时，工作台提示并新建空白会话。恢复期间主动切换或新建会话时，以用户的选择为准。
 
 ### 2.6. 历史恢复与任务清理
 
-启动时按索引加载当前会话、修复根节点和选中分支，恢复任务池。`useMediaTaskHistory` 在打开会话时按任务 ID 补齐快照；缺少可恢复结果的中断任务显示失败。任务完成、取消、失败以及重试入库都写回所属会话。流式预览留在任务池。
+启动时优先读取上次选中的会话，读取失败则按索引逐条尝试，找到第一份可读详情即停止。工作台记录当前选择、修复根节点和选中分支并恢复任务池。历史全部读取失败时，工作台提示并创建空白会话。读取失败的文件保留在原处。
 
-手动移除和自动清理共用同一出口。清理遇到缺少 `sessionId` 的旧记录时，按需逐个检查会话文件，按助手节点关联任务，同一会话的多个结果一起写回。未打开的会话用完即释放。读取异常时保留归属待查的记录，结果保存失败时保留相关任务供重试。显式删除消息才会移除其后续分支。
+`useMediaTaskHistory` 在打开会话时按任务 ID 补齐快照。任务池记录为重启中断时，从已落盘的会话终态恢复任务，保留入库失败的原媒体地址。任务完成、取消、失败以及重试入库都写回所属会话。流式预览留在任务池。
+
+手动移除和自动清理共用同一出口。清理遇到缺少 `sessionId` 的旧记录时，按需逐个检查会话文件，按助手节点关联任务，同一会话的多个结果一起写回。未打开的会话用完即释放。读取异常时保留归属待查的记录，结果保存失败时保留相关任务供重试。首次自动清理失败后，五分钟后补试一次。显式删除消息才会移除其后续分支。
 
 ## 3. 架构概览
 
@@ -385,7 +389,7 @@ graph TD
 **文件系统存储层**。所有文件读写操作集中于此。
 
 - **配置管理器**: 使用 `createConfigManager`（带版本支持的 JSON 配置管理器）管理索引、任务、设置
-- **会话管理**: 独立的 `loadSession`/`saveSession`/`deleteSession`
+- **会话管理**: 独立的 `loadSession`/`saveSession`/`deleteSession`，会话详情通过同目录暂存和原子替换保存。
 - **索引同步**: `syncIndex()` 根据成功的目录扫描结果更新索引；扫描失败时展示已有索引并留待重试。索引读取失败会阻止后续索引修改，保存使用原子替换。
 - **详情往返**: `loadSessionDetail()` 返回 `inputPrompt` 与 `inputAttachments`，会话懒加载、切换和再次保存时完整保留输入草稿。
 
@@ -705,10 +709,13 @@ sequenceDiagram
     Persistence ->> Storage: loadSessionsIndex()
     Storage -->> Persistence: { sessions, currentSessionId }
 
-    alt 有保存的会话 ID
-        Persistence ->> Storage: loadSession(currentSessionId)
-        Storage -->> Persistence: fullSession
-    else 无保存的会话
+    Persistence ->> Storage: 优先读取上次选中项
+    opt 上次选中项不可用
+        Persistence ->> Storage: 按索引读到第一份可用详情
+    end
+    alt 有可读会话且选择发生变化
+        Persistence ->> Storage: updateCurrentSessionId(sessionId)
+    else 缺少可读会话
         Persistence ->> Persistence: createSessionObject("默认生成会话")
         Persistence ->> Storage: persistSession(newSession)
     end

@@ -60,12 +60,11 @@ vi.mock("../../../message/CompressionMessage.vue", () => ({ default: {} }));
 vi.mock("../../../message/ChatMessage.vue", () => ({
   default: defineComponent({
     name: "ChatMessage",
+    props: ["onEdit", "onSaveToBranch"],
     emits: [
       "regenerate",
       "continue",
       "create-branch",
-      "edit",
-      "save-to-branch",
       "toggle-enabled",
       "delete",
       "abort",
@@ -131,8 +130,17 @@ describe("graph detail actions", () => {
     };
     child.vm.$emit("regenerate", model);
     child.vm.$emit("continue", model);
-    child.vm.$emit("edit", "edited", [], []);
-    child.vm.$emit("save-to-branch", "alternative", [], []);
+    const operation = {};
+    const editReply = Promise.resolve();
+    const conflict = new Error("Session revision conflict");
+    mocks.store.editMessage.mockReturnValueOnce(editReply);
+    mocks.store.createBranchFromEdit.mockRejectedValueOnce(conflict);
+    expect(
+      child.props("onEdit")("edited", [], [], undefined, operation)
+    ).toBe(editReply);
+    await expect(
+      child.props("onSaveToBranch")("alternative", [], [], undefined, operation)
+    ).rejects.toBe(conflict);
     child.vm.$emit("create-branch");
     child.vm.$emit("toggle-enabled");
     child.vm.$emit("update-translation", translation);
@@ -153,14 +161,18 @@ describe("graph detail actions", () => {
       "edited",
       [],
       "viewed-session",
-      []
+      [],
+      undefined,
+      operation
     );
     expect(mocks.store.createBranchFromEdit).toHaveBeenCalledExactlyOnceWith(
       "reply",
       "alternative",
       [],
       "viewed-session",
-      { virtualAttachments: [] }
+      { virtualAttachments: [] },
+      undefined,
+      operation
     );
     expect(mocks.store.createBranch).toHaveBeenCalledExactlyOnceWith(
       "reply",
@@ -212,8 +224,6 @@ describe("graph detail actions", () => {
       "regenerate",
       "continue",
       "create-branch",
-      "edit",
-      "save-to-branch",
       "toggle-enabled",
       "delete",
       "abort",
@@ -222,6 +232,8 @@ describe("graph detail actions", () => {
       "update-translation",
     ])
       child.vm.$emit(event);
+    child.props("onEdit")("ignored");
+    child.props("onSaveToBranch")("ignored");
     await nextTick();
     for (const command of Object.values(mocks.store)) {
       if (typeof command === "function") expect(command).not.toHaveBeenCalled();

@@ -3,6 +3,7 @@
 import { defineStore } from "pinia";
 import { ref, shallowRef, onScopeDispose, computed } from "vue";
 import { listen } from "@/platform/native/events";
+import { toolCatalog } from "@/services/tool-catalog";
 import { vcpRuntimeClient } from "@/services/backend-vcp-runtime-client";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import type { VcpRuntimeSnapshot } from "@/shared/vcp/runtime";
@@ -47,6 +48,15 @@ export const useVcpRuntimeStore = defineStore("vcp-runtime", () => {
           return previous.messages[previousIndex] ?? message;
         });
       }
+    }
+    const catalogChanged = previous
+      ? previous.generation !== value.generation ||
+        previous.distributed.bridgeRevision !== value.distributed.bridgeRevision
+      : value.distributed.bridgeRevision > 0;
+    if (catalogChanged) {
+      void toolCatalog.refreshAfterChange().catch((cause) => {
+        errors.handle(cause, { showToUser: false });
+      });
     }
     snapshot.value = value;
     applied = id;

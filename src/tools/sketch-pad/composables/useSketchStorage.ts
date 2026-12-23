@@ -14,6 +14,7 @@
 
 import { ref } from "vue";
 import { join } from "@/platform/native/path";
+import { writeTextFileAtomic } from "@/utils/atomicTextFile";
 import { getAppConfigDir } from "@/utils/appPath";
 import {
   readTextFile,
@@ -43,7 +44,6 @@ const INDEX_FILENAME = "index.json";
 
 export function useSketchStorage() {
   const projects = ref<SketchProject[]>([]);
-  const currentProjectId = ref<string>("");
   const rasterSaves = new WeakMap<
     HTMLCanvasElement,
     { projectId: string; revision: number; width: number; height: number }
@@ -88,7 +88,6 @@ export function useSketchStorage() {
     if (!index || !Array.isArray(index.projects)) {
       throw new Error("画板项目索引格式无效，请检查原文件后重试");
     }
-    projects.value = index.projects;
     return index;
   }
 
@@ -105,6 +104,7 @@ export function useSketchStorage() {
     // 确保 sketches 目录存在
     if (!(await exists(sketchesDir))) {
       await mkdir(sketchesDir, { recursive: true });
+      projects.value = [];
       // 如果目录都不存在，索引中的项目全是孤儿
       if (index.projects.length > 0) {
         logger.warn("sketches 目录不存在，清理所有索引记录", {
@@ -195,7 +195,7 @@ export function useSketchStorage() {
       await mkdir(root, { recursive: true });
     }
     const indexPath = await join(root, INDEX_FILENAME);
-    await writeTextFile(indexPath, JSON.stringify(index, null, 2));
+    await writeTextFileAtomic(indexPath, JSON.stringify(index, null, 2));
     projects.value = index.projects;
   }
 
@@ -229,43 +229,42 @@ export function useSketchStorage() {
         for (const layer of layers) {
           if (layer.type === "raster") {
             const canvas = canvases.get(layer.id);
-            if (canvas) {
-              const revision = rasterRevisions?.get(layer.id) ?? 0;
-              const saved = rasterSaves.get(canvas);
-              if (
-                rasterRevisions &&
-                saved?.projectId === project.id &&
-                saved.revision === revision &&
-                saved.width === canvas.width &&
-                saved.height === canvas.height
-              )
-                continue;
-              // 将 canvas 转换为 Uint8Array
-              const blob = await new Promise<Blob | null>((resolve) =>
-                canvas.toBlob(resolve, "image/png")
+            if (!canvas) throw new Error(`位图图层「${layer.name}」尚未就绪`);
+            const revision = rasterRevisions?.get(layer.id) ?? 0;
+            const saved = rasterSaves.get(canvas);
+            if (
+              rasterRevisions &&
+              saved?.projectId === project.id &&
+              saved.revision === revision &&
+              saved.width === canvas.width &&
+              saved.height === canvas.height
+            )
+              continue;
+            // 将 canvas 转换为 Uint8Array
+            const blob = await new Promise<Blob | null>((resolve) =>
+              canvas.toBlob(resolve, "image/png")
+            );
+            if (blob) {
+              const buffer = await blob.arrayBuffer();
+              const uint8 = new Uint8Array(buffer);
+              const layerPath = await join(
+                basePath,
+                "layers",
+                `${layer.id}.png`
               );
-              if (blob) {
-                const buffer = await blob.arrayBuffer();
-                const uint8 = new Uint8Array(buffer);
-                const layerPath = await join(
-                  basePath,
-                  "layers",
-                  `${layer.id}.png`
-                );
-                await writeFile(layerPath, uint8);
-                nextRasters.push([
-                  canvas,
-                  {
-                    projectId: project.id,
-                    revision,
-                    width: canvas.width,
-                    height: canvas.height,
-                  },
-                ]);
-                pixelsChanged = true;
-              } else {
-                throw new Error("位图图层编码失败");
-              }
+              await writeFile(layerPath, uint8);
+              nextRasters.push([
+                canvas,
+                {
+                  projectId: project.id,
+                  revision,
+                  width: canvas.width,
+                  height: canvas.height,
+                },
+              ]);
+              pixelsChanged = true;
+            } else {
+              throw new Error("位图图层编码失败");
             }
           } else if (layer.type === "object") {
             const content = JSON.stringify(layer.objects, null, 2);
@@ -280,7 +279,7 @@ export function useSketchStorage() {
           }
         }
 
-        // 2. 保存 manifest.json（包含 assetRefs）
+        // 2. 保存项目清单（包含 assetRefs）
         const manifest: HybridSketchFile = {
           version: 1,
           project,
@@ -288,7 +287,10 @@ export function useSketchStorage() {
           assetRefs,
         };
         const manifestPath = await join(basePath, "sketch.json");
-        await writeTextFile(manifestPath, JSON.stringify(manifest, null, 2));
+        await writeTextFileAtomic(
+          manifestPath,
+          JSON.stringify(manifest, null, 2)
+        );
 
         // 3. 画面变化时生成缩略图；项目名称等元信息独立保存。
         if (!sameProject || pixelsChanged || savedVisual !== visual) {
@@ -322,9 +324,9 @@ export function useSketchStorage() {
           (p) => p.id === project.id
         );
         if (existingIndex !== -1) {
-          index.projects[existingIndex] = project;
+          index.projects[existingIndex] = { ...project };
         } else {
-          index.projects.push(project);
+          index.projects.push({ ...project });
         }
         index.lastOpenedId = project.id;
         await saveIndex(index);
@@ -354,7 +356,6 @@ export function useSketchStorage() {
         const content = await readTextFile(manifestPath);
         const manifest = JSON.parse(content) as HybridSketchFile;
 
-        currentProjectId.value = id;
         return manifest;
       },
       { userMessage: "加载项目失败" }
@@ -377,17 +378,33 @@ export function useSketchStorage() {
       if (layer.type !== "raster") continue;
 
       const layerPath = await join(basePath, "layers", `${layer.id}.png`);
+      // 读取失败时向上报告，避免把空画布当作已恢复的原图保存。
       if (await exists(layerPath)) {
-        try {
-          const data = await readFile(layerPath);
-          result.set(layer.id, new Uint8Array(data));
-        } catch (error) {
-          logger.warn("读取位图图层失败", { layerId: layer.id, error });
-        }
+        result.set(layer.id, new Uint8Array(await readFile(layerPath)));
       }
     }
 
     return result;
+  }
+
+  async function renameProject(id: string, name: string) {
+    const index = await loadIndex();
+    const entry = index.projects.find((project) => project.id === id);
+    if (!entry) throw new Error("草图已移除，请刷新画廊");
+    const path = await join(await getSketchBasePath(id), "sketch.json");
+    const original = await readTextFile(path);
+    const manifest = JSON.parse(original) as HybridSketchFile;
+    const change = { name, updatedAt: new Date().toISOString() };
+    Object.assign(manifest.project, change);
+    Object.assign(entry, change);
+    await writeTextFileAtomic(path, JSON.stringify(manifest, null, 2));
+    try {
+      await saveIndex(index);
+    } catch (error) {
+      // 画廊索引仍是旧名，尽量让重开的项目也保留原名。
+      await writeTextFileAtomic(path, original);
+      throw error;
+    }
   }
 
   async function deleteProject(id: string) {
@@ -428,12 +445,12 @@ export function useSketchStorage() {
 
   return {
     projects,
-    currentProjectId,
     loadIndex,
     syncIndex,
     saveProject,
     loadProject,
     loadRasterLayers,
+    renameProject,
     deleteProject,
   };
 }

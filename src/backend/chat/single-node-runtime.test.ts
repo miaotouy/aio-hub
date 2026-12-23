@@ -26,6 +26,7 @@ import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_TOOL_CALL_CONFIG,
 } from "../../shared/agents/types";
+import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 import {
   createChatGenerationClient,
   type ChatGenerationCommand,
@@ -3880,6 +3881,209 @@ async function completed(id: string) {
     .toBe("completed");
   return (await generations.read(id)).snapshot;
 }
+
+it("sends an authorized fixed preset attachment with an empty local library and rechecks it for later compression", async () => {
+  const { agents, sessions } = runtime.backend!;
+  const viewer = (await agents.get("agent"))!;
+  const ownerId = "asset-library";
+  const lookalikeId = "lookalike";
+  const shared = {
+    id: "renamed-note",
+    entryId: "shared-entry",
+    type: "file" as const,
+    filename: "shared.txt",
+    path: "assets/shared.txt",
+    group: "shared",
+  };
+  const restricted = {
+    ...shared,
+    id: "restricted-note",
+    entryId: "restricted-entry",
+    filename: "restricted.txt",
+    path: "assets/restricted.txt",
+    group: "private",
+  };
+  const lookalike = {
+    ...shared,
+    id: "old-note",
+    entryId: "deleted-entry",
+    filename: "lookalike.txt",
+    path: "assets/lookalike.txt",
+  };
+  for (const [id, files] of [
+    [
+      ownerId,
+      [
+        [shared, "Authorized preset file body"],
+        [restricted, "Private group file body"],
+      ],
+    ],
+    [lookalikeId, [[lookalike, "Lookalike file body"]]],
+  ] as const) {
+    const dir = path.join(root, "agent-manager/agents", id);
+    await fs.mkdir(path.join(dir, "assets"), { recursive: true });
+    for (const [asset, body] of files)
+      await fs.writeFile(path.join(dir, asset.path), body);
+    await agents.save({
+      expectedRevision: null,
+      operationId: crypto.randomUUID(),
+      agent: {
+        ...viewer,
+        id,
+        assetGroups: [
+          { id: "shared", displayName: "Shared" },
+          { id: "private", displayName: "Private" },
+        ],
+        assets: files.map(([asset]) => asset),
+      },
+    });
+  }
+  viewer.assetLibraries = [
+    { agentId: ownerId, groupIds: ["shared"] },
+    { agentId: lookalikeId },
+  ];
+  viewer.presetMessages![0].presetAttachments = [
+    {
+      assetId: "old-note",
+      binding: { agentId: ownerId, entryId: shared.entryId },
+    },
+    {
+      assetId: restricted.id,
+      binding: { agentId: ownerId, entryId: restricted.entryId },
+    },
+    {
+      assetId: lookalike.id,
+      binding: {
+        agentId: ownerId,
+        entryId: lookalike.entryId,
+        shortId: (await agents.get(lookalikeId))!.shortId,
+        name: viewer.name,
+      },
+    },
+    { assetId: lookalike.id },
+  ];
+  viewer.parameters = {
+    ...viewer.parameters,
+    contextCompression: { enabled: true, autoTrigger: false },
+  };
+  await agents.save({
+    agent: viewer,
+    expectedRevision: viewer.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+
+  frames = async function* () {
+    yield frame("preset-asset", { content: "answer" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const generation = await generations.submit(await generationCommand());
+  await completed(generation.id);
+  expect(requests).toHaveLength(1);
+  const fileBody = "Authorized preset file body";
+  const fileData = `data:text/plain;base64,${Buffer.from(fileBody).toString("base64")}`;
+  expect(
+    JSON.stringify(requests[0].body).match(/data:text\/plain;base64,[\w+/=]+/g)
+  ).toEqual([fileData]);
+
+  const saved = (await agents.get(viewer.id))!;
+  await agents.save({
+    agent: { ...saved, assetLibraries: [] },
+    expectedRevision: saved.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  const chat = (await sessions.get("session"))!;
+  const task = await compressions.submit({
+    operationId: crypto.randomUUID(),
+    sessionId: "session",
+    expectedSessionRevision: chat.index.repositoryRevision!,
+    agent: { id: viewer.id },
+    targetNodeId: "user",
+  });
+  await expect
+    .poll(
+      async () =>
+        (await compressions.list("session")).find((item) => item.id === task.id)
+          ?.result
+    )
+    .toMatchObject({ success: true });
+  expect(requests).toHaveLength(2);
+  const summary = JSON.stringify(requests[1].body);
+  expect(summary).toContain("Saved history");
+  expect(summary).not.toContain(fileBody);
+  expect(summary).not.toContain(fileData);
+});
+
+it("checks the saved owner, entry and current grant on each private attachment read", async () => {
+  const { agents } = runtime.backend!;
+  const viewer = (await agents.get("agent"))!;
+  const ownerId = "asset-library";
+  const file = {
+    id: "note",
+    entryId: "note-entry",
+    type: "file" as const,
+    filename: "note.txt",
+    path: "assets/note.txt",
+  };
+  const dir = path.join(root, "agent-manager/agents", ownerId, "assets");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "note.txt"), "Shared data");
+  await fs.writeFile(path.join(dir, "other.txt"), "Other data");
+  await agents.save({
+    agent: { ...viewer, id: ownerId, assets: [file] },
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await agents.save({
+    agent: { ...viewer, assetLibraries: [{ agentId: ownerId }] },
+    expectedRevision: viewer.repositoryRevision!,
+    operationId: crypto.randomUUID(),
+  });
+  const pipeline = await runtime.chatPipelines!.createScope({
+    agent: { id: viewer.id },
+  });
+  const source = {
+    kind: "agent-private" as const,
+    agentId: ownerId,
+    entryId: file.entryId,
+    relativePath: file.path,
+  };
+  const attachment: PipelineAttachment = {
+    id: "preset-note",
+    type: "document",
+    name: file.filename,
+    mimeType: "text/plain",
+    source,
+  };
+  try {
+    await expect(
+      pipeline.getAttachmentBuffer({
+        ...attachment,
+        source: { ...source, relativePath: "assets/other.txt" },
+      })
+    ).rejects.toThrow("预设附件已变更或超出素材库授权范围");
+    await expect(
+      pipeline.getAttachmentBuffer({
+        ...attachment,
+        source: { ...source, entryId: "deleted-entry" },
+      })
+    ).rejects.toThrow("预设附件已变更或超出素材库授权范围");
+    const bytes = await pipeline.getAttachmentBuffer(attachment);
+    expect(new TextDecoder().decode(bytes)).toBe("Shared data");
+
+    const saved = (await agents.get(viewer.id))!;
+    await agents.save({
+      agent: { ...saved, assetLibraries: [{ agentId: ownerId, groupIds: [] }] },
+      expectedRevision: saved.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
+    await expect(pipeline.getAttachmentBuffer(attachment)).rejects.toThrow(
+      "预设附件已变更或超出素材库授权范围"
+    );
+  } finally {
+    await pipeline.dispose();
+  }
+});
+
 async function visionFixture(
   formatMode: "native" | "text",
   toolId: string,
@@ -8654,7 +8858,12 @@ it("uses the configured vision and transcription models for a private portrait w
       { timeout: 3000 }
     );
   };
-  const receipt = { success: true, ref, answer: "蓝色" };
+  const receipt = {
+    success: true,
+    ref,
+    library: { name: agent.name, shortId: agent.shortId },
+    answer: "蓝色",
+  };
   expect(await inspect({ ref, question, asset_id: "other" })).toMatchObject({
     error: { code: "INVALID_ARGUMENTS" },
   });

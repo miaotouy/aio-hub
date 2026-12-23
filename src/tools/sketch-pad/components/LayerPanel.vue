@@ -152,7 +152,7 @@
                 >
                   <button
                     class="icon-btn mini"
-                    :disabled="objIndex === getLayerObjects(layer).length - 1"
+                    :disabled="objIndex === 0"
                     @click.stop="moveObject(layer.id, objIndex, 1)"
                   >
                     <ChevronUp :size="11" />
@@ -165,7 +165,7 @@
                 >
                   <button
                     class="icon-btn mini"
-                    :disabled="objIndex === 0"
+                    :disabled="objIndex === layer.objects.length - 1"
                     @click.stop="moveObject(layer.id, objIndex, -1)"
                   >
                     <ChevronDown :size="11" />
@@ -268,11 +268,10 @@ const activeLayer = computed(() => {
 });
 
 function handleCreateLayer(type: "background" | "raster" | "object") {
-  actions.addLayer(
-    type,
-    type === "background" ? "填充" : undefined,
-    type === "background" ? { fillColor: "#ffffff" } : undefined
-  );
+  actions.addLayer(type, type === "background" ? "填充" : undefined, {
+    recordHistory: true,
+    fillColor: type === "background" ? "#ffffff" : undefined,
+  });
 }
 
 function selectLayer(id: string) {
@@ -301,7 +300,10 @@ function moveLayer(index: number, direction: number) {
   const [moved] = newLayers.splice(index, 1);
   newLayers.splice(newIndex, 0, moved);
 
-  actions.reorderLayers(newLayers.map((l) => l.id));
+  actions.reorderLayers(
+    newLayers.map((l) => l.id),
+    { recordHistory: true }
+  );
 }
 
 function isMoveLayerDisabled(index: number, direction: number): boolean {
@@ -312,7 +314,7 @@ function isMoveLayerDisabled(index: number, direction: number): boolean {
 
 function deleteActiveLayer() {
   if (activeLayerId.value) {
-    actions.deleteLayer(activeLayerId.value);
+    actions.deleteLayer(activeLayerId.value, { recordHistory: true });
   }
 }
 

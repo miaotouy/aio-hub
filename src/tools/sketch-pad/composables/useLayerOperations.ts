@@ -15,7 +15,12 @@
 import Konva from "konva";
 import { nanoid } from "nanoid";
 import type { EditorSession } from "./useEditorSession";
-import type { RasterLayer, ObjectLayer } from "../types";
+import type { RasterLayer } from "../types";
+import type { HistoryEntry } from "./useHybridHistory";
+import {
+  exportLayerToCanvas,
+  getStageImageExportWarning,
+} from "../core/konva-export";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 
@@ -28,12 +33,21 @@ const logger = createModuleLogger("SketchPad/LayerOperations");
 export function useLayerOperations(session: EditorSession) {
   const { state, runtime, actions } = session;
 
+  // 转换会替换原对象层，加载中的占位图不能成为永久像素。
+  function imagesReady(layer: Konva.Layer) {
+    const warning = getStageImageExportWarning(layer);
+    if (!warning) return true;
+    customMessage.warning(warning);
+    return false;
+  }
+
   /**
    * 栅格化对象图层为位图图层
    */
   async function rasterizeLayer(id: string): Promise<void> {
     const stage = runtime.capabilities.getStage();
-    if (!stage) return;
+    const project = state.project.value;
+    if (!stage || !project) return;
 
     const layerIndex = state.layers.value.findIndex((l) => l.id === id);
     if (layerIndex === -1) return;
@@ -42,55 +56,57 @@ export function useLayerOperations(session: EditorSession) {
     if (oldLayer.type !== "object") return;
 
     const konvaLayer = stage.findOne(`#${id}`) as Konva.Layer;
-    if (!konvaLayer) return;
+    if (!konvaLayer || !imagesReady(konvaLayer)) return;
 
-    // 1. 导出当前图层为 DataURL
-    const dataUrl = konvaLayer.toDataURL({ pixelRatio: 1 });
+    const rendered = exportLayerToCanvas(
+      stage,
+      konvaLayer,
+      project.width,
+      project.height
+    );
+    const source = rendered.getContext("2d");
+    if (!source) return;
+    const imageData = source.getImageData(
+      0,
+      0,
+      rendered.width,
+      rendered.height
+    );
+    const beforeLayer = {
+      ...oldLayer,
+      objects:
+        runtime.capabilities.collectObjectLayerData().get(id) ??
+        oldLayer.objects,
+    };
 
-    // 2. 创建新的位图图层
+    const rasterId = nanoid();
     const newLayer: RasterLayer = {
-      id: nanoid(),
+      id: rasterId,
       type: "raster",
       name: `${oldLayer.name} (栅格化)`,
       visible: oldLayer.visible,
       locked: oldLayer.locked,
       opacity: oldLayer.opacity,
       blendMode: oldLayer.blendMode,
-      imagePath: `layers/${nanoid()}.png`,
+      imagePath: `layers/${rasterId}.png`,
       imageFormat: "png",
     };
 
-    // 3. 替换图层
-    actions.replaceLayer(id, newLayer);
-
-    // 4. 将导出的图片绘制到新创建的 Canvas 上，并记录历史
-    setTimeout(() => {
-      const canvases = runtime.capabilities.getCanvases();
-      const canvas = canvases.get(newLayer.id);
-      if (canvas) {
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          const img = new Image();
-          img.onload = () => {
-            ctx.drawImage(img, 0, 0);
-            stage.batchDraw();
-
-            // 获取 ImageData 用于撤销/重做
-            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-            // 5. 记录历史
-            actions.pushHistory({
-              type: "layer-rasterize",
-              layerId: id,
-              beforeLayer: oldLayer as ObjectLayer,
-              afterLayer: newLayer,
-              imageData: imgData,
-            });
-          };
-          img.src = dataUrl;
-        }
-      }
-    }, 50);
+    if (!actions.replaceLayer(id, newLayer)) return;
+    runtime.capabilities.syncLayers();
+    runtime.capabilities
+      .getCanvases()
+      .get(newLayer.id)
+      ?.getContext("2d")
+      ?.putImageData(imageData, 0, 0);
+    stage.batchDraw();
+    actions.pushHistory({
+      type: "layer-rasterize",
+      layerId: id,
+      beforeLayer,
+      afterLayer: newLayer,
+      imageData,
+    });
 
     customMessage.success("图层栅格化成功");
     logger.info("图层已栅格化", { oldId: id, newId: newLayer.id });
@@ -117,119 +133,69 @@ export function useLayerOperations(session: EditorSession) {
       return;
     }
 
-    const upperKonvaLayer = stage.findOne(`#${upperLayer.id}`) as Konva.Layer;
-    const lowerKonvaLayer = stage.findOne(`#${lowerLayer.id}`) as Konva.Layer;
-
-    if (!upperKonvaLayer || !lowerKonvaLayer) return;
-
-    // 1. Raster + Raster
-    if (upperLayer.type === "raster" && lowerLayer.type === "raster") {
-      mergeRasterToRaster(upperLayer, lowerLayer, stage);
+    if (!upperLayer.visible || !lowerLayer.visible) {
+      customMessage.warning("请先显示要合并的两个图层");
+      return;
     }
-    // 2. Object + Raster
-    else if (upperLayer.type === "object" && lowerLayer.type === "raster") {
-      mergeObjectToRaster(upperLayer, lowerLayer, upperKonvaLayer, stage);
+    if (upperLayer.type === "raster" && lowerLayer.type === "object") {
+      customMessage.warning("请先将下方的对象图层栅格化，或者调整图层顺序");
+      return;
     }
-    // 3. Raster + Object (不支持)
-    else if (upperLayer.type === "raster" && lowerLayer.type === "object") {
-      customMessage.warning(
-        "不支持将位图图层合并到对象图层，请先将对象图层栅格化，或者调整图层顺序"
-      );
-    }
-    // 4. Object + Object
-    else if (upperLayer.type === "object" && lowerLayer.type === "object") {
-      mergeObjectToObject(
-        upperLayer as ObjectLayer,
-        lowerLayer as ObjectLayer,
-        upperKonvaLayer,
-        lowerKonvaLayer,
-        stage
-      );
-    }
-  }
 
-  // ─── 合并子逻辑 ───
+    const top = stage.findOne<Konva.Layer>(`#${id}`);
+    const bottom = stage.findOne<Konva.Layer>(`#${lowerLayer.id}`);
+    if (!top || !bottom) return;
 
-  function mergeRasterToRaster(
-    upperLayer: RasterLayer,
-    lowerLayer: RasterLayer,
-    stage: Konva.Stage
-  ): void {
-    const canvases = runtime.capabilities.getCanvases();
-    const upperCanvas = canvases.get(upperLayer.id);
-    const lowerCanvas = canvases.get(lowerLayer.id);
-
-    if (upperCanvas && lowerCanvas) {
-      const lowerCtx = lowerCanvas.getContext("2d");
-      if (lowerCtx) {
-        lowerCtx.save();
-        lowerCtx.globalAlpha = upperLayer.opacity;
-        lowerCtx.globalCompositeOperation = upperLayer.blendMode;
-        lowerCtx.drawImage(upperCanvas, 0, 0);
-        lowerCtx.restore();
-        actions.markRasterDirty(lowerLayer.id);
-
-        // 删除上层
-        actions.deleteLayer(upperLayer.id);
-        stage.batchDraw();
-        customMessage.success("图层合并成功");
+    const objects =
+      upperLayer.type === "object"
+        ? runtime.capabilities.collectObjectLayerData()
+        : undefined;
+    const entry: Extract<HistoryEntry, { type: "layer-merge" }> = {
+      type: "layer-merge",
+      upper:
+        upperLayer.type === "object"
+          ? { ...upperLayer, objects: objects?.get(id) ?? upperLayer.objects }
+          : { ...upperLayer },
+      lowerId: lowerLayer.id,
+      activeBefore: state.activeLayerId.value,
+    };
+    if (lowerLayer.type === "raster") {
+      const project = state.project.value;
+      const canvases = runtime.capabilities.getCanvases();
+      const lower = canvases.get(lowerLayer.id);
+      const ctx = lower?.getContext("2d");
+      if (!project || !lower || !ctx) return;
+      let source: HTMLCanvasElement;
+      if (upperLayer.type === "object") {
+        if (!imagesReady(top)) return;
+        source = exportLayerToCanvas(stage, top, project.width, project.height);
+      } else {
+        const upper = canvases.get(id);
+        const src = upper?.getContext("2d");
+        if (!upper || !src) return;
+        entry.upperPixels = src.getImageData(0, 0, upper.width, upper.height);
+        source = upper;
       }
-    }
-  }
-
-  function mergeObjectToRaster(
-    upperLayer: ObjectLayer,
-    lowerLayer: RasterLayer,
-    upperKonvaLayer: Konva.Layer,
-    stage: Konva.Stage
-  ): void {
-    const canvases = runtime.capabilities.getCanvases();
-    const lowerCanvas = canvases.get(lowerLayer.id);
-
-    if (lowerCanvas) {
-      const lowerCtx = lowerCanvas.getContext("2d");
-      if (lowerCtx) {
-        const dataUrl = upperKonvaLayer.toDataURL({ pixelRatio: 1 });
-        const img = new Image();
-        img.onload = () => {
-          lowerCtx.save();
-          lowerCtx.globalAlpha = upperLayer.opacity;
-          lowerCtx.globalCompositeOperation = upperLayer.blendMode;
-          lowerCtx.drawImage(img, 0, 0);
-          lowerCtx.restore();
-          actions.markRasterDirty(lowerLayer.id);
-
-          // 删除上层
-          actions.deleteLayer(upperLayer.id);
-          stage.batchDraw();
-          customMessage.success("图层合并成功");
-        };
-        img.src = dataUrl;
+      entry.lowerPixels = ctx.getImageData(0, 0, lower.width, lower.height);
+      ctx.save();
+      try {
+        ctx.globalAlpha = upperLayer.opacity;
+        ctx.globalCompositeOperation = upperLayer.blendMode;
+        ctx.drawImage(source, 0, 0);
+      } finally {
+        ctx.restore();
       }
+    } else {
+      const moving = top.getChildren((node) => node.hasName("object-node"));
+      for (const node of moving) node.moveTo(bottom);
+      actions.updateLayerObjects(lowerLayer.id, [
+        ...(objects?.get(lowerLayer.id) ?? lowerLayer.objects),
+        ...(objects?.get(id) ?? []),
+      ]);
     }
-  }
-
-  function mergeObjectToObject(
-    upperLayer: ObjectLayer,
-    lowerLayer: ObjectLayer,
-    upperKonvaLayer: Konva.Layer,
-    lowerKonvaLayer: Konva.Layer,
-    stage: Konva.Stage
-  ): void {
-    // 将上层的所有 Konva 节点移动到下层
-    const children = [...upperKonvaLayer.getChildren()];
-    children.forEach((node) => {
-      if (node.name() === "object-node") {
-        node.moveTo(lowerKonvaLayer);
-      }
-    });
-
-    // 合并两者的 objects 数据
-    const mergedObjects = [...lowerLayer.objects, ...upperLayer.objects];
-    actions.updateLayerObjects(lowerLayer.id, mergedObjects);
-
-    // 删除上层
-    actions.deleteLayer(upperLayer.id);
+    actions.deleteLayer(id);
+    runtime.capabilities.syncLayers();
+    actions.pushHistory(entry);
     stage.batchDraw();
     customMessage.success("图层合并成功");
   }

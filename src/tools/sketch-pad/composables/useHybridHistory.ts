@@ -29,7 +29,12 @@ export type HistoryEntry =
       after: ImageData;
     }
   | { type: "object-add"; layerId: string; object: SketchObject }
-  | { type: "object-remove"; layerId: string; object: SketchObject }
+  | {
+      type: "object-remove";
+      layerId: string;
+      object: SketchObject;
+      index?: number;
+    }
   | {
       type: "object-modify";
       layerId: string;
@@ -43,12 +48,28 @@ export type HistoryEntry =
       before: string[];
       after: string[];
     }
-  | { type: "layer-add"; layer: HybridLayer; index: number }
+  | {
+      type: "layer-add";
+      layer: HybridLayer;
+      index: number;
+      activeBefore: string;
+    }
   | {
       type: "layer-remove";
       layer: HybridLayer;
       index: number;
       imageData?: ImageData;
+      activeBefore: string;
+      activeAfter: string;
+    }
+  | {
+      type: "layer-merge";
+      upper: RasterLayer | ObjectLayer;
+      lowerId: string;
+      activeBefore: string;
+      upperPixels?: ImageData;
+      // 回放时与目标画布交换，历史里只保留另一面的像素。
+      lowerPixels?: ImageData;
     }
   | { type: "layer-reorder"; before: string[]; after: string[] }
   | {

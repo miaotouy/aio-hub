@@ -137,7 +137,7 @@ describeDeterministic("Knowledge cross-tool smoke", () => {
       `[data-testid="agent-knowledge-authorized-library"][data-library-id="${libraryId}"]`
     ).waitForDisplayed();
 
-    await $('[data-testid="agent-editor-cancel"]').click();
+    await $('[data-testid="agent-editor-close"]').click();
     await editor.waitForDisplayed({ reverse: true, timeout: 20_000 });
   });
 

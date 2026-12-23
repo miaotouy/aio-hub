@@ -123,7 +123,8 @@ export interface CanvasCapabilities {
   reorderSelectedObject(action: string): void;
   duplicateSelected(): void;
   addImageToActiveLayer(img: ImageObject): Promise<void>;
-  createKonvaNode(obj: SketchObject): any;
+  addObjectNode(obj: SketchObject, layer: Konva.Layer): Konva.Node | null;
+  syncLayers(): void;
   getZoom(): number;
   getStage(): Konva.Stage | null;
   getCanvases(): Map<string, HTMLCanvasElement>;
@@ -152,12 +153,15 @@ export interface EditorSessionActions {
   addLayer(
     type: "background" | "raster" | "object",
     name?: string,
-    options?: { fillColor?: string | null }
+    options?: { fillColor?: string | null; recordHistory?: boolean }
   ): HybridLayer;
-  deleteLayer(id: string): boolean;
+  deleteLayer(id: string, options?: { recordHistory?: boolean }): boolean;
   toggleVisible(id: string): void;
   toggleLocked(id: string): void;
-  reorderLayers(newOrder: string[]): void;
+  reorderLayers(
+    newOrder: string[],
+    options?: { recordHistory?: boolean }
+  ): void;
   updateBackgroundLayer(layerId: string, fillColor: string | null): void;
 
   // 历史
@@ -177,7 +181,6 @@ export interface EditorSessionActions {
 
   // 编辑器
   markDirty(): void;
-  markRasterDirty(layerId: string): void;
   applySettingsDefaults(settings: {
     defaultBrushSize: number;
     defaultBrushColor: string;
@@ -326,9 +329,10 @@ export function createEditorSession(): EditorSession {
     reorderSelectedObject() {},
     duplicateSelected() {},
     async addImageToActiveLayer() {},
-    createKonvaNode() {
+    addObjectNode() {
       return null;
     },
+    syncLayers() {},
     getZoom() {
       return 1;
     },
@@ -357,11 +361,16 @@ export function createEditorSession(): EditorSession {
   // ─── Actions ───
 
   function markRasterChanged(entry: HistoryEntry) {
-    if (entry.type !== "raster-pixels" && entry.type !== "layer-rasterize")
-      return;
-    const id =
-      entry.type === "layer-rasterize" ? entry.afterLayer.id : entry.layerId;
-    bumpRasterRevision(id);
+    if (entry.type === "raster-pixels") bumpRasterRevision(entry.layerId);
+    if (entry.type === "layer-merge" && entry.lowerPixels) {
+      bumpRasterRevision(entry.lowerId);
+      if (entry.upperPixels) bumpRasterRevision(entry.upper.id);
+    }
+    if (entry.type === "layer-rasterize")
+      bumpRasterRevision(entry.afterLayer.id);
+    if (entry.type === "layer-remove" && entry.imageData) {
+      bumpRasterRevision(entry.layer.id);
+    }
   }
 
   function bumpRasterRevision(id: string) {
@@ -403,11 +412,51 @@ export function createEditorSession(): EditorSession {
 
     // 图层
     addLayer(type, name?, options?) {
-      return layerStack.addLayer(type, name, options);
+      const activeBefore = state.activeLayerId.value;
+      const layer = layerStack.addLayer(type, name, options);
+      if (options?.recordHistory) {
+        runtime.capabilities.syncLayers();
+        actions.pushHistory({
+          type: "layer-add",
+          layer: { ...layer },
+          index: layerStack.activeLayerIndex.value,
+          activeBefore,
+        });
+      }
+      return layer;
     },
 
-    deleteLayer(id) {
-      return layerStack.deleteLayer(id);
+    deleteLayer(id, options) {
+      if (!options?.recordHistory) return layerStack.deleteLayer(id);
+
+      const index = state.layers.value.findIndex((layer) => layer.id === id);
+      if (index < 0 || state.layers.value.length <= 1) return false;
+
+      const layer = { ...state.layers.value[index] };
+      const activeBefore = state.activeLayerId.value;
+      let imageData: ImageData | undefined;
+      if (layer.type === "raster") {
+        const canvas = runtime.capabilities.getCanvases().get(id);
+        imageData = canvas
+          ?.getContext("2d")
+          ?.getImageData(0, 0, canvas.width, canvas.height);
+      } else if (layer.type === "object") {
+        layer.objects =
+          runtime.capabilities.collectObjectLayerData().get(id) ??
+          layer.objects;
+      }
+
+      layerStack.deleteLayer(id);
+      runtime.capabilities.syncLayers();
+      actions.pushHistory({
+        type: "layer-remove",
+        layer,
+        index,
+        imageData,
+        activeBefore,
+        activeAfter: state.activeLayerId.value,
+      });
+      return true;
     },
 
     toggleVisible(id) {
@@ -418,8 +467,17 @@ export function createEditorSession(): EditorSession {
       layerStack.toggleLocked(id);
     },
 
-    reorderLayers(newOrder) {
-      layerStack.reorderLayers(newOrder);
+    reorderLayers(newOrder, options) {
+      const before = state.layers.value.map((layer) => layer.id);
+      if (!layerStack.reorderLayers(newOrder)) return;
+      if (options?.recordHistory) {
+        runtime.capabilities.syncLayers();
+        actions.pushHistory({
+          type: "layer-reorder",
+          before,
+          after: state.layers.value.map((layer) => layer.id),
+        });
+      }
     },
 
     updateBackgroundLayer(layerId, fillColor) {
@@ -525,11 +583,6 @@ export function createEditorSession(): EditorSession {
     markDirty() {
       state.editRevision.value += 1;
       state.isDirty.value = true;
-    },
-
-    markRasterDirty(layerId) {
-      bumpRasterRevision(layerId);
-      actions.markDirty();
     },
 
     applySettingsDefaults(s) {

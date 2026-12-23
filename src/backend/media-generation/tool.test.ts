@@ -387,7 +387,7 @@ describe("Agent media model selection", () => {
   });
 });
 
-const ref = "agent-asset://self/setting/标准立绘";
+const ref = "agent-asset://source01/setting/标准立绘";
 const privateImage = {
   type: "image" as const,
   id: "agent-asset-entry://self/portrait",

@@ -81,7 +81,9 @@ const structuredSource = computed(
       ?.presetComposition
 );
 
+const chatMessage = ref<InstanceType<typeof ChatMessage> | null>(null);
 const handleClose = () => {
+  if (chatMessage.value?.isSaving) return;
   emit("close");
 };
 
@@ -90,16 +92,18 @@ const handleEdit = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
-  nativeArgumentEdits?: NativeArgumentEdit[]
+  nativeArgumentEdits?: NativeArgumentEdit[],
+  operation?: object
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
-    store.editMessage(
+    return store.editMessage(
       props.message.id,
       newContent,
       attachments,
       props.sessionDetail.id,
       virtualAttachments,
-      ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
+      nativeArgumentEdits,
+      operation
     );
   }
 };
@@ -108,16 +112,18 @@ const handleSaveToBranch = (
   newContent: string | ChatMessageNode["content"],
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
-  nativeArgumentEdits?: NativeArgumentEdit[]
+  nativeArgumentEdits?: NativeArgumentEdit[],
+  operation?: object
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
-    store.createBranchFromEdit(
+    return store.createBranchFromEdit(
       props.message.id,
       newContent,
       attachments,
       props.sessionDetail.id,
       virtualAttachments ? { virtualAttachments } : undefined,
-      ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
+      nativeArgumentEdits,
+      operation
     );
   }
 };
@@ -367,6 +373,7 @@ const chatMessageProps = computed(() => {
         <button
           class="close-btn"
           aria-label="关闭节点详情"
+          :disabled="chatMessage?.isSaving"
           @click="handleClose"
         >
           <X :size="16" />
@@ -394,10 +401,11 @@ const chatMessageProps = computed(() => {
         <template v-else>
           <ChatMessage
             v-if="chatMessageProps"
+            ref="chatMessage"
             v-bind="chatMessageProps"
             :readonly="readonly"
-            @edit="handleEdit"
-            @save-to-branch="handleSaveToBranch"
+            :on-edit="handleEdit"
+            :on-save-to-branch="handleSaveToBranch"
             @regenerate="handleRegenerate"
             @continue="handleContinue"
             @create-branch="handleCreateBranch"

@@ -1,7 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
+import { createPinia, disposePinia } from "pinia";
 import type { Asset } from "@/types/asset-management";
 import type { SheetDraft } from "../sheetPresets";
 import type {
@@ -16,8 +17,10 @@ const disk = vi.hoisted(() => ({
   files: new Map<string, string>(),
   scanFails: false,
   reads: 0,
+  sessionReads: [] as string[],
   writes: 0,
   writeFails: false,
+  partialWriteFails: false,
 }));
 vi.mock("@/platform/core/env", () => ({ hasNativeRuntimeMarker: () => true }));
 vi.mock("@/utils/appPath", () => ({ getAppConfigDir: async () => "C:/audit" }));
@@ -36,11 +39,16 @@ vi.mock("@/platform/native/fs", () => ({
   mkdir: async () => {},
   readTextFile: async (path: string) => {
     disk.reads++;
+    if (path.includes("/sessions/")) disk.sessionReads.push(path);
     if (!disk.files.has(path)) throw Error("missing");
     return disk.files.get(path)!;
   },
   writeTextFile: async (path: string, content: string) => {
     if (disk.writeFails) throw Error("write failed");
+    if (disk.partialWriteFails) {
+      disk.files.set(path, content.slice(0, 12));
+      throw Error("partial write");
+    }
     disk.writes++;
     disk.files.set(path, content);
   },
@@ -73,7 +81,19 @@ vi.mock("@/components/common/LlmModelSelector.vue", () => ({ default: {} }));
 vi.mock("@/utils/outputTokenLimits", () => ({
   getModelOutputTokenInputMax: () => 8192,
 }));
+vi.mock("@/composables/useAssetManager", () => ({
+  assetManagerEngine: {},
+  useAssetManager: () => ({}),
+}));
+vi.mock("./useGalleryPreview", () => ({ useGalleryPreview: () => ({}) }));
+vi.mock("./useMediaGenerationManager", () => ({
+  useMediaGenerationManager: () => ({}),
+}));
+vi.mock("./logic/useMediaGenAILogic", () => ({
+  useMediaGenAILogic: () => ({}),
+}));
 import { DEFAULT_MEDIA_GENERATOR_SETTINGS } from "../config";
+import { useMediaGenStore } from "../stores/mediaGenStore";
 import { useMediaGenPersistence } from "./logic/useMediaGenPersistence";
 import { useMediaStorage } from "./useMediaStorage";
 import { useSessionManager } from "./useSessionManager";
@@ -88,9 +108,18 @@ beforeEach(() => {
   disk.files.clear();
   disk.scanFails = false;
   disk.reads = disk.writes = 0;
+  disk.sessionReads.length = 0;
   disk.writeFails = false;
+  disk.partialWriteFails = false;
 });
-it("skips unchanged saves without reading the file and retries failed writes", async () => {
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const sessionPath = (id: string) =>
+  `C:/audit/media-generator/sessions/${id}.json`;
+
+it("skips unchanged saves and preserves the previous session after a partial write", async () => {
   const storage = useMediaStorage();
   const session = {
     id: "s1",
@@ -101,13 +130,19 @@ it("skips unchanged saves without reading the file and retries failed writes", a
   await storage.saveSession(session);
   expect(disk.writes).toBe(1);
   expect(disk.reads).toBe(0);
+  const path = "C:/audit/media-generator/sessions/s1.json";
+  const previous = disk.files.get(path);
   session.inputPrompt = "second";
-  disk.writeFails = true;
-  await expect(storage.saveSession(session)).rejects.toThrow("write failed");
-  disk.writeFails = false;
+  disk.partialWriteFails = true;
+  await expect(storage.saveSession(session)).rejects.toThrow("partial write");
+  expect(disk.files.get(path)).toBe(previous);
+  disk.partialWriteFails = false;
   await storage.saveSession(session);
   expect(disk.writes).toBe(2);
   expect(disk.reads).toBe(0);
+  await expect(storage.loadSession(session.id)).resolves.toMatchObject({
+    inputPrompt: "second",
+  });
 });
 it("preserves input attachments through lazy load and subsequent persistence", async () => {
   const session = {
@@ -225,6 +260,104 @@ it("rejects a save queued after deletion and keeps later operations usable", asy
     currentSessionId: null,
     sessions: [],
   });
+});
+
+it.each(["startup", "delete"] as const)(
+  "opens the first readable session and saves its edits after %s",
+  async (entry) => {
+    // These cases reopen the session store, leaving the process-wide task pool alone.
+    vi.spyOn(useMediaTaskManager(), "init").mockResolvedValue(undefined);
+    const storage = useMediaStorage();
+    const manager = useSessionManager();
+    const sessions = ["Broken", "First readable", "Unread tail"].map((name) =>
+      manager.createSessionObject(name)
+    );
+    const [broken, firstReadable] = sessions;
+    // The deleted session starts as current, after the three existing candidates.
+    const removed = manager.createSessionObject("Delete me");
+    for (const { index, detail } of [...sessions, removed]) {
+      await storage.persistSession({
+        ...index,
+        ...detail,
+        inputPrompt: index.name,
+      });
+    }
+    await storage.updateCurrentSessionId(
+      entry === "startup" ? broken.index.id : removed.index.id
+    );
+    const brokenPath = sessionPath(broken.index.id);
+    const brokenContent = '{"id":';
+    disk.files.set(brokenPath, brokenContent);
+    const pinia = createPinia();
+    const reopenedPinia = createPinia();
+    vi.useFakeTimers();
+    try {
+      const store = useMediaGenStore(pinia);
+      await store.init();
+      if (entry === "delete") {
+        expect(store.currentSessionId).toBe(removed.index.id);
+        disk.sessionReads.length = 0;
+        expect(await store.deleteSession(removed.index.id)).toBe(true);
+      }
+      const id = firstReadable.index.id;
+      expect(disk.sessionReads).toEqual([brokenPath, sessionPath(id)]);
+      expect(store.currentSessionId).toBe(id);
+      expect(store.inputPrompt).toBe("First readable");
+      expect(store.rootNodeId).toBe(firstReadable.detail.rootNodeId);
+
+      store.inputPrompt = "Edited after recovery";
+      const attachment = { id: "after-recovery" } as Asset;
+      store.attachments = [attachment];
+      await nextTick();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reopened = useMediaGenStore(reopenedPinia);
+      await reopened.init();
+      expect(reopened.currentSessionId).toBe(id);
+      expect(reopened.inputPrompt).toBe("Edited after recovery");
+      expect(reopened.attachments).toEqual([attachment]);
+      expect(reopened.sessions.map((session) => session.id)).toContain(
+        broken.index.id
+      );
+      expect(disk.files.get(brokenPath)).toBe(brokenContent);
+    } finally {
+      disposePinia(reopenedPinia);
+      disposePinia(pinia);
+      vi.useRealTimers();
+    }
+  }
+);
+
+it("creates a usable session when the only remaining history is unreadable", async () => {
+  vi.spyOn(useMediaTaskManager(), "init").mockResolvedValue(undefined);
+  const storage = useMediaStorage();
+  const { index, detail } = useSessionManager().createSessionObject("Broken");
+  await storage.persistSession({ ...index, ...detail }, index.id);
+  const brokenPath = sessionPath(index.id);
+  const brokenContent = '{"id":';
+  disk.files.set(brokenPath, brokenContent);
+
+  const pinia = createPinia();
+  vi.useFakeTimers();
+  try {
+    const store = useMediaGenStore(pinia);
+    await store.init();
+    expect(store.isInitialized).toBe(true);
+    const first = store.currentSession!.id;
+    expect(first).not.toBe(index.id);
+    expect(await store.deleteSession(first)).toBe(true);
+    const replacement = store.currentSession!.id;
+    expect(replacement).not.toBe(first);
+    expect(replacement).not.toBe(index.id);
+    expect(store.inputPrompt).toBe("");
+    expect((await storage.loadSessionsIndex()).currentSessionId).toBe(
+      replacement
+    );
+    expect(disk.files.get(brokenPath)).toBe(brokenContent);
+  } finally {
+    disposePinia(pinia);
+    vi.useRealTimers();
+  }
 });
 
 it("flushes same-tick draft edits before switching and retries a failed flush", async () => {

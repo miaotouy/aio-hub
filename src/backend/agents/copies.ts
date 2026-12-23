@@ -82,6 +82,8 @@ export class AgentCopies {
             "repositoryRevision",
             "presetOrigin",
             "assetCollection",
+            "assetLibraries",
+            "shortId",
             "assetImageAccess",
             "lastUsedAt",
             "knowledgeBaseConfig",

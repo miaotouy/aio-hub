@@ -50,6 +50,12 @@ export const chatSettings = group(
       { sources: [`${settings}/MessageLayoutControl.vue`] }
     ),
     action(
+      "settings.image-width",
+      "调整消息图片宽度",
+      "在「消息外观」调整「图片宽度上限（px）」。",
+      "未指定宽度的正文图片默认最多显示到 640 px。设为 0 时，图片随消息宽度显示。"
+    ),
+    action(
       "settings.rendering",
       "调整长回复渲染和代码块展示",
       "在「渲染设置」查找「启用渲染节流」「代码块默认展开」或「自动渲染 HTML」。",

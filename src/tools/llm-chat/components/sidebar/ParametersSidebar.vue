@@ -20,6 +20,7 @@ import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { ref, computed } from "vue";
 import { useChatParameterActions } from "../../composables/ui/useChatParameterActions";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
@@ -59,6 +60,10 @@ const presetAgentId = computed(
 );
 const presetAgent = computed(() =>
   presetAgentId.value ? agentStore.getAgentById(presetAgentId.value) : null
+);
+provideAgentAssetContext(
+  () => presetAgent.value,
+  () => agentStore.agents
 );
 async function updateAgent(
   agentId: string,

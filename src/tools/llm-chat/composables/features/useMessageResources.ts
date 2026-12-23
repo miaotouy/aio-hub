@@ -6,7 +6,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useImageViewer } from "@/composables/useImageViewer";
-import { writeImage } from "@/platform/native/clipboard";
+import { writePreviewImage } from "@/platform/native/clipboard";
 import { copyFile } from "@/platform/native/fs";
 import { showSaveDialog } from "@/platform/modules/dialog";
 import { toLocalAssetUrl } from "@/platform/modules/assets";
@@ -170,7 +170,7 @@ export function useMessageResources(props: MessageOwner) {
             toolbar: {
               copyImage: async () => {
                 try {
-                  await writeImage((await file.resolve()).path);
+                  await writePreviewImage((await file.resolve()).path);
                   customMessage.success("图片已复制");
                 } catch (error) {
                   errors.error(error, "复制图片失败，请尝试另存为");

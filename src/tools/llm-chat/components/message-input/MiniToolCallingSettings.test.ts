@@ -18,6 +18,9 @@ vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
     persistAgent: state.persist,
   }),
 }));
+vi.mock("@/services/tool-catalog", () => ({
+  toolCatalog: { error: ref(), refresh: vi.fn(async () => {}) },
+}));
 vi.mock("@/stores/tools", () => ({ useToolsStore: () => ({ tools: [] }) }));
 vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
   useToolCalling: () => ({ getDiscoveredMethods: () => state.tools }),

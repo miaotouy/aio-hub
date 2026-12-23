@@ -24,6 +24,7 @@
 </template>
 
 <script setup lang="ts">
+import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { computed, inject, type ComputedRef } from "vue";
 import DOMPurify from "dompurify";
 import { artifactScopeKey } from "../../composables/artifactScope";
@@ -50,6 +51,7 @@ const props = defineProps<{
 const containerId = props.id || generateSimpleId("html-block");
 
 // 注入当前 Agent（由 MessageContent 提供，用于解析 agent-asset:// URL）
+const { libraries: assetLibraries } = useAgentAssetContext();
 const assetBindings = inject<ComputedRef<
   import("@/shared/agents/asset-bindings").AgentAssetBindings | undefined
 > | null>("messageAssetBindings", null);
@@ -317,7 +319,8 @@ const sanitizedContent = computed(() => {
     ? processMessageAssetsSync(
         prepared,
         currentAgent?.value,
-        assetBindings?.value
+        assetBindings?.value,
+        assetLibraries.value
       )
     : prepared;
   return DOMPurify.sanitize(content, config);

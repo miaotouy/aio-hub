@@ -119,6 +119,10 @@ let pendingPropsValueDuringComposition: string | null = null;
 let lastEmittedValue = props.value;
 
 const editableConf = new Compartment();
+const editability = (disabled: boolean) => [
+  EditorView.editable.of(!disabled),
+  EditorState.readOnly.of(disabled),
+];
 const themeConf = new Compartment();
 const placeholderConf = new Compartment();
 const { isDark } = useTheme();
@@ -431,7 +435,7 @@ onMounted(() => {
             })
           )
       ),
-      editableConf.of(EditorView.editable.of(!props.disabled)),
+      editableConf.of(editability(props.disabled)),
       themeConf.of(isDark.value ? vscodeDark : vscodeLight),
       highlightSelectionMatches(),
       search({ top: true }),
@@ -578,7 +582,7 @@ watch(
   (disabled) => {
     if (view.value && !isDestroyed) {
       view.value.dispatch({
-        effects: editableConf.reconfigure(EditorView.editable.of(!disabled)),
+        effects: editableConf.reconfigure(editability(disabled)),
       });
     }
   }

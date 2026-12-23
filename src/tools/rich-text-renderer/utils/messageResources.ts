@@ -57,6 +57,14 @@ export function mediaLoadError(source: string) {
     : "无法加载媒体，请检查会话工作区中的文件和访问权限";
 }
 
+/** Show the original destination even when navigation is delegated to the host. */
+export function linkDetails(href: string, title?: string | null) {
+  const label = title?.trim();
+  if (!href || href.startsWith("#") || /^(?:data|blob):/i.test(href))
+    return label;
+  return label && label !== href ? `${label}\n${href}` : href;
+}
+
 /** Move local destinations out of navigation attributes before V1 sanitization. */
 export function prepareResourceHtml(
   html: string,
@@ -72,6 +80,13 @@ export function prepareResourceHtml(
     const link = element.localName === "a";
     const attr = link ? "href" : "src";
     const source = element.getAttribute(attr)!.trim();
+    if (link) {
+      const title = linkDetails(source, element.getAttribute("title"));
+      if (title) {
+        element.setAttribute("title", title);
+        changed = true;
+      }
+    }
     if (link ? isResourceLink(source) : isResourceMedia(source)) {
       changed = true;
       element.setAttribute("data-message-resource", source);
@@ -108,16 +123,40 @@ function loadImage(img: HTMLImageElement, resources: MessageResources) {
     img.src = url;
   }, fail);
 }
+function markExplicitImageWidth(img: HTMLImageElement) {
+  const { style } = img;
+  img.toggleAttribute(
+    "data-explicit-image-width",
+    !!(
+      style.width ||
+      style.minWidth ||
+      style.maxWidth ||
+      style.inlineSize ||
+      style.minInlineSize ||
+      style.maxInlineSize
+    )
+  );
+}
+
 export const vResourceMedia: Directive<
   HTMLElement,
   MessageResources | undefined
 > = (element, binding) => {
   const resources = binding.value;
-  if (!resources) return;
   if (binding.modifiers.single) {
-    if (element instanceof HTMLImageElement) loadImage(element, resources);
+    if (element instanceof HTMLImageElement) {
+      markExplicitImageWidth(element);
+      if (resources) loadImage(element, resources);
+    }
     return;
   }
+  for (const img of element.querySelectorAll<HTMLImageElement>(
+    "img[style], img[data-explicit-image-width], img[data-message-resource]"
+  )) {
+    markExplicitImageWidth(img);
+    if (resources) loadImage(img, resources);
+  }
+  if (!resources) return;
   for (const media of element.querySelectorAll<
     HTMLMediaElement | HTMLSourceElement
   >(
@@ -146,8 +185,4 @@ export const vResourceMedia: Directive<
       }
     );
   }
-  for (const img of element.querySelectorAll<HTMLImageElement>(
-    "img[data-message-resource]"
-  ))
-    loadImage(img, resources);
 };

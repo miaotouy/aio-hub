@@ -474,9 +474,9 @@ function startRename(project: SketchProject) {
   showRenameDialog.value = true;
 }
 
-function handleRename() {
-  if (renameForm.name.trim()) {
-    ctx.lifecycle.renameProject(renameForm.id, renameForm.name.trim());
+async function handleRename() {
+  const name = renameForm.name.trim();
+  if (name && await ctx.lifecycle.renameProject(renameForm.id, name)) {
     showRenameDialog.value = false;
   }
 }

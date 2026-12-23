@@ -25,7 +25,7 @@ Root
 
 窗口 [`useGraphActions`](../../composables/visualization/useGraphActions.ts) 将编辑、删除、启用切换、复制分支、移动和嫁接交给会话命令适配器。已保存会话通过 `sessions.mutateTree` 携带目标、操作身份和预期版本提交；[`SessionRepository`](../../../../backend/chat/repository.ts) 在后台执行共享[树变换](../../../../shared/chat/treeMutations.ts)，检查完整性并事务提交内容、索引、历史与回执。
 
-编辑表单在接受成功后关闭；版本冲突或保存失败时保留草稿。新建的本地会话草稿使用相同纯函数，首次发送时提升为正式会话。具体接受与历史边界见[数据持久化](./data-persistence.md)和[撤销／重做](./undo-redo-system.md)。
+消息列表和树图详情共用普通编辑表单。直接保存和保存到分支均在收到本次提交的确认后关闭。等待期间编辑控件进入只读状态，暂时停用取消。版本冲突或保存失败后恢复编辑并保留草稿。新建的本地会话草稿使用相同纯函数，首次发送时提升为正式会话。具体接受与历史边界见[数据持久化](./data-persistence.md)和[撤销／重做](./undo-redo-system.md)。
 
 [`useNodeManager`](../../composables/session/useNodeManager.ts) 保留本地树操作与共享算法适配；[`useBranchManager`](../../composables/session/useBranchManager.ts) 专门维护窗口阅读导航。
 

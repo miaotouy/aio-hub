@@ -1,6 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { upgradeFields } from "../../shared/agents/exchange-policy";
+import {
+  rewriteAgentAssetReferences,
+  upgradeFields,
+} from "../../shared/agents/exchange-policy";
+import {
+  isAgentShortId,
+  parseQualifiedAssetNamespace,
+  qualifiedAssetNamespace,
+  type AgentAssetExchangeMetadata,
+  type AgentAssetIdentity,
+} from "../../shared/agents/exchange-format";
 import { mergeAgentModuleConfig } from "../../shared/agents/module-contributions";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { normalizePresetGroupState } from "@aiohub/agent-preset-core";
@@ -16,6 +26,81 @@ import {
   DEFAULT_AGENT_KNOWLEDGE_ACCESS,
   normalizeAgentKnowledgeAccess,
 } from "../../shared/agents/knowledge-access";
+
+export interface ImportedAssetNamespace extends AgentAssetIdentity {
+  entries: ReadonlyMap<string, string | null>;
+}
+
+export function remapImportedAssetReferences(
+  agent: ChatAgent,
+  config: Partial<ChatAgent>,
+  exchange: AgentAssetExchangeMetadata,
+  own: ImportedAssetNamespace,
+  members: ReadonlyMap<string, ImportedAssetNamespace | null>,
+  local: ReadonlyMap<string, AgentAssetIdentity>
+) {
+  const dependencies = new Map<string, AgentAssetIdentity | null>();
+  for (const identity of exchange.assetDependencies ?? []) {
+    if (!identity.shortId) continue;
+    const previous = dependencies.get(identity.shortId);
+    if (previous === undefined || previous?.agentId !== identity.agentId)
+      dependencies.set(
+        identity.shortId,
+        previous === undefined ? identity : null
+      );
+  }
+  const member = (id: string) =>
+    id === exchange.assetNamespace?.agentId ? own : members.get(id);
+  const incoming = {
+    description:
+      config.description === undefined ? undefined : agent.description,
+    visualGuideline:
+      config.visualGuideline === undefined ? undefined : agent.visualGuideline,
+    presetMessages:
+      config.presetMessages === undefined ? undefined : agent.presetMessages,
+    greetings: config.greetings === undefined ? undefined : agent.greetings,
+  };
+  const references = new Set<string>();
+  rewriteAgentAssetReferences(
+    incoming,
+    (value, binding) => {
+      const identity =
+        binding ??
+        parseQualifiedAssetNamespace(value) ??
+        (value === exchange.assetNamespace?.shortId
+          ? exchange.assetNamespace
+          : dependencies.get(value));
+      if (!identity) return isAgentShortId(value) ? `unbound~${value}` : value;
+      const target = member(identity.agentId);
+      if (target?.shortId) references.add(target.shortId);
+      return (
+        target?.shortId ??
+        local.get(identity.agentId)?.shortId ??
+        qualifiedAssetNamespace(identity)
+      );
+    },
+    (binding) => {
+      const target = member(binding.agentId);
+      const entryId = target?.entries.get(binding.entryId);
+      if (target && entryId) {
+        const { agentId, shortId, name } = target;
+        return { agentId, entryId, shortId, name };
+      }
+      const display =
+        local.get(binding.agentId) ??
+        exchange.assetDependencies?.find(
+          ({ agentId }) => agentId === binding.agentId
+        );
+      return { ...display, ...binding };
+    }
+  );
+  if (incoming.description !== undefined)
+    agent.description = incoming.description;
+  if (incoming.visualGuideline !== undefined)
+    agent.visualGuideline = incoming.visualGuideline;
+  return references;
+}
+
 export function sanitizeImportedAgent(agent: Partial<ChatAgent>): ChatAgent {
   const source = structuredClone(agent) as ChatAgent;
   delete source.repositoryRevision;

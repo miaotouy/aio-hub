@@ -15,8 +15,9 @@
 -->
 
 <script setup lang="ts">
-import { inject, computed } from "vue";
+import { inject, computed, type ShallowRef } from "vue";
 import AvatarSelector from "@/components/common/AvatarSelector.vue";
+import type { AgentAvatarDraft } from "../../../services/agentAvatarDraft";
 import { AgentCategoryLabels } from "../../../../../shared/agents/types";
 import { useAgentStore } from "../../../stores/agentStore";
 import {
@@ -29,15 +30,31 @@ const charMacro = "{{char}}";
 
 const editForm = inject<any>("agent-edit-form");
 const agent = inject<any>("agent-instance");
+const avatarDraft =
+  inject<ShallowRef<AgentAvatarDraft | undefined>>("agent-avatar-draft");
 const agentStore = useAgentStore();
 
+const avatarAgentId = computed(() =>
+  avatarDraft ? avatarDraft.value?.agentId : agent?.id
+);
 const agentStorageSubdirectory = computed(() =>
-  agent?.id ? getAgentStorageSubdirectory(agent.id) : ""
+  avatarAgentId.value ? getAgentStorageSubdirectory(avatarAgentId.value) : ""
 );
 
+const avatarFileDraft = computed(() => {
+  const draft = avatarDraft?.value;
+  if (!draft) return;
+  return {
+    stage: (input: string | Blob, extension: string) =>
+      draft.stage(input, extension, editForm),
+    markRemoval: (filename: string) => draft.markRemoval(filename, editForm),
+    preview: draft.preview,
+  };
+});
+
 const resolveAvatarSrc = (icon: string) => {
-  if (!agent?.id) return icon;
-  return resolveAgentAvatarPath({ id: agent.id, icon }) ?? icon;
+  const id = avatarAgentId.value;
+  return id ? (resolveAgentAvatarPath({ id, icon }) ?? icon) : icon;
 };
 
 // 从所有 agent 中提取的不重复标签列表
@@ -74,6 +91,10 @@ const allTags = computed(() => {
       </div>
     </el-form-item>
 
+    <el-form-item v-if="editForm.shortId" label="素材库短 ID">
+      <code>{{ editForm.shortId }}</code>
+    </el-form-item>
+
     <el-form-item label="配置版本" data-setting-id="agentVersion">
       <el-input v-model="editForm.agentVersion" placeholder="例如 1.0.0" />
       <div class="setting-hint">智能体配置的版本号，用于识别和升级对比。</div>
@@ -83,9 +104,10 @@ const allTags = computed(() => {
       <AvatarSelector
         v-model="editForm.icon"
         v-model:avatar-history="editForm.avatarHistory"
-        :entity-id="agent?.id"
+        :entity-id="avatarAgentId"
         :storage-subdirectory="agentStorageSubdirectory"
         :resolve-avatar-src="resolveAvatarSrc"
+        :file-draft="avatarFileDraft"
         :name-for-fallback="editForm.name"
       />
     </el-form-item>

@@ -843,7 +843,8 @@ function createMessageActions(msg: ChatMessageNode) {
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
       virtualAttachments?: ChatMessageNode["virtualAttachments"],
-      nativeArgumentEdits?: NativeArgumentEdit[]
+      nativeArgumentEdits?: NativeArgumentEdit[],
+      operation?: object
     ) =>
       guardedStore.editMessage(
         msg.id,
@@ -851,13 +852,15 @@ function createMessageActions(msg: ChatMessageNode) {
         attachments,
         scopedSessionId.value,
         virtualAttachments,
-        ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
+        nativeArgumentEdits,
+        operation
       ),
     "save-to-branch": (
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
       virtualAttachments?: ChatMessageNode["virtualAttachments"],
-      nativeArgumentEdits?: NativeArgumentEdit[]
+      nativeArgumentEdits?: NativeArgumentEdit[],
+      operation?: object
     ) =>
       changeBranch(msg, () =>
         guardedStore.createBranchFromEdit(
@@ -866,7 +869,8 @@ function createMessageActions(msg: ChatMessageNode) {
           attachments,
           scopedSessionId.value,
           virtualAttachments ? { virtualAttachments } : undefined,
-          ...(nativeArgumentEdits ? [nativeArgumentEdits] as const : [])
+          nativeArgumentEdits,
+          operation
         )
       ),
     abort: () => guardedStore.abortNodeGeneration(msg.id),

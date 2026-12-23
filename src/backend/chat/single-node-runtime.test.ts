@@ -2417,6 +2417,28 @@ it.each(["legacy", "local", "asset"] as const)(
         async () => "approved" as const
       );
     };
+    const first = await run();
+    expect(first).toMatchObject({ status: "complete", iterations: 2 });
+    const saved = (await backend.sessions.get("session"))!;
+    const tool = Object.values(saved.detail.nodes).find(
+      ({ role }) => role === "tool"
+    )!;
+    expect(tool.localMedia).toEqual([
+      expect.objectContaining({ type: "image", vcpToolAttachment: true }),
+    ]);
+    const assetLabel = `asset_id: ${tool.localMedia![0].id}`;
+    if (source === "asset") {
+      expect(tool.localMedia![0].assetPath).toBeTruthy();
+      const preview = await runtime.chatContexts!.preview({
+        requestId: crypto.randomUUID(),
+        sessionId: "session",
+        targetNodeId: first.nodeId,
+        agent: { id: "agent" },
+      });
+      expect(JSON.stringify(preview?.nativeRequestMessages)).toContain(
+        assetLabel
+      );
+    }
     const verify = (index: number, url = dataUrl) => {
       const messages = requestBody(index).messages;
       const receipt = messages.findIndex(
@@ -2433,18 +2455,14 @@ it.each(["legacy", "local", "asset"] as const)(
           { type: "image_url", image_url: { url } },
         ]),
       });
+      if (source === "asset") {
+        expect(messages[receipt + 1].content).toContainEqual({
+          type: "text",
+          text: expect.stringContaining(assetLabel),
+        });
+      }
     };
-    const first = await run();
-    expect(first).toMatchObject({ status: "complete", iterations: 2 });
     verify(1);
-    const saved = (await backend.sessions.get("session"))!;
-    const tool = Object.values(saved.detail.nodes).find(
-      ({ role }) => role === "tool"
-    )!;
-    expect(tool.localMedia).toEqual([
-      expect.objectContaining({ type: "image", vcpToolAttachment: true }),
-    ]);
-    if (source === "asset") expect(tool.localMedia![0].assetPath).toBeTruthy();
     const updated =
       source === "local"
         ? Buffer.from(pngFixture(16, 10, () => [20, 120, 150, 255]).buffer)
@@ -6760,7 +6778,8 @@ it("retains a concurrent saved edit when input preparation loses its expected se
 });
 async function heldToolLoop(
   followUp?: typeof frames,
-  defaultAutoApprove = true
+  defaultAutoApprove = true,
+  toolRelease?: Promise<void>
 ) {
   const backend = runtime.backend!,
     agent = (await backend.agents.get("agent"))!;
@@ -6787,7 +6806,10 @@ async function heldToolLoop(
           agentCallable: true,
           parameters: [{ name: "text", type: "string", required: true }],
         },
-        invoke: (args) => String(args.text),
+        invoke: async (args) => {
+          await toolRelease;
+          return String(args.text);
+        },
       },
     ],
   });
@@ -6818,6 +6840,32 @@ async function heldToolLoop(
   };
   return { entered, release };
 }
+it("publishes the tool start time while running and settles with the measured duration", async () => {
+  const finish = deferred<void>();
+  const held = await heldToolLoop(undefined, true, finish.promise);
+  const receipt = await generations.submit(await generationCommand());
+  const readCall = async () => {
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    return Object.values(nodes).find((node) => node.role === "tool")?.metadata
+      ?.toolCalls?.[0];
+  };
+  const before = Date.now();
+  held.release.resolve();
+  try {
+    await expect.poll(readCall).toMatchObject({
+      status: "executing",
+      startedAt: expect.any(Number),
+    });
+    const startedAt = (await readCall())!.startedAt!;
+    expect(startedAt).toBeGreaterThanOrEqual(before);
+    const elapsed = Date.now() - startedAt;
+    finish.resolve();
+    await completed(receipt.id);
+    expect((await readCall())!.durationMs).toBeGreaterThanOrEqual(elapsed);
+  } finally {
+    finish.resolve();
+  }
+});
 it.each([true, false])(
   "saves the tool result and applies the generation's silent choice after approval (stop: %s)",
   async (stop) => {

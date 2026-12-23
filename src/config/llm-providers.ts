@@ -88,6 +88,65 @@ function aggregateRoutingConfigFields(type: ProviderType): SettingItem[] {
   }));
 }
 
+const responsesGroup = {
+  name: "openai-responses-context",
+  title: "OpenAI Responses · 缓存与推理",
+};
+
+export const responsesConfigFields: SettingItem[] = [
+  {
+    id: "responses-cache-retention",
+    label: "提示缓存时长",
+    component: "ElSelect",
+    modelPath: "responsesCacheRetention",
+    defaultValue: "default",
+    groupCollapsible: responsesGroup,
+    options: [
+      { label: "跟随上游", value: "default" },
+      { label: "30 分钟 · GPT-5.6 及以后", value: "30m" },
+      {
+        label: "12 小时 · GPT-5.6 及以后",
+        value: "12h",
+        description: "OpenAI 的 12 小时缓存写入单价是 30 分钟档的两倍。",
+      },
+      { label: "内存缓存 · 旧版接口", value: "in_memory" },
+      { label: "最长 24 小时 · 旧版接口", value: "24h" },
+    ],
+    hint: "仅对 Responses 请求生效。实际保留时间和计费取决于模型与渠道。",
+    keywords: "OpenAI Responses prompt cache 缓存时长",
+  },
+  {
+    id: "responses-replay",
+    label: "历史推理回送",
+    component: "ElSelect",
+    modelPath: "responsesReasoningReplay",
+    defaultValue: "all",
+    groupCollapsible: responsesGroup,
+    options: [
+      { label: "完整回送", value: "all" },
+      { label: "仅当前回合", value: "current" },
+      { label: "当前和上一回合", value: "previous" },
+    ],
+    hint: "每次用户发言开启新回合。精简回送保留正文、工具调用和结果，当前回合的推理始终完整发送。",
+    keywords: "OpenAI Responses reasoning replay 历史推理回送",
+  },
+  {
+    id: "responses-reasoning-context",
+    label: "上游推理范围",
+    component: "ElSelect",
+    modelPath: "responsesReasoningContext",
+    defaultValue: "default",
+    groupCollapsible: responsesGroup,
+    options: [
+      { label: "跟随上游", value: "default" },
+      { label: "仅当前回合", value: "current_turn" },
+      { label: "所有可用回合", value: "all_turns" },
+    ],
+    hint: "指定模型可使用哪些已回送的推理。渠道兼容性未知时，建议跟随上游。",
+    keywords: "OpenAI Responses reasoning context 推理范围",
+  },
+];
+
 /**
  * 支持的 LLM 服务提供商类型列表
  */

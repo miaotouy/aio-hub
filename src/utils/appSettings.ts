@@ -42,23 +42,6 @@ export interface WallpaperTileOptions {
   rotation?: number; // 旋转角度 (0-360)
 }
 
-// 内置壁纸定义
-export interface BuiltinWallpaper {
-  name: string;
-  filename: string;
-  previewUrl?: string; // 可选的预览图 URL
-}
-
-export const BUILTIN_WALLPAPERS: BuiltinWallpaper[] = [
-  { name: "抽象几何", filename: "abstract-shapes.png" },
-  { name: "云海奇峰", filename: "cloud-peaks.png" },
-  { name: "科技网格", filename: "tech-grid.png" },
-  { name: "极光夜空", filename: "aurora-night.png" },
-  { name: "霓虹锦鲤", filename: "neon-koi.png" },
-  { name: "虚空书阁", filename: "void-library.png" },
-  { name: "林间微趣", filename: "micro-forest.png" },
-];
-
 // 分类栏布局位置：左侧、右侧、上方、下方
 export type HomeCategoryLayout = "left" | "right" | "top" | "bottom";
 
@@ -100,6 +83,9 @@ export interface AppearanceSettings {
   wallpaperMode: WallpaperMode; // 壁纸模式：静态或轮播
   wallpaperSource: WallpaperSource; // 壁纸来源：内置或自定义
   builtinWallpaperName?: string; // 内置壁纸文件名
+  builtinWallpaperAutoSelectNew?: boolean;
+  builtinWallpaperSelection?: Record<string, boolean>; // 按稳定 ID 保存，含已取消的图片
+  builtinWallpaperSlideshowId?: string; // 恢复轮播时优先于旧版索引
   wallpaperPath: string; // 静态壁纸的图片路径
   wallpaperSlideshowPath: string; // 目录轮播的目录路径
   wallpaperSlideshowInterval: number; // 轮播间隔（分钟）
@@ -232,7 +218,8 @@ export const defaultAppearanceSettings: AppearanceSettings = {
   enableWallpaper: false, // 默认关闭壁纸
   wallpaperMode: "static",
   wallpaperSource: "builtin", // 默认使用内置壁纸
-  builtinWallpaperName: "abstract-shapes.png", // 默认内置壁纸
+  builtinWallpaperAutoSelectNew: true,
+  builtinWallpaperName: "abstract-shapes.webp", // 默认内置壁纸
   wallpaperPath: "", // 默认为空，使用纯色主题背景
   wallpaperSlideshowPath: "", // 目录轮播路径
   wallpaperSlideshowInterval: 30, // 30分钟切换

@@ -17,12 +17,15 @@
  * 负责 Profile 的选择、创建、删除、自动保存
  */
 import { ref, computed, watch } from "vue";
-import { normalizeDeepSeekProfile } from "@aiohub/llm-core";
+import {
+  isAggregateChannelType,
+  normalizeDeepSeekProfile,
+} from "@aiohub/llm-core";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { useDraftAutoSave } from "@/composables/useDraftAutoSave";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import { providerTypes } from "@/config/llm-providers";
+import { providerTypes, responsesConfigFields } from "@/config/llm-providers";
 import type { LlmProfile, ProviderType } from "@/types/llm-profiles";
 import type { LlmPreset } from "@/config/llm-presets";
 import { getAioDefaultHeaders } from "../config/customHeadersPresets";
@@ -88,8 +91,18 @@ export function useProfileEditor() {
 
   // 当前渠道特有的配置字段
   const currentConfigFields = computed(() => {
-    const typeInfo = getProviderTypeInfo(editForm.value.type);
-    return typeInfo?.configFields || [];
+    const { type, models } = editForm.value;
+    const fields = getProviderTypeInfo(type)?.configFields ?? [];
+    const supportsResponses =
+      type === "openai-responses" ||
+      type === "openai" ||
+      type === "openai-compatible" ||
+      isAggregateChannelType(type) ||
+      models.some(
+        (model) =>
+          model.routing?.bindings?.chat?.adapterId === "openai-responses"
+      );
+    return supportsResponses ? [...fields, ...responsesConfigFields] : fields;
   });
 
   // 获取提供商类型信息

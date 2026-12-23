@@ -54,12 +54,13 @@ export interface ToolCallCycleResult {
 
 export type ToolApprovalResult = "approved" | "rejected";
 
-/** Optional navigation identity from an admitted local sub-agent call. */
+/** Live timestamps use the same origin as the final execution receipt. */
 export type ToolStatusObserver = (
   requestId: string,
   status: ToolCallStatus,
   dispatch?: { taskId: string; childSessionId: string },
-  callIndex?: number
+  callIndex?: number,
+  timing?: { startedAt: number } | { durationMs: number }
 ) => void;
 
 /** 从安全策略检查到审批入口透传的实际执行上下文。 */

@@ -11,7 +11,7 @@
 | **快速模式**       | 静态文章、博客、文档，直接获取 HTML 并提取正文 | 可按站点选择身份卡片和配方                              |
 | **智能模式**       | 需要 JavaScript 渲染、等待加载的动态页面       | 使用本机浏览器环境，按需要配置身份和配方                |
 | **Jina Reader**    | 交给云端服务提取正文                           | 在偏好设置中配置 Jina；可留空密钥使用服务提供的匿名额度 |
-| **DeepSeek Fetch** | 通过已配置的 DeepSeek 渠道提取 Markdown 正文   | 在网页搜索或偏好设置中选择、配置 DeepSeek 渠道                  |
+| **DeepSeek Fetch** | 通过已配置的 DeepSeek 渠道提取 Markdown 正文   | 在网页搜索或偏好设置中选择、配置 DeepSeek 渠道          |
 | **交互配方**       | 手动选择正文区域、排除元素、编排页面动作       | 加载页面后配置规则并保存配方                            |
 
 快速模式、智能模式和 Jina Reader 支持 Markdown、纯文本、HTML、JSON；DeepSeek Fetch 输出 Markdown。切换引擎时，输出格式会按引擎能力选择。
@@ -51,9 +51,10 @@ Jina Reader 和 DeepSeek Fetch 由云端服务处理目标网址。站点身份�
 
 结果已经包含正文时，「查看正文」会直接复用已有内容；只有摘要时，「提取正文」会通过 DeepSeek Fetch 请求正文，并将结果送入蒸馏工作台。
 
-搜索框支持输入站点、语言和日期等限定条件，例如：
+搜索词最多可输入 10,000 个 Unicode 字符，空格、引号和站点等限定条件都计入长度。例如：
 
 - 在特定站点搜索：`site:example.com 关键词`
+- 在多个站点搜索：`关键词 site:example.com OR site:example.org`
 - 按语言搜索：`lang:zh 关键词`
 - 限定起始日期：`after:2026-10-01 关键词`
 

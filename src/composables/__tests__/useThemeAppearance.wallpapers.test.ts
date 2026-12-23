@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   defaults: {
     enableWallpaper: true,
     wallpaperMode: "slideshow",
+    builtinWallpaperName: "neon-koi.png",
+    builtinWallpaperSlideshowIndex: 3,
     wallpaperSource: "custom",
     wallpaperSlideshowPath: "C:/app/wallpapers",
     wallpaperSlideshowInterval: 1,
@@ -28,7 +30,6 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@/utils/appSettings", () => ({
   defaultAppearanceSettings: state.defaults,
-  BUILTIN_WALLPAPERS: [],
 }));
 vi.mock("@/utils/wallpaperAssets", () => ({
   WALLPAPER_DIRECTORY_CHANGED: "wallpaper-directory-changed",
@@ -149,6 +150,73 @@ it("applies a wallpaper selected in another window and saves it after stopping p
       wallpaperPath: path,
     }),
   });
+});
+
+it("restores old PNG names and original indices, including new images in the pool", async () => {
+  const theme = useThemeAppearance();
+  theme.updateAppearanceSetting({ wallpaperSource: "builtin" });
+  await nextTick();
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/neon-koi.webp");
+  theme.updateAppearanceSetting({ wallpaperMode: "slideshow" });
+  await nextTick();
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/aurora-night.webp");
+  expect(theme.currentWallpaperList.value).toContain(
+    "/wallpapers/courier.webp"
+  );
+});
+
+it("filters both orders, preserves the active ID and keeps empty selection out of static mode", async () => {
+  const theme = useThemeAppearance();
+  const selection = Object.fromEntries(
+    Object.keys(theme.appearanceSettings.value.builtinWallpaperSelection!).map(
+      (id) => [id, ["courier", "aurora-night"].includes(id)]
+    )
+  );
+  theme.updateAppearanceSetting({ builtinWallpaperSelection: selection });
+  await nextTick();
+  expect(theme.currentWallpaperList.value).toEqual([
+    "/wallpapers/courier.webp",
+    "/wallpapers/aurora-night.webp",
+  ]);
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/aurora-night.webp");
+  theme.toggleShuffle();
+  await nextTick();
+  theme.playNextWallpaper();
+  await nextTick();
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/courier.webp");
+  expect(theme.appearanceSettings.value.builtinWallpaperSlideshowId).toBe(
+    "courier"
+  );
+  theme.updateAppearanceSetting({
+    builtinWallpaperSelection: { ...selection, courier: false },
+  });
+  await nextTick();
+  expect(theme.currentWallpaperList.value).toEqual([
+    "/wallpapers/aurora-night.webp",
+  ]);
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/aurora-night.webp");
+  theme.updateAppearanceSetting({
+    builtinWallpaperSelection: {
+      ...selection,
+      courier: false,
+      "aurora-night": false,
+    },
+  });
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(theme.currentWallpaper.value).toBe("");
+  expect(theme.currentWallpaperList.value).toEqual([]);
+  theme.selectBuiltinWallpaper("courier.webp");
+  expect(theme.appearanceSettings.value.wallpaperMode).toBe("slideshow");
+  theme.updateAppearanceSetting({ wallpaperMode: "static" });
+  await nextTick();
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/neon-koi.webp");
+  theme.updateAppearanceSetting({
+    wallpaperMode: "slideshow",
+    builtinWallpaperSelection: selection,
+  });
+  await nextTick();
+  expect(theme.currentWallpaper.value).toBe("/wallpapers/aurora-night.webp");
 });
 
 it("releases wallpaper subscriptions during cleanup", () => {

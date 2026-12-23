@@ -856,7 +856,7 @@ export async function runChatOrchestration(
                 });
               }
             : undefined,
-          (requestId, status, dispatch, callIndex) => {
+          (requestId, status, dispatch, callIndex, timing) => {
             if (toolPlan?.compaction && callIndex !== undefined)
               callIndex = preParsedRequests.indexOf(
                 businessRequests[callIndex]
@@ -883,6 +883,7 @@ export async function runChatOrchestration(
                   )
                     return;
                   tc.status = status;
+                  if (timing) Object.assign(tc, timing);
                   if (dispatch)
                     tc.resultMetadata = {
                       ...tc.resultMetadata,

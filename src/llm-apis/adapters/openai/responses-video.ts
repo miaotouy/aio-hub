@@ -50,6 +50,17 @@ function addUsage(previous: LlmResponse["usage"], next: LlmResponse["usage"]) {
     ...fields,
     input_tokens_details: {
       cached_tokens: fields["input_tokens_details.cached_tokens"],
+      cache_write_tokens: fields["input_tokens_details.cache_write_tokens"],
+      cache_write_tokens_details: {
+        ttl_30m_tokens:
+          fields[
+            "input_tokens_details.cache_write_tokens_details.ttl_30m_tokens"
+          ],
+        ttl_12h_tokens:
+          fields[
+            "input_tokens_details.cache_write_tokens_details.ttl_12h_tokens"
+          ],
+      },
     },
     output_tokens_details: {
       reasoning_tokens: fields["output_tokens_details.reasoning_tokens"],

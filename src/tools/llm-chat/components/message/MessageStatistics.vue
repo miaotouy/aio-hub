@@ -120,6 +120,12 @@ const statistics = computed(() => {
         details.cacheWrite5mTokens !== undefined
           ? `5 分钟：${exactNumber(details.cacheWrite5mTokens)} tokens`
           : undefined,
+        details.cacheWrite30mTokens !== undefined
+          ? `30 分钟：${exactNumber(details.cacheWrite30mTokens)} tokens`
+          : undefined,
+        details.cacheWrite12hTokens !== undefined
+          ? `12 小时：${exactNumber(details.cacheWrite12hTokens)} tokens`
+          : undefined,
         details.cacheWrite1hTokens !== undefined
           ? `1 小时：${exactNumber(details.cacheWrite1hTokens)} tokens`
           : undefined,

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronRight, Layers, Loader2 } from "lucide-vue-next";
 import type { MessageProcessSlot } from "../../utils/messageProcesses";
 import { provideProcessStepViewport } from "../../composables/ui/useProcessStepViewport";
+import ToolDuration from "./ToolDuration.vue";
 
 const props = defineProps<{ process: MessageProcessSlot }>();
 const emit = defineEmits<{ toggle: [element: HTMLElement] }>();
@@ -128,6 +129,11 @@ onBeforeUnmount(() => observer?.disconnect());
       <span class="process-title" :title="process.title">{{
         process.title
       }}</span>
+      <ToolDuration
+        v-if="process.runningCalls"
+        :calls="process.runningCalls"
+        title="执行中工具的耗时合计"
+      />
       <ChevronRight class="process-chevron" :size="13" />
     </button>
     <div

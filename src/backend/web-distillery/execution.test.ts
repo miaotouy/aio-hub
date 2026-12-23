@@ -153,6 +153,27 @@ function fixture() {
     readConfig,
   };
 }
+it("sends the full Unicode search through the task runtime even when its preview must be shortened", async () => {
+  const f = fixture();
+  const r = await runtime(f);
+  const args = {
+    query: "🌏".repeat(10_000),
+    originalQuestion: "问".repeat(10_000),
+  };
+  try {
+    const receipt = await r.tools.submitUser({
+      operationId: crypto.randomUUID(),
+      toolId: "web-distillery",
+      method: "searchWeb",
+      args,
+    });
+    const task = await r.client.waitForTask(receipt.id);
+    expect(task.status).toBe("completed");
+    expect(f.cloud.searchDeepSeek.mock.calls[0][0]).toEqual(args);
+  } finally {
+    await r.close();
+  }
+});
 it("pairs search summaries with their sources and includes page content only on request", async () => {
   const f = fixture();
   const item = {

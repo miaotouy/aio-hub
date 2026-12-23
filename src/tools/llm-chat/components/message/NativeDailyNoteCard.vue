@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUpdate, onUpdated, ref } from "vue";
-import { BookOpen, ChevronRight, Sparkles } from "lucide-vue-next";
+import { useResizeObserver } from "@vueuse/core";
+import {
+  BookOpen,
+  Check,
+  ChevronRight,
+  Folder,
+  NotebookPen,
+  PenLine,
+  Sparkles,
+  Tags,
+} from "lucide-vue-next";
 import NativeRecordMarkdown from "@/tools/rich-text-renderer/components/nodes/NativeRecordMarkdown.vue";
 import { useRecordReading } from "../../composables/ui/useMessageReadingState";
 import type { MessageResources } from "@/tools/rich-text-renderer/utils/messageResources";
@@ -31,6 +41,10 @@ const props = defineProps<{
 }>();
 
 const kind = computed(() => nativeRecordKind(props.toolId, props.methodName));
+const icon = computed(() => {
+  if (kind.value === "recall") return Sparkles;
+  return props.methodName === "update" ? NotebookPen : BookOpen;
+});
 const preview = computed(() =>
   readRecordArguments(
     props.raw,
@@ -70,6 +84,21 @@ const collapsed = computed(
   () => !(choice(props.nodeId) ?? !props.defaultCollapsed)
 );
 const paper = ref<HTMLElement>();
+// 共用原生滚动条。两栏等距移动，短栏读到末尾时由 sticky 留在视口内。
+const columns = ref<HTMLElement[]>([]);
+useResizeObserver(
+  () =>
+    columns.value.length > 1 && !props.screenshotMode ? columns.value : [],
+  (entries) => {
+    for (const { target, contentRect } of entries) {
+      (target as HTMLElement).style.setProperty(
+        "--field-height",
+        `${contentRect.height}px`
+      );
+    }
+  }
+);
+
 function onScroll() {
   const el = paper.value;
   if (!el?.clientHeight || props.screenshotMode) return;
@@ -113,13 +142,10 @@ onUpdated(() => {
       :disabled="screenshotMode"
       @click="toggle"
     >
-      <ChevronRight class="summary-chevron" :size="15" aria-hidden="true" />
-      <component
-        :is="kind === 'diary' ? BookOpen : Sparkles"
-        :size="16"
-        aria-hidden="true"
-      />
-      <strong class="record-title" :title="record.title?.text"
+      <component :is="icon" class="record-icon" :size="17" aria-hidden="true" />
+      <strong
+        class="record-title"
+        :title="record.fileName || record.title?.text"
         ><NativeRecordInk
           :text="record.title?.text || (kind === 'diary' ? '写日记' : '写思绪')"
           :writing="writing(record.title?.key)"
@@ -129,9 +155,11 @@ onUpdated(() => {
           :text="record.date.text"
           :writing="writing(record.date.key)"
       /></time>
-      <span class="record-status" :class="tone" role="status">{{
-        streaming && preview.complete ? "待回执" : status
-      }}</span>
+      <span class="record-status" :class="tone" role="status">
+        <Check v-if="tone === 'success'" :size="14" aria-hidden="true" />
+        {{ streaming && preview.complete ? "待回执" : status }}
+      </span>
+      <ChevronRight class="summary-chevron" :size="15" aria-hidden="true" />
     </button>
     <div v-if="errorSummary" class="record-error">{{ errorSummary }}</div>
     <div
@@ -159,7 +187,18 @@ onUpdated(() => {
           </dd>
         </div>
         <div v-for="field in record.meta" :key="field.key">
-          <dt>{{ field.label }}</dt>
+          <dt
+            v-if="kind === 'diary'"
+            :title="field.label"
+            :aria-label="field.label"
+          >
+            <component
+              :is="field.key === 'folder' ? Folder : PenLine"
+              :size="14"
+              aria-hidden="true"
+            />
+          </dt>
+          <dt v-else>{{ field.label }}</dt>
           <dd>
             <NativeRecordInk :text="field.text" :writing="writing(field.key)" />
           </dd>
@@ -175,23 +214,32 @@ onUpdated(() => {
           class="record-field"
         >
           <div v-if="field.label" class="field-label">{{ field.label }}</div>
-          <NativeRecordMarkdown
-            v-if="preview.complete && field.text"
-            :text="field.text"
-            :resources="resources"
-            :resolve-asset="resolveAsset"
-          />
-          <NativeRecordInk
-            v-else-if="field.text || writing(field.key)"
-            :text="field.text"
-            :writing="writing(field.key)"
-          />
-          <span v-else-if="partialKey !== field.key" class="empty">{{
-            field.empty || "正文为空"
-          }}</span>
+          <div ref="columns" class="field-content">
+            <NativeRecordMarkdown
+              v-if="preview.complete && field.text"
+              :text="field.text"
+              :resources="resources"
+              :resolve-asset="resolveAsset"
+            />
+            <NativeRecordInk
+              v-else-if="field.text || writing(field.key)"
+              :text="field.text"
+              :writing="writing(field.key)"
+            />
+            <span v-else-if="partialKey !== field.key" class="empty">{{
+              field.empty || "正文为空"
+            }}</span>
+          </div>
         </section>
       </div>
       <pre v-if="rawFallback" class="raw">{{ raw }}</pre>
+      <div v-if="record.tag" class="record-tags">
+        <Tags :size="14" :aria-label="record.tag.label" />
+        <NativeRecordInk
+          :text="record.tag.text"
+          :writing="writing(record.tag.key)"
+        />
+      </div>
     </div>
   </section>
 </template>
@@ -203,14 +251,19 @@ onUpdated(() => {
 <style scoped>
 .record-card {
   --record-accent: var(--primary-color);
+  --record-rule: color-mix(
+    in srgb,
+    var(--record-accent) 14%,
+    var(--border-color)
+  );
+  --record-gutter: 15px;
   min-width: 0;
   container-type: inline-size;
   margin-block: 8px;
   color: var(--text-color);
   background: var(--card-bg);
-  border: var(--border-width) solid
-    color-mix(in srgb, var(--record-accent) 28%, var(--border-color));
-  border-radius: 8px;
+  border: var(--border-width) solid var(--record-rule);
+  border-radius: 10px;
   overflow: hidden;
   backdrop-filter: blur(var(--ui-blur));
 }
@@ -221,15 +274,21 @@ onUpdated(() => {
   flex-wrap: nowrap;
   box-sizing: border-box;
   width: 100%;
-  padding: 7px 12px;
+  padding: 9px var(--record-gutter);
+  gap: 9px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--record-accent) 5%, transparent);
+}
+.record-icon {
   color: var(--record-accent);
-  background: color-mix(in srgb, var(--record-accent) 7%, transparent);
 }
 .record-header:hover {
-  background: color-mix(in srgb, var(--record-accent) 12%, transparent);
+  background: color-mix(in srgb, var(--record-accent) 10%, transparent);
 }
 .record-title {
   flex: 1 1 0%;
+  font-weight: 600;
+  font-size: 1.05em;
   min-width: 0;
   color: var(--text-color);
   overflow: hidden;
@@ -240,6 +299,7 @@ onUpdated(() => {
   white-space: nowrap;
 }
 .record-header time {
+  font-variant-numeric: tabular-nums;
   max-width: 14ch;
   white-space: nowrap;
   overflow: hidden;
@@ -247,12 +307,15 @@ onUpdated(() => {
 }
 .record-status {
   flex: none;
-  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   white-space: nowrap;
 }
 .record-header time,
 .record-status,
 .record-meta,
+.record-tags,
 .field-label,
 .empty {
   color: var(--text-color-light);
@@ -275,13 +338,13 @@ onUpdated(() => {
 }
 .record-paper {
   box-sizing: border-box;
-  max-height: min(34vh, 16rem);
+  max-height: min(38vh, 20rem);
   overflow: auto;
   overflow-anchor: none;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   scrollbar-width: thin;
-  border-block-start: var(--border-width) solid var(--border-color);
-  padding: 10px 14px;
+  border-block-start: var(--border-width) solid var(--record-rule);
+  padding: 11px var(--record-gutter);
   overflow-wrap: anywhere;
 }
 .record-meta {
@@ -292,7 +355,7 @@ onUpdated(() => {
 }
 .record-meta > div {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   max-width: 100%;
   min-width: 0;
   gap: 5px;
@@ -300,11 +363,23 @@ onUpdated(() => {
 .record-meta dd {
   margin: 0;
   min-width: 0;
-  padding-inline-end: 16px;
-  color: var(--text-color);
+  color: color-mix(in srgb, var(--text-color) 55%, var(--text-color-light));
 }
-.record-meta dt {
+.record-meta dt,
+.record-tags svg {
+  display: flex;
   flex: none;
+}
+.record-tags {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 9px;
+  margin-top: 10px;
+  border-top: var(--border-width) dashed var(--record-rule);
+}
+.record-tags svg {
+  margin-top: 0.25em;
 }
 .record-meta.date-only,
 .record-meta > .compact-date {
@@ -324,21 +399,50 @@ onUpdated(() => {
 }
 .comparison {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17em), 1fr));
-  gap: 8px;
+  gap: 16px 28px;
+}
+@container (min-width: 37em) {
+  .comparison {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .record-paper:not(.capture) .comparison .field-content {
+    position: sticky;
+    /* 100% 是滚动视口高度；超出一屏时，等末行进入视口再停。 */
+    top: min(0px, calc(100% - var(--field-height)));
+  }
+  .comparison .record-field + .record-field {
+    border-inline-start: var(--border-width) solid var(--record-rule);
+    margin-inline-start: -14px;
+    padding-inline-start: 14px;
+  }
 }
 .record-field {
   min-width: 0;
-  padding-inline-end: 21px;
-  line-height: 1.7;
+  font-size: 0.95em;
+  line-height: 1.75;
 }
-.comparison .record-field {
-  border-inline-start: 2px solid
-    color-mix(in srgb, var(--record-accent) 36%, transparent);
-  padding-inline-start: 9px;
+.field-content:has(.nib),
+.record-tags:has(.nib),
+.record-meta dd:has(.nib) {
+  padding-inline-end: 20px;
 }
 .field-label {
-  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.field-label::before {
+  content: "";
+  height: 1em;
+  width: 3px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.record-field + .record-field .field-label {
+  color: color-mix(in srgb, var(--record-accent) 70%, var(--text-color));
 }
 .raw {
   margin: 0;

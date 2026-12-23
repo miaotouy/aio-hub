@@ -14,6 +14,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { callOpenAiResponsesApi } from "../responses";
+import { extractOpenAiResponsesReasoningArtifacts } from "../reasoning-artifacts";
 import type { LlmProfile } from "@/types/llm-profiles";
 import type { LlmRequestOptions } from "@/llm-apis/common";
 
@@ -339,6 +340,133 @@ describe("OpenAI Adapter - Responses", () => {
       { role: "user", content: "Continue." },
     ]);
   });
+
+  async function sentBody(
+    settings: Record<string, string>,
+    options: Partial<LlmRequestOptions>
+  ) {
+    vi.mocked(fetchWithTimeout).mockResolvedValue(
+      new Response(JSON.stringify({ status: "completed", output: [] }))
+    );
+    await callOpenAiResponsesApi(
+      { ...mockProfile, options: settings },
+      {
+        profileId: mockProfile.id,
+        modelId: "gpt-6.3-astra",
+        messages: [{ role: "user", content: "test" }],
+        ...options,
+      }
+    );
+    return JSON.parse(
+      vi.mocked(fetchWithTimeout).mock.calls[0][1]!.body as string
+    );
+  }
+
+  it.each([
+    ["all", ["r1", "r2", "r3", "r4"]],
+    ["previous", ["r2", "r3", "r4"]],
+    ["current", ["r3", "r4"]],
+  ] as const)(
+    "limits reasoning replay to %s without splitting the tool loop",
+    async (policy, ids) => {
+      const call = {
+        type: "function_call",
+        call_id: "c",
+        name: "lookup",
+        arguments: "{}",
+      };
+      const answer = {
+        type: "message",
+        role: "assistant",
+        phase: "final_answer",
+        content: [{ type: "output_text", text: "done" }],
+      };
+      const assistant = (id: string, item: object) => ({
+        role: "assistant" as const,
+        content: "",
+        reasoningArtifacts: extractOpenAiResponsesReasoningArtifacts([
+          { type: "reasoning", id, encrypted_content: id },
+          item,
+        ]),
+      });
+      const body = await sentBody(
+        { responsesReasoningReplay: policy },
+        {
+          messages: [
+            { role: "user", content: "A" },
+            assistant("r1", answer),
+            { role: "user", content: "B" },
+            assistant("r2", answer),
+            { role: "user", content: "C" },
+            assistant("r3", call),
+            { role: "tool", toolCallId: "c", content: "ok" },
+            { role: "user", turnContinuation: true, content: "tool preview" },
+            assistant("r4", answer),
+          ],
+        }
+      );
+      expect(
+        body.input
+          .filter((i: any) => i.type === "reasoning")
+          .map((i: any) => i.id)
+      ).toEqual(ids);
+      expect(body.input.filter((i: any) => i.type !== "reasoning")).toEqual([
+        { role: "user", content: "A" },
+        answer,
+        { role: "user", content: "B" },
+        answer,
+        { role: "user", content: "C" },
+        call,
+        { type: "function_call_output", call_id: "c", output: "ok" },
+        { role: "user", content: "tool preview" },
+        answer,
+      ]);
+    }
+  );
+
+  it("combines channel defaults with per-request reasoning and cache breakpoints", async () => {
+    const body = await sentBody(
+      {
+        responsesCacheRetention: "12h",
+        responsesReasoningContext: "current_turn",
+      },
+      {
+        thinkingConfigType: "effort",
+        reasoningEffort: "high",
+        extraBody: {
+          reasoning: { summary: "auto" },
+          prompt_cache_options: { mode: "explicit" },
+        },
+      }
+    );
+    expect(body.reasoning).toEqual({
+      effort: "high",
+      context: "current_turn",
+      summary: "auto",
+    });
+    expect(body.prompt_cache_options).toEqual({ mode: "explicit", ttl: "12h" });
+    expect(body.prompt_cache_retention).toBeUndefined();
+  });
+
+  it.each([
+    ["gpt-5.6-luna", "30m", { mode: "implicit", ttl: "30m" }, undefined],
+    ["gpt-5.5", "24h", undefined, "24h"],
+    ["gpt-5.5", "in_memory", undefined, undefined],
+    ["gpt-4.1", "in_memory", undefined, "in_memory"],
+    ["gpt-6.3-astra", "24h", undefined, undefined],
+    ["gpt-5.4", "12h", undefined, undefined],
+    ["gpt-6.3-astra", "default", undefined, undefined],
+  ] as const)(
+    "sends compatible cache parameters for %s / %s",
+    async (modelId, retention, modern, legacy) => {
+      const body = await sentBody(
+        { responsesCacheRetention: retention },
+        { modelId }
+      );
+      expect(body.prompt_cache_options).toEqual(modern);
+      expect(body.prompt_cache_retention).toEqual(legacy);
+    }
+  );
 
   it("encodes a top-level role tool result as function_call_output", async () => {
     (fetchWithTimeout as any).mockResolvedValue({

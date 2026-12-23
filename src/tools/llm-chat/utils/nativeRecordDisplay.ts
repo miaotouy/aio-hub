@@ -153,6 +153,8 @@ export function projectRecordFields(
   const meta: RecordField[] = [];
   let title: RecordField | undefined;
   let date: RecordField | undefined;
+  let tag: RecordField | undefined;
+  let fileName: string | undefined;
   const addBody = (
     key: string,
     value: unknown,
@@ -174,7 +176,15 @@ export function projectRecordFields(
       args: strings,
     })!;
     if (method === "update") {
-      const name = note.title || note.folder || note.author;
+      // DailyNote 自动命名的文件把日期放到卡头，悬停仍可查看完整文件名。
+      const stamped = /^(\d{4}-\d\d-\d\d)-\d\d_\d\d_\d\d-(.+)\.txt$/i.exec(
+        note.title
+      );
+      if (stamped) {
+        fileName = note.title;
+        date = { key: "date", text: stamped[1] };
+      }
+      const name = stamped?.[2] || note.title || note.folder || note.author;
       title = {
         key: "filename",
         text: name ? `更新日记 · ${name}` : "更新日记",
@@ -189,7 +199,7 @@ export function projectRecordFields(
     }
     if (note.folder)
       meta.push({ key: "folder", text: note.folder, label: "目录" });
-    if (note.tag) meta.push({ key: "tag", text: note.tag, label: "标签" });
+    if (note.tag) tag = { key: "tag", text: note.tag, label: "标签" };
     if (method === "create") addBody("content", strings.content);
     else {
       addBody("target", strings.target, "原文", "原文为空");
@@ -229,5 +239,5 @@ export function projectRecordFields(
       addMeta("replacePriority", "新优先级");
     }
   }
-  return { title, date, meta, body };
+  return { title, fileName, date, meta, body, tag };
 }

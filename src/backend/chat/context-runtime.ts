@@ -23,6 +23,7 @@ import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { createPreviewBuilder } from "./context-utils/preview-runtime";
 import { apportionToolTokens } from "./context-utils/tool-preview-counts";
 import { chatMediaTokenOptions } from "./media-input";
+import { preparedChatMessages } from "./execution/agent-compaction";
 import { resolveChatToolPlan } from "./execution/tool-plan";
 import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { TokenCalculatorEngine } from "../../shared/tokenizers/token-calculator-engine";
@@ -408,17 +409,7 @@ export class ChatContextRuntime {
           nativeToolDetails: toolDetails,
           ...((toolPlan.native || toolPlan.delivery.hostedVcpCalls) && {
             nativeToolDeclarations: toolPlan.native?.declarations,
-            nativeRequestMessages: context.messages.flatMap(
-              (message) =>
-                message.nativeToolExchange?.messages ?? [
-                  {
-                    role: message.role,
-                    content: message.content,
-                    reasoningContent: message.reasoningContent,
-                    reasoningArtifacts: message.reasoningArtifacts,
-                  },
-                ]
-            ),
+            nativeRequestMessages: preparedChatMessages(context),
           }),
         }),
         // 结构化预览保留全部角色；分支导出和输入框沿用原来的消息范围。

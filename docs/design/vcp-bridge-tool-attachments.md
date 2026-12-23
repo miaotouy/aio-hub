@@ -1,10 +1,12 @@
 # VCP 桥接工具附件存储
 
-本文记录 AIO 主动通过工具桥调用 VCP 插件时的媒体回包，以及工具卡片附件的存储规则。插件案例来自 2026 年 11 月 29 日对本机 VCPToolBox 源码的检查。
+本文记录 AIO 主动通过工具桥调用 VCP 插件时的媒体回包，以及工具卡片附件的存储规则。插件案例来自本机 VCPToolBox 源码，BilibiliFetch 以 2.7.0 为准。
 
 ## 当前行为
 
 AIO 在桥接工具返回时把媒体归入 `localMedia`。工具卡片折叠时显示附件数量，展开后可看缩略图、点开原图或播放音视频。模型续答与历史回放按附件来源读取。旧卡片继续读取 `workspace/vcp-tool-results/` 内原有的 UUID 文件。
+
+进入资产库的图片可以在回复中再次展示。AIO 在附件列表里给出顺序、文件名和 `asset_id`，模型可用 `<img src="【file::图片ID】">` 或 `![画面](【file::图片ID】)`，把“图片ID”换成对应的 `asset_id`。文本工具调用把列表附在结果正文后；原生调用保留原始回执，随后把列表和图片放在同一条消息里。VCP 服务端自行执行并续答的调用由 VCP 组装上下文，只有经过 AIO 工具桥入库的抓帧才会获得这里的图片 ID。
 
 实现见[桥接媒体入站](../../src/backend/vcp/tool-media.ts)、[工具卡片媒体](../../src/tools/llm-chat/components/message/ToolResultMedia.vue)和[历史回放](../../src/backend/chat/pipeline/processors/session-loader.ts)。
 
@@ -14,14 +16,14 @@ AIO 在桥接工具返回时把媒体归入 `localMedia`。工具卡片折叠时
 
 | 场景 | 插件和回包 | 同机处理 |
 | --- | --- | --- |
-| B 站抓帧 | BilibiliFetch 把抓帧写入 VCP 图床目录，正文给图床链接，另有内联图片块。见 `Plugin/BilibiliFetch/BilibiliFetch.py`。 | 图床地址能确认对应本机文件时，可直接引用。 |
+| B 站抓帧 | BilibiliFetch 2.7.0 通过内联 `image_url` 返回图片，并在正文按图号列出 `/images/bilibili/…` 相对路径。见 `Plugin/BilibiliFetch/BilibiliFetch.py`。 | AIO 将内联图片导入资产库，按附件顺序提供引用。 |
 | 生图 | GPTImageGen 和 NanoBananaGen2 先把图片写入 `image/`，返回 `details.serverPath` 和图床地址。可选回传 Base64。GPTImageGen 多图时 `serverPath` 为数组。见 `Plugin/GPTImageGen/GPTImageGen.js` 和 `Plugin/NanoBananaGen2/NanoBananaGen.mjs`。 | 优先使用结构化路径，即使本次没开 Base64 也可生成附件。 |
 | 网页快照和渲染 | UrlFetch 网页快照写入 `image/urlfetch/`，同时返回路径和内联图片。MediaRenderer 将画面写到 `image/`，音视频写到 `file/`，提供 `serverPath` 和服务地址。见 `Plugin/UrlFetch/UrlFetch.js` 和 `Plugin/MediaRenderer/MediaRenderer.js`。 | 使用产物路径。相同媒体同时带路径和 Base64 时，工具卡片只显示一个附件。 |
 | 读取已有文件 | ServerFileOperator 能把原文件的图片、音频和视频作为 Base64 返回，结果只有文件名等元数据。UrlFetch 也能读取本机图片。见 `Plugin/FileOperator/FileOperator.js` 和 `Plugin/UrlFetch/UrlFetch.js`。 | 仅在能从本次调用参数确定实际读取的本机文件时，复用该路径，并走 AIO 文件权限检查。 |
 | 只有内联数据 | ChromeBridge 截图、UrlFetch 网络图片模式、VCPClawMail 读信时返回的图片附件都能给出 Base64。这些回包没有提供可以直接引用的本机产物。见 `Plugin/ChromeBridge/ChromeBridge.js`、`Plugin/UrlFetch/UrlFetch.js` 和 `Plugin/VCPClawMail/VCPClawMail.js`。 | 需要跟着工具卡片保留时，导入全局资产库。 |
 | 配音和视频 | MimoDubbing 把 WAV 写进 `file/mimo-dubbing/`，正文给播放链接，`details.serverPath` 给路径。AgnesVideoGen 的 MP4 在 `file/agnesvideogen/`，回包提供文件服务链接和 `<video>` 文本。见 `Plugin/MimoDubbing/MimoDubbing.js` 和 `Plugin/AgnesVideoGen/AgnesVideoGen.mjs`。 | 已经有大文件时优先引用本机产物。这类插件当前回包可以没有内联块，需单独覆盖这种输入形态。 |
 
-本机 BilibiliFetch 的高清帧以 BV 号和整数秒命名，`10.1s` 与 `10.9s` 会写到同一个路径。普通帧以实际匹配到的预览帧时间命名，不同请求时间选中同一预览帧时也会同名。原地引用读取的是打开或回放时的文件内容，接受源图更新后，旧卡片也会随之显示新版。
+原地引用读取的是打开或回放时的文件内容，接受源图更新后，旧卡片也会随之显示新版。
 
 ## 接入规则
 

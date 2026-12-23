@@ -429,19 +429,8 @@
           <p v-if="baselineReadRatio !== undefined" class="muted">
             对照请求的缓存读取占比：{{ (baselineReadRatio * 100).toFixed(1) }}%
           </p>
-          <p v-if="hasCacheWriteBreakdown" class="muted">
-            写入细分：5 分钟
-            {{
-              usageNumber(
-                selected.providerUsage?.promptTokensDetails?.cacheWrite5mTokens
-              )
-            }}
-            · 1 小时
-            {{
-              usageNumber(
-                selected.providerUsage?.promptTokensDetails?.cacheWrite1hTokens
-              )
-            }}
+          <p v-if="cacheWriteBreakdown" class="muted">
+            写入细分：{{ cacheWriteBreakdown }}
           </p>
           <p v-if="selected.estimatedUsage" class="muted">
             本地补算：输入
@@ -1037,13 +1026,22 @@ const isAutoLinked = computed(() => {
   );
 });
 
-const hasCacheWriteBreakdown = computed(
-  () =>
-    selected.value?.providerUsage?.promptTokensDetails?.cacheWrite5mTokens !==
-      undefined ||
-    selected.value?.providerUsage?.promptTokensDetails?.cacheWrite1hTokens !==
-      undefined
-);
+const cacheWriteBreakdown = computed(() => {
+  const details = selected.value?.providerUsage?.promptTokensDetails;
+  if (!details) return "";
+  return (
+    [
+      ["5 分钟", details.cacheWrite5mTokens],
+      ["30 分钟", details.cacheWrite30mTokens],
+      ["1 小时", details.cacheWrite1hTokens],
+      ["12 小时", details.cacheWrite12hTokens],
+    ] as const
+  )
+    .flatMap(([label, count]) =>
+      count === undefined ? [] : [label + " " + usageNumber(count)]
+    )
+    .join(" · ");
+});
 
 const usageStatusLabel = computed(() => {
   switch (selected.value?.providerUsageStatus) {

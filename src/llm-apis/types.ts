@@ -155,6 +155,8 @@ export interface LlmMessage {
   sourceKeys?: string[];
   /** Requested by an explicit System preset source, never inferred from text. */
   turnScopedSystem?: boolean;
+  /** Tool attachments and injected user-role context continue the same user turn. */
+  turnContinuation?: boolean;
   role: "system" | "developer" | "user" | "assistant" | "tool";
   content: string | LlmMessageContent[];
   /** Optional participant name used by providers that support named messages. */

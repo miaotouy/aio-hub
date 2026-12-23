@@ -326,7 +326,14 @@ describe("OpenAI Responses provider adapter", () => {
           input_tokens: 11,
           output_tokens: 7,
           total_tokens: 18,
-          input_tokens_details: { cached_tokens: 3 },
+          input_tokens_details: {
+            cached_tokens: 3,
+            cache_write_tokens: 6,
+            cache_write_tokens_details: {
+              ttl_30m_tokens: 0,
+              ttl_12h_tokens: 6,
+            },
+          },
           output_tokens_details: { reasoning_tokens: 4 },
         },
       })
@@ -355,12 +362,20 @@ describe("OpenAI Responses provider adapter", () => {
           output_tokens: 7,
           total_tokens: 18,
           "input_tokens_details.cached_tokens": 3,
+          "input_tokens_details.cache_write_tokens": 6,
+          "input_tokens_details.cache_write_tokens_details.ttl_30m_tokens": 0,
+          "input_tokens_details.cache_write_tokens_details.ttl_12h_tokens": 6,
           "output_tokens_details.reasoning_tokens": 4,
         },
         promptTokens: 11,
         completionTokens: 7,
         totalTokens: 18,
-        promptTokensDetails: { cachedTokens: 3 },
+        promptTokensDetails: {
+          cachedTokens: 3,
+          cacheWriteTokens: 6,
+          cacheWrite30mTokens: 0,
+          cacheWrite12hTokens: 6,
+        },
         completionTokensDetails: { reasoningTokens: 4 },
       },
       toolCalls: [

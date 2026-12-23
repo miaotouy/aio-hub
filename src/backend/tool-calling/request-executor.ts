@@ -170,7 +170,8 @@ function present(
 async function executeSingle(
   request: ParsedToolRequest,
   options: ExecutorOptions,
-  client: ToolRequestClient
+  client: ToolRequestClient,
+  index: number
 ): Promise<ToolExecutionResult> {
   const started = Date.now();
   if (request.validation && !request.validation.isValid)
@@ -228,7 +229,9 @@ async function executeSingle(
             current.status === "waitingApproval"
               ? "awaiting_approval"
               : "executing",
-            dispatch
+            dispatch,
+            index,
+            { startedAt: started }
           );
       },
       ...(options.onBeforeExecute
@@ -273,15 +276,21 @@ async function executeSingle(
     const result = present(task, request, started, options.caller);
     options.onStatusChange?.(
       request.requestId,
-      result.status === "success" ? "completed" : "error"
+      result.status === "success" ? "completed" : "error",
+      undefined,
+      index,
+      { durationMs: result.durationMs }
     );
     return result;
   } catch (error) {
-    options.onStatusChange?.(request.requestId, "error");
+    const durationMs = Date.now() - started;
+    options.onStatusChange?.(request.requestId, "error", undefined, index, {
+      durationMs,
+    });
     return failure(
       request,
       error instanceof Error ? error.message : String(error),
-      Date.now() - started,
+      durationMs,
       error && typeof error === "object" && "code" in error
         ? String(error.code)
         : undefined
@@ -296,15 +305,7 @@ export function createToolRequestExecutor(client: ToolRequestClient) {
   ): Promise<ToolExecutionResult[]> {
     // An explicit protocol request ID may be reused in the same message.
     const execute = (request: ParsedToolRequest, index: number) =>
-      executeSingle(
-        request,
-        {
-          ...options,
-          onStatusChange: (id, status, dispatch) =>
-            options.onStatusChange?.(id, status, dispatch, index),
-        },
-        client
-      );
+      executeSingle(request, options, client, index);
     if (options.config.parallelExecution)
       return Promise.all(requests.map(execute));
     const results: ToolExecutionResult[] = [];

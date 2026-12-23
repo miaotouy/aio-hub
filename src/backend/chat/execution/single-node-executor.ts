@@ -483,6 +483,7 @@ export async function executeSingleNode(
       ? [
           {
             role: "user",
+            turnContinuation: true,
             sourceKeys,
             content: [
               {
@@ -509,6 +510,7 @@ export async function executeSingleNode(
       if (msg.nativeToolExchange.appendAttachments && msg.content.length)
         exchangeMessages.push({
           role: "user",
+          turnContinuation: true,
           content: msg.content,
           sourceKeys,
         });
@@ -517,6 +519,12 @@ export async function executeSingleNode(
     return [
       {
         role: msg.role,
+        ...(msg.role === "user" &&
+          !(msg._mergedSources ?? [msg]).some(
+            (part) =>
+              part.sourceType === "session_history" &&
+              (part._historyRole ?? part.role) === "user"
+          ) && { turnContinuation: true }),
         ...(sourceKeys ? { sourceKeys } : {}),
         content: msg.content,
         reasoningContent: msg.reasoningContent,
@@ -546,6 +554,7 @@ export async function executeSingleNode(
       ) {
         messagesForRequest.push({
           role: "user",
+          turnContinuation: true,
           content:
             "本次补答只保留了历史预览的文字回执，旧 embed 已失效。" +
             (params.replyOnly

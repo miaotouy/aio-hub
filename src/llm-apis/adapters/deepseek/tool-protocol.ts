@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getDeepSeekStableBaseUrl } from "@aiohub/llm-core";
 
+export const DEEPSEEK_SEARCH_MAX_CHARS = 10_000;
+
 export interface DeepSeekSearchOptions {
   query: string;
   count?: number;
@@ -60,13 +62,18 @@ function validHttpUrl(value: string): URL {
   return url;
 }
 
-function validateQuery(value: string, label: string) {
-  if (typeof value !== "string" || !value.trim() || [...value].length > 128) {
+export function deepSeekSearchText(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
+    throw new DeepSeekToolsError("INVALID_QUERY", `请填写有效的${label}`);
+  }
+  const length = [...value].length;
+  if (length > DEEPSEEK_SEARCH_MAX_CHARS) {
     throw new DeepSeekToolsError(
       "INVALID_QUERY",
-      `${label}需包含 1～128 个字符`
+      `${label}共 ${length} 个字符，请缩短至 ${DEEPSEEK_SEARCH_MAX_CHARS} 个字符以内`
     );
   }
+  return value;
 }
 
 export function buildDeepSeekToolUrl(
@@ -122,9 +129,9 @@ export async function searchDeepSeekTool(
   request: DeepSeekToolRequest,
   options: DeepSeekSearchOptions
 ): Promise<{ results: WebSearchItem[] }> {
-  validateQuery(options.query, "搜索词");
+  deepSeekSearchText(options.query, "搜索词");
   if (options.originalQuestion !== undefined)
-    validateQuery(options.originalQuestion, "原始问题");
+    deepSeekSearchText(options.originalQuestion, "原始问题");
   const count = options.count ?? 10;
   if (!Number.isInteger(count) || count < 1 || count > 50)
     throw new DeepSeekToolsError(

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { DEEPSEEK_SEARCH_MAX_CHARS } from "../../llm-apis/adapters/deepseek/tool-protocol";
 import type { ToolMethodDescriptor } from "../runtime/tools";
 export const distilleryToolMethods = [
   {
@@ -66,7 +67,7 @@ export const distilleryToolMethods = [
       options: "web",
       query: "query",
       limit: "count",
-      hint: "公开检索，按次计费，限 128 字符，支持 site:，默认 10 条。私有查询留在本地。",
+      hint: `公开检索，按次计费，限 ${DEEPSEEK_SEARCH_MAX_CHARS} 字符，支持 site:，默认 10 条。私有查询留在本地。`,
     },
     displayName: "搜索网页",
     agentCallable: true,
@@ -76,7 +77,7 @@ export const distilleryToolMethods = [
       {
         name: "query",
         type: "string",
-        description: "1–128 个 Unicode 字符",
+        description: `1–${DEEPSEEK_SEARCH_MAX_CHARS} 个 Unicode 字符`,
         required: true,
       },
       {
@@ -94,7 +95,7 @@ export const distilleryToolMethods = [
       {
         name: "originalQuestion",
         type: "string",
-        description: "最多 128 字符",
+        description: `触发搜索的原始问题，1–${DEEPSEEK_SEARCH_MAX_CHARS} 个 Unicode 字符`,
         required: false,
       },
       {

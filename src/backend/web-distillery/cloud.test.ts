@@ -93,7 +93,7 @@ it("uses one saved physical channel, selected key and network/header snapshot fo
     })
   ).rejects.toMatchObject({ code: "MISSING_PROFILE" });
   await expect(
-    executor.search({ query: "x".repeat(129) })
+    executor.search({ query: "x".repeat(10_001) })
   ).rejects.toMatchObject({ code: "INVALID_QUERY" });
   expect(p.transport.send).toHaveBeenCalledTimes(1);
 });

@@ -88,14 +88,25 @@ describe("DeepSeek Search/Fetch protocol", () => {
     ).resolves.toEqual({ results: [] });
   });
 
-  it("counts non-BMP query characters before sending", async () => {
+  it("counts Unicode code points independently for query and original question", async () => {
     const request = vi
       .fn<DeepSeekToolRequest>()
       .mockResolvedValue({ results: [] });
-    await searchDeepSeekTool(request, { query: "🌏".repeat(128) });
-    await expect(
-      searchDeepSeekTool(request, { query: "🌏".repeat(129) })
-    ).rejects.toMatchObject({ code: "INVALID_QUERY" });
+    const text = "🌏".repeat(10_000);
+    await searchDeepSeekTool(request, { query: text, originalQuestion: text });
+    expect(request.mock.calls[0][1]).toMatchObject({
+      query: text,
+      ori_question: text,
+    });
+    for (const options of [
+      { query: text + "a" },
+      { query: "更新", originalQuestion: text + "a" },
+      { query: " \t " },
+    ]) {
+      await expect(searchDeepSeekTool(request, options)).rejects.toMatchObject({
+        code: "INVALID_QUERY",
+      });
+    }
     expect(request).toHaveBeenCalledTimes(1);
   });
 

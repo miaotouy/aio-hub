@@ -60,11 +60,16 @@ function summary(args: ToolArguments): ToolArguments {
   const value = args.options ?? args.source ?? args;
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const v = value as ToolArguments;
-  return Object.fromEntries(
+  const preview = Object.fromEntries(
     ["url", "engine", "format", "query", "count", "fileName"].flatMap((k) =>
       typeof v[k] === "string" || typeof v[k] === "number" ? [[k, v[k]!]] : []
     )
   );
+  // Keep the task summary within 16 KiB while sending the full search to DeepSeek.
+  if (typeof preview.query === "string" && preview.query.length > 512)
+    preview.query =
+      preview.query.slice(0, 512).replace(/[\ud800-\udbff]$/, "") + "…";
+  return preview;
 }
 function allowedEngines(value: unknown): FetchEngineId[] | undefined {
   if (value === undefined) return;

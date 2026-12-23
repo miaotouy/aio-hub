@@ -28,7 +28,10 @@ import {
   BrowserUpgradeRequired,
 } from "../../shared/web-distillery/errors";
 import { detectShouldUpgrade } from "../../shared/web-distillery/quality";
-import type { DeepSeekSearchOptions } from "../../llm-apis/adapters/deepseek/tool-protocol";
+import {
+  deepSeekSearchText,
+  type DeepSeekSearchOptions,
+} from "../../llm-apis/adapters/deepseek/tool-protocol";
 import type { BackendDistilleryLocal } from "./local";
 import type { BackendDistilleryCloud } from "./cloud";
 import { createModuleLogger } from "../logging";
@@ -296,10 +299,15 @@ export class BackendDistilleryExecution {
       "timeout",
     ]);
     const options: DeepSeekSearchOptions = {
-      query: distilleryText(v.query, 256),
+      query: deepSeekSearchText(v.query, "搜索词"),
     };
-    for (const key of ["originalQuestion", "localization"] as const)
-      if (v[key] !== undefined) options[key] = distilleryText(v[key], 1024);
+    if (v.originalQuestion !== undefined)
+      options.originalQuestion = deepSeekSearchText(
+        v.originalQuestion,
+        "原始问题"
+      );
+    if (v.localization !== undefined)
+      options.localization = distilleryText(v.localization, 1024);
     if (v.count !== undefined) {
       if (typeof v.count !== "number")
         throw new DistilleryError(

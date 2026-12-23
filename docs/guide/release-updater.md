@@ -8,9 +8,9 @@
 
 ## 当前已准备
 
-- `build.yml` 会把构建产物中的 `.sig`、`.zip`、`.tar.gz` 一起收集到 Release assets。
+- `build.yml` 将安装包、updater 产物及签名上传到对应的 Actions 构建运行。
 - Windows Tauri 便携版发布为 `AIO-Hub-v<版本>-windows-x64-Portable.zip`。解压整个 ZIP，再运行其中的 EXE；配置和数据保存在解压目录下的 `data/`。
-- `release` job 会运行 `bun run release:updater-manifest`。
+- `release-desktop.yml` 从指定构建运行下载产物、上传到 Release 草稿，并运行 `bun run release:updater-manifest`。
 - `scripts/generate-updater-manifest.ts` 会扫描 `release-files` 中有同名 `.sig` 的 updater artifact，并生成 `latest.json`。
 - 如果没有签名 updater artifact，脚本会跳过生成清单，普通 Release 仍可发布。
 
@@ -90,7 +90,7 @@ TAURI_SIGNING_PRIVATE_KEY_PASSWORD
    通过路径读取该版本。Cargo package 使用固定内部版本，不随应用发版修改。
 
 2. 创建并推送与应用版本一致的 tag，例如 `v0.6.7`。
-3. 等待 GitHub Actions 创建草稿 Release。
+3. 等待 GitHub Actions 在桌面产物齐全后创建草稿 Release。某个平台排队或构建失败时，可以先在 Actions 中手动运行「桌面发布草稿」，填入该标签构建的 run ID。补齐后会更新同一个草稿，保留已编辑的发布说明。
 4. 检查 Release assets 中是否出现：
    - updater artifact，例如 `.nsis.zip`、`.AppImage.tar.gz`、`.app.tar.gz`
    - 对应 `.sig`
@@ -203,4 +203,4 @@ Electron 与 Tauri 分别使用各自的安装包和更新元数据。正式 Ele
 
 关于页按选定渠道检查 Electron 更新。自动更新源暂不可用时，会在最近 100 个 Release 中选择匹配系统、架构和安装方式的 Electron 安装包；开发、便携版和 deb 同样使用该下载入口。当前渠道缺少兼容包时会明确提示。
 
-仓库现有 build.yml 负责 Tauri Release；Electron 正式产物仍需按上述步骤构建并上传。当前已验证真实 Electron 的本地更新元数据读取、下载、哈希错误拒绝与取消。安装升级链路可使用独立应用身份、本地测试证书、两个版本及本地更新源验证；正式发布后再核对发布渠道和平台产物。Windows 本地签名跨版本升级已有宿主与 Windows 10 VM 记录；升级后页面存储的实时 API 读回、正式签名分发和更新渠道验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。
+`build.yml` 和 `release-desktop.yml` 负责 Tauri 构建和发布。Electron 正式产物按上述步骤构建并上传。当前已验证真实 Electron 的本地更新元数据读取、下载、哈希错误拒绝与取消。安装升级链路可使用独立应用身份、本地测试证书、两个版本及本地更新源验证；正式发布后再核对发布渠道和平台产物。Windows 本地签名跨版本升级已有宿主与 Windows 10 VM 记录；升级后页面存储的实时 API 读回、正式签名分发和更新渠道验收见[设备待验证清单](../Plan/device-validation-pending.md#桌面端)。

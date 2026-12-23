@@ -49,7 +49,13 @@
 
       <div class="cdv-files">
         <div v-for="file in files" :key="file.path" class="cdv-file">
-          <div class="cdv-file-header" @click="toggleFile(file)">
+          <div
+            class="cdv-file-header"
+            @click="toggleFile(file)"
+            @contextmenu.prevent="
+              showCommitFileMenu(repoPath, commitHash, file, $event, tabSession)
+            "
+          >
             <ChevronRight
               :size="14"
               class="cdv-chevron"
@@ -122,14 +128,22 @@ import {
 } from "../composables/useGitCommitterState";
 import { loadCommitDetail } from "../composables/useCommitDetails";
 import { loadCommitFileDiff } from "../composables/useGitCommitterRunner";
+import { useGitCommitFileContextMenu } from "../composables/useGitFileContextMenu";
 import { getFileName, getFileDir, getFileLanguage } from "../utils";
-import type { CommitFileChange, DiffTab, GitCommitSummary } from "../types";
+import type {
+  CommitFileChange,
+  DiffTab,
+  GitCommitSummary,
+  RepoTabSession,
+} from "../types";
 
 const props = defineProps<{
   repoPath: string;
   commitHash: string;
+  tabSession: RepoTabSession;
 }>();
 
+const showCommitFileMenu = useGitCommitFileContextMenu();
 const rootRef = ref<HTMLElement | null>(null);
 const detail = ref<GitCommitSummary | null>(null);
 const isLoading = ref(false);

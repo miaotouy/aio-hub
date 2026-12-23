@@ -38,6 +38,8 @@ import {
   buildCommitPromptMessages,
   buildCommitFileDiff,
   buildTabKey,
+  copyTextToClipboard,
+  isFileViewTab,
   normalizeGeneratedCommitMessage,
   CHANGES_VIEW_TAB_PATH,
   COMMIT_VIEW_TAB_PATH,
@@ -324,6 +326,44 @@ export async function loadCommitFileDiff(
   };
 }
 
+/** 复制菜单所指文件版本的完整文本。文件预览标签读取当前工作区。 */
+export async function copyGitFileContent(
+  repoPath: string,
+  file: DiffTabRef
+): Promise<void> {
+  if (!repoPath || repoPath === "__panorama__") return;
+
+  const diff = await errorHandler.wrapAsync(
+    () =>
+      file.commitHash
+        ? invoke<CommitFileDiff>("git_get_commit_file_diff", {
+            path: repoPath,
+            hash: file.commitHash,
+            filePath: file.path,
+          })
+        : invoke<CommitFileDiff>("git_get_file_diff", {
+            path: repoPath,
+            filePath: file.path,
+            isStaged: file.isStaged && !isFileViewTab(file),
+          }),
+    { userMessage: "读取文件内容失败" }
+  );
+  if (!diff) return;
+  const deleted = !diff.modifiedSide.exists;
+  if (deleted && !diff.originalSide.exists) {
+    customMessage.warning("找不到可复制的文件版本");
+    return;
+  }
+  if (diff.isBinary) {
+    customMessage.warning("该文件差异无法读取为文本");
+    return;
+  }
+  await copyTextToClipboard(
+    deleted ? diff.original : diff.modified,
+    deleted ? "已复制删除前的文件内容" : "已复制文件内容"
+  );
+}
+
 /** 打开或激活一个标签页（按唯一键去重） */
 function openTab(
   ref: DiffTabRef,
@@ -368,9 +408,10 @@ export function openFileTab(
 export function openCommitFileDiffTab(
   commitHash: string,
   filePath: string,
-  options?: OpenTabOptions
+  options?: OpenTabOptions,
+  session?: RepoTabSession
 ): void {
-  openTab({ path: filePath, isStaged: false, commitHash }, options);
+  openTab({ path: filePath, isStaged: false, commitHash }, options, session);
 }
 
 /** 打开或激活某次提交的多文件 Diff 总览标签页 */

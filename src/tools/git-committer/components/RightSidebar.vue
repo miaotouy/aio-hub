@@ -189,7 +189,7 @@
                       openCommitFile(commit.hash, file.path, false)
                     "
                     @contextmenu.prevent.stop="
-                      showCommitFileMenu(commit, file, $event)
+                      showCommitFileMenu(currentRepoPath, commit.hash, file, $event)
                     "
                   >
                     <FileIcon
@@ -302,17 +302,10 @@ import {
   currentOverviewTags,
 } from "../composables/useGitOverview";
 import { useGitContextMenu } from "../composables/useGitContextMenu";
+import { useGitCommitFileContextMenu } from "../composables/useGitFileContextMenu";
 import { getRemoteInfo } from "../composables/useGitRemoteInfo";
-import {
-  buildCommitContextMenuItems,
-  buildCommitFileContextMenuItems,
-} from "../contextMenus";
-import {
-  copyTextToClipboard,
-  getFileName,
-  getFileDir,
-  joinRepoPath,
-} from "../utils";
+import { buildCommitContextMenuItems } from "../contextMenus";
+import { copyTextToClipboard, getFileName, getFileDir } from "../utils";
 import { customMessage } from "@/utils/customMessage";
 import type { CommitFileChange, GitCommitSummary, GitTagItem } from "../types";
 
@@ -589,6 +582,7 @@ const openCommitChanges = (commit: GitCommitSummary) => {
 
 // ===== 提交历史右键菜单 =====
 const contextMenu = useGitContextMenu();
+const showCommitFileMenu = useGitCommitFileContextMenu();
 
 const showCommitMenu = (commit: GitCommitSummary, event: MouseEvent) => {
   contextMenu.show(
@@ -598,16 +592,6 @@ const showCommitMenu = (commit: GitCommitSummary, event: MouseEvent) => {
       dispatch: (itemId) => handleCommitMenuAction(itemId, commit),
     }
   );
-};
-
-const showCommitFileMenu = (
-  commit: GitCommitSummary,
-  file: CommitFileChange,
-  event: MouseEvent
-) => {
-  contextMenu.show(event, buildCommitFileContextMenuItems(), {
-    dispatch: (itemId) => handleCommitFileMenuAction(itemId, commit, file),
-  });
 };
 
 const handleCommitMenuAction = async (
@@ -669,27 +653,6 @@ const handleCommitMenuAction = async (
       showCreateTagDialog.value = true;
       break;
     }
-  }
-};
-
-const handleCommitFileMenuAction = async (
-  itemId: string,
-  commit: GitCommitSummary,
-  file: CommitFileChange
-) => {
-  switch (itemId) {
-    case "commit-file:open-diff":
-      openCommitFileDiffTab(commit.hash, file.path);
-      break;
-    case "commit-file:copy-path":
-      await copyTextToClipboard(
-        joinRepoPath(currentRepoPath.value, file.path),
-        "已复制完整路径"
-      );
-      break;
-    case "commit-file:copy-relative":
-      await copyTextToClipboard(file.path, "已复制相对路径");
-      break;
   }
 };
 

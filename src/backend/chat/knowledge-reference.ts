@@ -110,7 +110,8 @@ export async function executeKnowledgeReferences(
       const speedStart = performance.now();
       let status: "succeeded" | "failed" | "cancelled" = "succeeded";
       tool.status = "generating";
-      tool.metadata!.toolCalls![0].status = "executing";
+      call.status = "executing";
+      call.startedAt = startedAt;
       await owner.persistSession(owner.session);
       try {
         if (reference.mode === "research") {

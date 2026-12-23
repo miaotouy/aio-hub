@@ -452,6 +452,7 @@ export interface ChatMessageNode {
         | "awaiting_approval"
         | "completed"
         | "cancelled";
+      startedAt?: number;
       durationMs?: number;
       rawArgs?: Record<string, any>;
       resultMetadata?: Record<string, unknown>;
@@ -473,6 +474,7 @@ export interface ChatMessageNode {
         | "awaiting_approval"
         | "completed"
         | "cancelled";
+      startedAt?: number;
       durationMs?: number;
       rawArgs?: Record<string, any>;
       resultMetadata?: Record<string, unknown>;

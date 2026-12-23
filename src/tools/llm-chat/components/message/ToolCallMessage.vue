@@ -90,6 +90,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
 import ToolResultMedia from "./ToolResultMedia.vue";
+import ToolDuration from "./ToolDuration.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "../message-input/ChatTextareaEditor.vue";
 import { useAsyncTaskStore } from "@/tools/tool-calling/stores/asyncTaskStore";
@@ -370,22 +371,6 @@ function isOldReceipt(call: (typeof toolCalls.value)[number]) {
   const request = originalRequests.value.get(call.requestId);
   return request && !matchesNativeReceipt(request, call);
 }
-
-const totalToolDuration = computed(() => {
-  let total = 0;
-  if (!toolCalls.value.length) return null;
-  for (const call of toolCalls.value) {
-    if (
-      typeof call.durationMs !== "number" ||
-      !Number.isFinite(call.durationMs)
-    )
-      return null;
-    total += call.durationMs;
-  }
-  return total >= 1000
-    ? `${(total / 1000).toFixed(1)}s`
-    : `${Math.round(total)}ms`;
-});
 
 // A full upstream summary includes hidden calls and owns the batch outcome.
 const displayCalls = computed(() =>
@@ -1150,12 +1135,11 @@ defineExpose({
           :class="summaryStatus.tone"
           >{{ summaryStatus.label }}</span
         >
-        <span
-          v-if="totalToolDuration !== null"
+        <ToolDuration
+          :calls="toolCalls"
           class="summary-duration"
           title="工具执行总耗时（各工具耗时合计）"
-          >{{ totalToolDuration }}</span
-        >
+        />
         <ChevronRight :size="13" class="summary-chevron" aria-hidden="true" />
       </button>
       <div v-if="continuous && isCollapsed && errorSummary" class="tool-error-summary">{{ errorSummary }}</div>
@@ -1236,14 +1220,14 @@ defineExpose({
             <Hash :size="10" />
             {{ toolCalls[0].requestId.slice(0, 8) }}
           </span>
-          <span
-            v-if="!continuous && totalToolDuration !== null"
+          <ToolDuration
+            v-if="!continuous"
+            :calls="toolCalls"
             class="duration"
             title="工具执行总耗时（各工具耗时合计）"
           >
             <Clock :size="10" />
-            {{ totalToolDuration }}
-          </span>
+          </ToolDuration>
           <!-- 放行源徽标（§3.2 审计回溯） -->
           <span
             v-if="auditBadge && mainStatus !== 'arbitrating'"
@@ -1333,9 +1317,7 @@ defineExpose({
                   <span class="item-id">#{{ tc.requestId.slice(0, 6) }}</span>
                 </span>
                 <span class="item-meta">
-                  <span v-if="tc.durationMs" class="item-duration"
-                    >{{ tc.durationMs }}ms</span
-                  >
+                  <ToolDuration :calls="[tc]" class="item-duration" />
                   <span class="item-status" :class="`status-${tc.status}`">
                     <Loader2
                       v-if="tc.status === 'executing'"
@@ -2099,7 +2081,6 @@ defineExpose({
   outline-offset: 2px;
 }
 .tool-summary > svg,
-.summary-duration,
 .summary-status {
   flex: none;
 }
@@ -2120,8 +2101,6 @@ defineExpose({
 }
 .summary-duration {
   color: var(--text-color-tertiary);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 .summary-status.error {
   color: var(--el-color-danger);

@@ -37,6 +37,7 @@ export interface MessageProcessSlot {
   active?: boolean;
   /** Only a header standing in for a hidden or not-yet-created step spins. */
   spinning?: boolean;
+  runningCalls?: ReturnType<typeof toolCalls>;
   /** A merged L2/L3 entry has the same bounded scrolling as a step group. */
   bounded?: boolean;
 }
@@ -53,7 +54,7 @@ const liveNode = (node: ChatMessageNode) =>
 
 /** A collapsed group reports only outstanding calls, not the batch history. */
 function collapsedActivity(members: ChatMessageNode[]) {
-  const executing: string[] = [];
+  const executing: ReturnType<typeof toolCalls> = [];
   const queued: string[] = [];
   let generating = false;
   for (const node of members) {
@@ -62,15 +63,18 @@ function collapsedActivity(members: ChatMessageNode[]) {
       generating = true;
     if (node.role !== "tool") continue;
     for (const call of toolCalls(node)) {
-      if (call.status === "executing") executing.push(toolLabel(call.toolName));
+      if (call.status === "executing") executing.push(call);
       if (call.status === "pending") queued.push(toolLabel(call.toolName));
     }
   }
-  if (executing.length)
+  if (executing.length) {
+    const names = executing.map((call) => toolLabel(call.toolName));
     return {
-      title: `执行中 · ${formatToolSummary(countToolNames(executing))}`,
+      title: `执行中 · ${formatToolSummary(countToolNames(names))}`,
+      runningCalls: executing,
       spinning: true,
     };
+  }
   if (queued.length)
     return {
       title: `排队中 · ${formatToolSummary(countToolNames(queued))}`,
@@ -256,6 +260,7 @@ export function projectMessageProcesses(
           groupId,
           title: pendingNext ? `处理中 · ${title}` : title,
           spinning: activity?.spinning ?? pendingNext,
+          runningCalls: activity?.runningCalls,
           active: live || last === activeTail,
           bounded: true,
           expanded,
@@ -331,6 +336,7 @@ export function projectMessageProcesses(
       members: process,
       active: liveSteps || nodes[last] === activeTail,
       spinning: activity?.spinning ?? betweenSteps,
+      runningCalls: activity?.runningCalls,
       bounded: !separate,
       title:
         activity?.title ??

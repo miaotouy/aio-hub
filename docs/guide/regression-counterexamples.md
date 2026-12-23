@@ -19,6 +19,8 @@ drawImage(source) {
 
 **怎么验：** 同一张图换两个视图，分别合并或栅格化。在文档坐标上取一个红点，再取一个紧邻边界的透明点。两种视图的结果应一致。存储用例继续负责保存后重读，坐标交给真实像素缓冲区验证。见[转换实现](../../src/tools/sketch-pad/core/konva-export.ts)和[画板像素回归](../../src/tools/sketch-pad/composables/layerEditing.test.ts)。
 
+把整图导出临时改成输出透明空图，当时的 27 条画板用例照样通过。真实窗口里还有一次，图片加载期间点了「发送」，聊天草稿收到一张灰色占位图。测整图导出时取样图形和透明背景的像素。测发送时先在加载期间点发送，再等图片加载完成后重试，解码聊天草稿里的实际附件，核对原图像素。见[整图像素回归](../../src/tools/sketch-pad/composables/layerEditing.test.ts)和[发送回归](../../src/tools/sketch-pad/composables/__tests__/useEditorExport.test.ts)。
+
 ## 保存后画面正常，重开却是空白
 
 画板曾经先开放编辑器，稍后才用定时器把 PNG 画回来。一次实测中，打开后第 47 毫秒点了保存，空白位图写进磁盘，缓存记住了这次修订号。原图加载完成后，窗口里的红色回来了。再按一次 Ctrl+S，修订号没变，存储层跳过编码。重开项目才发现只剩透明像素。
@@ -26,6 +28,12 @@ drawImage(source) {
 **怎么验：** 在打开操作返回后立即保存，读回目标文件，再用新编辑会话打开。另做一组等图片加载完成才保存的对照。把等待从 100 毫秒调成 500 毫秒，通常只会改变复现概率。画板现在先解码位图，等画布挂载就写入像素，再结束恢复。见[项目恢复](../../src/tools/sketch-pad/composables/useProjectLifecycle.ts)和[保存回归](../../src/tools/sketch-pad/composables/save-behavior.test.ts)。
 
 同类陷阱还有**只测失败**：当时把整个自动保存改成 `return false`，四条保存用例仍能通过。验证开关时，在同一编辑器里关掉自动保存、修改内容，再打开它，检查新间隔到期后确实保存了这份修改。
+
+## Web Canvas 放弃的草稿又写回了磁盘
+
+修改文件后点「重新加载」，确认框开着时，排队的自动保存仍然可能执行。实测中，点确认后草稿先从编辑器里消失，接着又被排队的保存写回磁盘。再次重载，那段被放弃的文字还在。
+
+让确认框开过一次自动保存时间，先检查磁盘仍是原文，再分别跑确认和取消。确认后重读应得到原文，取消后应正常保存草稿。最后改一次文件，看自动保存是否恢复。见[重载回归](../../src/tools/web-canvas/__tests__/CanvasEditorPanel.test.ts)。
 
 ## 聊天漏存：A 的回执替 B 宣布成功
 
@@ -39,6 +47,12 @@ if ((await flushPending(sessionId)) === "tree") return;
 高级编辑器等到了一个正常结束的 Promise，提示更新成功。重新查询数据库，B 还是旧正文。直接删掉这行也有代价：如果第二次点击是在重试同一笔切换启用操作，执行两次就会切回原值。
 
 **怎么验：** 拿同一个丢回执场景跑两条路径。一条重试原操作，检查只生效一次；另一条提交新编辑，检查 B 真正写入。正常路径的命令顺序是 A、B，恢复路径是 A、重放 A、B。还要让后台明确拒绝一次，确认普通保存和保存到分支都能留下可继续编辑的草稿。见[命令回执回归](../../src/tools/llm-chat/composables/storage/useChatStorageSeparated.test.ts)和[消息编辑回归](../../src/tools/llm-chat/components/message/__tests__/MessageContent.test.ts)。
+
+## 桌面聊天重载会话后，新消息变回了旧正文
+
+一个旧会话迁入 SQLite 后，原 JSON 仍保留在磁盘。用户在应用里保存了新正文，随后用「重新加载会话文件」。当编辑导出文件缺失时，旧实现会回去读迁移用的 JSON，把旧消息写回 SQLite。
+
+保留迁移源，往 SQLite 写入不同的正文，再从重载入口读回。只有旧 JSON 时，应提示先打开会话文件，SQLite 的正文和修订号应保持最新。再用显式导出的编辑文件做对照，当前修订可以导入，过期修订应提示冲突。见[会话文件回归](../../src/backend/chat/repository.test.ts)。
 
 ## 媒体生成：清空一张任务卡，删掉下一轮对话
 
@@ -64,6 +78,24 @@ if ((await flushPending(sessionId)) === "tree") return;
 **怎么验：** 从同一份带附件的 Agent 出发，分别执行「删除后保存」和「删除后放弃」。重新加载配置，再通过附件解析器读取内容。文件能否删除和配置何时生效是两件事。见[Agent 编辑回归](../../mobile/src/tools/agent-manager/views/__tests__/AgentDetail.assets.test.ts)。
 
 全局资产库还有另一种错位：先点 A 再点 B，让 A 的详情最后返回。旧响应曾把面板切回 A，连「隐藏」命令也指向 A。验证时既看面板，也看最终提交的资产 ID；再试一次 B 打开后立即关闭，检查旧响应能否把面板重新拉开。见[详情回归](../../mobile/src/tools/asset-manager/composables/__tests__/useAssetLibrary.test.ts)。
+
+## 移动聊天生成完 A 的回复，保存的却是 B
+
+在 A 发起生成，等回复返回前切到 B。隔离实验里，A 在内存中已经完成，结束时最后一次写入却指向 B。重开 A，看到的还是一条空白的生成中消息。故意跳过结束保存，当时执行器的 8 条用例照样通过。这个问题用真实聊天状态和执行器、合成模型回包和存储 IPC 替身复现。当前执行器在生成结束时仍调用「保存当前会话」。见[生成执行器](../../mobile/src/tools/llm-chat/composables/useChatExecutor.ts)和[执行器用例](../../mobile/src/tools/llm-chat/composables/__tests__/useChatExecutor.test.ts)。
+
+关掉自动命名，避免它额外保存一次。让 A 发起生成并停在回包前，切到 B，再放行 A 的结果。通过会话管理器重读 A，核对正文和完成状态，同时确认当前选择仍是 B。留在 A 等生成结束可以做对照。
+
+## 跨窗口同步的测试自己刷新了窗口
+
+聊天工具栏用例在一个窗口改完布局后，直接对另一个窗口调用 `refresh()`。把生产代码收到通知后的处理改成直接返回，7 条用例仍然通过。Web Canvas 的预览用例直接调用监听回调，事件替身丢弃了事件名。订阅名从 `changed` 改成 `change` 后，用例照样通过。
+
+让第二个窗口通过实际入口订阅，再按生产事件名发布通知，等待它自行读取新版本。画布可以检查预览是否换到新文件，工具栏可以检查显隐或顺序是否更新。见[画布预览监听用例](../../src/tools/web-canvas/composables/__tests__/useCanvasStateConsumer.test.ts)和[聊天工具栏用例](../../src/tools/llm-chat/config/__tests__/inputToolbarSync.test.ts)。
+
+## 另外三个短例
+
+- **启动时反复读已经补齐的会话。** 一份有 3342 条会话的安装版数据库，每次启动仍读取全部会话以检查索引，这条 SQL 耗时 5.58 秒。改成先对比 ID、只读取缺项，同库查询耗时 1.3 毫秒。验证时同时用一份索引齐全的库和一份缺索引的旧库，分别看查询耗时和缺项能否补上。见[索引回填用例](../../src/backend/chat/repository.test.ts)和[启动耗时日志](./logging-error-handling.md#启动耗时)。
+- **模型看得到截图，回帖时却没法引用。** 原生 VCP 工具回执把图片发给了模型，漏了对应的资产引用。用两张可区分的截图，让模型只贴第二张，检查输出引用实际指向哪张图。请求侧再分别检查工具续答、历史回放和上下文预览。见[工具附件回归](../../src/backend/chat/single-node-runtime.test.ts)和[附件设计](../design/vcp-bridge-tool-attachments.md)。
+- **OCR 的两两排序把识别线程排崩了。** 旧比较器用两个文字框的顶部距离和框高判断是否同行，再临时选横坐标或纵坐标排序。错行时会得出 A 在 B 前、B 在 C 前、C 又在 A 前。两张故障原图都触发了排序 panic。用三个错行框交换输入顺序，核对行序始终相同，再在同一个 OCR 进程里连续识别故障原图。见 OCR 插件 `aiohub-paddle-ocr` 的 `src/backends/onnx.rs`（提交 `47dfdd7`）。
 
 ## 评审时怎么用
 

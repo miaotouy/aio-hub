@@ -112,6 +112,7 @@ jobs:
           PREFIX: ${{ steps.version.outputs.artifact_prefix }}
         shell: bash
         run: |
+          export LC_ALL=C
           shopt -s nullglob
           missing=()
           bundles=(
@@ -139,7 +140,11 @@ jobs:
           fi
 
           mkdir -p artifacts release-files
-          find artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.flatpak' -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.sig' \) -exec cp -t release-files -- {} +
+          # GitHub 会改写带空格的资产名，先统一文件名以生成准确的 updater URL。
+          while IFS= read -r -d '' file; do
+            name=${file##*/}
+            cp -- "$file" "release-files/${name//[^a-zA-Z0-9._-]/.}"
+          done < <(find artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.flatpak' -o -name '*.zip' -o -name '*.app.tar.gz' -o -name '*.AppImage.tar.gz' -o -name '*.sig' \) -print0)
           files=(release-files/*)
           if ((${#files[@]} == 0)); then
             echo '::error::该构建暂无可用产物，等至少一个平台上传后再试。'

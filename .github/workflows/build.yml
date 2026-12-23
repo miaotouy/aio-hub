@@ -210,11 +210,23 @@ jobs:
           esac
 
           # 提取 updater 专用产物和签名。未启用 createUpdaterArtifacts 时这里不会复制到文件。
-          find src-tauri/target/${{ matrix.target }}/release/bundle -type f \( -name "*.sig" -o -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} dist-artifacts/ \; 2>/dev/null || true
+          find src-tauri/target/${{ matrix.target }}/release/bundle -type f \( -name "*.sig" -o -name "*.zip" -o -name "*.app.tar.gz" -o -name "*.AppImage.tar.gz" \) -exec cp {} dist-artifacts/ \; 2>/dev/null || true
 
           # 显示准备好的文件列表
           echo "准备上传的文件："
           ls -lh dist-artifacts/
+
+      - name: 为重打包的 AppImage 更新签名
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          APPIMAGE=$(find dist-artifacts -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          if [[ -n "$APPIMAGE" && -f "$APPIMAGE.sig" ]]; then
+            bun run tauri signer sign "$APPIMAGE"
+          fi
 
       - name: 打包 Windows 便携版
         if: matrix.target == 'x86_64-pc-windows-msvc'

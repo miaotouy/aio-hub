@@ -82,7 +82,7 @@ export function appearanceSettings(item: AppearanceCase) {
     enableWallpaper: item.wallpaper,
     wallpaperMode: "static",
     wallpaperSource: "builtin",
-    builtinWallpaperName: "abstract-shapes.png",
+    builtinWallpaperName: "abstract-shapes.webp",
     wallpaperOpacity: 0.55,
     wallpaperPath: "",
     wallpaperFit: "cover",

@@ -301,7 +301,7 @@ export function buildPerfFixture(options: PerfFixtureOptions = {}): {
     enableWallpaper: true,
     wallpaperMode: "static",
     wallpaperSource: "builtin",
-    builtinWallpaperName: "abstract-shapes.png",
+    builtinWallpaperName: "abstract-shapes.webp",
     wallpaperPath: "",
     wallpaperOpacity: 0.55,
     wallpaperFit: "cover",

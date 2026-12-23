@@ -1,6 +1,7 @@
 <template>
   <el-dialog
     v-model="pageVisible"
+    append-to-body
     title="新建标签"
     width="480px"
     :lock-scroll="false"

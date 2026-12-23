@@ -34,6 +34,7 @@ import {
   history,
   numberArg,
   overview,
+  remoteTags,
   remoteUrl,
   stashes,
   tags,
@@ -383,6 +384,8 @@ export class GitCommands {
         return remoteUrl(repo);
       case "git_get_tags":
         return tags(repo);
+      case "git_get_remote_tags":
+        return remoteTags(repo, args.remoteName);
       case "git_stash_list":
         return stashes(repo);
       case "git_get_repo_overview":

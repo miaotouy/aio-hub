@@ -127,7 +127,9 @@ describe("RightSidebar", () => {
       makeCommit(`commit-${i}`)
     );
     const olderCommit = makeCommit("older-commit");
-    let tags: GitTagItem[] = [{ name: "v1.0.0", hash: firstPage[0].hash }];
+    let tags: GitTagItem[] = [
+      { name: "v1.0.0", hash: firstPage[0].hash, objectId: firstPage[0].hash },
+    ];
     invokeMock.mockImplementation(async (command, args) => {
       switch (command) {
         case "git_get_incremental_commits": {
@@ -138,7 +140,10 @@ describe("RightSidebar", () => {
         case "git_get_tags":
           return tags;
         case "git_create_tag":
-          tags = [{ name: "v1.0.1", hash: olderCommit.hash }, ...tags];
+          tags = [
+            { name: "v1.0.1", hash: olderCommit.hash, objectId: olderCommit.hash },
+            ...tags,
+          ];
           return null;
         case "git_get_repo_overview":
           return { path: "E:\\repos\\demo", tags };

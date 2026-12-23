@@ -79,7 +79,7 @@
               <Tag :size="18" />
             </div>
             <div class="stat-info">
-              <span class="stat-label text-secondary">标签 (Tags)</span>
+              <span class="stat-label text-secondary">本地标签</span>
               <span class="stat-value">{{ overview.tags.length }}</span>
             </div>
           </div>
@@ -254,17 +254,9 @@
             <div class="card-header">
               <div class="card-title">
                 <Tag :size="16" />
-                <span>标签 ({{ filteredTags.length }}/{{ overview.tags.length }})</span>
+                <span>标签</span>
               </div>
               <div class="card-header-actions">
-                <el-input
-                  v-model="tagSearchKeyword"
-                  size="small"
-                  placeholder="搜索标签..."
-                  clearable
-                  class="filter-input-small"
-                  :prefix-icon="Search"
-                />
                 <el-button
                   type="primary"
                   size="small"
@@ -275,31 +267,14 @@
               </div>
             </div>
 
-            <div v-if="overview.tags.length === 0" class="empty-card-text">
-              暂无 Git 标签
-            </div>
-            <div v-else-if="filteredTags.length === 0" class="empty-card-text">
-              无匹配的标签
-            </div>
-            <div v-else class="tag-list">
-              <div v-for="t in filteredTags" :key="t.name" class="tag-item">
-                <div class="tag-info">
-                  <span class="tag-name">{{ t.name }}</span>
-                  <span class="tag-hash text-secondary">{{ t.hash.substring(0, 7) }}</span>
-                  <span v-if="t.message" class="tag-msg text-secondary" :title="t.message">
-                    - {{ t.message }}
-                  </span>
-                </div>
-                <el-button
-                  size="small"
-                  link
-                  type="danger"
-                  @click="promptDeleteTag(t.name)"
-                >
-                  删除
-                </el-button>
-              </div>
-            </div>
+            <RepoTagList
+              ref="tagList"
+              :key="currentRepoPath"
+              :repo-path="currentRepoPath"
+              :tags="overview.tags"
+              :remotes="overview.remotes"
+              @delete="promptDeleteTag"
+            />
           </div>
 
           <!-- 远端 Remote 卡片 -->
@@ -467,6 +442,7 @@
 import { usePageOverlay } from "@/composables/usePageOverlay";
 import { copyTextToClipboard } from "../utils";
 
+import RepoTagList from "./RepoTagList.vue";
 import CreateTagDialog from "./CreateTagDialog.vue";
 import { ref, onMounted, watch, computed } from "vue";
 import {
@@ -488,7 +464,7 @@ import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
 import { currentRepoPath } from "../composables/useGitCommitterState";
 import {
-  repoOverview,
+  currentRepoOverview as overview,
   isLoadingOverview,
   loadRepoOverview,
   checkoutBranch,
@@ -503,8 +479,6 @@ import {
   openTerminal,
 } from "../composables/useGitOverview";
 
-const overview = repoOverview;
-
 const repoName = computed(() => {
   const p = overview.value?.path;
   if (!p) return "";
@@ -513,7 +487,6 @@ const repoName = computed(() => {
 
 const branchFilterType = ref<"all" | "local" | "remote">("all");
 const branchSearchKeyword = ref("");
-const tagSearchKeyword = ref("");
 
 const filteredBranches = computed(() => {
   const branches = overview.value?.branches || [];
@@ -524,17 +497,6 @@ const filteredBranches = computed(() => {
     if (kw && !b.name.toLowerCase().includes(kw)) return false;
     return true;
   });
-});
-
-const filteredTags = computed(() => {
-  const tags = overview.value?.tags || [];
-  const kw = tagSearchKeyword.value.trim().toLowerCase();
-  if (!kw) return tags;
-  return tags.filter(
-    (t) =>
-      t.name.toLowerCase().includes(kw) ||
-      (t.message && t.message.toLowerCase().includes(kw))
-  );
 });
 
 const showCreateBranchDialog = ref(false);
@@ -569,8 +531,10 @@ watch(
   }
 );
 
+const tagList = ref<InstanceType<typeof RepoTagList>>();
 const refreshOverview = () => {
   if (currentRepoPath.value) {
+    tagList.value?.refresh();
     loadRepoOverview(currentRepoPath.value);
   }
 };
@@ -648,16 +612,15 @@ const handleCreateBranch = async () => {
 };
 
 const promptDeleteTag = (tagName: string) => {
-  ElMessageBox.confirm(`确定要删除标签 "${tagName}" 吗？`, "删除标签", {
+  const path = currentRepoPath.value;
+  ElMessageBox.confirm(`确定删除本地标签 "${tagName}" 吗？远端标签会保留。`, "删除本地标签", {
     confirmButtonText: "删除",
     cancelButtonText: "取消",
     type: "warning",
     lockScroll: false,
   })
     .then(async () => {
-      if (currentRepoPath.value) {
-        await deleteTag(currentRepoPath.value, tagName);
-      }
+      await deleteTag(path, tagName);
     })
     .catch(() => {});
 };
@@ -991,8 +954,8 @@ const handleDropStash = (index: number) => {
   color: var(--el-text-color-secondary);
 }
 
-/* Stashes & Tags & Remotes */
-.stash-list, .tag-list, .remote-list {
+/* Stashes & Remotes */
+.stash-list, .remote-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1001,7 +964,7 @@ const handleDropStash = (index: number) => {
   padding-right: 4px;
 }
 
-.stash-item, .tag-item {
+.stash-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1017,12 +980,12 @@ const handleDropStash = (index: number) => {
   transition: all 0.2s ease;
 }
 
-.stash-item:hover, .tag-item:hover {
+.stash-item:hover {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
-.stash-info, .tag-info {
+.stash-info {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1037,22 +1000,16 @@ const handleDropStash = (index: number) => {
   flex-shrink: 0;
 }
 
-.stash-msg, .tag-name {
+.stash-msg {
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.stash-branch, .tag-hash {
+.stash-branch {
   flex-shrink: 0;
   font-family: monospace;
-}
-
-.tag-msg {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .stash-actions {

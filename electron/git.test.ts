@@ -1065,8 +1065,23 @@ describe("Electron Git branch and remote operations", () => {
       hash: parent,
       message: null,
     });
+    const tagId = (await git(repo, ["rev-parse", "refs/tags/v1.2.3"]))
+      .toString()
+      .trim();
+    expect(tags.find((t: any) => t.name === "v1.2.3").objectId).toBe(tagId);
+    expect(tags.find((t: any) => t.name === "light").objectId).toBe(parent);
     await git(repo, ["config", "push.followTags", "true"]);
     await call("git_push_tag", { tagName: "v1.2.3", remoteName: "origin" });
+    await git(repo, ["remote", "add", "publish", repo]);
+    await git(repo, ["remote", "set-url", "--push", "publish", remote]);
+    expect(
+      await call("git_get_remote_tags", { remoteName: "publish" })
+    ).toEqual({
+      "v1.2.3": tagId,
+    });
+    await expect(
+      call("git_get_remote_tags", { remoteName: remote })
+    ).rejects.toThrow();
     expect(
       (await git(remote, ["for-each-ref", "--format=%(refname)"]))
         .toString()

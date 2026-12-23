@@ -191,6 +191,8 @@ export interface GitBranchItem {
 
 /** 标签项 */
 export interface GitTagItem {
+  /** 原始标签引用，附注标签与其目标提交的 hash 不同。 */
+  objectId: string;
   name: string;
   hash: string;
   message?: string | null;

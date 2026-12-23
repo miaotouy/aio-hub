@@ -204,6 +204,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         git_delete_branch,
         git_merge_branch,
         git_get_tags,
+        git_get_remote_tags,
         git_create_tag,
         git_push_tag,
         git_delete_tag,

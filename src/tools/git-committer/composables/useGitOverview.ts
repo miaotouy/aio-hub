@@ -36,12 +36,16 @@ const overviewSnapshot = ref<{ repoPath: string; data: RepoOverview } | null>(
 export const repoOverview = computed(
   () => overviewSnapshot.value?.data ?? null
 );
-export const currentOverviewTags = computed(() => {
+export const currentRepoOverview = computed(() => {
   const snapshot = overviewSnapshot.value;
-  return snapshot?.repoPath === currentRepoPath.value
-    ? snapshot.data.tags
-    : null;
+  return snapshot?.repoPath === currentRepoPath.value ? snapshot.data : null;
 });
+export const currentOverviewTags = computed(
+  () => currentRepoOverview.value?.tags ?? null
+);
+export const lastTagPush = ref<{ repoPath: string; remoteName: string } | null>(
+  null
+);
 /** 是否正在加载全景概览 */
 export const isLoadingOverview = ref<boolean>(false);
 
@@ -60,7 +64,10 @@ export async function loadRepoOverview(
       () => invoke<RepoOverview>("git_get_repo_overview", { path: repoPath }),
       { userMessage: "获取仓库概览信息失败", showToUser: true }
     );
-    if (data) {
+    if (
+      data &&
+      (!currentRepoPath.value || currentRepoPath.value === repoPath)
+    ) {
       overviewSnapshot.value = { repoPath, data };
     }
     return data;
@@ -200,11 +207,12 @@ export async function pushTag(
     () =>
       invokeGitAction("git_push_tag", { path: repoPath, tagName, remoteName }),
     {
-      userMessage: `本地标签 ${tagName} 已创建，推送到 ${remoteName} 失败，可重试推送`,
+      userMessage: `标签 ${tagName} 推送到 ${remoteName} 失败，可重试推送`,
       showToUser: true,
     }
   );
   if (result === null) return false;
+  lastTagPush.value = { repoPath, remoteName };
   customMessage.success(`已将标签 ${tagName} 推送到 ${remoteName}`);
   return true;
 }

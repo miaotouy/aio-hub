@@ -104,7 +104,8 @@
                   <div
                     v-if="
                       currentStatus?.headCommitHash === commit.hash ||
-                      upstream?.hash === commit.hash
+                      upstream?.hash === commit.hash ||
+                      tagLabelsByCommit.has(commit.hash)
                     "
                     class="commit-refs"
                   >
@@ -123,6 +124,14 @@
                     >
                       <Cloud :size="11" />
                       <span>{{ upstream.name }}</span>
+                    </span>
+                    <span
+                      v-if="tagLabelsByCommit.has(commit.hash)"
+                      class="commit-ref commit-tag"
+                      :title="tagLabelsByCommit.get(commit.hash)"
+                    >
+                      <Tag :size="11" />
+                      <span>{{ tagLabelsByCommit.get(commit.hash) }}</span>
                     </span>
                   </div>
                   <el-tooltip
@@ -258,6 +267,7 @@ import {
   Cloud,
   GitBranch,
   FileDiff,
+  Tag,
 } from "lucide-vue-next";
 import CommitGraphTrack from "./CommitGraphTrack.vue";
 import {
@@ -287,7 +297,10 @@ import {
   openCommitChangesTab,
   openCommitFileDiffTab,
 } from "../composables/useGitCommitterRunner";
-import { createBranch } from "../composables/useGitOverview";
+import {
+  createBranch,
+  currentOverviewTags,
+} from "../composables/useGitOverview";
 import { useGitContextMenu } from "../composables/useGitContextMenu";
 import { getRemoteInfo } from "../composables/useGitRemoteInfo";
 import {
@@ -301,13 +314,22 @@ import {
   joinRepoPath,
 } from "../utils";
 import { customMessage } from "@/utils/customMessage";
-import type { CommitFileChange, GitCommitSummary } from "../types";
+import type { CommitFileChange, GitCommitSummary, GitTagItem } from "../types";
 
 const showCreateTagDialog = ref(false);
 const tagTargetHash = ref("");
 
 const commits = ref<GitCommitSummary[]>([]);
 const chartCommits = ref<GitCommitSummary[]>([]);
+const tags = ref<GitTagItem[]>([]);
+const tagLabelsByCommit = computed(() => {
+  const labels = new Map<string, string>();
+  for (const { hash, name } of tags.value) {
+    const previous = labels.get(hash);
+    labels.set(hash, previous ? `${previous}, ${name}` : name);
+  }
+  return labels;
+});
 const timelineGraph = computed(() =>
   computeTimelineGraph(commits.value, currentStatus.value?.upstream?.hash)
 );
@@ -671,6 +693,30 @@ const handleCommitFileMenuAction = async (
   }
 };
 
+// 标签独立更新，保留提交分页、展开状态与滚动位置。
+watch(
+  [currentRepoPath, currentOverviewTags],
+  async ([path, refreshedTags], [previousPath], onCleanup) => {
+    if (refreshedTags) {
+      tags.value = refreshedTags;
+      return;
+    }
+    if (path !== previousPath) tags.value = [];
+    if (!path || path === "__panorama__") return;
+
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+    });
+    const data = await errorHandler.wrapAsync(
+      () => invoke<GitTagItem[]>("git_get_tags", { path }),
+      { userMessage: "读取提交标签失败", showToUser: false }
+    );
+    if (!cancelled && data) tags.value = data;
+  },
+  { immediate: true }
+);
+
 // 仅在当前分支或 HEAD 变化时刷新历史，避免工作区状态轮询重复读取提交记录。
 watch(
   [
@@ -953,6 +999,10 @@ const formatTime = (dateStr: string) => {
 
 .commit-upstream {
   color: var(--git-graph-remote);
+}
+
+.commit-tag {
+  color: var(--el-color-warning);
 }
 
 .commit-ref svg,

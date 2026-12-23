@@ -22,7 +22,8 @@ import {
   repoStatuses,
   setRepoStatus,
 } from "../composables/useGitCommitterState";
-import type { GitCommitSummary } from "../types";
+import { createTag, loadRepoOverview } from "../composables/useGitOverview";
+import type { GitCommitSummary, GitTagItem } from "../types";
 import RightSidebar from "./RightSidebar.vue";
 
 vi.mock("../composables/useGitCommitterRunner", () => ({
@@ -67,15 +68,18 @@ describe("RightSidebar", () => {
     repoStatuses.value = { [repoPath]: { ...repoStatus } };
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     currentRepoPath.value = "";
     repoStatuses.value = {};
+    await loadRepoOverview("");
   });
 
   it("moves the upstream marker on status refresh without reloading history", async () => {
     const history = [makeCommit("local-tip"), makeCommit("remote-tip")];
-    invokeMock.mockResolvedValue(history);
+    invokeMock.mockImplementation(async (command) =>
+      command === "git_get_incremental_commits" ? history : []
+    );
     setRepoStatus(repoPath, {
       ...repoStatus,
       headCommitHash: "local-tip",
@@ -113,6 +117,58 @@ describe("RightSidebar", () => {
       expect(wrapper.findAll(".is-upstream")).toHaveLength(0);
       expect(wrapper.findAll(".commit-upstream")).toHaveLength(0);
       expect(nodes[0].find(".commit-local").text()).toBe("main");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it("shows a newly created tag on an older commit and keeps the loaded history and scroll position", async () => {
+    const firstPage = Array.from({ length: 30 }, (_, i) =>
+      makeCommit(`commit-${i}`)
+    );
+    const olderCommit = makeCommit("older-commit");
+    let tags: GitTagItem[] = [{ name: "v1.0.0", hash: firstPage[0].hash }];
+    invokeMock.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "git_get_incremental_commits": {
+          const { limit, skip } = args as { limit: number; skip: number };
+          if (limit !== 30) return [];
+          return skip === 0 ? firstPage : [olderCommit];
+        }
+        case "git_get_tags":
+          return tags;
+        case "git_create_tag":
+          tags = [{ name: "v1.0.1", hash: olderCommit.hash }, ...tags];
+          return null;
+        case "git_get_repo_overview":
+          return { path: "E:\\repos\\demo", tags };
+      }
+    });
+
+    const wrapper = mount(RightSidebar, { global: { stubs } });
+    try {
+      await flushPromises();
+      expect(wrapper.get(".commit-tag").text()).toBe("v1.0.0");
+      const history = wrapper.get<HTMLElement>(".history-content");
+      Object.defineProperties(history.element, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 1200 },
+      });
+      history.element.scrollTop = 900;
+      await history.trigger("scroll");
+      await flushPromises();
+      const olderRow = wrapper.findAll(".commit-node")[30];
+      invokeMock.mockClear();
+
+      expect(await createTag(repoPath, "v1.0.1", olderCommit.hash)).toBe(true);
+      await flushPromises();
+      expect(olderRow.get(".commit-tag").text()).toBe("v1.0.1");
+      expect(wrapper.findAll(".commit-node")).toHaveLength(31);
+      expect(history.element.scrollTop).toBe(900);
+      expect(invokeMock).not.toHaveBeenCalledWith(
+        "git_get_incremental_commits",
+        expect.anything()
+      );
     } finally {
       wrapper.unmount();
     }

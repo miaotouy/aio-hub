@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { invoke } from "@/platform/native/core";
 import { customMessage } from "@/utils/customMessage";
 import { errorHandler } from "./useGitCommitterErrorHandler";
 import type { RepoOverview, MergeResult } from "../types";
 import { refreshStatus } from "./useGitCommitterRunner";
+import { currentRepoPath } from "./useGitCommitterState";
 
 /** Preserve void/null IPC success separately from wrapAsync's null failure sentinel. */
 async function invokeGitAction(
@@ -29,7 +30,18 @@ async function invokeGitAction(
 }
 
 /** 当前激活仓库的全景概览数据 */
-export const repoOverview = ref<RepoOverview | null>(null);
+const overviewSnapshot = ref<{ repoPath: string; data: RepoOverview } | null>(
+  null
+);
+export const repoOverview = computed(
+  () => overviewSnapshot.value?.data ?? null
+);
+export const currentOverviewTags = computed(() => {
+  const snapshot = overviewSnapshot.value;
+  return snapshot?.repoPath === currentRepoPath.value
+    ? snapshot.data.tags
+    : null;
+});
 /** 是否正在加载全景概览 */
 export const isLoadingOverview = ref<boolean>(false);
 
@@ -38,7 +50,7 @@ export async function loadRepoOverview(
   repoPath: string
 ): Promise<RepoOverview | null> {
   if (!repoPath || repoPath === "__panorama__") {
-    repoOverview.value = null;
+    overviewSnapshot.value = null;
     return null;
   }
 
@@ -49,7 +61,7 @@ export async function loadRepoOverview(
       { userMessage: "获取仓库概览信息失败", showToUser: true }
     );
     if (data) {
-      repoOverview.value = data;
+      overviewSnapshot.value = { repoPath, data };
     }
     return data;
   } finally {

@@ -17,6 +17,7 @@ import { invoke } from "@/platform/native/core";
 import { refreshStatus } from "./useGitCommitterRunner";
 import {
   createBranch,
+  loadRepoOverview,
   saveStash,
   pushTag,
   repoOverview,
@@ -47,9 +48,9 @@ const overview = {
   branches: [],
   stashes: [],
 };
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
-  repoOverview.value = null;
+  await loadRepoOverview("");
 });
 describe("Git overview action results", () => {
   it.each([null, undefined])(

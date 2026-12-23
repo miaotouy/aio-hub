@@ -13,6 +13,8 @@ export interface TokenUsage {
     cacheWriteTokens?: number;
     cacheWrite5mTokens?: number;
     cacheWrite1hTokens?: number;
+    cacheWrite30mTokens?: number;
+    cacheWrite12hTokens?: number;
     audioTokens?: number;
   };
   completionTokensDetails?: {

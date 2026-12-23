@@ -386,11 +386,15 @@ export function parseResponsesUsage(value: unknown): TokenUsage | undefined {
   const usage = asObject(value);
   if (!usage) return undefined;
   const inputDetails = asObject(usage.input_tokens_details);
+  const writes = asObject(inputDetails?.cache_write_tokens_details);
   const outputDetails = asObject(usage.output_tokens_details);
   return {
     ...usageReport(usage, "input_tokens", "output_tokens", [
       "total_tokens",
       "input_tokens_details.cached_tokens",
+      "input_tokens_details.cache_write_tokens",
+      "input_tokens_details.cache_write_tokens_details.ttl_30m_tokens",
+      "input_tokens_details.cache_write_tokens_details.ttl_12h_tokens",
       "output_tokens_details.reasoning_tokens",
     ]),
     promptTokens: readNumber(usage.input_tokens) ?? 0,
@@ -402,6 +406,9 @@ export function parseResponsesUsage(value: unknown): TokenUsage | undefined {
       ? {
           promptTokensDetails: {
             cachedTokens: readNumber(inputDetails.cached_tokens),
+            cacheWriteTokens: readNumber(inputDetails.cache_write_tokens),
+            cacheWrite30mTokens: readNumber(writes?.ttl_30m_tokens),
+            cacheWrite12hTokens: readNumber(writes?.ttl_12h_tokens),
           },
         }
       : {}),

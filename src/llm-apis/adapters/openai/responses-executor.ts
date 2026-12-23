@@ -57,7 +57,7 @@ export const executeOpenAiResponses = async (
   { transport, resolveCustomHeaders, openVideo }: ChatAdapterPorts
 ): Promise<LlmResponse> => {
   const videos: VideoSources = new Map();
-  const request = buildCoreRequest(options, videos);
+  const request = buildCoreRequest(options, videos, profile.options);
   const execution: ExecuteProviderRequestOptions = {
     adapter: options.vcpRequest
       ? {
@@ -98,9 +98,74 @@ export const executeOpenAiResponses = async (
   return mapCoreResponse(response, request.stream === true);
 };
 
+function reasoningReplayStart(messages: LlmMessage[], policy: unknown): number {
+  if (policy !== "current" && policy !== "previous") return 0;
+  let turns = policy === "previous" ? 2 : 1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const { role, turnContinuation, content } = messages[i];
+    if (role !== "user" || turnContinuation) continue;
+    if (
+      Array.isArray(content) &&
+      content.some((part) => part.type === "tool_result")
+    )
+      continue;
+    if (--turns === 0) return i;
+  }
+  return 0;
+}
+
+/** Channel defaults sit below per-request parameters. Aliased models use the selected dialect. */
+function applyResponsesDefaults(
+  request: CoreLlmRequest,
+  settings: NonNullable<LlmProfile["options"]>
+) {
+  const retention = settings.responsesCacheRetention;
+  const context = settings.responsesReasoningContext;
+  if (!retention && !context) return;
+  const version = /(?:^|\/)gpt-(\d+)(?:\.(\d+))?[a-z]*(?:-|$)/i.exec(
+    request.model
+  );
+  const major = Number(version?.[1]);
+  const minor = Number(version?.[2] ?? 0);
+  const modern = major > 5 || (major === 5 && minor >= 6);
+  const supportsOptions = modern || !version;
+  const only24h = major === 5 && minor === 5;
+  const custom = { ...request.extraBody, ...request.extensions };
+  const extensions = (request.extensions ??= {});
+  if (
+    custom.prompt_cache_retention === undefined &&
+    supportsOptions &&
+    (retention === "30m" || retention === "12h")
+  ) {
+    extensions.prompt_cache_options = {
+      mode: "implicit",
+      ttl: retention,
+      ...toJsonObject(custom.prompt_cache_options),
+    };
+  } else if (
+    !modern &&
+    custom.prompt_cache_options === undefined &&
+    custom.prompt_cache_retention === undefined &&
+    (retention === "24h" || (retention === "in_memory" && !only24h))
+  ) {
+    extensions.prompt_cache_retention = retention;
+  }
+  if (
+    context === "current_turn" ||
+    (context === "all_turns" && supportsOptions)
+  ) {
+    extensions.reasoning = {
+      ...(request.reasoningEffort && { effort: request.reasoningEffort }),
+      context,
+      ...toJsonObject(custom.reasoning),
+    };
+  }
+}
+
 function buildCoreRequest(
   options: LlmRequestOptions,
-  videos: VideoSources
+  videos: VideoSources,
+  settings: LlmProfile["options"]
 ): CoreLlmRequest {
   const mediaOptions = options as LlmRequestOptions & {
     prompt?: string;
@@ -114,8 +179,13 @@ function buildCoreRequest(
     outputFormat?: JsonValue;
     outputCompression?: JsonValue;
   };
-  const messages = (options.messages ?? []).map((message) =>
-    toCoreMessage(message, videos)
+  const history = options.messages ?? [];
+  const replayStart = reasoningReplayStart(
+    history,
+    settings?.responsesReasoningReplay
+  );
+  const messages = history.map((message, index) =>
+    toCoreMessage(message, videos, index >= replayStart)
   );
 
   if (mediaOptions.prompt && messages.length === 0) {
@@ -192,7 +262,7 @@ function buildCoreRequest(
       ? mergeReasoningEncryptedContentInclude(options.include)
       : options.include;
 
-  return {
+  const request: CoreLlmRequest = {
     model: options.modelId,
     messages,
     stream: Boolean(
@@ -232,23 +302,32 @@ function buildCoreRequest(
     extraBody,
     extensions,
   };
+  if (settings) applyResponsesDefaults(request, settings);
+  return request;
 }
 
 function toCoreMessage(
   message: LlmMessage,
-  videos: VideoSources
+  videos: VideoSources,
+  keepReasoning: boolean
 ): CoreLlmMessage {
   const replayItems =
     message.role === "assistant" ? getOpenAiResponsesReplayItems(message) : [];
-  const metadata = {
-    ...toJsonObject(message.metadata),
-    ...(replayItems.length
-      ? {
-          [OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY]:
-            toJsonValue(replayItems) ?? [],
-        }
-      : {}),
-  };
+  const metadata = toJsonObject(message.metadata) ?? {};
+  const key = OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY;
+  if (replayItems.length) metadata[key] = toJsonValue(replayItems) ?? [];
+  const items = metadata[key];
+  if (!keepReasoning && message.role === "assistant" && Array.isArray(items)) {
+    const replay = items.filter(
+      (item) =>
+        !item ||
+        typeof item !== "object" ||
+        Array.isArray(item) ||
+        item.type !== "reasoning"
+    );
+    if (replay.length) metadata[key] = replay;
+    else delete metadata[key];
+  }
   return {
     role: message.role,
     ...(message.sourceKeys ? { sourceKeys: message.sourceKeys } : {}),

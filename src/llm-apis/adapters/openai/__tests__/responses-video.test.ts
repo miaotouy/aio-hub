@@ -99,7 +99,17 @@ function fixture(outputs: unknown[][]) {
           id: `resp_${requests.length}`,
           status: "completed",
           output,
-          usage: { input_tokens: 10, output_tokens: 2 },
+          usage: {
+            input_tokens: 10,
+            output_tokens: 2,
+            input_tokens_details: {
+              cache_write_tokens: 4,
+              cache_write_tokens_details: {
+                ttl_30m_tokens: 1,
+                ttl_12h_tokens: 3,
+              },
+            },
+          },
         };
         const data = wire.streaming
           ? `data: ${JSON.stringify({ type: "response.completed", response })}\n\n`
@@ -182,6 +192,11 @@ it("replays encrypted reasoning, ordered video reads and compression in a stream
   expect(reader.dispose).toHaveBeenCalledOnce();
   expect(result.content).toBe("Answer");
   expect(result.usage?.totalTokens).toBe(36);
+  expect(result.usage?.promptTokensDetails).toMatchObject({
+    cacheWriteTokens: 12,
+    cacheWrite30mTokens: 3,
+    cacheWrite12hTokens: 9,
+  });
   expect(onMessagePart).toHaveBeenCalled();
 });
 

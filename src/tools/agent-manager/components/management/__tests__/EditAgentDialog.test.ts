@@ -396,11 +396,10 @@ describe("agent configuration draft persistence", () => {
     ).toBe("1.2");
     wrapper.unmount();
   });
-  it("refreshes successive collections without losing local edits or quotas", async () => {
+  it("refreshes new groups and successive asset additions without losing local edits", async () => {
     const original: ChatAgent = {
       ...agent("agent-a", 0.4),
-      assetGroups: [{ id: "made", displayName: "手作" }],
-      assetCollection: { enabled: true, group: "made", maxCount: 6 },
+      assetGroups: [],
     };
     mocks.agents.set(original.id, original);
     const wrapper = openDialog();
@@ -409,15 +408,23 @@ describe("agent configuration draft persistence", () => {
       .getComponent({ name: "AgentEditor" })
       .props("modelValue") as AgentEditData;
     await wrapper.get("[data-field=name]").setValue("草稿");
-    form.assetCollection!.maxBytes = 524288;
-    expect(original.assetCollection?.maxBytes).toBeUndefined();
+    let revision = original.repositoryRevision!;
+    const assetGroups = [{ id: "made", displayName: "手作" }];
+    mocks.agents.set(original.id, {
+      ...original,
+      assetGroups,
+      repositoryRevision: ++revision,
+    });
+    await flushPromises();
+    expect(form.assetGroups).toEqual(assetGroups);
     const assets: NonNullable<ChatAgent["assets"]> = [];
     for (const id of ["one", "two"]) {
       assets.push({ id, type: "image", group: "made", filename: id, path: id });
       mocks.agents.set(original.id, {
         ...original,
+        assetGroups,
         assets: [...assets],
-        repositoryRevision: 3 + assets.length,
+        repositoryRevision: ++revision,
       });
       await flushPromises();
       expect(form.assets).toEqual(assets);
@@ -426,36 +433,10 @@ describe("agent configuration draft persistence", () => {
     await flushPromises();
     expect(mocks.save.mock.calls[0][0]).toMatchObject({
       name: "草稿",
-      repositoryRevision: 5,
+      repositoryRevision: revision,
+      assetGroups,
       assets,
-      assetCollection: {
-        enabled: true,
-        group: "made",
-        maxCount: 6,
-        maxBytes: 524288,
-      },
     });
-    wrapper.unmount();
-  });
-
-  it("revokes collection when a removed group is recreated with its old name", async () => {
-    const group = { id: "made", displayName: "手作" };
-    mocks.agents.set("agent-a", {
-      ...agent("agent-a", 0.4),
-      assetGroups: [group],
-      assetCollection: { enabled: true, group: group.id },
-    });
-    const wrapper = openDialog();
-    await flushPromises();
-    const form = wrapper
-      .getComponent({ name: "AgentEditor" })
-      .props("modelValue") as AgentEditData;
-    form.assetGroups = [];
-    await flushPromises();
-    form.assetGroups = [group];
-    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
-    await flushPromises();
-    expect(mocks.save.mock.calls[0][0].assetCollection?.enabled).toBeFalsy();
     wrapper.unmount();
   });
 

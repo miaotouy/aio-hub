@@ -7,6 +7,7 @@ import {
   effectiveAssetGroup,
   loadAssetLibraries,
 } from "../../shared/agents/asset-refs";
+import { assetGroupIdIssue } from "../../shared/agents/assetGroupId";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
 import {
   AGENT_ASSET_MAX_BYTES,
@@ -62,14 +63,6 @@ async function load(ports: Ports, id: string) {
     throw new ToolRuntimeError("AGENT_NOT_FOUND", "角色已删除，请重新选择角色");
   return agent;
 }
-function collectionGroup(agent: ChatAgent) {
-  const config = agent.assetCollection;
-  return config?.enabled === true &&
-    agent.assetGroups?.some((g) => g.id === config.group)
-    ? config.group
-    : undefined;
-}
-
 function libraryIdentity(agent: ChatAgent, namespace = "self") {
   return {
     namespace,
@@ -78,33 +71,11 @@ function libraryIdentity(agent: ChatAgent, namespace = "self") {
   };
 }
 
-async function usage(
-  storage: AgentPrivateAssets,
-  agent: ChatAgent,
-  group: string,
-  signal: AbortSignal
-) {
-  let usedCount = 0,
-    usedBytes = 0;
-  for (const asset of agent.assets ?? []) {
-    if (effectiveAssetGroup(asset, agent) !== group) continue;
-    usedCount++;
-    usedBytes +=
-      Number.isSafeInteger(asset.size) && asset.size! >= 0
-        ? asset.size!
-        : ((await storage.inspectContent(agent.id, asset, signal))?.size ?? 0);
-  }
-  const { maxCount, maxBytes } = agent.assetCollection!;
-  return {
-    usedCount,
-    usedBytes,
-    ...(maxCount !== undefined
-      ? { maxCount, remainingCount: Math.max(0, maxCount - usedCount) }
-      : {}),
-    ...(maxBytes !== undefined
-      ? { maxBytes, remainingBytes: Math.max(0, maxBytes - usedBytes) }
-      : {}),
-  };
+function ownGroupId(agent: ChatAgent, group: string) {
+  return group.startsWith("self/") &&
+    !agent.assetGroups?.some((g) => g.id === group)
+    ? text(group.slice("self/".length), "group")
+    : group;
 }
 
 async function queryAssets(
@@ -147,14 +118,9 @@ async function queryAssets(
       "素材库不可用，请查询 self 获取可读素材库的短码"
     );
   const [agent] = candidates;
-  if (
-    ownLibrary &&
-    group?.startsWith("self/") &&
-    !agent.assetGroups?.some(({ id }) => id === group)
-  )
-    group = text(group.slice("self/".length), "group");
-  const collection = collectionGroup(agent);
+  if (ownLibrary && group) group = ownGroupId(agent, group);
   const groups = new Set(ownLibrary ? agent.assetGroups?.map((g) => g.id) : []);
+  if (ownLibrary) groups.add("default");
   const matches = (agent.assets ?? []).filter((asset) => {
     if (!canReadAgentAsset(viewer, agent, asset)) return false;
     const current = effectiveAssetGroup(asset, agent);
@@ -165,6 +131,8 @@ async function queryAssets(
       (asset.description ?? "").toLowerCase().includes(description)
     );
   });
+  // 筛选落空时也列出自己的分组，便于从显示名找到正确的 ID。
+  const showGroups = !group || (ownLibrary && !matches.length);
   const items = matches.slice(offset, offset + limit).map((asset) => ({
     ref: buildAgentAssetRef(asset, agent, namespace),
     group: effectiveAssetGroup(asset, agent),
@@ -174,24 +142,21 @@ async function queryAssets(
   }));
   return {
     library: libraryIdentity(agent, namespace),
-    ...(ownLibrary && !group
+    ...(ownLibrary && showGroups
       ? {
+          group_details: (agent.assetGroups ?? []).map(
+            ({ id, displayName, description }) => ({
+              id,
+              name: displayName,
+              ...(description ? { description } : {}),
+            })
+          ),
           libraries: libraries.map((owner) =>
             libraryIdentity(owner, owner.shortId)
           ),
         }
       : {}),
-    ...(group
-      ? {}
-      : {
-          groups: [...groups],
-          ...(collection && groups.has(collection)
-            ? { collectionGroup: collection }
-            : {}),
-        }),
-    ...(ownLibrary && group && group === collection
-      ? { usage: await usage(ports.assets, agent, group, context.signal) }
-      : {}),
+    ...(showGroups ? { groups: [...groups] } : {}),
     items,
     total: matches.length,
     next_offset:
@@ -199,34 +164,88 @@ async function queryAssets(
   };
 }
 
-function targetGroup(
-  agent: ChatAgent,
-  group: string | undefined,
-  manual: boolean
-) {
-  if (manual) {
-    if (
-      !group ||
-      (group !== "default" && !agent.assetGroups?.some((g) => g.id === group))
-    )
-      invalid("分组已删除，请重新选择分组");
-    return group;
-  }
-  assertAgentBinding(
-    admitAgentSnapshot(agent).policy,
-    AGENT_ASSET_TOOL,
-    "collect_asset"
-  );
-  const configured = collectionGroup(agent);
-  if (!configured || (group !== undefined && group !== configured))
-    throw new ToolRuntimeError(
-      "ASSET_COLLECTION_DENIED",
-      "请让用户启用自主收藏并确认可写分组"
+function checkTarget(agent: ChatAgent, group: string, manual: boolean) {
+  if (!manual)
+    assertAgentBinding(
+      admitAgentSnapshot(agent).policy,
+      AGENT_ASSET_TOOL,
+      "collect_asset"
     );
-  return configured;
+  if (group !== "default" && !agent.assetGroups?.some((g) => g.id === group))
+    invalid(
+      manual
+        ? "分组已删除，请重新选择分组"
+        : "分组不存在，请用 query_assets 查看分组或用 create_asset_group 建组"
+    );
 }
 
-/** Return an existing reference before checking the requested handle or quota. */
+// 并发编辑时，用最新角色重做一次追加；收图复用已复制的文件。
+async function saveOrReloadLibrary(
+  ports: Ports,
+  agent: ChatAgent,
+  operationId: string,
+  attempt: number
+) {
+  try {
+    await ports.agents.save({
+      agent,
+      operationId,
+      expectedRevision: agent.repositoryRevision!,
+    });
+  } catch (error) {
+    if (
+      attempt ||
+      !(error instanceof AgentRepositoryError) ||
+      error.code !== "AGENT_REVISION_CONFLICT"
+    )
+      throw error;
+    return load(ports, agent.id);
+  }
+}
+
+async function createGroup(
+  ports: Ports,
+  args: ToolArguments,
+  context: ToolCallContext
+) {
+  const id = text(args.group, "group");
+  const issue = assetGroupIdIssue(id);
+  if (issue) invalid(issue);
+  const displayName = args.name === undefined ? id : text(args.name, "name");
+  const icon = args.icon === undefined ? undefined : text(args.icon, "icon");
+  if (icon && /[/:\\]/.test(icon)) invalid("分组图标请使用 emoji");
+  if (args.description !== undefined && typeof args.description !== "string")
+    invalid("description 需要字符串");
+  const group = {
+    id,
+    displayName,
+    ...(icon ? { icon } : {}),
+    ...(args.description ? { description: args.description } : {}),
+  };
+  let agent = await load(ports, caller(context));
+  for (let attempt = 0; ; attempt++) {
+    context.signal.throwIfAborted();
+    assertAgentBinding(
+      admitAgentSnapshot(agent).policy,
+      AGENT_ASSET_TOOL,
+      "create_asset_group"
+    );
+    const groups = agent.assetGroups ?? [];
+    const existing = groups.find((g) => g.id === id);
+    if (existing)
+      return { status: "existing", group: id, name: existing.displayName };
+    const latest = await saveOrReloadLibrary(
+      ports,
+      { ...agent, assetGroups: [...groups, group] },
+      `asset-group-${context.taskId}`,
+      attempt
+    );
+    if (!latest) return { status: "created", group: id, name: displayName };
+    agent = latest;
+  }
+}
+
+/** Return an existing reference before checking the requested handle. */
 async function checkAddition(
   storage: AgentPrivateAssets,
   agent: ChatAgent,
@@ -267,24 +286,6 @@ async function checkAddition(
       { suggestedName: suggestion }
     );
   }
-  if (entry.group && entry.group === collectionGroup(agent)) {
-    const { remainingCount, remainingBytes } = await usage(
-      storage,
-      agent,
-      entry.group,
-      signal
-    );
-    if (remainingCount === 0)
-      throw new ToolRuntimeError(
-        "ASSET_COUNT_LIMIT",
-        "收藏组条数已满，请让用户整理分组或提高条数上限"
-      );
-    if (remainingBytes !== undefined && remainingBytes < entry.size!)
-      throw new ToolRuntimeError(
-        "ASSET_BYTES_LIMIT",
-        `收藏组剩余 ${remainingBytes} 字节，图片需要 ${entry.size} 字节，请让用户整理分组或提高容量上限`
-      );
-  }
 }
 
 async function readWorkspaceImage(
@@ -318,7 +319,7 @@ async function collect(
       : "source";
   const source = text(args[sourceField], sourceField);
   const requestedGroup =
-    manual || args.group !== undefined ? text(args.group, "group") : undefined;
+    manual || args.group !== undefined ? text(args.group, "group") : "default";
   const name = text(args.name, "name");
   if (Array.from(name).length > 128 || /[\x00-\x1f\x7f]/.test(name))
     invalid("名称限 128 个字符，请使用单行文字");
@@ -344,7 +345,8 @@ async function collect(
     if (!workspace) assertChatMedia([source], context);
   }
   let agent = await load(ports, agentId);
-  const group = targetGroup(agent, requestedGroup, manual);
+  const group = manual ? requestedGroup : ownGroupId(agent, requestedGroup);
+  checkTarget(agent, group, manual);
   const { bytes, mimeType, ext } = workspace
     ? await readWorkspaceImage(ports, source, context)
     : await readAssetImage(ports.readImage, source, context.signal);
@@ -385,27 +387,20 @@ async function collect(
         context
       );
       context.signal.throwIfAborted();
-      try {
-        await ports.agents.save({
-          agent: appendAgentAssets(agent, copied),
-          operationId: `asset-collect-${context.taskId}`,
-          expectedRevision: agent.repositoryRevision!,
-        });
+      const latest = await saveOrReloadLibrary(
+        ports,
+        appendAgentAssets(agent, copied),
+        `asset-collect-${context.taskId}`,
+        attempt
+      );
+      if (!latest)
         return {
           status: "created",
           ref: buildAgentAssetRef(entry, agent),
           library: libraryIdentity(agent),
         };
-      } catch (error) {
-        if (
-          attempt ||
-          !(error instanceof AgentRepositoryError) ||
-          error.code !== "AGENT_REVISION_CONFLICT"
-        )
-          throw error;
-        agent = await load(ports, agentId);
-        targetGroup(agent, group, manual);
-      }
+      agent = latest;
+      checkTarget(agent, group, manual);
     }
   } catch (error) {
     if (!copied) throw error;
@@ -451,12 +446,12 @@ export function createAgentAssetTool(ports: Ports): ToolService {
           displayName: "查询角色素材",
           agentCallable: true,
           description:
-            "查询当前角色或已授权的素材库。默认查询 self 的所有分组（含收藏组），回执中的 libraries 列出可查询的外库短码。直接使用结果中的 ref。指定当前角色的收藏组可查看额度。next_offset 非空时传给 offset 继续查询。",
+            "查自己的全部分组时直接调用 query_assets({})。groups 列出分组 ID，group_details 提供自有分组的名称和用途，libraries 列出可读外库短码。素材可直接使用 ref。翻页请将 next_offset 传给 offset。",
           parameters: [
             field("library", "默认 self，也可填写角色素材库短码"),
             field(
               "group",
-              "分组 ID，当前角色也可用 self/分组ID，未分组用 default"
+              "仅筛选某组时填分组 ID，未分组用 default。列出所有分组时省略此参数"
             ),
             field("name", "名称包含的文字"),
             field("description", "描述包含的文字"),
@@ -471,15 +466,41 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       {
         completionBound: true,
         metadata: {
+          name: "create_asset_group",
+          displayName: "创建角色素材分组",
+          agentCallable: true,
+          description:
+            "在自己的素材库建组，随后用返回的 group 收藏图片。已有同 ID 的分组会直接返回。",
+          parameters: [
+            field(
+              "group",
+              "分组 ID，可用中英文、数字、短横线、下划线，最长 80 字，保留 all 和 default",
+              true
+            ),
+            field("name", "显示名称，默认用分组 ID"),
+            field("icon", "分组图标（emoji）"),
+            field("description", "分组用途"),
+          ],
+          returnType: "object",
+        },
+        summarizeRequest: () => null,
+        invoke: (args, context) => createGroup(ports, args, context),
+      },
+      {
+        completionBound: true,
+        metadata: {
           name: "collect_asset",
           displayName: "收藏图片到角色库",
           agentCallable: true,
           description:
-            "将当前对话可读的图片或工作区图片存入配置的收藏组。用 source 指定图片，相同内容返回已有 ref，同名异图请改名。",
+            "将当前对话可读的图片或工作区图片存入自己的素材库。相同内容返回已有 ref，同名异图请改名。",
           parameters: [
             field("source", "当前对话可读的图片资产 ID，或 workspace:相对路径"),
             field("asset_id", "旧版参数，可代替 source 传入聊天图片资产 ID"),
-            field("group", "默认使用已配置的收藏组，显式填写时须与配置一致"),
+            field(
+              "group",
+              "自己的分组 ID，省略时存入未分组（default）。可先用 create_asset_group 建组"
+            ),
             field("name", "素材名称，角色内唯一", true),
             field("description", "内容或适用场景"),
           ],

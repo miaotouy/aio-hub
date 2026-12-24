@@ -38,7 +38,6 @@ it("shares module content and rewrites declared files while keeping the target d
     id: "source",
     profileId: "source-profile",
     presetOrigin: { id: "translator", baseVersion: "2.0.0" },
-    assetCollection: { enabled: true, group: "handmade" },
     modelId: "m",
     createdAt: "2026-12-14",
     moduleConfig: {
@@ -52,7 +51,6 @@ it("shares module content and rewrites declared files while keeping the target d
   } satisfies ChatAgent;
   const shared = portableAgent(source);
   expect(shared).not.toHaveProperty("presetOrigin");
-  expect(shared).not.toHaveProperty("assetCollection");
   expect(shared.moduleConfig).toEqual({
     voice: { enabled: false, audio: "assets/a.wav" },
     future: { note: "assets/note.txt" },

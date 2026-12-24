@@ -69,24 +69,11 @@ function listLibrary(
   format: string | undefined
 ): string {
   const expanded = format === "desc" || format === "full";
-  const collection = agent.assetCollection;
-  const queryGroup =
-    !filter &&
-    viewer.id !== agent.id &&
-    collection?.enabled &&
-    agent.assetGroups?.some((g) => g.id === collection.group)
-      ? collection.group
-      : undefined;
   const sections = new Map<string, AgentAsset[]>();
-  let canQueryCollection = false;
   for (const asset of agent.assets ?? []) {
     if (!asset.id || !asset.path || !canReadAgentAsset(viewer, agent, asset))
       continue;
     const group = effectiveAssetGroup(asset, agent);
-    if (group === queryGroup) {
-      canQueryCollection = true;
-      continue;
-    }
     if (filter && filter !== group) continue;
     const header = `[${namespace}/${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
     const section = sections.get(header) ?? [];
@@ -114,8 +101,6 @@ function listLibrary(
       : compactNames(items);
     lines.push(`${header}\n${body}`);
   }
-  if (queryGroup && canQueryCollection)
-    lines.push(`可查询：${namespace}/${encodeAssetSegment(queryGroup)}`);
   if (!lines.length) return "";
   const identity = agent.shortId
     ? `${agent.displayName || agent.name} · ${agent.shortId}`

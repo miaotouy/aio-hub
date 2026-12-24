@@ -49,9 +49,9 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 ### 4.2 换会话继续用收藏的图片
 
-1. 在角色编辑器中打开资产管理器，创建 `handmade` 分组。在「自主收藏」选中该组并开启授权，按需填写条数或容量上限。在工具调用中启用「智能体私有资产」。
-2. 调用 `collect_asset({source: "workspace:蹲一个.webp", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`，也可将 `source` 换成当前聊天可读的图片资产 ID。旧调用可继续传 `asset_id` 和匹配的 `group`。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
-3. `{{assets}}` 默认列出自己的收藏。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到收藏组的完整地址和使用场景。`query_assets` 默认包含收藏组，指定 `group: "handmade"` 还可查看用量。
+1. 在工具调用中启用「智能体私有资产」。调用 `query_assets({})` 查看分组 ID 和名称。可以直接使用已有分组，也可以调用 `create_asset_group({group: "handmade", name: "自制表情", icon: "🦉", description: "聊天里做的表情"})`。同 ID 会返回原组。
+2. 调用 `collect_asset({source: "workspace:蹲一个.webp", group: "handmade", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`。`source` 也接受当前聊天可读的图片资产 ID，兼容旧参数 `asset_id`。省略 `group` 时存到未分组（`default`）。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
+3. 换会话后用 `query_assets({group: "handmade"})` 查询该组，直接使用结果里的 `ref`。`{{assets}}` 默认列出可用素材的名称。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到完整地址和使用场景。
 
 ### 4.3 让模型看图或据图生成
 

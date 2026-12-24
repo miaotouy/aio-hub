@@ -361,7 +361,7 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 [原生工具目录](../../backend/chat/execution/native-directory.ts)在授权过滤后分组。工作区管理与媒体路径、持久 Shell、子任务管理、媒体模型查询按需加载。候选方法少于三个、只有待加载方法或只允许一轮工具调用时直接平铺。角色自定义说明的方法常驻。`load_tools({group})` 在本次生成的后续请求中追加对应声明，重复加载同组沿用当前目录。加载本身由聊天循环处理，实际方法依旧提交后台任务；下次生成从初始目录开始。历史调用重跑使用当下授权重新解析。文本协议和已注册的外部工具沿用原目录。
 
-[查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total`、`next_offset` 和可用的收藏额度；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
+[查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total` 和 `next_offset`；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
 
 ### 工具投递与执行归属
 

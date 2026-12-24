@@ -49,7 +49,6 @@ const permissions = {
   extensionConfig: "扩展能力",
   subAgentConfig: "子智能体",
   assetLibraries: "素材库授权",
-  assetCollection: "自主收藏",
   knowledgeAccess: "知识库访问",
   moduleConfig: "模块配置",
   recallConfig: "记忆访问",

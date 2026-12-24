@@ -95,11 +95,6 @@ export const agentEditSections: AgentEditSection[] = [
         label: "引用其他角色的素材",
         keywords: "授权 分组 素材库 跨角色 短 ID",
       },
-      {
-        id: "assetCollection",
-        label: "自主收藏",
-        keywords: "收藏 分组 授权 数量 容量",
-      },
     ],
   },
   {

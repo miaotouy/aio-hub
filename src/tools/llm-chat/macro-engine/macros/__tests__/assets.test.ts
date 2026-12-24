@@ -53,7 +53,6 @@ const role: ChatAgent = {
     id,
     displayName: id,
   })),
-  assetCollection: { enabled: true, group: "handmade" },
   assets: (
     [
       { id: "雨夜.v2", group: "full", type: "image", description: "夜景" },
@@ -146,7 +145,7 @@ it("lists and expands external groups within their grants", async () => {
     (await processor.process(text, context, { silent: true })).output;
   const compact = await expand("{{assets}}");
   expect(compact).toContain("[abc12345/full · 图片]\n外库雨夜.v2");
-  expect(compact).toContain("可查询：abc12345/handmade");
+  expect(compact).toContain("[abc12345/handmade · 图片]\n外库新表情");
   expect(compact).not.toContain("外库笑声");
   const descriptions = await expand("{{assets::handmade::desc}}");
   expect(descriptions).toContain(

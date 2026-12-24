@@ -65,14 +65,6 @@ export interface AssetGroup {
   sortOrder?: number;
 }
 
-/** 用户在本机授权角色追加图片的分组，省略的额度维度不限。 */
-export interface AgentAssetCollectionConfig {
-  enabled: boolean;
-  group: string;
-  maxCount?: number;
-  maxBytes?: number;
-}
-
 /**
  * 智能体专属资产定义
  */
@@ -501,8 +493,6 @@ export interface AgentBaseConfig {
    * 定义资产的分组元数据，如显示名称、描述等
    */
   assetGroups?: AssetGroup[];
-
-  assetCollection?: AgentAssetCollectionConfig;
 
   /**
    * 智能体专属资产

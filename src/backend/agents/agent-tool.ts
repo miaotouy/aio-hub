@@ -76,8 +76,6 @@ function merge(base: ToolArguments, patch: ToolArguments): ToolArguments {
 function config(value: JsonValue | undefined): ToolArguments {
   const result = value ?? {};
   assertArguments(result);
-  if ("assetCollection" in result)
-    invalid("请由用户在角色设置中配置自主收藏权限");
   if ("assetLibraries" in result)
     invalid("请由用户在角色设置中授权读取其他角色的素材库");
   if (

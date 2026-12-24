@@ -35,7 +35,6 @@ export const agentFields = {
   assetLibraries: "local",
   repositoryRevision: "local",
   presetOrigin: "local",
-  assetCollection: "local",
   createdAt: "local",
   lastUsedAt: "local",
   profileId: "local",

@@ -40,7 +40,6 @@ const labels: Record<string, string> = {
   toolCallConfig: "工具权限",
   moduleConfig: "模块设置",
   assetGroups: "资产分组",
-  assetCollection: "自动收藏",
   assetLibraries: "素材库授权",
   presetGroups: "预设分组",
   presetSources: "预设来源",
@@ -109,12 +108,15 @@ export function useAgentEditorHistory(
     previous = active ? cloneDeep(toRaw(form)) : {};
     original.value = active ? { ...previous } : undefined;
   }
-  function acceptAssets(assets: AgentAsset[]) {
+  function acceptAssets({ assets = [], assetGroups = [] }: AgentEditData) {
     if (!original.value) return;
-    previous.assets = cloneDeep(assets);
-    original.value = { ...original.value, assets: previous.assets };
-    // A collection refresh can arrive after undo. Never replay an older list over the new one.
-    const independent = (step: Step) => !("assets" in step.after);
+    const snapshot = cloneDeep({ assets, assetGroups });
+    Object.assign(form, { assets, assetGroups });
+    Object.assign(previous, snapshot);
+    original.value = { ...original.value, ...snapshot };
+    // Undo and redo must not restore an older list over an incoming asset or group.
+    const independent = (step: Step) =>
+      !("assets" in step.after || "assetGroups" in step.after);
     past.value = past.value.filter(independent);
     future.value = future.value.filter(independent);
   }
@@ -169,7 +171,7 @@ export function useAgentEditorHistory(
       });
     }
   }
-  async function replay(undo: boolean) {
+  function replay(undo: boolean) {
     if (busy.value) return;
     endInput();
     const from = undo ? past : future,
@@ -177,27 +179,6 @@ export function useAgentEditorHistory(
     const step = from.value.at(-1);
     if (!step) return;
     const next = undo ? step.before : step.after;
-    const collection = next.assetCollection as AgentEditData["assetCollection"];
-    if (
-      "assetGroups" in next &&
-      collection?.enabled &&
-      !form.assetCollection?.enabled
-    ) {
-      try {
-        await ElMessageBox.confirm(
-          "恢复分组也会重新开启该分组的自动收藏。",
-          "恢复分组",
-          {
-            confirmButtonText: "恢复并开启",
-            cancelButtonText: "取消",
-            lockScroll: false,
-          }
-        );
-      } catch {
-        return;
-      }
-      if (from.value.at(-1) !== step || busy.value) return;
-    }
     from.value = from.value.slice(0, -1);
     to.value = [...to.value, step];
     Object.assign(previous, next);
@@ -227,7 +208,7 @@ export function useAgentEditorHistory(
     if (key !== "z" && key !== "y") return;
     event.preventDefault();
     event.stopPropagation();
-    void replay(key === "z" && !event.shiftKey);
+    replay(key === "z" && !event.shiftKey);
   }
   async function confirmRemoval(assets: AgentAsset[]) {
     const ids = new Set(assets.map((a) => a.id));
@@ -406,6 +387,6 @@ export type AgentHistoryControls = {
   pending: Ref<Pending[]>;
   undoLabel: Ref<string | undefined>;
   redoLabel: Ref<string | undefined>;
-  replay: (undo: boolean) => Promise<void>;
+  replay: (undo: boolean) => void;
   keydown: (event: KeyboardEvent) => void;
 };

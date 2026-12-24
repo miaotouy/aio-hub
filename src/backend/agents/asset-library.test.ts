@@ -106,12 +106,6 @@ beforeEach(async () => {
       { id: "handmade", displayName: "自制" },
       { id: "portrait", displayName: "立绘" },
     ],
-    assetCollection: {
-      enabled: true,
-      group: "handmade",
-      maxCount: 1,
-      maxBytes: pixel.length,
-    },
   });
   agent.toolCallConfig!.enabled = true;
   agent.toolCallConfig!.toolToggles[AGENT_ASSET_TOOL] = true;
@@ -129,7 +123,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it("requires a readable source, a permitted group and the narrow method", async () => {
+it("requires a readable source, an existing group and the narrow method", async () => {
   await expect(
     client.submitAgent({
       ...command("collect", { agentId: "other" }),
@@ -138,7 +132,7 @@ it("requires a readable source, a permitted group and the narrow method", async 
   ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
   for (const [args, code] of [
     [{ asset_id: "hidden" }, "REFERENCE_NOT_IN_CONTEXT"],
-    [{ group: "portrait" }, "ASSET_COLLECTION_DENIED"],
+    [{ group: "missing" }, "INVALID_ARGUMENTS"],
     [{ agent_id: "other" }, "INVALID_ARGUMENTS"],
     [{ source: "foreign" }, "INVALID_ARGUMENTS"],
   ] as const) {
@@ -150,23 +144,113 @@ it("requires a readable source, a permitted group and the narrow method", async 
   expect(readImage).not.toHaveBeenCalled();
 });
 
-it("collects a readable chat attachment with the configured group by default", async () => {
+it("creates a group, discovers it while empty and collects into it without overwriting an existing group", async () => {
+  const group = "夜猫子";
+  const details = {
+    group,
+    name: "夜猫子表情",
+    icon: "🦉",
+    description: "熬夜时用",
+  };
+  expect(await run("create_asset_group", details)).toMatchObject({
+    result: { status: "created", group },
+  });
+  expect(await run("query_assets", {})).toMatchObject({
+    result: {
+      groups: expect.arrayContaining([group, "default", "portrait"]),
+      group_details: expect.arrayContaining([
+        { id: group, name: details.name, description: details.description },
+      ]),
+      total: 0,
+    },
+  });
+  expect(await run("query_assets", { group: details.name })).toMatchObject({
+    result: {
+      items: [],
+      groups: expect.arrayContaining([group]),
+      group_details: expect.arrayContaining([
+        expect.objectContaining({ id: group, name: details.name }),
+      ]),
+    },
+  });
+  expect(
+    await run("create_asset_group", { group, name: "改名" })
+  ).toMatchObject({
+    result: { status: "existing", group, name: details.name },
+  });
+  const ref = `agent-asset://self/${group}/雨夜.v2`;
+  expect(await run("collect_asset", { ...request, group })).toMatchObject({
+    result: { status: "created", ref },
+  });
+  expect(await run("query_assets", { group })).toMatchObject({
+    result: { items: [{ ref }] },
+  });
+  const saved = (await owner.agents.get(target.id))!;
+  expect(saved.assetGroups?.filter((g) => g.id === group)).toEqual([
+    {
+      id: group,
+      displayName: details.name,
+      icon: details.icon,
+      description: details.description,
+    },
+  ]);
+});
+
+it("keeps simultaneous edits when creating a group and uses the asset manager's reserved IDs", async () => {
+  for (const group of ["default", "all", "other/portraits"]) {
+    expect(await run("create_asset_group", { group })).toMatchObject({
+      error: { code: "INVALID_ARGUMENTS" },
+    });
+  }
+  const save = owner.agents.save.bind(owner.agents);
+  vi.spyOn(owner.agents, "save").mockImplementationOnce(async (command) => {
+    await edit({ assetGroups: [{ id: "other", displayName: "其他" }] });
+    return save(command);
+  });
+  expect(await run("create_asset_group", { group: "stickers" })).toMatchObject({
+    result: { status: "created" },
+  });
+  expect((await owner.agents.get(target.id))!.assetGroups).toEqual([
+    { id: "other", displayName: "其他" },
+    { id: "stickers", displayName: "stickers" },
+  ]);
+});
+
+it("files chat attachments in default or an existing group regardless of legacy collection settings", async () => {
+  const legacy = {
+    assetCollection: {
+      enabled: false,
+      group: "handmade",
+      maxCount: 0,
+      maxBytes: 1,
+    },
+  };
+  await edit({ ...legacy, name: "咕咕" });
   expect(
     await run("collect_asset", { source: "foreign", name: "附件" })
   ).toMatchObject({
     status: "completed",
-    result: { status: "created", ref: "agent-asset://self/handmade/附件" },
+    result: { status: "created", ref: "agent-asset://self/default/附件" },
   });
   expect(readImage.mock.calls[0]?.[0]).toBe("foreign");
   const agent = (await owner.agents.get(target.id))!;
   expect(agent.assets?.[0].collectionSource).toBe("chat");
+  expect(
+    await run("collect_asset", {
+      ...request,
+      asset_id: "other",
+      group: "portrait",
+    })
+  ).toMatchObject({
+    result: { status: "created", ref: "agent-asset://self/portrait/雨夜.v2" },
+  });
 });
 
 it("collects an encoded workspace ref into an independent copy and deduplicates a later chat attachment", async () => {
   const dir = await openWorkspaceDirectory(root, "visible");
   const file = path.join(dir, "工作稿 v1.png");
   const source = "workspace:工作稿%20v1.png";
-  const ref = "agent-asset://self/handmade/工作稿";
+  const ref = "agent-asset://self/default/工作稿";
   await fs.writeFile(file, "not an image");
   expect(await run("collect_asset", { source, name: "工作稿" })).toMatchObject({
     error: { code: "INVALID_IMAGE" },
@@ -189,7 +273,7 @@ it("collects an encoded workspace ref into an independent copy and deduplicates 
   ).toMatchObject({ result: { status: "existing", ref } });
 });
 
-it("reuses one private copy across a simultaneous edit and returns a live ref even at quota", async () => {
+it("reuses one private copy across a simultaneous edit and checks duplicate content and names across groups", async () => {
   const copy = race({ description: "同时编辑的人设" });
   const ref = "agent-asset://self/handmade/雨夜.v2";
   const { shortId } = (await owner.agents.get(target.id))!;
@@ -202,19 +286,20 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
     },
   });
   expect(
-    await run("collect_asset", { ...request, name: "别名" })
+    await run("collect_asset", { ...request, group: "portrait", name: "别名" })
   ).toMatchObject({ result: { status: "existing", ref } });
   expect(
-    await run("collect_asset", { ...request, asset_id: "other" })
+    await run("collect_asset", {
+      ...request,
+      group: "portrait",
+      asset_id: "other",
+    })
   ).toMatchObject({
     error: {
       code: "ASSET_NAME_CONFLICT",
       message: expect.stringContaining("雨夜.v2_2"),
     },
   });
-  expect(
-    await run("collect_asset", { ...request, asset_id: "other", name: "新图" })
-  ).toMatchObject({ error: { code: "ASSET_COUNT_LIMIT" } });
   expect(copy).toHaveBeenCalledTimes(1);
   const agent = (await owner.agents.get(target.id))!;
   expect(agent).toMatchObject({
@@ -237,7 +322,7 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
   expect(
     await run("query_assets", { name: "雨夜", description: "下雨" })
   ).toMatchObject({
-    result: { collectionGroup: "handmade", items: [{ ref }] },
+    result: { items: [{ ref }] },
   });
   expect(
     await run("query_assets", {
@@ -248,12 +333,6 @@ it("reuses one private copy across a simultaneous edit and returns a live ref ev
   ).toMatchObject({
     result: {
       items: [{ ref, type: "image", description: "适合下雨" }],
-      usage: {
-        usedCount: 1,
-        usedBytes: pixel.length,
-        remainingBytes: 0,
-        remainingCount: 0,
-      },
     },
   });
   expect(readImage).not.toHaveBeenCalled();
@@ -351,32 +430,16 @@ it("queries a selected short code using only the current grants and returns usab
   });
 });
 
-it.each([
-  [{ assetGroups: [] }, "ASSET_COLLECTION_DENIED"],
-  [
-    { assetCollection: { enabled: false, group: "handmade" } },
-    "ASSET_COLLECTION_DENIED",
-  ],
-  [
-    {
-      assetCollection: {
-        enabled: true,
-        group: "handmade",
-        maxBytes: pixel.length - 1,
-      },
-    },
-    "ASSET_BYTES_LIMIT",
-  ],
-] satisfies [Partial<ChatAgent>, string][])(
-  "rechecks a concurrent policy change after publication: %s",
-  async (changes, code) => {
-    race(changes);
-    const task = await run("collect_asset", request);
-    expect(task).toMatchObject({ status: "failed", error: { code } });
-    expect(task.result).toBeUndefined();
-    expect((await owner.agents.get(target.id))!.assets ?? []).toHaveLength(0);
-  }
-);
+it("rechecks the chosen group after a concurrent deletion instead of silently filing elsewhere", async () => {
+  race({ assetGroups: [] });
+  const task = await run("collect_asset", request);
+  expect(task).toMatchObject({
+    status: "failed",
+    error: { code: "INVALID_ARGUMENTS" },
+  });
+  expect(task.result).toBeUndefined();
+  expect((await owner.agents.get(target.id))!.assets ?? []).toHaveLength(0);
+});
 
 it("retains the private copy for manual recovery if the selected group disappears", async () => {
   race({ assetGroups: [] });
@@ -406,7 +469,6 @@ it("retains the private copy for manual recovery if the selected group disappear
 });
 
 it("lets the user file an old attachment and recognizes the bytes of legacy entries before checking names", async () => {
-  await edit({ assetCollection: { enabled: false, group: "handmade" } });
   const add = async (assetId: string, name: string) => {
     const task = await client.submit(
       command("collect", {

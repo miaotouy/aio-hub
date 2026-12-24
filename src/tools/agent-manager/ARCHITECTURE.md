@@ -88,7 +88,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 普通单体保存、预设保存、显式编辑、删除与外部配置刷新共用当前窗口的 Agent 写队列。队列仅在自己的保存回执成功后更新草稿版本。[角色设置](./components/management/EditAgentDialog.vue)在关闭或切换角色时统一提交，未改动或完全撤销时跳过写入。保存失败保留当前表单。聊天侧栏独立预设编辑仍核对消息版本并合并独立字段修改。
 
-[角色编辑历史](./components/management/useAgentEditorHistory.ts)按当前角色维护改动前后的字段。子窗口保存将一次编辑合入草稿，取消只放弃本次输入。资产管理和外层设置共用撤销、重做及文件待办；外部收藏刷新独立合入，重新加载或切换角色时重置历史。详见[局部取消与统一撤销](./docs/Plan/agent-settings-undo.md)。
+[角色编辑历史](./components/management/useAgentEditorHistory.ts)按当前角色维护改动前后的字段。子窗口保存将一次编辑合入草稿，取消只放弃本次输入。资产管理和外层设置共用撤销、重做及文件待办；外部建组、收图与本地其他字段的编辑独立合入，重新加载或切换角色时重置历史。详见[局部取消与统一撤销](./docs/Plan/agent-settings-undo.md)。
 
 预设组选择由 `utils/presetGroupSelection.ts` 维护；界面和 Store 共用同一份选择规则。
 
@@ -182,7 +182,7 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 - **角色身份**：`AgentRepository` 在本机分配唯一的 8 位 `shortId`，创建和复制时分配、存量角色初始化时补齐，改名、升级保留原码。配置备份恢复后，下一次仓储访问重建身份索引。角色包用 `assetNamespace` 和 `assetDependencies` 记录来源。批量导入先预留新角色的短码，再处理包内引用；缺少的外部来源显示为待绑定。
 - **`agent-asset://{self 或短 ID}/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
 - **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息历史与固定预设附件按素材所属的 `agentId + entryId` 回放。重传同名素材后，旧绑定仍显示缺失，可在预设里重选。跟随项与旧版 `assetId` 按当前角色的 Handle 查找。复制时仅跟随项改用副本；整包迁移时按包内身份表重映射固定项。
-- **查询与收藏**：[角色库服务](../../backend/agents/asset-library.ts)提供 `query_assets` 与 `collect_asset`。角色在工具调用里启用「智能体私有资产」，另由用户选择自主收藏组和可选额度。收藏按当前会话可读图片 ID 或工作区图片取原始字节，按内容查重后将私有副本追加到已配置的组。`{{assets}}` 列出自己的收藏名称，`{{assets::组ID::full}}` 可将完整地址和场景一起放进角色预设。用户从聊天或画廊手动收图时自行选角色和分组。本机的收藏与外库读取分别由 `assetCollection`、`assetLibraries` 控制。`query_assets` 的 `library` 接受短 ID，省略时返回当前角色和可读外库清单。复制和新建导入均由用户重新授权。
+- **查询、建组与收藏**：[角色库服务](../../backend/agents/asset-library.ts)沿用「智能体私有资产」的工具开关和调用审批。`query_assets` 默认列出自己的分组 ID、名称和用途，以及可读外库短码。`create_asset_group` 在当前角色库建组，同 ID 返回已有组。`collect_asset` 读取当前会话可用的聊天图片或工作区图片，按内容查重后将私有副本追加到指定的自有分组，省略 `group` 时归入 `default`。用户从聊天或画廊收图时自行选择角色和分组。`{{assets}}` 按可读范围列名，`{{assets::组ID::full}}` 还列出完整地址和描述。外库由 `assetLibraries` 授权，`query_assets` 通过 `library` 短码查询。
 - **角色图片**：查看、转写和生图沿用各自的工具开关与模型绑定。后台在素材所属角色的私有目录读取原图，模型请求前复核条目身份和路径。消息预览会将引用的图片渲染进截图。旧版 `assetImageAccess` 渠道列表随角色正常保存清理。
 - **按用途取图**：[后台读取器](../../backend/agents/image-access.ts)接受 `self` 和获准的角色短码，按当前有效分组核对读取范围。读取私有文件后，本次工具调用保留条目身份、路径与用途。每次发送前重新核对条目和实际渠道，包括虚拟渠道的成员及回退目标。
 - **预设投递**：[解析器](../../shared/chat/pipeline/preset-attachments.ts)根据角色快照解析附件，私有来源携带所属角色、条目和路径。后台在读取文件前复核最新条目与分组权限；读取过私有附件的上下文在后续压缩时重新组装。

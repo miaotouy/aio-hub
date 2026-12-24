@@ -1509,13 +1509,17 @@ reportMessageCharacterCount(() => props.message, charCount);
 </script>
 
 <template>
-  <div class="message-content" ref="containerRef" :class="containerClasses">
+  <div
+    ref="containerRef"
+    class="message-content chat-message-content"
+    :class="containerClasses"
+  >
     <!-- 附件展示区域 - 非编辑模式 (始终显示在顶部) -->
     <div
       v-if="
         (!isEditing && hasAttachments) || visibleTextAttachments?.length
       "
-      class="attachments-section"
+      class="attachments-section chat-message-attachments"
     >
       <div class="attachments-list">
         <AttachmentCard
@@ -1764,9 +1768,9 @@ reportMessageCharacterCount(() => props.message, charCount);
     </MessageEditFileArea>
 
     <!-- 内容显示区域 (Grid Layout) -->
-    <div v-else class="content-display-grid">
+    <div v-else class="content-display-grid chat-message-text">
       <!-- 原文区域 -->
-      <div v-if="showOriginal" class="original-column">
+      <div v-if="showOriginal" class="original-column chat-message-original">
         <div
           class="translation-header"
           v-if="displayMode === 'both' && showTranslation"
@@ -1938,7 +1942,7 @@ reportMessageCharacterCount(() => props.message, charCount);
       </div>
 
       <!-- 译文区域 -->
-      <div v-if="showTranslation" class="translation-column">
+      <div v-if="showTranslation" class="translation-column chat-message-translation">
         <div
           class="translation-header"
           v-if="displayMode === 'both' || displayMode === 'translation'"
@@ -2013,7 +2017,7 @@ reportMessageCharacterCount(() => props.message, charCount);
     <!-- 元数据 -->
     <div
       v-if="showMeta"
-      class="message-meta"
+      class="message-meta chat-message-meta"
       :class="{ 'compact-diagnostics': hideStatistics }"
     >
       <MessageStatistics

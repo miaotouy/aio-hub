@@ -38,6 +38,7 @@ const tracks = computed(() => {
           ? [
               {
                 id: group.id,
+                role: group.actor.role,
                 tailId: ids.join("\0"),
                 first,
                 last: count - 1,
@@ -140,12 +141,13 @@ onBeforeUnmount(() => visibility?.disconnect());
   >
     <slot />
     <div
-      v-for="{ id, tailId, first, last } in tracks.ranges"
+      v-for="{ id, role, tailId, first, last } in tracks.ranges"
       :key="id"
       v-group-frame="tailId"
       :data-first="first"
       :data-last="last"
-      class="group-frame"
+      class="group-frame chat-message-group"
+      :data-actor-role="role"
       :class="{
         highlighted:
           interactive &&
@@ -154,7 +156,7 @@ onBeforeUnmount(() => visibility?.disconnect());
       aria-hidden="true"
       :style="{
         gridRow: first + 1 + ' / ' + (last + 2),
-        borderRadius:
+        '--_chat-default-radius':
           (layout.mode === 'bubble' ? layout.borderRadius : 8) + 'px',
       }"
     >
@@ -178,6 +180,7 @@ onBeforeUnmount(() => visibility?.disconnect());
   grid-row: 1 / span var(--rows);
 }
 .group-frame {
+  border-radius: var(--chat-message-radius, var(--_chat-default-radius));
   position: absolute;
   grid-column: 1;
   inset: 0;

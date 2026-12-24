@@ -132,7 +132,7 @@ bun run rich-text:screenshot:tauri -- --binary src-tauri/target/release/aiohub.e
 3. **裁剪与合成 (`drawBlurredMessageBackground`)**：
    - 在目标 Canvas 上，以气泡的精确位置和圆角半径绘制圆角矩形路径，调用 `ctx.clip()` 进行裁剪。
    - 从"模糊版背景" Canvas 的对应像素坐标上将模糊背景 `drawImage` 到裁剪区域内。
-   - 在裁剪区域内叠加半透明的 `card-bg` 蒙层，最后绘制消息前景内容 Canvas。
+   - 从原始背景分片或连续段色层读取实际 `background-color`，在裁剪区域内叠加该条消息的底色，最后绘制消息前景 Canvas。这样能保留角色主题设置的 `--chat-message-bg` 和透明度。
 
 ---
 

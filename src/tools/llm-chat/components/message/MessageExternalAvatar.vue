@@ -150,6 +150,8 @@ const nameForAlt = computed(() => {
   >
     <Avatar
       v-if="isRenderableRole"
+      class="chat-message-avatar"
+      style="border-radius: var(--chat-message-avatar-radius, 50%)"
       :src="typeof resolvedAvatar === 'string' ? resolvedAvatar : ''"
       :alt="nameForAlt"
       :lazy="!eagerAvatar"

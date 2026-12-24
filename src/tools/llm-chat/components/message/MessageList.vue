@@ -996,7 +996,8 @@ function rowProps(
     compressed: compressedNodeIds.value.has(message.id),
     showAvatar: showAvatar.value,
     hideHeaderAvatar: shouldHideHeaderAvatar.value,
-    outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
+    outsideHeader:
+      !embedded && shouldUseOutsideHeader(row.grouped ? group.actor : message, layout),
     presentation: embedded ? embeddedRow(row, last) : row,
     group,
     characterCounts,

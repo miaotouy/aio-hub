@@ -222,7 +222,7 @@ const statistics = computed(() => {
 </script>
 
 <template>
-  <div v-if="statistics.length" class="message-meta-summary">
+  <div v-if="statistics.length" class="message-meta-summary chat-message-stats">
     <el-tooltip
       v-for="stat in statistics"
       :key="stat.id"

@@ -342,13 +342,14 @@ defineExpose({
     ]"
   >
     <!-- 气泡视觉层只承载消息内容；操作栏作为同级的外置区域，不占气泡内部空间。 -->
-    <div class="message-surface">
+    <div class="message-surface" :class="{ 'chat-message-surface': !continuous }">
       <!-- 背景层：分块渲染以规避浏览器对大尺寸 backdrop-filter 的限制 -->
-      <MessageBackdrop v-if="!continuous" />
+      <MessageBackdrop v-if="!continuous" class="chat-message-background" />
 
       <!-- 内容层：提高层级 -->
       <div
         class="message-inner"
+        :class="{ 'chat-message-layout': !continuous }"
         data-testid="chat-message-status"
         :data-message-status="messageDisplayStatus"
       >
@@ -482,7 +483,8 @@ defineExpose({
   --message-backdrop-blur: var(--chat-message-bg-blur, var(--ui-blur));
   position: relative;
   display: flow-root;
-  padding: 16px;
+  padding: var(--chat-message-padding, 16px);
+  border-radius: var(--chat-message-radius, var(--_chat-default-radius, 8px));
 }
 
 .message-surface > .message-background-container {
@@ -496,8 +498,8 @@ defineExpose({
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  border-radius: inherit;
+  border: var(--border-width) solid var(--chat-message-border-color, var(--border-color));
   transition: border-color 0.2s;
 }
 

@@ -214,7 +214,7 @@
 
 消息头独占一行，卡片中的时间统一右对齐。悬停消息、选中分段或拖选文字时，整组外框高亮。悬停中间消息或折叠区内的步骤时显示该段上下边界，单击选中后，段下方按显示偏好列出字数、Token 和性能数据。组尾正文始终沿用组底部的统计，点击正文可清除之前的分段选中。通过省略号或右键可打开该条消息的操作菜单，分支切换和停止生成在消息处直接操作。截图可分别覆盖外观和连续紧凑，选区重新分组并在首段补全身份。
 
-紧凑模式下，卡片和气泡的外框统一管理四周 16px 的内边距。连续消息逐行测高，组首留出顶距，组尾留出底距，相邻两段间隔 8px。折叠思考与工具摘要的最小行高为 26px。正文里的 VCP 工具与日记沿用同一摘要行高，展开后缩进显示详情。在可交互的消息组中，末段直接显示错误或空回复诊断；前面各段在选中时显示详情与复制按钮，切换分段或按 Esc 后收起。
+紧凑模式下，卡片和气泡的外框统一管理内边距，默认 16px。连续消息逐行测高，组首留出顶距，组尾留出底距，相邻两段间隔 8px。折叠思考与工具摘要的最小行高为 26px。正文里的 VCP 工具与日记沿用同一摘要行高，展开后缩进显示详情。在可交互的消息组中，末段直接显示错误或空回复诊断；前面各段在选中时显示详情与复制按钮，切换分段或按 Esc 后收起。
 
 助手回合缺少思考、正文及附件时，保留原消息行并显示淡色占位：带工具请求的回合显示“（调用了工具）”，其余显示“（回复内容为空）”，沿用分段选中与菜单操作。生成期间显示流式状态；已有上游工具调用详情、错误或恢复提示时由相应内容承载该回合。
 
@@ -268,14 +268,21 @@
 - 消息行间距统一由列表 `gap` 控制，列表内工具卡片清除自身上下 margin。
 - 气泡操作栏使用 inline-size containment，按钮宽度与短消息的气泡尺寸独立。
 
-### 8.7 镜像化适配（`row-reverse` 应用范围）
+### 8.7 消息头布局与镜像
 
-右对齐场景下，[messageRowLayout.css](../../components/message/messageRowLayout.css) 对以下三个位置应用 `row-reverse`：
+[MessageHeader.vue](../../components/message/MessageHeader.vue) 为卡片、气泡和外置头部共用一份字段模板。卡片用 Grid 把时间和状态放到行尾，气泡把状态与名字编成一行，模型、渠道和时间在下一行自动换行。右对齐时由消息头交换头像和信息列，外置头像继续由 [MessageRow.vue](../../components/message/MessageRow.vue) 定位。连续分组的身份取自组首，运行状态可来自组内的活动消息。
 
-- **消息头部** (`.message-header:not(.external-header)`)：头部与 `.header-left` 使用 `row-reverse`；`.header-right` 的自动外边距移至右侧，`.message-info` 使用 `align-items: flex-end; text-align: right`，名称、模型与渠道详情靠右排列。
-- **工具调用** (`.tool-call-message`)：整条使用 `row-reverse`，让装饰条 `.tool-bar` 贴到气泡右侧；内部 `.tool-header` 与 `.tool-header .header-left` 同步反转。
-- **错误提示** (`.message-meta .error-info`)：内部按钮与文本通过 `row-reverse` 和 `text-align: right` 镜像。
-- **外置头部**: `.external-header` 使用 column 布局（名字在上、操作在下），右侧对齐由 `align-self: flex-end` 控制。
+主题以 `.chat-message-row` 和 `.chat-message-header` 为入口。`--chat-header-groups: contents` 展开名字行、详情行与来源分组，`--chat-header-grid` 指定各字段的位置。旧主题中依赖 `.header-left`、`.header-right`、`.message-info` 层级的规则可迁移到[消息头字段选择器](../../../../../docs/user-guide/settings/custom-css.md#_3-重排聊天消息头)。`.message-header` 仍供消息列表识别头部交互。
+
+[messageRowLayout.css](../../components/message/messageRowLayout.css) 负责行级对齐。右侧气泡的外置头像、工具调用装饰条和错误提示沿用 `row-reverse` 镜像。
+
+#### 正文与主题覆盖
+
+普通消息由 `ChatMessage` 的 `.message-surface` 与 `.message-inner` 分别承担 `.chat-message-surface` 和 `.chat-message-layout`。连续模式由 `MessageRow` 的 `.compact-frame` 同时承担这两个职责，内部消息沿用自己的编辑、渲染和测高逻辑。外框的 `::after` 用于边框或悬停反馈，`::before` 留给主题装饰。
+
+[海岸手记](../../../../config/css-presets/chat-shore.css) 是可直接编辑的 CSS 示例。它把内置消息头设为 `display: contents`，让头像、名字行、来源行和正文参加同一个 Grid。后续段根据 `data-avatar-inline` 与 `data-group-position` 预留头像列。主列表和截图按组内发言人确定头部位置，工具段也沿用组首的缩进。
+
+`.chat-message-row` 的 `data-role` 沿用布局角色，`data-actor-role` 供整组着色。背景分片与连续段都读取 `--chat-message-bg`。独立的 `.chat-message-group` 负责连续组的模糊与高亮，和行节点共享 `data-actor-role`，按角色设置圆角时应同时选中这两类节点。
 
 ### 8.8 样式驱动架构（`bubbleLayoutVars` 字段映射表）
 

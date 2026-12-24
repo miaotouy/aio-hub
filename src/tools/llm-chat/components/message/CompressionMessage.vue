@@ -257,7 +257,7 @@ defineExpose({
 <template>
   <div
     ref="messageRef"
-    class="compression-message chat-message"
+    class="compression-message chat-message chat-message-surface"
     :class="{
       'is-disabled': !isEnabled,
       'is-editing': isEditing,
@@ -268,7 +268,7 @@ defineExpose({
     :data-message-status="message.status"
   >
     <!-- 背景层：分块渲染以规避浏览器对大尺寸 backdrop-filter 的限制 -->
-    <MessageBackdrop v-if="!continuous" />
+    <MessageBackdrop v-if="!continuous" class="chat-message-background" />
 
     <!-- 摘要展开/折叠入口 -->
     <button
@@ -430,9 +430,9 @@ defineExpose({
   position: relative;
   display: flex;
   gap: 12px;
-  padding: 8px 16px;
+  padding: var(--chat-message-padding, 8px 16px);
   margin: 8px 0;
-  border-radius: 8px;
+  border-radius: var(--chat-message-radius, var(--_chat-default-radius, 8px));
   font-size: 13px;
   color: var(--text-color-secondary);
   /* 严禁在虚拟滚动的子项上使用高度相关的 transition */
@@ -445,8 +445,8 @@ defineExpose({
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  border-radius: 8px;
-  border: 1px dashed var(--border-color);
+  border-radius: inherit;
+  border: 1px dashed var(--chat-message-border-color, var(--border-color));
   transition: border-color 0.2s;
 }
 

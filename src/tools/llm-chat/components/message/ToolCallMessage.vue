@@ -1047,6 +1047,7 @@ defineExpose({
     ref="messageRef"
     class="tool-call-message chat-message"
     :class="{
+      'chat-message-surface': !continuous,
       'compact-tool': continuous,
       'is-disabled': message.isEnabled === false,
       'is-editing': isEditing,
@@ -1062,7 +1063,7 @@ defineExpose({
     "
   >
     <!-- 背景层 -->
-    <MessageBackdrop v-if="!continuous" />
+    <MessageBackdrop v-if="!continuous" class="chat-message-background" />
 
     <!-- 侧边展开 / 收起按钮 -->
     <button
@@ -1883,9 +1884,9 @@ defineExpose({
   position: relative;
   display: flex;
   gap: 12px;
-  padding: 16px;
+  padding: var(--chat-message-padding, 16px);
   margin: 8px 0;
-  border-radius: 8px;
+  border-radius: var(--chat-message-radius, var(--_chat-default-radius, 8px));
   font-size: var(
     --message-font-size,
     v-bind('settings.uiPreferences.fontSize + "px"')
@@ -1900,8 +1901,8 @@ defineExpose({
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  border-radius: inherit;
+  border: var(--border-width) solid var(--chat-message-border-color, var(--border-color));
   transition: border-color 0.2s;
 }
 

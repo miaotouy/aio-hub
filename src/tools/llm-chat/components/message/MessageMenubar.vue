@@ -627,7 +627,7 @@ const invoke = (action: ToolbarAction) => {
 <template>
   <div
     ref="toolbarElement"
-    class="message-menubar"
+    class="message-menubar chat-message-actions"
     :class="{
       'has-open-popover': showMore || showBranchPopover || actionPopupOpen,
     }"

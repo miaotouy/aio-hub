@@ -1,0 +1,94 @@
+/* 海岸手记 · 只调整聊天消息。整组沿用发言人的配色。 */
+.chat-message-row[data-actor-role="assistant"] {
+  --shore-ink: light-dark(#24685f, #82dbc8);
+}
+.chat-message-row[data-actor-role="user"] {
+  --shore-ink: light-dark(#88551f, #edbf83);
+}
+:is(.chat-message-row, .chat-message-group):is(
+  [data-actor-role="user"],
+  [data-actor-role="assistant"]
+) {
+  --chat-message-radius: 18px;
+}
+.chat-message-row:is([data-actor-role="user"], [data-actor-role="assistant"]) {
+  --chat-message-avatar-radius: 50%;
+  --chat-message-bg: color-mix(in srgb, var(--shore-ink) 7%, var(--card-bg));
+  --chat-message-border-color: color-mix(
+    in srgb,
+    var(--shore-ink) 30%,
+    transparent
+  );
+  --chat-message-padding: 18px;
+  --chat-message-meta-align: flex-start;
+  --shore-rail: 64px;
+}
+.chat-message-row .chat-message-name {
+  color: var(--shore-ink, var(--text-color));
+}
+.chat-message-row .chat-message-meta {
+  border: 0;
+  padding: 0;
+}
+
+/* 内置头像跨三行。名字、来源和正文各占右侧一行。 */
+.chat-message-layout:has(> .chat-message-header .chat-message-avatar) {
+  display: grid;
+  grid-template-columns: var(--shore-rail, 64px) minmax(0, 1fr);
+  grid-template-areas: "avatar identity" "avatar details" "avatar .";
+  align-content: start;
+}
+.chat-message-layout > .chat-message-header:has(.chat-message-avatar) {
+  display: contents;
+  --chat-header-groups: flex;
+}
+.chat-message-layout .chat-message-avatar {
+  align-self: start;
+  justify-self: start;
+  margin: 0;
+  outline: 1px solid var(--chat-message-border-color, var(--border-color));
+  outline-offset: 3px;
+}
+.chat-message-layout .chat-message-identity {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+.chat-message-layout .chat-message-details {
+  justify-content: flex-start;
+}
+.chat-message-layout > :not(.chat-message-header, .chat-message-background) {
+  min-width: 0;
+  grid-column: 2;
+}
+.chat-message-layout > .chat-message-segment {
+  display: flow-root;
+}
+.chat-message-layout:has(> .chat-message-header .chat-message-avatar)
+  > :is(.chat-message-content, .chat-message-segment) {
+  margin-top: 8px;
+}
+
+/* 后续段沿用第一段的头像列宽，组尾统计跟随正文。 */
+.chat-message-row[data-avatar-inline="true"]:is(
+    [data-group-position="middle"],
+    [data-group-position="last"]
+  )
+  .chat-message-surface {
+  padding-inline-start: calc(var(--chat-message-padding) + var(--shore-rail));
+}
+
+/* 每组只在开头画一次星标。 */
+.chat-message-row:is(
+    [data-group-position="single"],
+    [data-group-position="first"]
+  ):is([data-actor-role="assistant"], [data-actor-role="user"])
+  .chat-message-surface::before {
+  content: "✧";
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 12px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--shore-ink);
+  pointer-events: none;
+}

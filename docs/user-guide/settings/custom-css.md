@@ -7,7 +7,7 @@
 ## 快速开始
 
 1. 点击标题栏右侧的 ⚙️ 图标进入设置。
-2. 在设置左侧导航栏中点击「CSS 样式覆盖」选项卡。
+2. 在左侧「外观」分组打开「样式覆盖」。
 
 ### 编辑器使用
 
@@ -30,9 +30,9 @@
 
 **操作流程**：
 
-1. 在下拉菜单中选择一个预设。
+1. 在左侧「预设模板」列表选择一个预设。
 2. 进入**预览模式**：此时编辑器为只读，展示预设内容。
-3. 点击「应用选中的预设」：预设内容将正式写入你的自定义 CSS 配置并生效。
+3. 点击「应用选中的预设」，打开右上角的「启用」开关。
 4. 在编辑器中根据需要进行二次修改。
 
 ---
@@ -101,16 +101,95 @@ AIO Hub 基于现代 CSS 变量（CSS Variables）构建，你可以通过覆盖
 }
 ```
 
-### 3. 针对特定工具定制
+### 3. 重排聊天消息头
 
-每个工具通常都有唯一的 ID 或特定的类名，你可以利用这一点进行精准定制：
+想直接试试两列布局？在「内置预设」中选择「海岸手记」并应用。内置头像会占据左侧一列，右侧依次显示名字、来源、正文和统计。连续回复从第二段起保持相同的缩进。切换预设前，建议先把手动修改过的样式另存为自己的预设。
+
+下面这段 CSS 把助手消息的时间放到名字下方，让模型和渠道在右边分两行显示。用户消息保留原样。要查看完整效果，先在聊天设置的「消息外观」里打开时间戳和模型信息。
 
 ```css
-/* 仅修改聊天界面中的消息气泡圆角 */
-.chat-message ::after {
-  border-radius: 16px;
+.chat-message-row[data-role="assistant"] {
+  --chat-message-avatar-radius: 50%;
+}
+
+.chat-message-header[data-role="assistant"] {
+  --chat-header-groups: contents;
+  --chat-header-separator: none;
+  --chat-header-grid:
+    "avatar name badge status tool . model" 1fr
+    "avatar time time time time . provider" auto
+    / auto minmax(0, max-content) auto auto auto 1fr minmax(0, max-content);
+  padding-block: 4px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--primary-color) 36%, transparent);
+}
+
+.chat-message-header[data-role="assistant"] .chat-message-name {
+  color: var(--primary-color);
+  letter-spacing: 0.08em;
+}
+
+.chat-message-header[data-role="assistant"] :is(.chat-message-model, .chat-message-provider) {
+  justify-self: end;
+  padding-inline-start: 8px;
+}
+
+.chat-message-header[data-role="assistant"] .chat-message-time {
+  margin: 0;
+}
+
+.chat-message-header[data-role="assistant"] .chat-message-avatar {
+  margin-inline: 0 10px;
+}
+
+.chat-message-header[data-role="assistant"] :is(.chat-message-badge, .chat-message-status) {
+  margin-inline-start: 6px;
 }
 ```
+
+`.chat-message-row` 选中整条消息，`.chat-message-header` 选中消息头。按角色用 `[data-role="assistant"]` 或 `[data-role="user"]`，按布局用 `.chat-message-row[data-layout-mode="bubble"]` 或 `.chat-message-row[data-layout-mode="card"]`。
+
+`--chat-header-groups: contents` 让各字段参加同一个网格。`--chat-header-grid` 的写法和 CSS `grid-template` 一致，交换区域名就能换位置。用 `auto` 给可选字段留位，字段隐藏时对应的空列会收起。
+
+| 元素 | 选择器 | 网格区域 |
+| :--- | :--- | :--- |
+| 头像 | `.chat-message-avatar` | `avatar`（内置头像） |
+| 名字 | `.chat-message-name` | `name` |
+| 开场白标签 | `.chat-message-badge` | `badge` |
+| 消息状态 | `.chat-message-status` | `status` |
+| 工具执行状态 | `.chat-message-tool-status` | `tool` |
+| 时间 | `.chat-message-time` | `time` |
+| 模型 | `.chat-message-model` | `model` |
+| 渠道 | `.chat-message-provider` | `provider` |
+
+外置头像跟随消息行，圆角可在整行设置 `--chat-message-avatar-radius`。模型和渠道并排时，`--chat-header-separator: "／"` 可替换中间的圆点，分行时设为 `none`。连续回复共用组首的消息头。
+
+### 4. 调整聊天消息框和正文
+
+下面的示例只修改助手消息。连续回复里的工具结果也会沿用助手的配色，整组共用一圈圆角。
+
+```css
+:is(.chat-message-row, .chat-message-group)[data-actor-role="assistant"] {
+  --chat-message-bg: color-mix(in srgb, var(--primary-color) 8%, var(--card-bg));
+  --chat-message-border-color: color-mix(in srgb, var(--primary-color) 35%, transparent);
+  --chat-message-radius: 18px;
+  --chat-message-padding: 16px;
+  --chat-message-meta-align: flex-start;
+}
+```
+
+`--chat-message-bg` 用颜色值；圆角和内边距各填一个长度。`--chat-message-meta-align` 控制气泡内的统计与诊断信息靠哪一边显示。`data-role` 表示当前这段消息的角色，`data-actor-role` 表示整组发言人。单条消息的两个值相同。
+
+| 想改哪里 | 选择器 |
+| :--- | :--- |
+| 消息主体、外框、背景 | `.chat-message-body`、`.chat-message-surface`、`.chat-message-background` |
+| 头部和正文共用的布局区域 | `.chat-message-layout` |
+| 名字行、来源与时间行 | `.chat-message-identity`、`.chat-message-details` |
+| 消息内容、附件 | `.chat-message-content`、`.chat-message-attachments` |
+| 文本区域、原文、译文 | `.chat-message-text`、`.chat-message-original`、`.chat-message-translation` |
+| 底部信息、统计、整组统计栏 | `.chat-message-meta`、`.chat-message-stats`、`.chat-message-group-footer` |
+| 消息操作栏 | `.chat-message-actions` |
+
+给消息框加装饰可以用 `.chat-message-surface::before`。按行上的 `data-group-position` 区分单条 `single`、组首 `first`、中段 `middle` 和组尾 `last`。例如「海岸手记」只在 `single` 和 `first` 画星标。`data-avatar-inline="true"` 表示头像随头部排在框内，后续段可据此为头像列留出空间。
 
 ---
 

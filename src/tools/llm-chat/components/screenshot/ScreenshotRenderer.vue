@@ -201,7 +201,8 @@ function rowProps(
     compressed: compressedNodeIds.value.has(message.id),
     showAvatar: showAvatar.value,
     hideHeaderAvatar: screenshotHideHeaderAvatar.value,
-    outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
+    outsideHeader:
+      !embedded && shouldUseOutsideHeader(row.grouped ? group.actor : message, layout),
     presentation: embedded
       ? { ...row, first: false, last, grouped: true }
       : row,
@@ -685,14 +686,8 @@ defineExpose({
 
 /* ===== 元素覆盖: 根据 elementToggles 隐藏对应元素 ===== */
 
-/* 隐藏头像: 外置头像 */
-.hide-avatar :deep(.message-external-avatar) {
-  display: none !important;
-}
-
-/* 隐藏头像: header 内头像 (卡片模式或气泡模式内嵌头像) */
-.hide-avatar :deep(.message-header .header-left .avatar),
-.hide-avatar :deep(.message-header .header-left .tool-avatar) {
+.hide-avatar :deep(.message-external-avatar),
+.hide-avatar :deep(.chat-message-avatar) {
   display: none !important;
 }
 

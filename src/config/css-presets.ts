@@ -18,6 +18,7 @@
  */
 
 import type { CssPreset } from "@/types/css-override";
+import chatShore from "./css-presets/chat-shore.css?raw";
 
 /**
  * 内置 CSS 预设列表
@@ -241,6 +242,12 @@ body::after {
   z-index: -3; /* 在闪烁层之下 */
 }
 `,
+  },
+  {
+    id: "chat-shore",
+    name: "海岸手记",
+    description: "聊天头像独立成列，暖沙色和海绿色区分对话双方。",
+    content: chatShore,
   },
 ];
 

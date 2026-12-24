@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { validateAgentModuleConfig } from "../../shared/agents/module-contributions";
+import {
+  mergeAgentConfig,
+  changedAgentFields,
+} from "../../shared/agents/config-merge";
 import { stableJson } from "../../shared/runtime/json";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { ensureAgentAssetEntryIds } from "../../shared/agents/asset-refs";
@@ -42,6 +46,7 @@ import {
 import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
 import type {
   AgentIdentityCommand,
+  AgentPatchCommand,
   AgentRepositoryIssue,
   AgentRepositorySnapshot,
   AgentWriteCommand,
@@ -858,6 +863,59 @@ export class AgentRepository {
         "智能体已在其他窗口更新，请保留草稿并重新加载后合并"
       );
   }
+  async patch(command: AgentPatchCommand): Promise<ChatAgent> {
+    this.operation(command);
+    identity(command.id);
+    const { id, edits, operationId } = command;
+    if (
+      !Array.isArray(edits) ||
+      edits.some((edit) => !edit || typeof edit.key !== "string")
+    )
+      return fail("INVALID_AGENT_COMMAND", "智能体修改内容无效");
+    const fingerprint = hash(
+      stableJson([
+        "patch",
+        id,
+        command.expectedRevision,
+        edits,
+      ] as unknown as JsonValue)
+    );
+    await this.initialize();
+    return this.transaction(async () => {
+      const record = await this.readRecord(id);
+      if (!record?.document)
+        return fail("AGENT_NOT_FOUND", "智能体已删除，请保留草稿");
+      const latest = this.snapshot(record)!;
+      if (this.replay(record, operationId, fingerprint)) return latest;
+      // Compare just the fields the caller saw. Unrelated changes already belong to latest.
+      const side = (which: "before" | "after") => ({
+        ...latest,
+        ...Object.fromEntries(edits.map((edit) => [edit.key, edit[which]])),
+      });
+      const base = side("before"),
+        draft = side("after");
+      const keys = new Set(edits.map(({ key }) => key));
+      if (changedAgentFields(base, draft).some((key) => !keys.has(key)))
+        return fail(
+          "INVALID_AGENT_COMMAND",
+          "智能体关联设置缺失，请重新打开编辑器"
+        );
+      const { merged, overlaps } = mergeAgentConfig(base, draft, latest);
+      if (overlaps)
+        return fail(
+          "AGENT_REVISION_CONFLICT",
+          "同一项设置已有其他修改，请核对后再保存"
+        );
+      if (!changedAgentFields(latest, merged).length) return latest;
+      const saved = await this.writeDocument(
+        document(merged, id),
+        record,
+        operationId,
+        fingerprint
+      );
+      return this.snapshot(saved)!;
+    });
+  }
   async save(
     command: AgentWriteCommand,
     importReferences?: ReadonlySet<string>
@@ -883,63 +941,79 @@ export class AgentRepository {
             replay.shortId ?? this.shortIds.identities.get(agent.id)?.shortId,
         };
       this.compare(record, command.expectedRevision);
-      const before = record ? await this.materialize(record) : null;
-      if (
-        !record &&
-        (await this.optional(`agent-manager/agents/${agent.id}/agent.json`)) !==
-          null
-      )
-        fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
-      const index = this.shortIds;
-      agent.shortId =
-        index.identities.get(agent.id)?.shortId ??
-        index.reserved.get(agent.id) ??
-        allocateShortId(index);
-      const importShortIds = new Set(record?.importShortIds);
-      for (const code of importReferences ?? [])
-        if (
-          code !== agent.shortId &&
-          index.reservedCodes.has(code) &&
-          !index.used.has(code)
-        )
-          importShortIds.add(code);
-      const receipt = {
-        id: agent.id,
-        shortId: agent.shortId,
-        revision: (record?.revision ?? 0) + 1,
-        deleted: false,
-      };
-      // 旧条目在读取时已补齐；保存时还缺 ID 的是新建条目。保留原请求指纹以便重放。
-      for (const asset of agent.assets ?? [])
-        asset.entryId ||= crypto.randomUUID();
-      ensureAgentAssetEntryIds(agent);
-      const removed = pruneRetiredAgentBindings(agent);
-      const next: RecordFile = {
-        schema: 1,
-        id: agent.id,
-        revision: receipt.revision,
-        document: agent,
-        ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
-        projection: await pendingProjection(
-          this.projectionPath(agent.id),
-          before,
-          agent
-        ),
-        operations: boundedOperationReceipts(record?.operations, {
-          id: command.operationId,
-          value: { fingerprint, receipt },
-        }),
-      };
-      await this.commit(next, removed);
-      // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
-      await this.materialize(next).catch((error) =>
-        this.logger.warn("智能体已保存，配置文件同步待重试", {
-          id: next.id,
-          error,
-        })
+      const saved = await this.writeDocument(
+        agent,
+        record,
+        command.operationId,
+        fingerprint,
+        importReferences
       );
-      return receipt;
+      return saved.operations[command.operationId].receipt;
     });
+  }
+  private async writeDocument(
+    agent: ChatAgent,
+    record: RecordFile | null,
+    operationId: string,
+    fingerprint: string,
+    importReferences?: ReadonlySet<string>
+  ): Promise<RecordFile> {
+    const before = record ? await this.materialize(record) : null;
+    if (
+      !record &&
+      (await this.optional(`agent-manager/agents/${agent.id}/agent.json`)) !==
+        null
+    )
+      fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+    const index = this.shortIds;
+    agent.shortId =
+      index.identities.get(agent.id)?.shortId ??
+      index.reserved.get(agent.id) ??
+      allocateShortId(index);
+    const importShortIds = new Set(record?.importShortIds);
+    for (const code of importReferences ?? [])
+      if (
+        code !== agent.shortId &&
+        index.reservedCodes.has(code) &&
+        !index.used.has(code)
+      )
+        importShortIds.add(code);
+    const receipt = {
+      id: agent.id,
+      shortId: agent.shortId,
+      revision: (record?.revision ?? 0) + 1,
+      deleted: false,
+    };
+    // 旧条目在读取时已补齐；保存时还缺 ID 的是新建条目。保留原请求指纹以便重放。
+    for (const asset of agent.assets ?? [])
+      asset.entryId ||= crypto.randomUUID();
+    ensureAgentAssetEntryIds(agent);
+    const removed = pruneRetiredAgentBindings(agent);
+    const next: RecordFile = {
+      schema: 1,
+      id: agent.id,
+      revision: receipt.revision,
+      document: agent,
+      ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
+      projection: await pendingProjection(
+        this.projectionPath(agent.id),
+        before,
+        agent
+      ),
+      operations: boundedOperationReceipts(record?.operations, {
+        id: operationId,
+        value: { fingerprint, receipt },
+      }),
+    };
+    await this.commit(next, removed);
+    // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
+    await this.materialize(next).catch((error) =>
+      this.logger.warn("智能体已保存，配置文件同步待重试", {
+        id: next.id,
+        error,
+      })
+    );
+    return next;
   }
   /** Internal bundled-default admission. Saved entities win; an explicit deletion can be reset. */
   async materializeMissing(input: ChatAgent): Promise<void> {

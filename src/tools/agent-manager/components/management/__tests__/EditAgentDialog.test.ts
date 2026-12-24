@@ -478,6 +478,44 @@ describe("agent configuration draft persistence", () => {
     expect(wrapper.emitted("update:visible")).toEqual([[false]]);
     wrapper.unmount();
   });
+  it("merges a locally edited asset description with an asset appended by another window", async () => {
+    const asset = {
+      entryId: "initial-entry",
+      id: "initial",
+      type: "image" as const,
+      filename: "initial.png",
+      path: "initial.png",
+      description: "Original",
+    };
+    const initial = { ...agent("agent-a", 0.4), assets: [asset] };
+    mocks.agents.set(initial.id, initial);
+    const wrapper = openDialog();
+    await flushPromises();
+    const form = wrapper
+      .getComponent({ name: "AgentEditor" })
+      .props("modelValue") as AgentEditData;
+    form.assets![0].description = "My description";
+    const appended = {
+      ...asset,
+      entryId: "new-entry",
+      id: "new",
+      path: "new.png",
+    };
+    mocks.agents.set(initial.id, {
+      ...initial,
+      assets: [asset, appended],
+      repositoryRevision: 4,
+    });
+    await flushPromises();
+    await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
+    await flushPromises();
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({
+      repositoryRevision: 4,
+      assets: [{ ...asset, description: "My description" }, appended],
+    });
+    expect(wrapper.emitted("update:visible")).toEqual([[false]]);
+    wrapper.unmount();
+  });
   it("retains an open draft and its original version when another window updates, then reloads only after confirmation", async () => {
     const wrapper = openDialog();
     await flushPromises();

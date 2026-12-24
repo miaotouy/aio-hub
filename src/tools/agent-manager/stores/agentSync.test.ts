@@ -229,6 +229,29 @@ it("orders recently selected agents independently of a local draft and saved upd
   expect(s.repositoryUpdates).toEqual({});
 });
 
+it("keeps unsaved fields across a reload and preserves overlapping drafts for review", async () => {
+  const s = store();
+  await s.loadAgents();
+  await flushPromises();
+  s.agents[0].description = "My draft";
+  mocks.refresh.mockResolvedValueOnce({ agent: agent(2, "New name") });
+  await s.refreshAgentFromFile("a");
+  expect(s.agents[0]).toMatchObject({
+    name: "New name",
+    description: "My draft",
+    repositoryRevision: 2,
+  });
+  mocks.refresh.mockResolvedValueOnce({
+    agent: { ...agent(3, "New name"), description: "Their draft" },
+  });
+  await expect(s.refreshAgentFromFile("a")).rejects.toThrow();
+  expect(s.agents[0]).toMatchObject({
+    description: "My draft",
+    repositoryRevision: 2,
+  });
+  expect(s.repositoryUpdates.a).toBe("updated");
+});
+
 it("orders external-file refresh after queued saves and uses their accepted revision", async () => {
   const s = store();
   await s.loadAgents();

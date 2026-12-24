@@ -6,13 +6,18 @@ import { isAgentId } from "@/shared/agents/identity";
 import { backendAgentsClient } from "@/services/backend-agents-client";
 import { getAppConfigDir } from "@/utils/appPath";
 import { join } from "@/platform/native/path";
-import type { AgentWriteCommand } from "@/shared/runtime/agents";
+import { changedAgentFields } from "@/shared/agents/config-merge";
+import type {
+  AgentPatchCommand,
+  AgentWriteCommand,
+  AgentWriteReceipt,
+} from "@/shared/runtime/agents";
 import type { ChatAgent } from "../../../../shared/agents/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 
 const pendingWrites = new Map<
   string,
-  { fingerprint: string; command: AgentWriteCommand }
+  { fingerprint: string; command: AgentWriteCommand | AgentPatchCommand }
 >();
 const errorHandler = createModuleErrorHandler("agent-manager/storage");
 /** This adapter carries the draft's own revision. Reads never advance another draft's baseline. */
@@ -30,37 +35,60 @@ export function useAgentStorage() {
   const loadAgentsIndex = async () => ({
     agents: (await loadAgentsState()).agents,
   });
-  async function persistAgent(agent: ChatAgent) {
+  async function persistAgent(
+    agent: ChatAgent,
+    base?: ChatAgent
+  ): Promise<AgentWriteReceipt & { saved?: ChatAgent }> {
     const snapshot = JSON.parse(JSON.stringify(agent)) as ChatAgent;
-    const fingerprint = stableJson(snapshot as unknown as JsonValue);
+    const expectedRevision = agent.repositoryRevision;
+    const input =
+      base &&
+      base.id === agent.id &&
+      expectedRevision !== undefined &&
+      base.repositoryRevision === expectedRevision
+        ? {
+            id: agent.id,
+            expectedRevision,
+            edits: changedAgentFields(base, snapshot).map((key) => ({
+              key,
+              before: base[key as keyof ChatAgent],
+              after: snapshot[key as keyof ChatAgent],
+            })),
+          }
+        : { agent: snapshot, expectedRevision: expectedRevision ?? null };
+    const fingerprint = stableJson(input as unknown as JsonValue);
     let pending = pendingWrites.get(agent.id);
     if (!pending || pending.fingerprint !== fingerprint) {
       pending = {
         fingerprint,
-        command: {
-          operationId: crypto.randomUUID(),
-          expectedRevision: agent.repositoryRevision ?? null,
-          agent: snapshot,
-        },
+        command: { ...input, operationId: crypto.randomUUID() },
       };
       pendingWrites.set(agent.id, pending);
     }
-    // The worker can exit after committing but before replying. Replay only the
-    // original command so the repository can return its receipt or reject a stale draft.
     const { command } = pending;
-    const receipt = await backendAgentsClient
-      .save(command)
-      .catch((error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code === "RUNTIME_TRANSPORT_FAILED" &&
-          "retryable" in error &&
-          error.retryable === true
-        )
-          return backendAgentsClient.save(command);
-        throw error;
-      });
+    const send = async () => {
+      if ("agent" in command) return backendAgentsClient.save(command);
+      const saved = await backendAgentsClient.patch(command);
+      return {
+        id: saved.id,
+        revision: saved.repositoryRevision!,
+        shortId: saved.shortId,
+        deleted: false,
+        saved,
+      };
+    };
+    // Replay the original request when the worker accepts it but loses the reply.
+    const receipt = await send().catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "RUNTIME_TRANSPORT_FAILED" &&
+        "retryable" in error &&
+        error.retryable === true
+      )
+        return send();
+      throw error;
+    });
     if (pendingWrites.get(agent.id) === pending) pendingWrites.delete(agent.id);
     agent.repositoryRevision = receipt.revision;
     if (receipt.shortId) agent.shortId = receipt.shortId;

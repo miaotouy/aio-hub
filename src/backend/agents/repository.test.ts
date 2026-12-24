@@ -472,6 +472,55 @@ describe("Agent authoritative repository", () => {
       repositoryRevision: 2,
     });
   });
+  it("rebases patches, preserves removed fields and rejects only overlapping changes", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, {
+      ...fixture(),
+      description: "old",
+      parameters: { temperature: 0.3 },
+    });
+    const initial = (await repository.get("agent-1"))!;
+    const change = {
+      id: initial.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: 1,
+      edits: [
+        { key: "description", before: "old" },
+        {
+          key: "parameters",
+          before: initial.parameters,
+          after: { temperature: 0.7 },
+        },
+      ],
+    };
+    await save(repository, {
+      ...initial,
+      name: "Other window",
+      parameters: { ...initial.parameters, topP: 0.4 },
+    });
+    const saved = await repository.patch(change);
+    expect(saved).toMatchObject({
+      name: "Other window",
+      parameters: { temperature: 0.7, topP: 0.4 },
+      repositoryRevision: 3,
+    });
+    expect(saved.description).toBeUndefined();
+    expect(await repository.patch(change)).toEqual(saved);
+    await expect(
+      repository.patch({
+        ...change,
+        operationId: crypto.randomUUID(),
+        edits: [
+          {
+            key: "parameters",
+            before: initial.parameters,
+            after: { temperature: 0.9 },
+          },
+        ],
+      })
+    ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
+    expect(await new AgentRepository(root).get(initial.id)).toEqual(saved);
+  });
   it("records usage across restarts without publishing or invalidating the agent draft", async () => {
     const repository = new AgentRepository(root);
     await save(repository, fixture());

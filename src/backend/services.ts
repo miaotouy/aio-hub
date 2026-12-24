@@ -1904,6 +1904,10 @@ export class BackendServices {
           return this.agents.markUsed((payload as { id: string }).id);
         case "agents.get":
           return this.agents.get((payload as { id: string }).id);
+        case "agents.patch":
+          return this.agents.patch(
+            payload as AgentRepositoryRpc["agents.patch"]["params"]
+          );
         case "agents.save":
           return this.agents.save(
             payload as AgentRepositoryRpc["agents.save"]["params"]

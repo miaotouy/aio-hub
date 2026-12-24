@@ -879,6 +879,7 @@ pub async fn background_runtime_call(
             | "agents.list"
             | "agents.markUsed"
             | "agents.get"
+            | "agents.patch"
             | "agents.save"
             | "agents.delete"
             | "agents.previewFile"

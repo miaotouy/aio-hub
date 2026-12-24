@@ -39,8 +39,7 @@ import {
 import ToolbarThinkingControl from "./ToolbarThinkingControl.vue";
 
 const props = defineProps<{
-  isDetached?: boolean;
-  compact?: boolean;
+  compactThinking: boolean;
   statusIds: string[];
   isCanvasEnabled: boolean;
   canvasBindingInfo: { id: string; name: string } | null;
@@ -137,7 +136,7 @@ const unbindCanvas = () => {
   <template v-for="status in statuses" :key="status.id">
     <ToolbarThinkingControl
       v-if="status.id === 'thinking-control'"
-      :compact="props.compact"
+      :compact="props.compactThinking"
     />
     <!-- 续写模型 -->
     <el-tooltip
@@ -148,9 +147,12 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <div class="temporary-model-indicator continuation-model">
+      <div
+        class="temporary-model-indicator continuation-model chat-input-indicator"
+        :data-status-id="status.id"
+      >
         <component :is="status.icon" :size="14" />
-        <span class="model-name" :class="{ compact: props.compact }">{{
+        <span class="model-name">{{
           inputStore.continuationModelInfo.modelName
         }}</span>
         <button
@@ -171,7 +173,10 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <div class="temporary-model-indicator">
+      <div
+        class="temporary-model-indicator chat-input-indicator"
+        :data-status-id="status.id"
+      >
         <component :is="status.icon" :size="14" />
         <span class="model-name">{{
           inputStore.temporaryModelInfo.modelName
@@ -199,7 +204,8 @@ const unbindCanvas = () => {
       :show-after="500"
     >
       <div
-        class="temporary-model-indicator canvas-indicator"
+        class="temporary-model-indicator canvas-indicator chat-input-indicator"
+        :data-status-id="status.id"
         :class="{
           'has-pending': props.hasCanvasPendingChanges,
           'is-unbound': !props.canvasBindingInfo,
@@ -244,7 +250,8 @@ const unbindCanvas = () => {
         props.contextStatsError
       "
       type="button"
-      class="context-stats-error"
+      class="context-stats-error chat-input-usage"
+      :data-status-id="status.id"
       :title="props.contextStatsError + '；点击重新统计'"
       :disabled="props.contextStatsLoading"
       @click="emit('retry-context-stats')"
@@ -259,17 +266,14 @@ const unbindCanvas = () => {
         !props.contextStats
       "
       role="status"
-      class="context-stats-loading"
+      class="context-stats-loading chat-input-usage"
+      :data-status-id="status.id"
       >统计中…</span
     >
 
     <!-- 上下文 Token -->
     <el-tooltip
-      v-if="
-        !props.compact &&
-        status.id === 'context-tokens' &&
-        contextTokens !== undefined
-      "
+      v-if="status.id === 'context-tokens' && contextTokens !== undefined"
       placement="top-end"
       :fallback-placements="['bottom-end', 'top-start', 'bottom-start']"
       :popper-options="usagePopper"
@@ -392,7 +396,8 @@ const unbindCanvas = () => {
           </div>
         </div> </template
       ><span
-        class="token-count context-total"
+        class="token-count context-total chat-input-usage"
+        :data-status-id="status.id"
         :aria-label="
           summary.label + ' · 输入占用 ' + usageText + ' · ' + occupancy
         "
@@ -436,7 +441,6 @@ const unbindCanvas = () => {
     <!-- 当前输入 Token 计数 -->
     <el-tooltip
       v-if="
-        !props.compact &&
         status.id === 'input-tokens' &&
         (inputStore.tokenCount > 0 || inputStore.isCalculatingTokens)
       "
@@ -448,7 +452,10 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <span class="token-count input-tokens">
+      <span
+        class="token-count input-tokens chat-input-usage"
+        :data-status-id="status.id"
+      >
         <component :is="status.icon" :size="14" />
         <span>{{
           formatTokenCount(inputStore.tokenCount, inputStore.tokenEstimated)
@@ -628,10 +635,6 @@ const unbindCanvas = () => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.temporary-model-indicator .model-name.compact {
-  max-width: 56px;
 }
 
 .temporary-model-indicator .clear-btn {

@@ -16,7 +16,7 @@ const emit = defineEmits<{
   >
     <button
       type="button"
-      class="toolbar-action"
+      class="toolbar-action chat-input-tool"
       :class="{ active: action.active, busy: action.busy }"
       :disabled="action.disabled"
       :aria-label="action.label"
@@ -39,36 +39,9 @@ const emit = defineEmits<{
   </el-tooltip>
 </template>
 <style scoped>
-.toolbar-action {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 28px;
-  flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-color-secondary);
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.toolbar-action:hover:not(:disabled),
-.toolbar-action.active {
-  color: var(--primary-color);
-  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
-}
 .toolbar-action:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-.toolbar-action:focus-visible {
-  outline: 2px solid var(--primary-color);
-  outline-offset: 1px;
 }
 .count {
   position: absolute;

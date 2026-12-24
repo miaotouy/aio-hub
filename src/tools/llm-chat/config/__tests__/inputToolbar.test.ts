@@ -264,6 +264,9 @@ describe("input toolbar user layout", () => {
     expect(visibleToolbarActionCount(100, 7)).toBe(2);
     expect(visibleToolbarActionCount(236, 7)).toBe(6);
     expect(visibleToolbarActionCount(400, 7)).toBe(7);
+    expect(visibleToolbarActionCount(132, 7, 40, 6)).toBe(2);
+    expect(visibleToolbarActionCount(132, 7, 40, 6.5)).toBe(1);
+    expect(visibleToolbarActionCount(132, 7, 0, 0)).toBe(0);
   });
 });
 

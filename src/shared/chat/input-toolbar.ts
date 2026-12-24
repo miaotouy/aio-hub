@@ -211,12 +211,16 @@ export function partitionToolbarActions<
   };
 }
 
-/** Reserve the always-visible more button; widths match the toolbar's 32px buttons / 2px gap. */
+/** Reserve one tool for the always-visible more menu. */
 export function visibleToolbarActionCount(
   width: number,
-  count: number
+  count: number,
+  toolWidth = 32,
+  gap = 2
 ): number {
-  return Math.min(count, Math.max(0, Math.floor((width - 32) / 34)));
+  if (toolWidth <= 0) return 0;
+  const capacity = Math.floor((width - toolWidth) / (toolWidth + gap));
+  return Math.min(count, Math.max(0, capacity));
 }
 
 /** Reorder the visible subset while preserving filtered and unknown IDs in their slots. */

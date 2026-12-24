@@ -191,6 +191,49 @@ AIO Hub 基于现代 CSS 变量（CSS Variables）构建，你可以通过覆盖
 
 给消息框加装饰可以用 `.chat-message-surface::before`。按行上的 `data-group-position` 区分单条 `single`、组首 `first`、中段 `middle` 和组尾 `last`。例如「海岸手记」只在 `single` 和 `first` 画星标。`data-avatar-inline="true"` 表示头像随头部排在框内，后续段可据此为头像列留出空间。
 
+### 5. 重排聊天输入区
+
+「海岸手记」把工具移到编辑器上方，让发送按钮靠近最后一行文字。自己写主题时，可以把下面这段粘到样式覆盖编辑器里试试。它让宽输入框采用上置工具栏，窄输入框沿用默认排法。
+
+```css
+.chat-input {
+  --chat-input-tool-width: 36px;
+  --chat-input-tool-gap: 4px;
+  --chat-input-submit-radius: 10px;
+}
+
+@container chat-input (min-width: 420px) {
+  .chat-input-layout {
+    --chat-input-grid:
+      "handle tools activity status status" auto
+      "quick quick quick quick quick" auto
+      "editor editor editor editor submit" auto /
+      auto minmax(var(--chat-input-tool-width), 1fr) auto auto auto;
+  }
+  .chat-input .chat-input-submit {
+    align-self: end;
+    justify-self: end;
+  }
+}
+```
+
+`.chat-input` 选中整个输入区。`@container chat-input` 按输入区的可用宽度切换布局，在侧栏展开和输入框单独悬浮时也会生效。以下区域都能写进 `--chat-input-grid`，可选区域用 `auto` 随内容收起。
+
+| 区域名 | 选择器 | 用途 |
+| --- | --- | --- |
+| `editor` | `.chat-input-editor` | CodeMirror 或原生文本框 |
+| `handle` | `.chat-input-handle` | 拖动柄和悬浮窗菜单 |
+| `quick` | `.chat-input-quick` | 快捷操作 |
+| `tools` | `.chat-input-tools` | 常用工具与「更多工具」 |
+| `activity` | `.chat-input-activity` | 发送准备、文件处理、压缩进度及连接提醒 |
+| `status` | `.chat-input-status` | 模型、画布、思考强度和用量，顺序跟随工具栏设置 |
+| `submit` | `.chat-input-submit` | `.chat-input-send` 和 `.chat-input-stop` |
+
+- 单独选中附件按钮用 `.chat-input-tool[data-action-id="attachment"]`，更多按钮用 `.chat-input-more`。弹出菜单挂在页面外层，用 `.chat-input-menu [data-action-id="macro"]` 定位其中的宏变量。
+- 常用工具和更多按钮共用 `--chat-input-tool-width`、`--chat-input-tool-height` 和 `--chat-input-tool-gap`。宽度与间距请用统一的长度值，工具栏会按实测尺寸收纳多出的按钮。
+- 用 `.chat-input-usage[data-status-id="input-tokens"]` 或 `[data-status-id="context-tokens"]` 选中用量。需要逐项排版时，把 `--chat-input-status-display` 设为 `contents`，再给每个启用的 `[data-status-id]` 指定网格位置。
+- 队列、工具面板、知识库引用和附件分别用 `.chat-input-queue`、`.chat-input-panel`、`.chat-input-references`、`.chat-input-attachments` 定位。悬浮窗专用规则可以从 `.chat-input[data-detached="true"]` 开始写。
+
 ---
 
 ## 最佳实践

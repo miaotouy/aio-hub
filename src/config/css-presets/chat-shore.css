@@ -1,4 +1,4 @@
-/* 海岸手记 · 只调整聊天消息。整组沿用发言人的配色。 */
+/* 海岸手记 · 整组消息沿用发言人的配色。 */
 .chat-message-row[data-actor-role="assistant"] {
   --shore-ink: light-dark(#24685f, #82dbc8);
 }
@@ -91,4 +91,52 @@
   line-height: 1;
   color: var(--shore-ink);
   pointer-events: none;
+}
+
+/* 工具和用量排在纸面上方，发送组靠近最后一行文字。 */
+.chat-input {
+  --shore-ink: light-dark(#24685f, #82dbc8);
+  --chat-input-radius: 18px;
+  --chat-input-bg: color-mix(in srgb, var(--shore-ink) 5%, var(--container-bg));
+  --chat-input-border-color: color-mix(
+    in srgb,
+    var(--shore-ink) 32%,
+    transparent
+  );
+  --chat-input-focus-color: var(--shore-ink);
+  --chat-input-tool-width: 36px;
+  --chat-input-tool-height: 30px;
+  --chat-input-tool-gap: 4px;
+  --chat-input-tool-radius: 10px;
+  --chat-input-submit-size: 32px;
+  --chat-input-submit-radius: 11px;
+  --chat-input-send-bg: light-dark(#24685f, #26786b);
+  --chat-input-send-hover-bg: light-dark(#17574f, #338778);
+  --chat-input-grid: "handle tools activity status status" auto
+    "quick quick quick quick quick" auto "editor editor editor editor submit"
+    auto / auto minmax(var(--chat-input-tool-width), 1fr) auto auto auto;
+}
+@container chat-input (max-width: 360px) {
+  .chat-input .chat-input-layout:has(.chat-input-activity:not(:empty)) {
+    --chat-input-grid: "handle tools tools tools" auto
+      "activity activity status status" auto "quick quick quick quick" auto
+      "editor editor editor submit" auto / auto
+      minmax(var(--chat-input-tool-width), 1fr) auto auto;
+  }
+}
+.chat-input .chat-input-layout::before {
+  content: "";
+  grid-area: editor-start / 1 / editor-end / -1;
+  align-self: start;
+  border-top: 1px solid var(--chat-input-border-color);
+  pointer-events: none;
+}
+.chat-input .chat-input-submit {
+  align-self: end;
+  justify-self: end;
+  padding: 6px 4px 4px 6px;
+}
+.chat-input .chat-input-tool:is(:hover, .active):enabled {
+  background: color-mix(in srgb, var(--shore-ink) 12%, transparent);
+  color: var(--shore-ink);
 }

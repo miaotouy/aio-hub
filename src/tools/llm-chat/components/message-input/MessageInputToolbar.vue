@@ -22,7 +22,7 @@ export type { InputToolbarSettings } from "../../stores/messageInputStore";
 <script setup lang="ts">
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { useResizeObserver } from "@vueuse/core";
+import { useElementSize } from "@vueuse/core";
 import { ArrowUp, MoreHorizontal, LoaderCircle } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import MacroInputPanel from "./MacroInputPanel.vue";
@@ -40,7 +40,6 @@ import {
   type ToolbarUsage,
 } from "@/shared/chat/context-usage-display";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
-import ToolbarThinkingControl from "./toolbar/ToolbarThinkingControl.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
@@ -88,6 +87,7 @@ const quickActionManagerVisible = ref(false);
 interface Props {
   isDetached?: boolean;
   isExpanded: boolean;
+  compactStatistics: boolean;
   isStreamingEnabled: boolean;
   contextStats: ContextPreviewData["statistics"] | null;
   requestUsage?: ToolbarUsage;
@@ -238,23 +238,20 @@ const handleOpenQuickActionManager = () => {
 };
 
 const toolActionsRef = ref<HTMLElement>();
-const bottomBarRef = ref<HTMLElement>();
+const toolGapRef = ref<HTMLElement>();
 const moreButtonRef = ref<HTMLButtonElement>();
 const moreMenuRef = ref<InstanceType<typeof ToolbarMoreMenu>>();
-const availableWidth = ref(0);
-const bottomWidth = ref(0);
-useResizeObserver(toolActionsRef, (entries) => {
-  availableWidth.value = entries[0]?.contentRect.width ?? 0;
+// “更多”与固定工具同宽。单独测量间距，主题仅修改间距时也会重新收纳。
+const { width: availableWidth } = useElementSize(toolActionsRef);
+const { width: toolWidth } = useElementSize(moreButtonRef, undefined, {
+  box: "border-box",
 });
-useResizeObserver(bottomBarRef, (entries) => {
-  bottomWidth.value = entries[0]?.contentRect.width ?? 0;
-});
-const compactStatistics = computed(() => bottomWidth.value < 650);
+const { width: toolGap } = useElementSize(toolGapRef);
 const layout = computed(() =>
   normalizeInputToolbarLayout(chatSettings.value.uiPreferences.inputToolbar)
 );
 const compactTokenStatistics = computed(() => {
-  if (!compactStatistics.value) return undefined;
+  if (!props.compactStatistics) return undefined;
   const showContext = layout.value.statusIds.includes("context-tokens");
   const showInput = layout.value.statusIds.includes("input-tokens");
   const summary = describeContext(props.requestUsage, props.contextStats);
@@ -323,7 +320,9 @@ const actionPlacement = computed(() =>
 const visiblePinnedCount = computed(() =>
   visibleToolbarActionCount(
     availableWidth.value,
-    actionPlacement.value.pinned.length
+    actionPlacement.value.pinned.length,
+    toolWidth.value,
+    toolGap.value
   )
 );
 const pinnedActions = computed(() =>
@@ -481,66 +480,66 @@ onBeforeUnmount(closePanels);
 </script>
 
 <template>
-  <div
-    class="input-toolbar-container"
-    @contextmenu.self.prevent="openCustomizer"
-  >
+  <div class="input-toolbar-container chat-input-toolbar">
     <QuickActionsBar
       v-if="activeActionSets.length"
+      class="chat-input-quick"
       :active-action-sets="activeActionSets"
       :group-quick-actions-by-set="layout.groupQuickActionsBySet"
       @execute-quick-action="inputStore.handleQuickAction($event)"
     />
-    <div ref="bottomBarRef" class="input-bottom-bar">
-      <div
-        ref="toolActionsRef"
-        class="tool-actions"
-        @contextmenu.self.prevent="openCustomizer"
+
+    <div
+      ref="toolActionsRef"
+      class="tool-actions chat-input-tools"
+      @contextmenu.self.prevent="openCustomizer"
+    >
+      <span ref="toolGapRef" class="tool-gap" aria-hidden="true"></span>
+      <ToolbarActionButton
+        v-for="action in pinnedActions"
+        :key="action.id"
+        :action="action"
+        @execute="executeAction"
+      />
+      <ToolbarMoreMenu
+        ref="moreMenuRef"
+        :is-detached="props.isDetached"
+        :actions="actionPlacement.menu"
+        :overflow-actions="overflowActions"
+        :statistics="compactTokenStatistics"
+        @execute="executeAction"
+        @open-materials="
+          closePanels();
+          libraryOpen = true;
+        "
+        @open-input-settings="openInputSettings"
+        @open-quick-action-manager="handleOpenQuickActionManager"
+        @customize="openCustomizer"
+        @visible-change="moreMenuVisible = $event"
       >
-        <ToolbarActionButton
-          v-for="action in pinnedActions"
-          :key="action.id"
-          :action="action"
-          @execute="executeAction"
-        />
-        <ToolbarMoreMenu
-          ref="moreMenuRef"
-          :is-detached="props.isDetached"
-          :actions="actionPlacement.menu"
-          :overflow-actions="overflowActions"
-          :statistics="compactTokenStatistics"
-          @execute="executeAction"
-          @open-materials="
-            closePanels();
-            libraryOpen = true;
-          "
-          @open-input-settings="openInputSettings"
-          @open-quick-action-manager="handleOpenQuickActionManager"
-          @customize="openCustomizer"
-          @visible-change="moreMenuVisible = $event"
+        <button
+          ref="moreButtonRef"
+          type="button"
+          class="more-button chat-input-tool chat-input-more"
+          :class="{ active: moreMenuVisible }"
+          aria-label="更多工具"
+          title="更多工具"
+          data-testid="chat-toolbar-more"
+          :aria-expanded="moreMenuVisible"
+          aria-haspopup="menu"
         >
-          <button
-            ref="moreButtonRef"
-            type="button"
-            class="more-button"
-            :class="{ active: moreMenuVisible }"
-            aria-label="更多工具"
-            title="更多工具"
-            data-testid="chat-toolbar-more"
-            :aria-expanded="moreMenuVisible"
-            aria-haspopup="menu"
-          >
-            <MoreHorizontal :size="16" /><span
-              v-if="hasCollectedActivity"
-              class="activity-dot"
-            ></span>
-          </button>
-        </ToolbarMoreMenu>
-      </div>
+          <MoreHorizontal :size="16" /><span
+            v-if="hasCollectedActivity"
+            class="activity-dot"
+          ></span>
+        </button>
+      </ToolbarMoreMenu>
+    </div>
+    <div class="chat-input-activity">
       <GenerationPreparationStatus />
       <div
         v-if="props.isProcessingAttachments || props.isCompressing"
-        class="processing-status"
+        class="processing-status chat-input-processing"
         role="status"
         aria-live="polite"
         aria-atomic="true"
@@ -563,73 +562,63 @@ onBeforeUnmount(closePanels);
           </button>
         </span>
       </div>
-      <div class="input-actions">
-        <VcpConnectionWarning
-          :agent="currentAgent"
-          :vcp-channel="usesVcpChannel"
-          :is-detached="props.isDetached"
-        />
-        <div
-          class="toolbar-statuses"
-          :style="{ maxWidth: Math.max(80, bottomWidth * 0.42) + 'px' }"
+      <VcpConnectionWarning
+        :agent="currentAgent"
+        :vcp-channel="usesVcpChannel"
+        :is-detached="props.isDetached"
+      />
+    </div>
+    <div class="toolbar-statuses chat-input-status">
+      <ToolbarStatusCapsules
+        :compact-thinking="props.compactStatistics"
+        :status-ids="layout.statusIds"
+        :is-canvas-enabled="isCanvasEnabled"
+        :canvas-binding-info="canvasBindingInfo"
+        :has-canvas-pending-changes="hasCanvasPendingChanges"
+        :context-stats="props.contextStats"
+        :request-usage="props.requestUsage"
+        :context-stats-error="props.contextStatsError"
+        :context-stats-loading="props.contextStatsLoading"
+        @retry-context-stats="emit('retry-context-stats')"
+        @open-canvas="openCanvasPanel"
+      />
+    </div>
+    <div class="input-actions chat-input-submit">
+      <!-- 停止 & 发送 -->
+      <button
+        v-show="isSending"
+        @click="abort?.()"
+        class="btn-abort chat-input-stop"
+        data-testid="chat-stop-generation"
+        title="停止生成"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
         >
-          <ToolbarStatusCapsules
-            :is-detached="props.isDetached"
-            :compact="false"
-            :status-ids="
-              layout.statusIds.filter((id) => id !== 'thinking-control')
-            "
-            :is-canvas-enabled="isCanvasEnabled"
-            :canvas-binding-info="canvasBindingInfo"
-            :has-canvas-pending-changes="hasCanvasPendingChanges"
-            :context-stats="props.contextStats"
-            :request-usage="props.requestUsage"
-            :context-stats-error="props.contextStatsError"
-            :context-stats-loading="props.contextStatsLoading"
-            @retry-context-stats="emit('retry-context-stats')"
-            @open-canvas="openCanvasPanel"
-          />
-        </div>
-        <ToolbarThinkingControl
-          v-if="layout.statusIds.includes('thinking-control')"
-          :compact="compactStatistics"
-        />
-        <!-- 停止 & 发送 -->
-        <button
-          v-show="isSending"
-          @click="abort?.()"
-          class="btn-abort"
-          data-testid="chat-stop-generation"
-          title="停止生成"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-          </svg>
-        </button>
-        <button
-          @click="send?.()"
-          :disabled="
-            disabled ||
-            props.isProcessingAttachments ||
-            (!props.inputText.trim() && !props.hasAttachments)
-          "
-          class="btn-send"
-          data-testid="chat-send-message"
-          title="发送 (Ctrl/Cmd + Enter)"
-        >
-          <ArrowUp :size="20" />
-        </button>
-      </div>
+          <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+        </svg>
+      </button>
+      <button
+        @click="send?.()"
+        :disabled="
+          disabled ||
+          props.isProcessingAttachments ||
+          (!props.inputText.trim() && !props.hasAttachments)
+        "
+        class="btn-send chat-input-send"
+        data-testid="chat-send-message"
+        title="发送 (Ctrl/Cmd + Enter)"
+      >
+        <ArrowUp :size="20" />
+      </button>
     </div>
   </div>
   <ChatMaterialsDialog
@@ -645,47 +634,51 @@ onBeforeUnmount(closePanels);
 
 <style scoped>
 .input-toolbar-container {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
+  display: contents;
 }
-.input-bottom-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 4px 2px;
+.chat-input-quick {
+  grid-area: quick;
   min-width: 0;
 }
 .tool-actions {
+  grid-area: tools;
+  position: relative;
   display: flex;
-  gap: 2px;
+  --tool-gap: var(--chat-input-tool-gap, 2px);
+  gap: var(--tool-gap);
   align-items: center;
-  flex: 1 1 auto;
-  min-width: 32px;
+  min-width: 0;
+  padding-block: 4px;
   overflow: hidden;
 }
-.more-button {
+.tool-gap {
+  position: absolute;
+  visibility: hidden;
+  width: var(--tool-gap);
+}
+:deep(.chat-input-tool) {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 32px;
-  height: 28px;
+  width: var(--chat-input-tool-width, 32px);
+  height: var(--chat-input-tool-height, 28px);
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--chat-input-tool-radius, 6px);
   background: transparent;
   color: var(--text-color-secondary);
   cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
-.more-button.active,
-.more-button:hover {
+:deep(.chat-input-tool:where(.active, :enabled:hover)) {
   background: color-mix(in srgb, var(--primary-color) 10%, transparent);
   color: var(--primary-color);
 }
-.more-button:focus-visible {
+:deep(.chat-input-tool:focus-visible) {
   outline: 2px solid var(--primary-color);
   outline-offset: -2px;
 }
@@ -698,14 +691,7 @@ onBeforeUnmount(closePanels);
   border-radius: 50%;
   background: var(--primary-color);
 }
-.input-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 28px;
-  max-width: calc(100% - 42px);
-}
+.chat-input-activity,
 .toolbar-statuses {
   display: flex;
   align-items: center;
@@ -713,6 +699,33 @@ onBeforeUnmount(closePanels);
   gap: 4px;
   flex-wrap: wrap;
   min-width: 0;
+}
+.chat-input-activity {
+  grid-area: activity;
+  max-width: var(--chat-input-activity-width, 32cqi);
+}
+@container chat-input (max-width: 380px) {
+  .chat-input-activity {
+    justify-self: start;
+    max-width: var(--chat-input-activity-width, 48cqi);
+  }
+}
+.toolbar-statuses {
+  grid-area: status;
+  justify-self: end;
+  display: var(--chat-input-status-display, flex);
+  max-width: var(--chat-input-status-width, max(80px, 42cqi));
+}
+.chat-input-activity:not(:empty),
+.toolbar-statuses:not(:empty) {
+  margin-inline-start: 6px;
+}
+.input-actions {
+  grid-area: submit;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 6px;
 }
 .toolbar-statuses :deep(.temporary-model-indicator) {
   min-width: 0;
@@ -733,20 +746,20 @@ onBeforeUnmount(closePanels);
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--chat-input-submit-size, 28px);
+  height: var(--chat-input-submit-size, 28px);
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--chat-input-submit-radius, 50%);
   cursor: pointer;
   transition: background 0.15s;
 }
 .btn-send {
-  background: var(--primary-color);
+  background: var(--chat-input-send-bg, var(--primary-color));
   color: var(--el-color-white);
 }
 .btn-send:hover:not(:disabled) {
-  background: var(--primary-hover-color);
+  background: var(--chat-input-send-hover-bg, var(--primary-hover-color));
 }
 .btn-send:disabled {
   opacity: 0.5;
@@ -759,17 +772,13 @@ onBeforeUnmount(closePanels);
 .btn-abort:hover {
   opacity: 0.85;
 }
-/* 临时状态参与工具栏单行布局，文字随剩余宽度收缩。 */
-.input-bottom-bar :deep(.preparation-status) {
-  max-width: 40%;
-}
 .processing-status {
   display: flex;
   align-items: center;
   flex: 0 1 auto;
   gap: 8px;
   min-width: 0;
-  max-width: 40%;
+  max-width: 100%;
   overflow: hidden;
   font-size: 12px;
   line-height: 20px;

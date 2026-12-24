@@ -175,7 +175,8 @@ const { height: panelHeight } = useElementSize(
   computed(() => panelHostRef.value?.$el)
 );
 const { height: extraContentHeight } = useElementSize(extraContentRef);
-const { height: containerHeight } = useElementSize(containerRef);
+const { width: containerWidth, height: containerHeight } =
+  useElementSize(containerRef);
 const extraHeight = computed(
   () =>
     extraContentHeight.value + (activePanel.value ? panelHeight.value + 12 : 0)
@@ -588,14 +589,14 @@ watch(
   { immediate: true }
 );
 
-// 初始加载
+// 运行中切换编辑器后，附件占位符替换也要使用当前实例。
+watch(textareaRef, (editor) => inputManager.registerEditor(editor), {
+  flush: "post",
+});
+
 onMounted(async () => {
   inputStore.isDetached = props.isDetached ?? false;
 
-  // 注册编辑器到 inputManager，以便执行精准的文本替换
-  if (textareaRef.value) {
-    inputManager.registerEditor(textareaRef.value);
-  }
   // 注册回调到 Store
   inputStore.registerTextareaRef(textareaRef);
   inputStore.registerSendCallback((payload: any) => {
@@ -639,11 +640,9 @@ const getDetachConfig = (e?: MouseEvent) => {
     config.width = rect.width + 80;
     config.height = rect.height + 80;
 
-    // 重新计算手柄偏移量
-    const headerEl = headerRef.value.$el as HTMLElement;
-    const headerRect = headerEl.getBoundingClientRect();
-    config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-    config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+    // 手柄随主题移动，以实际按下位置为拖动锚点。
+    config.handleOffsetX = e ? e.clientX - rect.left : rect.width / 2;
+    config.handleOffsetY = e ? e.clientY - rect.top : rect.height / 2;
 
     if (!e) {
       // 菜单点击模式，使用中心点
@@ -682,42 +681,20 @@ const handleResizeEast = createResizeHandler("East");
 const handleResizeWest = createResizeHandler("West");
 // ===== 拖拽与分离功能 =====
 const { startDetaching } = useDetachable();
-const handleDragStart = (e: MouseEvent) => {
-  // 排除掉具有交互性的元素，只允许在背景区域触发拖拽
-  const target = e.target as HTMLElement;
-
-  // 0. 排除交互性元素（按钮、输入框等），防止拦截它们的点击事件
+// 手柄自身由 ComponentHeader 处理窗口拖动，空白处也可移动悬浮窗。
+const handleBackgroundDrag = (event: MouseEvent) => {
+  if (!props.isDetached || event.button !== 0 || event.detail > 1) return;
+  const target = event.target as HTMLElement;
   if (
-    target.closest("button") ||
-    target.closest("input") ||
-    target.closest("textarea") ||
-    target.closest(".el-dropdown")
-  ) {
-    return;
-  }
-
-  // 1. 检查是否点击了手柄区域 (ComponentHeader 或显式标记的手柄)
-  const isHandle = target.closest(".detachable-handle");
-
-  // 2. 检查是否点击在非交互的背景区域
-  const isBackground =
     target === containerRef.value ||
-    target.classList.contains("main-content") ||
-    target.classList.contains("input-content") ||
-    target.classList.contains("input-wrapper") ||
-    target.classList.contains("detached-wallpaper");
-
-  if (props.isDetached) {
-    // 分离模式下：手柄或背景区域均可触发原生窗口拖拽
-    if (isHandle || isBackground) {
-      getCurrentWindow().startDragging();
-    }
-    return;
+    target.matches(".input-content, .input-wrapper, .detached-wallpaper")
+  ) {
+    getCurrentWindow().startDragging();
   }
+};
 
-  // 非分离模式下：只有点击手柄区域才允许触发分离拖拽
-  if (!isHandle) return;
-
+const handleDragStart = (e: MouseEvent) => {
+  if (e.button !== 0) return;
   const config = getDetachConfig(e);
   if (!config) {
     errorHandler.error(
@@ -735,11 +712,17 @@ const handleDragStart = (e: MouseEvent) => {
   <div
     ref="containerRef"
     data-testid="chat-message-input"
+    class="chat-input"
+    :data-detached="Boolean(isDetached)"
+    :data-expanded="isExpanded"
+    :data-editor="
+      settings.uiPreferences.useNativeTextarea ? 'native' : 'codemirror'
+    "
     :class="[
       'message-input-container',
       { 'detached-mode': isDetached, 'dragging-over': isDraggingOver },
     ]"
-    @mousedown="handleDragStart"
+    @mousedown="handleBackgroundDrag"
     @paste.capture="handleQqImagePaste"
   >
     <div v-if="showToolPromptHint" class="tool-prompt-hint" role="status">
@@ -779,154 +762,146 @@ const handleDragStart = (e: MouseEvent) => {
     <!-- 调整高度手柄 - 非悬浮模式下在顶部 -->
     <div
       v-if="!isDetached"
-      class="resize-handle"
+      class="resize-handle chat-input-resize"
       @mousedown="handleInputResizeStart"
       @dblclick="handleResizeDoubleClick"
       title="拖拽调整高度（双击重置）"
     ></div>
 
-    <!-- 主内容区 -->
-    <div class="main-content">
-      <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
-      <ComponentHeader
-        v-if="isDetached || settings.uiPreferences.enableDetachableHandle"
-        ref="headerRef"
-        id="llm-chat:chat-input"
-        position="left"
-        :drag-mode="isDetached ? 'window' : 'detach'"
-        show-actions
-        :collapsible="false"
-        class="detachable-handle"
-        @mousedown="handleDragStart"
-        @detach="handleDetach"
-      />
-
-      <!-- 输入内容区 -->
-      <div class="input-content">
-        <BranchQueueDock />
-        <InputPanelHost
-          v-if="activePanel"
-          ref="panelHostRef"
-          v-model:collapsed="panelCollapsed"
-          :panel="activePanel"
-          :content-id="panel.contentId"
-          :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
+    <div class="main-content input-content chat-input-content">
+      <BranchQueueDock class="chat-input-queue" />
+      <InputPanelHost
+        v-if="activePanel"
+        ref="panelHostRef"
+        class="chat-input-panel"
+        :data-panel-id="activePanel.id"
+        v-model:collapsed="panelCollapsed"
+        :panel="activePanel"
+        :content-id="panel.contentId"
+        :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
+        @close="panel.close(true)"
+      >
+        <component
+          :is="activePanel.component"
+          :key="activePanel.id"
+          v-bind="panelProps"
           @close="panel.close(true)"
+          @focus-editor="textareaRef?.focus()"
+          @complete="completePanel"
+          @open-advanced="toolbarRef?.openAdvanced($event)"
+          @customize="toolbarRef?.openCustomizer()"
+        />
+      </InputPanelHost>
+      <div
+        v-show="hasExtraContent"
+        ref="extraContentRef"
+        class="input-extra-content chat-input-extras"
+      >
+        <KnowledgeReferenceChips class="chat-input-references" />
+        <MessageInputAttachments
+          class="chat-input-attachments"
+          v-slot="{ sorting, startSorting }"
+          :attachments="attachmentManager.attachments.value"
+          :count="attachmentManager.count.value"
+          :max-count="attachmentManager.maxAttachmentCount"
+          :text-count="inputManager.virtualAttachments.value.length"
+          :get-will-use-transcription="getWillUseTranscription"
+          :key="inputManager.activeSessionId.value ?? 'draft'"
+          @reorder="inputManager.reorderAttachments"
+          @remove="attachmentManager.removeAttachment"
+          @clear="attachmentManager.clearAttachments"
+          @transcribe-all="inputStore.handleTranscribeAll"
+          @smart-transcribe-all="
+            inputStore.handleSmartTranscribeAll(getWillUseTranscription)
+          "
+          @force-transcribe-all="inputStore.handleForceTranscribeAll"
+          @stop-all="inputStore.handleStopAllTranscriptions"
         >
-          <component
-            :is="activePanel.component"
-            :key="activePanel.id"
-            v-bind="panelProps"
-            @close="panel.close(true)"
-            @focus-editor="textareaRef?.focus()"
-            @complete="completePanel"
-            @open-advanced="toolbarRef?.openAdvanced($event)"
-            @customize="toolbarRef?.openCustomizer()"
+          <VirtualTextAttachments
+            ref="textAttachmentsRef"
+            :sorting="sorting"
+            @sort="startSorting"
+            @reorder="inputManager.virtualAttachments.value = $event"
+            :restore-paste-id="inputStore.restorableTextPasteId"
+            @restore-paste="inputStore.restoreTextPaste"
+            :attachments="inputManager.virtualAttachments.value"
+            draft
+            inline
+            :busy="disabled"
+            :commit="saveTextAttachment"
+            @editing-change="onTextEditing"
+            @remove="inputManager.removeVirtualAttachment($event.id)"
+            @insert="insertTextAttachment"
           />
-        </InputPanelHost>
+        </MessageInputAttachments>
         <div
-          v-show="hasExtraContent"
-          ref="extraContentRef"
-          class="input-extra-content"
+          v-if="inputManager.saveStatus.value === 'error'"
+          class="draft-save-error"
+          role="alert"
         >
-          <KnowledgeReferenceChips />
-          <MessageInputAttachments
-            v-slot="{ sorting, startSorting }"
-            :attachments="attachmentManager.attachments.value"
-            :count="attachmentManager.count.value"
-            :max-count="attachmentManager.maxAttachmentCount"
-            :text-count="inputManager.virtualAttachments.value.length"
-            :get-will-use-transcription="getWillUseTranscription"
-            :key="inputManager.activeSessionId.value ?? 'draft'"
-            @reorder="inputManager.reorderAttachments"
-            @remove="attachmentManager.removeAttachment"
-            @clear="attachmentManager.clearAttachments"
-            @transcribe-all="inputStore.handleTranscribeAll"
-            @smart-transcribe-all="
-              inputStore.handleSmartTranscribeAll(getWillUseTranscription)
-            "
-            @force-transcribe-all="inputStore.handleForceTranscribeAll"
-            @stop-all="inputStore.handleStopAllTranscriptions"
-          >
-            <VirtualTextAttachments
-              ref="textAttachmentsRef"
-              :sorting="sorting"
-              @sort="startSorting"
-              @reorder="inputManager.virtualAttachments.value = $event"
-              :restore-paste-id="inputStore.restorableTextPasteId"
-              @restore-paste="inputStore.restoreTextPaste"
-              :attachments="inputManager.virtualAttachments.value"
-              draft
-              inline
-              :busy="disabled"
-              :commit="saveTextAttachment"
-              @editing-change="onTextEditing"
-              @remove="inputManager.removeVirtualAttachment($event.id)"
-              @insert="insertTextAttachment"
-            />
-          </MessageInputAttachments>
-          <div
-            v-if="inputManager.saveStatus.value === 'error'"
-            class="draft-save-error"
-            role="alert"
-          >
-            草稿保存失败，内容仍保留。
-            <button type="button" @click="retryDraftSave">重试保存</button>
-          </div>
+          草稿保存失败，内容仍保留。
+          <button type="button" @click="retryDraftSave">重试保存</button>
         </div>
-        <div class="input-wrapper">
-          <ChatCodeMirrorEditor
-            v-if="!settings.uiPreferences.useNativeTextarea"
-            ref="textareaRef"
-            v-model:value="inputText"
-            :disabled="disabled"
-            :placeholder="placeholderText"
-            :height="editorHeight"
-            :max-height="editorMaxHeight"
-            :send-key="settings.shortcuts.send"
-            :is-detached="props.isDetached"
-            @submit="inputStore.handleSend()"
-            @paste="inputStore.handlePaste"
-          />
-          <ChatTextareaEditor
-            v-else
-            ref="textareaRef"
-            v-model:value="inputText"
-            :disabled="disabled"
-            :placeholder="placeholderText"
-            :height="editorHeight"
-            :max-height="editorMaxHeight"
-            :send-key="settings.shortcuts.send"
-            :is-detached="props.isDetached"
-            @submit="inputStore.handleSend()"
-            @paste="inputStore.handlePaste"
-          />
-          <MessageInputToolbar
-            ref="toolbarRef"
-            :is-detached="props.isDetached"
-            :is-expanded="isExpanded"
-            :is-streaming-enabled="isStreamingEnabled"
-            :context-stats="chatStore.contextStats"
-            :request-usage="chatStore.requestUsage"
-            :context-stats-error="chatStore.contextStatsError"
-            :context-stats-loading="chatStore.isLoadingContextStats"
-            @retry-context-stats="chatStore.refreshContextStats('retry')"
-            :input-text="inputText"
-            :is-processing-attachments="attachmentManager.isProcessing.value"
-            :has-attachments="attachmentManager.hasAttachments.value"
-            :search-open="props.searchOpen"
-            :search-available="props.searchAvailable"
-            :translation-enabled="settings.translation.enabled"
-            :is-compressing="inputStore.isCompressing"
-            :is-input-height-locked="isCustomHeightLocked"
-            @new-text-attachment="textAttachmentsRef?.openNew()"
-            @toggle-streaming="toggleStreaming"
-            @toggle-expand="toggleExpand"
-            @unlock-input-height="resetCustomHeight"
-            @open-agent-settings="handleOpenAgentSettings"
-            @toggle-search="emit('toggle-search')"
-          />
-        </div>
+      </div>
+      <div class="input-wrapper chat-input-layout">
+        <component
+          :is="
+            settings.uiPreferences.useNativeTextarea
+              ? ChatTextareaEditor
+              : ChatCodeMirrorEditor
+          "
+          class="chat-input-editor"
+          ref="textareaRef"
+          v-model:value="inputText"
+          :disabled="disabled"
+          :placeholder="placeholderText"
+          :height="editorHeight"
+          :max-height="editorMaxHeight"
+          :send-key="settings.shortcuts.send"
+          :is-detached="props.isDetached"
+          @submit="inputStore.handleSend()"
+          @paste="inputStore.handlePaste"
+        />
+        <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
+        <ComponentHeader
+          v-if="isDetached || settings.uiPreferences.enableDetachableHandle"
+          ref="headerRef"
+          id="llm-chat:chat-input"
+          position="inline"
+          :drag-mode="isDetached ? 'window' : 'detach'"
+          show-actions
+          :collapsible="false"
+          class="detachable-handle chat-input-handle"
+          @mousedown="handleDragStart"
+          @detach="handleDetach"
+        />
+
+        <MessageInputToolbar
+          ref="toolbarRef"
+          :compact-statistics="containerWidth < 650"
+          :is-detached="props.isDetached"
+          :is-expanded="isExpanded"
+          :is-streaming-enabled="isStreamingEnabled"
+          :context-stats="chatStore.contextStats"
+          :request-usage="chatStore.requestUsage"
+          :context-stats-error="chatStore.contextStatsError"
+          :context-stats-loading="chatStore.isLoadingContextStats"
+          @retry-context-stats="chatStore.refreshContextStats('retry')"
+          :input-text="inputText"
+          :is-processing-attachments="attachmentManager.isProcessing.value"
+          :has-attachments="attachmentManager.hasAttachments.value"
+          :search-open="props.searchOpen"
+          :search-available="props.searchAvailable"
+          :translation-enabled="settings.translation.enabled"
+          :is-compressing="inputStore.isCompressing"
+          :is-input-height-locked="isCustomHeightLocked"
+          @new-text-attachment="textAttachmentsRef?.openNew()"
+          @toggle-streaming="toggleStreaming"
+          @toggle-expand="toggleExpand"
+          @unlock-input-height="resetCustomHeight"
+          @open-agent-settings="handleOpenAgentSettings"
+          @toggle-search="emit('toggle-search')"
+        />
       </div>
     </div>
     <CharacterCardIntake ref="cardIntake" />
@@ -971,9 +946,10 @@ const handleDragStart = (e: MouseEvent) => {
   gap: 8px;
   padding: 12px;
   padding-top: 8px; /* 为拖拽手柄留出空间 */
-  border-radius: 24px;
-  border: var(--border-width) solid var(--border-color);
-  background: var(--container-bg);
+  border-radius: var(--chat-input-radius, 24px);
+  border: var(--border-width) solid
+    var(--chat-input-border-color, var(--border-color));
+  background: var(--chat-input-bg, var(--container-bg));
   isolation: isolate;
   transition:
     border-color 0.2s,
@@ -1090,17 +1066,17 @@ const handleDragStart = (e: MouseEvent) => {
   bottom: auto;
   height: auto;
   margin: 0;
-  border-bottom: var(--border-width) solid var(--border-color);
-  border-bottom-left-radius: 24px; /* 恢复圆角 */
-  border-bottom-right-radius: 24px;
   box-shadow:
     0 4px 8px rgba(0, 0, 0, 0.3),
     0 2px 4px rgba(0, 0, 0, 0.1);
-  background-color: transparent;
+  background: transparent;
 }
 
 .message-input-container.detached-mode::before {
-  background-color: var(--detached-base-bg, var(--container-bg));
+  background: var(
+    --chat-input-bg,
+    var(--detached-base-bg, var(--container-bg))
+  );
 }
 
 /* 分离模式壁纸层 */
@@ -1120,36 +1096,15 @@ const handleDragStart = (e: MouseEvent) => {
   border-radius: inherit;
 }
 
-.main-content {
-  display: flex;
-  flex: 1;
-  gap: 6px;
-  align-items: stretch;
-  min-width: 0;
-  background: transparent; /* Ensure it doesn't have its own background */
-  /* 提升层级，确保在壁纸之上 */
-  position: relative;
-  z-index: 1;
-}
-
-/* 分离手柄的特定样式 */
 .detachable-handle {
-  flex-shrink: 0;
-  width: 26px;
-  padding: 0;
-  /* MessageInput 的手柄是侧边的，补上边框和背景以保持可见性 */
-  border: var(--border-width) solid var(--border-color);
-  cursor: move;
-  border-radius: 8px;
-  align-self: flex-start;
-}
-
-/* 分离模式下，手柄也可以用于拖动窗口 */
-.message-input-container.detached-mode .detachable-handle {
-  cursor: move;
+  grid-area: handle;
+  margin-inline-end: 4px;
 }
 
 .input-content {
+  container: chat-input / inline-size;
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1166,22 +1121,38 @@ const handleDragStart = (e: MouseEvent) => {
 
 .input-wrapper {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  border-radius: 8px; /* Slightly smaller radius for nesting */
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  --input-default-grid: "editor editor editor editor editor" auto
+    "quick quick quick quick quick" auto "handle tools activity status submit"
+    auto / auto minmax(var(--chat-input-tool-width, 32px), 1fr) auto auto auto;
+  --input-compact-grid: "editor editor editor editor" auto
+    "quick quick quick quick" auto "activity activity status status" auto
+    "handle tools tools submit" auto / auto
+    minmax(var(--chat-input-tool-width, 32px), 1fr) auto auto;
+  grid-template: var(--chat-input-grid, var(--input-default-grid));
+}
+
+/* 收窄后优先给更多工具和发送组留位，状态行在内容为空时自动收起。 */
+@container chat-input (max-width: 380px) {
+  .input-wrapper:has(.chat-input-activity:not(:empty)) {
+    --input-default-grid: var(--input-compact-grid);
+  }
+}
+@container chat-input (max-width: 270px) {
+  .input-wrapper {
+    --input-default-grid: var(--input-compact-grid);
+  }
+}
+
+.chat-input-editor {
+  grid-area: editor;
+  min-width: 0;
 }
 
 .message-input-container:focus-within {
-  border-color: var(--primary-color);
-}
-
-/* 分离模式下输入框沉底 */
-.message-input-container.detached-mode .input-content {
-  justify-content: flex-start; /* 分离模式下顶部对齐 */
-}
-
-.message-input-container.detached-mode .input-wrapper {
-  flex: 1; /* 允许占据剩余空间 */
+  border-color: var(--chat-input-focus-color, var(--primary-color));
 }
 
 /* 拖拽调整大小手柄 - 位于顶部 */
@@ -1211,7 +1182,7 @@ const handleDragStart = (e: MouseEvent) => {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -8px; /* 热区超出容器边界 8px，更容易触发 */
+  left: -12px; /* 热区止于内容起点，避开工具行的拖动柄 */
   width: 24px; /* 扩展的热区宽度 */
   cursor: w-resize;
   z-index: 20;

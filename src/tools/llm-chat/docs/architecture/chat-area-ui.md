@@ -161,6 +161,14 @@
 - **跨工具调用**：[llmChatService](../../services/llmChatService.ts) 提供读写输入、附件与草稿的接口。
 - **编辑器生命周期**：CodeMirror 卸载时销毁实例并清理引用，后续 watch 跳过已销毁的编辑器。
 
+### 输入区布局与主题覆盖
+
+`.chat-input-content` 是名为 `chat-input` 的宽度容器。队列、面板和附件使用整行。`.chat-input-layout` 通过 `--chat-input-grid` 排列编辑器、悬浮手柄和工具栏，各区域名见[输入区选择器](../../../../../docs/user-guide/settings/custom-css.md#_5-重排聊天输入区)。两种编辑器共用动态组件入口，切换时同步更新附件占位符替换所用的编辑器引用。
+
+`MessageInputToolbar` 的根节点用 `display: contents` 让快捷操作、工具、处理进度、状态和发送组直接参加网格布局。原来按 `.input-bottom-bar` 定位的规则可改用对应区域。`ToolbarStatusCapsules` 按 `statusIds` 顺序渲染思考控件与其他状态。固定工具与更多按钮共用尺寸，`visibleToolbarActionCount` 按工具区内容宽度、更多按钮边框盒宽度和间距计算可见数量。间距由独立测量元素跟随主题变化。
+
+`ComponentHeader` 的 `inline` 布局把拖动柄和菜单并排放在 `handle` 区，菜单浮在工具上方。内嵌时以鼠标按下位置计算分离偏移，悬浮时手柄和输入区空白分别由 `ComponentHeader` 和 `MessageInput` 处理窗口移动。
+
 ## 6. 窗口分离与同步 (Detached Window & Sync)
 
 `llm-chat:chat-area` 注册整个 `ChatWorkspace`，输入区可单独分离。工作区外壳处理窗口拖动、分离和回收，正文保留消息交互与输入可见性判断。

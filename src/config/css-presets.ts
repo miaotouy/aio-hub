@@ -246,7 +246,8 @@ body::after {
   {
     id: "chat-shore",
     name: "海岸手记",
-    description: "聊天头像独立成列，暖沙色和海绿色区分对话双方。",
+    description:
+      "聊天头像独立成列，暖沙色和海绿色区分双方，工具栏移到输入框上方。",
     content: chatShore,
   },
 ];

@@ -29,6 +29,7 @@
 
 ## 4. 候选与按需复查
 
+- **Agent 资产 · 3D 模型（待排期）**：先支持贴图内嵌的 GLB。导入后可在角色资产库预览，Agent 通过 `agent-asset://` 引用模型，用户可在聊天里旋转、缩放并播放模型自带的动画。VRM 角色驱动和多模型场景留待后续评估。
 - **角色空间**：[随 Agent 切换窗口主题与壁纸](./agent-space-appearance.md)待排期，按窗口覆盖全局外观，支持角色素材与壁纸取色。
 - **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。桥接声明、文件方法合并、回执精简与原生合并搜索已实施。接下来核对 JevCall 的上游托管、分布式导出和普通渠道桥接，再试验专业工具按需发现。
 - **工具审批**：[自动审批后续事项](./tool-approval-followups.md)保留配置探测和任务中心提醒的候选范围。真实 JEV 渠道的故障转人工纳入[设备验收](./device-validation-pending.md#桌面端)。

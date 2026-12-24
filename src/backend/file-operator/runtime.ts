@@ -179,7 +179,11 @@ export function createFileOperatorTool(
     if (method === "transfer" && args.mode !== "copy" && args.mode !== "move")
       fail("INVALID_ARGUMENTS", "transfer 的 mode 请选择 copy 或 move");
     if (method === "write") {
-      if (args.mode !== "write" && args.mode !== "append")
+      if (
+        args.mode !== undefined &&
+        args.mode !== "write" &&
+        args.mode !== "append"
+      )
         fail("INVALID_ARGUMENTS", "write 的 mode 请选择 write 或 append");
       if (args.mode === "append" && args.allowOverwrite !== undefined)
         fail("INVALID_ARGUMENTS", "追加文本时请省略 allowOverwrite");
@@ -219,7 +223,15 @@ export function createFileOperatorTool(
     } else
       requested.push(
         await resolvePath(
-          text(args.path ?? args.directoryPath, "路径"),
+          text(
+            args.path ??
+              args.directoryPath ??
+              (context.chatSessionId &&
+              (method === "search_files" || method === "search_content")
+                ? "."
+                : undefined),
+            "路径"
+          ),
           context
         )
       );
@@ -630,7 +642,8 @@ export function createFileOperatorTool(
   const service: ToolService = {
     id: "aio-file-operator",
     name: "文件交互工具",
-    description: "本地文件、目录与聊天媒体",
+    description:
+      "路径用绝对路径；聊天中也可用工作区相对路径或 workspace:相对路径。",
     initialize() {
       legacyDocuments = new LegacyDocumentText(root);
       if (!ports.replacementJournals)
@@ -695,9 +708,9 @@ export function createFileOperatorTool(
         const approval = await security.needsApproval(workspace);
         const delivery =
           sessionId && !approval
-            ? '回复中可用 <img src="workspace:图.png"> 展示图片，用 <a href="workspace:作品.zip">保存作品</a> 交付文件。路径相对当前会话工作区。'
+            ? '回复中可用 <img src="workspace:图.png"> 展示图片，用 <a href="workspace:作品.zip">保存作品</a> 交付文件。'
             : "";
-        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : delivery}`;
+        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。${sessionId ? "支持相对路径和 workspace: 引用。" : ""}文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : delivery}`;
       } catch {
         return "";
       }

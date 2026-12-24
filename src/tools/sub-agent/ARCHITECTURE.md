@@ -100,18 +100,20 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 - `list_available_agents`：按需释出基线并列出允许被调用的 Agent。
 - `ask({ agentId, message, conversationId?, mode? })`：默认 `foreground` 等待结果；`background` 在子生成受理后返回任务与会话句柄。
-- `get_task_status`：返回 `status` 信封中的任务状态。
-- `get_task_activity`：返回活动及数量，默认最近 5 条、最多 8 条。
-- `send_task_message`：等待已受理轮次结束后写入指导，供下一次 `ask` 使用。详见下方 4.1。
+- `get_task_status({ taskId, activity? })`：省略 `activity` 时返回原有状态结构。内置任务的 `status` 为任务快照，外部任务的 `status` 为派发回执，有结果时同层返回 `summary`。传入 `activity` 时，同层增补 `count` 和 `activities`，条数向下取整并限制在 1–8，实际返回可用的最近活动。
+- `get_task_activity({ taskId, limit? })`：兼容旧调用，返回 `taskId`、`state`、`count`、`activities`，外部任务有结果时同层返回 `summary`。默认最近 5 条，条数取整和范围与 `activity` 一致。
+- `send_task_message({ taskId, message })`：内置任务等待已受理轮次结束后写入指导，供下一次 `ask` 使用。外部任务把消息排入下轮队列并返回新任务句柄。内置任务的顺序见下方 4.1。
 - `cancel_task`：返回任务状态和是否发生取消，终态调用保持幂等。
 
 `ask` 返回的 Agent 可读结果保留 `response`、Agent 身份及会话／任务句柄；工具执行信封的 `executionMetadata.backgroundTask` 提供自包含关系快照，供派发卡片降级展示。
+
+模型工具目录按状态查询和活动查询分别判定授权。两项均授权时，目录合并为一个带可选 `activity` 的 `get_task_status` 入口；仅授权状态查询时展示只收 `taskId` 的 `get_task_status`，仅授权活动查询时展示 `get_task_activity`。
 
 ### 4.1 同一子对话的顺序
 
 短受理车道保护同一 `conversationId` 的追加顺序。实际推理交给共享生成队列，以 `chained` 模式沿子会话最新叶节点排队。子任务显式启动原生成，主聊天的手动排队偏好独立保留。
 
-追加指导先占据受理车道，再等待当时已接受轮次结算，随后通过仓储幂等追加 user 消息。后来的 `ask` 排在该指导之后。追加指导本身只写消息，下一次 `ask` 使用新增上下文。旧 `delivery` 参数保留兼容。
+追加指导先占据受理车道，再等待当时已接受轮次结算，随后通过仓储幂等追加 user 消息。后来的 `ask` 排在该指导之后。追加指导本身只写消息，下一次 `ask` 使用新增上下文。
 
 ### 4.2 取消、审批与结果投递
 

@@ -15,16 +15,9 @@ const expectedFileError = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? ""
   );
 
-export async function searchFiles(
-  root: string,
-  pattern: string,
-  recursive: boolean,
-  limit: number,
-  access: FileAccess,
-  signal: AbortSignal
-) {
+export function fileNamePattern(pattern: string) {
   const wild = /[*?]/.test(pattern);
-  const expression = new RegExp(
+  return new RegExp(
     (wild ? "^" : "") +
       pattern
         .split("")
@@ -39,6 +32,17 @@ export async function searchFiles(
       (wild ? "$" : ""),
     "i"
   );
+}
+
+export async function searchFiles(
+  root: string,
+  pattern: string,
+  recursive: boolean,
+  limit: number,
+  access: FileAccess,
+  signal: AbortSignal
+) {
+  const expression = fileNamePattern(pattern);
   const hits: FileSearchHit[] = [];
   const deadline = performance.now() + timeoutMs;
   let scanned = 0;

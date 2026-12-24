@@ -684,7 +684,8 @@ export class BackendToolRegistry {
     id: string,
     settings: ToolArguments,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    sharedWorkspace?: boolean
   ): Promise<string> {
     const entry = this.entry(id);
     assertArguments(settings);
@@ -693,7 +694,8 @@ export class BackendToolRegistry {
         (await entry.service.getExtraPromptContext?.(
           structuredClone({ ...entry.service.defaultSettings, ...settings }),
           signal,
-          sessionId
+          sessionId,
+          sharedWorkspace
         )) ?? "";
       if (typeof result !== "string")
         throw new ToolRuntimeError("INVALID_VALUE", "工具上下文需要文本");

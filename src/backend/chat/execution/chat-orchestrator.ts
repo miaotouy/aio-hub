@@ -41,6 +41,7 @@ import type {
 import type { LlmToolCall } from "@aiohub/llm-core";
 import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
+import { isLoadRequest, loadCallResult } from "./native-directory";
 import { nativeToolReplay } from "./native-tools";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
@@ -830,18 +831,16 @@ export async function runChatOrchestration(
         }
 
         abortController.signal.throwIfAborted();
-        const controlRequests = toolPlan?.compaction
-          ? preParsedRequests.filter(isCompactionRequest)
-          : [];
+        const controlRequests = preParsedRequests.filter(
+          (request) =>
+            (toolPlan?.compaction && isCompactionRequest(request)) ||
+            (nativePlan?.loadGroup && isLoadRequest(request))
+        );
         const businessRequests = preParsedRequests.filter(
           (request) => !controlRequests.includes(request)
         );
         const businessCycle = await processCycle(
-          toolPlan?.compaction
-            ? businessRequests
-            : nativePlan
-              ? preParsedRequests
-              : responseContent,
+          toolPlan?.compaction || nativePlan ? businessRequests : responseContent,
           toolConfig,
           ports.requestApproval
             ? async (request, security) => {
@@ -856,7 +855,7 @@ export async function runChatOrchestration(
               }
             : undefined,
           (requestId, status, dispatch, callIndex, timing) => {
-            if (toolPlan?.compaction && callIndex !== undefined)
+            if (controlRequests.length && callIndex !== undefined)
               callIndex = preParsedRequests.indexOf(
                 businessRequests[callIndex]
               );
@@ -920,7 +919,9 @@ export async function runChatOrchestration(
           currentAssistantNode.id
         ).finally(() => statusCheckpoints.flush());
         const controlResults = controlRequests.map((request) =>
-          compactionCallResult(request, preParsedRequests.length === 1)
+          isLoadRequest(request) && nativePlan?.loadGroup
+            ? loadCallResult(request, nativePlan.loadGroup)
+            : compactionCallResult(request, preParsedRequests.length === 1)
         );
         const cycleResult: ToolCallCycleResult = controlRequests.length
           ? {
@@ -937,6 +938,7 @@ export async function runChatOrchestration(
           : businessCycle;
         const controlRequest =
           controlRequests.length === 1 &&
+          isCompactionRequest(controlRequests[0]) &&
           preParsedRequests.length === 1 &&
           controlResults[0].status === "success"
             ? controlRequests[0]

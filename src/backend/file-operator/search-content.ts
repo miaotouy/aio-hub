@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import ignore from "ignore";
+import { fileNamePattern } from "./search-files";
 import { isSearchIgnored, type IgnoreScope } from "./search-ignore";
 import type { FileContentMatch } from "../../shared/file-operator/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
@@ -60,6 +61,7 @@ function searchOptions(args: ToolArguments) {
       query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
       flag(caseSensitive) ? "u" : "iu"
     ),
+    recursive: args.recursive === undefined || flag(args.recursive),
     includeHidden: flag(includeHidden),
     extensions: new Set(
       (extensions as string[] | undefined)?.map((ext) =>
@@ -84,6 +86,15 @@ export async function searchFileContent(
   signal: AbortSignal
 ) {
   const options = searchOptions(args);
+  if (
+    args.pattern !== undefined &&
+    (typeof args.pattern !== "string" || !args.pattern.trim())
+  )
+    throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入文件名模式");
+  const pattern =
+    typeof args.pattern === "string"
+      ? fileNamePattern(args.pattern.trim())
+      : undefined;
   const deadline = performance.now() + timeoutMs;
   const matches: FileContentMatch[] = [];
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -215,14 +226,16 @@ export async function searchFileContent(
         const rel = relative ? `${relative}/${entry.name}` : entry.name;
         if (isSearchIgnored(rel, isDirectory, active)) continue;
         if (isDirectory) {
-          pending.push({ relative: rel, scopes: active });
+          if (options.recursive)
+            pending.push({ relative: rel, scopes: active });
           continue;
         }
         if (
-          options.extensions.size &&
-          !options.extensions.has(
-            path.extname(entry.name).slice(1).toLowerCase()
-          )
+          (pattern && !pattern.test(entry.name)) ||
+          (options.extensions.size &&
+            !options.extensions.has(
+              path.extname(entry.name).slice(1).toLowerCase()
+            ))
         )
           continue;
         const text = await readText(

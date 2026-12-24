@@ -81,9 +81,11 @@ VCP 的原始文件请求及媒体引用通过共享客户端调用 Bun 的 `Fil
 | `search_files`          | 按通配符/子串递归搜索文件名               | 路径沙箱、扫描时限、结果数上限（≤1000）、取消 |
 | `search_content`        | 递归搜索 UTF-8 正文，返回路径、行号和片段 | 路径沙箱、扫描与结果限额、取消                |
 
-`write` 和 `transfer` 必须指定 `mode`，审计摘要记录具体动作。`transfer` 交给路径审批、目录树校验和恢复日志时沿用 `copy_file` / `move_file` 操作标识。Agent 按合并方法授权和勾选免审批，旧设置按各组取交集，冲突项由用户在工具调用页复核。分布式手动分享也按整组迁移。
+`write` 省略 `mode` 时写入全文，自动创建缺失的父目录；`mode=append` 用于追加。`transfer` 仍需指定 `mode`，审计摘要记录具体动作。`transfer` 交给路径审批、目录树校验和恢复日志时沿用 `copy_file` / `move_file` 操作标识。Agent 按合并方法授权和勾选免审批，旧设置按各组取交集，冲突项由用户在工具调用页复核。分布式手动分享也按整组迁移。
 
 ### 4.2. Agent 结果输出
+
+聊天中，`inspect(mode=list)`、`search_files`、`search_content` 可传 `saveResult: true`，把当次查询的数据存入会话工作区的 `.results/`，供脚本读取。`relativePath` 可直接交给以此工作区为当前目录的脚本；进程单独指定了工作目录时，以会话工作区为基准拼出路径。`key` 对应 `entries`、`hits` 或 `matches`。摘要包含条数、首项字段、截断信息和警告，正文搜索另附首个命中示例。保存同样受文件写入授权、审批、大小限制与路径策略约束。
 
 后台文件操作使用 `FileOperationResult` 的 `success / message / data` 结构。后台文件工具通过 `src/shared/file-operator/agent-result.ts` 添加顶层 `content: [{ type: "text", text }]`，供本地执行器和 VCP 服务端消费：
 
@@ -97,7 +99,9 @@ VCP 的原始文件请求及媒体引用通过共享客户端调用 Bun 的 `Fil
 
 `search_files` 默认遵循搜索起点及子目录中的 `.gitignore`，剪枝 `.git` 和 `node_modules` 子目录；直接将这些目录指定为起点时可以搜索其内容。隐藏项沿原有文件名搜索行为参与匹配。最多扫描 20,000 个目录条目或运行约 10 秒，先到即返回已有命中项，扫描停止原因通过 `stopReason: "entries" | "time"` 和警告传给 Agent。方法另有 15 秒执行预算，等待权限审批时暂停；取消由每个条目的信号检查及时收尾。结果上限仍通过额外一个已授权命中项确认 `truncated`。
 
-`search_content` 在共享后台运行。传入 `directoryPath` 和单行 `query`；默认按不区分大小写的字面文本匹配，每行最多返回一个结果。可选 `extensions`（如 `["ts", "vue"]`）、`caseSensitive`、`includeHidden` 和 `maxResults`（默认 40，上限 100）。结果包含实际搜索根目录 `directoryPath`，每项有 `relativePath`、从 1 开始的 `lineNumber` 和围绕命中的 `snippet`，可据此调用 `read_file` 读取上下文。
+两种搜索在聊天中省略 `directoryPath` 时从会话工作区开始。原生调用同时启用两种搜索且采用默认说明时，模型看到一个 `search_files`：指定 `pattern` 查文件名，填 `query` 查正文，可同时按 `pattern` 过滤文件名。后台仍按实际方法检查权限、审批和记录任务。文本调用沿用独立方法。
+
+`search_content` 在共享后台运行。传入单行 `query`；默认按不区分大小写的字面文本匹配，每行最多返回一个结果。可选 `extensions`（如 `["ts", "vue"]`）、`caseSensitive`、`includeHidden` 和 `maxResults`（默认 40，上限 100）。结果包含实际搜索根目录 `directoryPath`，每项有 `relativePath`、从 1 开始的 `lineNumber` 和围绕命中的 `snippet`，可据此调用 `read_file` 读取上下文。
 
 扫描沿用文件权限与审批规则，跳过符号链接、未获授权的子项、二进制和非 UTF-8 文件。忽略规则取搜索根目录及其子目录中的 `.gitignore`；默认跳过隐藏项，始终剪枝 `.git` 和 `node_modules` 子目录。单文件最多读 2 MiB，且受保存的单文件上限约束。每次搜索最多扫描 20,000 个目录条目、读取 64 MiB 或运行约 10 秒，先到即停止。提前停止时返回已有结果、`stopReason` 和缩小范围的提示。
 

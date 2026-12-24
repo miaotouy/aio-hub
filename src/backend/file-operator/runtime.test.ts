@@ -169,7 +169,7 @@ it("resolves both workspace path forms for file operations and returns the renam
   const reference = "workspace:notes/100%2520%20完成.txt";
   const first = await invoke(
     "write",
-    { mode: "write", path: relative, content: "original" },
+    { path: relative, content: "original" },
     chat
   );
   const renamed = await invoke(
@@ -208,12 +208,16 @@ it("resolves both workspace path forms for file operations and returns the renam
   expect(
     listed.data.entries.map((entry: { path: string }) => entry.path)
   ).toEqual([copied.data.targetPath]);
-  const found = await invoke(
+  const found = await invoke("search_content", { query: "processed" }, chat);
+  expect(found.data.matches).toHaveLength(2);
+  const filtered = await invoke(
     "search_content",
-    { directoryPath: ".", query: "processed" },
+    { query: "processed", pattern: "copy.*" },
     chat
   );
-  expect(found.data.matches).toHaveLength(2);
+  expect(
+    filtered.data.matches.map((m: { relativePath: string }) => m.relativePath)
+  ).toEqual(["out/copy.txt"]);
   await invoke("delete_file", { path: "workspace:out/copy.txt" }, chat);
   expect(ports.recycle).toHaveBeenCalledWith(
     expect.objectContaining({ path: copied.data.targetPath }),

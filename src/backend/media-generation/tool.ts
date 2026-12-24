@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   imageParamError,
-  imageReservedParams,
   resolveModelExecution,
 } from "@aiohub/llm-core";
 import { imageParamProtocol } from "../../llm-apis/adapters/openai/image-params";
@@ -268,30 +267,6 @@ function imageProtocol(
   }
 }
 
-function protocolDetails(protocol: ImageProtocol, model: LlmModelInfo) {
-  if (!protocol)
-    return { generation: "按下方 params 字段填写，使用所选模型的参数规则" };
-  return {
-    protocol,
-    reserved: imageReservedParams,
-    n: imageBatchRange(model, protocol),
-    example: { size: "1024x1024", quality: "high", output_format: "webp" },
-    ...(protocol === "openai-images"
-      ? {
-          generation: "JSON 请求体，保留字段类型",
-          edit: "multipart 文本字段，限字符串、数字和布尔值",
-        }
-      : protocol === "openai-responses"
-        ? {
-            generation: "tools 中的 image_generation 对象，保留 JSON 类型",
-          }
-        : {
-            generation:
-              "常规参数按模型配置处理，扩展字段需要实际成员使用 Images 或 Responses 协议",
-          }),
-  };
-}
-
 function applyImageParams(
   options: ChannelTaskChatOptions,
   value: ToolArguments,
@@ -399,23 +374,19 @@ const imageInputs: ToolParameter[] = [
     name: referenceImagesField,
     type: "array",
     required: false,
-    description:
-      '按顺序混用 query_assets 返回的 ref 与聊天图片，支持 self 和已授权的角色短码，重复项保留。例如 ["agent-asset://k7m3x9pa/setting/标准立绘",{"asset_id":"动作参考图ID"}]。与 reference_asset_ids 二选一。',
-  },
-  {
-    name: referenceIdsField,
-    type: "array",
-    required: false,
-    description:
-      "本轮聊天图片的 asset_id 字符串数组，按顺序使用。与 reference_images 二选一。",
+    description: `按顺序混用 query_assets 返回的 ref 与 {"asset_id":"聊天图片ID"}，重复项保留。每次最多 ${maxReferenceImages} 张，模型可能有更低的上限。`,
   },
   {
     name: maskIdField,
     type: "string",
     required: false,
     description:
-      "局部编辑的遮罩图片 asset_id，来自当前聊天；原图由 reference_images 或 reference_asset_ids 提供。透明区域表示待编辑部分。",
+      "本轮聊天中遮罩图片的 asset_id，原图填入 reference_images。透明区域表示待编辑部分。",
   },
+];
+const acceptedImageInputs: ToolParameter[] = [
+  ...imageInputs,
+  { name: referenceIdsField, type: "array", required: false },
 ];
 
 function objectField(args: ToolArguments, key: string): ToolArguments {
@@ -538,7 +509,7 @@ function buildMethods(
       metadata: {
         name: "get_model_parameters",
         displayName: "查询模型参数",
-        description: "查询 generate 的输入、参数、默认值与限制。",
+        description: "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
         agentCallable: true,
         parameters: selectionFields,
         returnType: "object",
@@ -548,14 +519,6 @@ function buildMethods(
         return {
           ...info,
           parameters: [
-            ...generationFields
-              .filter((field) => kind === "image" || field.name !== "inputs")
-              .map((field) => ({
-                ...field,
-                ...(field.name === "params"
-                  ? protocolDetails(protocol, model)
-                  : {}),
-              })),
             ...(kind === "image"
               ? imageInputs.map((field) => ({
                   ...field,
@@ -569,14 +532,12 @@ function buildMethods(
               .map(({ details, ...field }) => ({
                 ...field,
                 ...details,
+                ...(field.name === "n" && protocol
+                  ? imageBatchRange(model, protocol)
+                  : {}),
                 path: `params.${field.name}`,
               })),
           ],
-          example: {
-            kind,
-            model: info.model,
-            prompt: kind === "speech" ? "你好，欢迎回来。" : "描述想生成的内容",
-          },
         } as unknown as JsonValue;
       },
     },
@@ -614,10 +575,14 @@ function buildMethods(
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入生成提示词");
         const inputs = objectField(args, "inputs");
         const params = objectField(args, "params");
-        validateFields(inputs, kind === "image" ? imageInputs : [], "inputs");
-        for (const field of [...imageInputs, ...parameters]) {
+        validateFields(
+          inputs,
+          kind === "image" ? acceptedImageInputs : [],
+          "inputs"
+        );
+        for (const field of [...acceptedImageInputs, ...parameters]) {
           if (args[field.name] !== undefined) {
-            const group = imageInputs.includes(field) ? "inputs" : "params";
+            const group = acceptedImageInputs.includes(field) ? "inputs" : "params";
             throw new ToolRuntimeError(
               "INVALID_ARGUMENTS",
               `请把 ${field.name} 放入 ${group}.${field.name}`

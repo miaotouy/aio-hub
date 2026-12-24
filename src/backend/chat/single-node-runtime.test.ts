@@ -3387,7 +3387,7 @@ it.each([
         modelId: "picture",
         method: "generate",
         parameters: expect.arrayContaining([
-          expect.objectContaining({ name: "prompt", required: true }),
+          expect.objectContaining({ path: "inputs.reference_images", type: "array" }),
           expect.objectContaining({ name: "n", type: "number", required: false, max: 2 }),
           expect.objectContaining({ name: "size", examples: ["1024x1024"], constraints: { stepSize: 16 } }),
         ]),

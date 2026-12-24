@@ -90,7 +90,7 @@ export function createRenderPreviewMethod(
       name: "render_preview",
       displayName: "预览聊天作品",
       description:
-        "回执附截图。作品内的角色图片可用 query_assets 返回的 ref。展示作品时将本次的 embed 独占一行；补答或修改后重新预览。",
+        "预览工作区里已保存的 Markdown、HTML 或 SVG 作品并附截图。角色图片可用素材 ref。展示时将本次 embed 独占一行；修改后重新预览。",
       agentCallable: true,
       requiresVisualPreview: true,
       executionMode: "sync",

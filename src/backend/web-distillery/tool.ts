@@ -101,11 +101,19 @@ export function createDistilleryTool(
       mapped(ctx, async () => {
         const request = { ...args };
         delete request.allowedEngines;
-        if (metadata.name === "searchWeb")
-          return formatSearchResults(
-            (await execution.searchWeb(request, context(ctx))).results,
-            request.needContent === true
-          );
+        if (metadata.name === "searchWeb") {
+          delete request.saveResult;
+          const { results } = await execution.searchWeb(request, context(ctx));
+          if (args.saveResult === true && ctx.chatSessionId) {
+            return json({
+              results:
+                request.needContent === true
+                  ? results
+                  : results.map(({ content: _content, ...summary }) => summary),
+            });
+          }
+          return formatSearchResults(results, request.needContent === true);
+        }
         const { findText, startOffset = 0, ...fetchOptions } = request;
         if (
           (findText !== undefined &&

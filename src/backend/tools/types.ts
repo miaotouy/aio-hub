@@ -105,7 +105,8 @@ export interface ToolService {
   getExtraPromptContext?(
     settings: Readonly<ToolArguments>,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    sharedWorkspace?: boolean
   ): string | Promise<string>;
 }
 export interface ToolServiceFactory {

@@ -357,6 +357,12 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 本地工具的模块说明随本轮首个可用的原生函数发送一次，各方法保留自己的用途、示例和用户覆盖。Agent 编辑器预览与聊天共用[声明生成器](../../shared/tool-calling/native-declarations.ts)，把字符串字面量联合类型转为枚举、`string[]` 转为字符串数组，已声明的 `defaultValue` 写入参数 Schema。VCP 桥接方法按[桥接清单](../vcp-connector/ARCHITECTURE.md#232-桥接工具-vcp---aio)取短说明。
 
+### 目录精简和脚本读取查询结果
+
+[原生工具目录](../../backend/chat/execution/native-directory.ts)在授权过滤后分组。工作区管理与媒体路径、持久 Shell、子任务管理、媒体模型查询按需加载。候选方法少于三个、只有待加载方法或只允许一轮工具调用时直接平铺。角色自定义说明的方法常驻。`load_tools({group})` 在本次生成的后续请求中追加对应声明，重复加载同组沿用当前目录。加载本身由聊天循环处理，实际方法依旧提交后台任务；下次生成从初始目录开始。历史调用重跑使用当下授权重新解析。文本协议和已注册的外部工具沿用原目录。
+
+[查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total`、`next_offset` 和可用的收藏额度；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
+
 ### 工具投递与执行归属
 
 **生成参数时的展示**：Chat Completions、Responses、Anthropic Messages 将调用增量交给聊天后台；Gemini generateContent 的 `partialArgs` 按路径生成可读预览，最终参数仍由协议解码器拼接。支持参数分片的 Gemini 端点可在额外请求体中设置 `toolConfig.functionCallingConfig.streamFunctionCallArguments: true`，工具选择和声明沿用本轮投递计划。上游只发完整调用时，窗口直接展示解析后的调用。预览与执行的交接见 [LLM Chat 多会话架构](../llm-chat/ARCHITECTURE.md#121-多会话架构与子管理器-multi-session-sub-managers)。

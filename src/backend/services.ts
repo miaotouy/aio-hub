@@ -24,6 +24,7 @@ import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
+import { enableQueryFiles } from "./tools/query-files";
 import { createAgentAssetTool } from "./agents/asset-library";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -877,12 +878,15 @@ export class BackendServices {
           })
         ).tool(),
         assetDescriptions.tool(),
-        createAgentAssetTool({
-          readWorkspaceImage,
-          agents,
-          assets: privateAssets,
-          readImage: mediaAgent?.readReferenceImage,
-        }),
+        enableQueryFiles(
+          createAgentAssetTool({
+            readWorkspaceImage,
+            agents,
+            assets: privateAssets,
+            readImage: mediaAgent?.readReferenceImage,
+          }),
+          registry
+        ),
         createAgentManagementTool({
           splitSheet: nativeRuntimeRoot
             ? (bytes, request, signal) =>
@@ -928,7 +932,7 @@ export class BackendServices {
           nativeRuntimeRoot ?? root
         ).tool(),
         createProcessTool(root, replacementJournals, processExecution),
-        createDistilleryTool(distilleryExecution),
+        enableQueryFiles(createDistilleryTool(distilleryExecution), registry),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         createPluginOcrTool(plugins, pluginRuntime, registry),
         ...(skills
@@ -978,7 +982,7 @@ export class BackendServices {
               }),
             ]
           : []),
-        fileTool,
+        enableQueryFiles(fileTool, registry),
         createCanvasFileTool(
           canvasFiles,
           canvasProjects,

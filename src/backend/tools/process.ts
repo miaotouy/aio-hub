@@ -516,7 +516,7 @@ export function createProcessTool(
   return {
     id: "process",
     settingsFields: processSettingsFields,
-    async getExtraPromptContext(settings, signal, sessionId) {
+    async getExtraPromptContext(settings, signal, sessionId, sharedWorkspace) {
       signal.throwIfAborted();
       const selected = await execution
         .shell(undefined, settings, executionEnvironment(settings))
@@ -529,7 +529,12 @@ export function createProcessTool(
         });
       const cwd =
         typeof settings.defaultCwd === "string" && settings.defaultCwd.trim();
-      return `默认 Shell：${selected.shell}。默认工作目录：${cwd || (await getToolWorkDirectory(root, sessionId))}。cwd 和程序路径使用宿主绝对路径；每次命令独立执行。`;
+      const directory =
+        cwd ||
+        (sharedWorkspace
+          ? "同文件工作区"
+          : await getToolWorkDirectory(root, sessionId));
+      return `默认 Shell：${selected.shell}。默认工作目录：${directory}。cwd 和程序路径用绝对路径；shell 每次独立执行。`;
     },
     async dispose() {
       await sessions.closeAll();

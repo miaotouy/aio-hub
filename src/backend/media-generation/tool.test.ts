@@ -102,13 +102,13 @@ describe("Agent Images protocol fields", () => {
     expect(
       await invoke("get_model_parameters", { kind: "image" })
     ).toMatchObject({
-      parameters: expect.arrayContaining([
-        expect.objectContaining({
-          name: "params",
-          protocol: "openai-images",
-          n: { min: 1, max: 4 },
-        }),
-      ]),
+      parameters: [
+        { path: "inputs.reference_images" },
+        { path: "inputs.mask_asset_id" },
+        { path: "params.quality", choices: ["low", "high"] },
+        { path: "params.background", choices: ["opaque", "transparent"] },
+        { path: "params.n", min: 1, max: 4, defaultValue: 2 },
+      ],
     });
     await invoke("generate", { kind: "image", prompt: "draw", params });
     const options = generate.mock.calls[0][0];

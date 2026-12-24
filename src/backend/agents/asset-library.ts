@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
 import {
+  AGENT_ASSET_PROTOCOL,
   buildAgentAssetRef,
   canReadAgentAsset,
   effectiveAssetGroup,
   loadAssetLibraries,
+  syncRelativePresetAssets,
 } from "../../shared/agents/asset-refs";
 import { assetGroupIdIssue } from "../../shared/agents/assetGroupId";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
@@ -25,6 +27,7 @@ import {
   ToolRecoveryError,
   ToolRuntimeError,
   type ToolCallContext,
+  type ToolMethod,
   type ToolService,
 } from "../tools/types";
 import {
@@ -51,6 +54,21 @@ function invalid(message: string): never {
 function text(value: JsonValue | undefined, field: string) {
   if (typeof value !== "string" || !value.trim()) invalid(`请提供 ${field}`);
   return value.trim();
+}
+function assetName(value: JsonValue) {
+  const name = text(value, "name");
+  if (Array.from(name).length > 128 || /[\x00-\x1f\x7f]/.test(name))
+    invalid("名称限 128 个字符，请使用单行文字");
+  return name;
+}
+function groupIcon(value: JsonValue) {
+  const icon = text(value, "icon");
+  if (/[/:\\]/.test(icon)) invalid("分组图标请使用 emoji");
+  return icon;
+}
+function description(value: JsonValue) {
+  if (typeof value !== "string") invalid("description 需要字符串");
+  return value;
 }
 function caller(context: ToolCallContext) {
   if (!context.agent)
@@ -164,13 +182,16 @@ async function queryAssets(
   };
 }
 
-function checkTarget(agent: ChatAgent, group: string, manual: boolean) {
+function checkCollection(agent: ChatAgent, group: string, manual: boolean) {
   if (!manual)
     assertAgentBinding(
       admitAgentSnapshot(agent).policy,
       AGENT_ASSET_TOOL,
       "collect_asset"
     );
+  checkGroup(agent, group, manual);
+}
+function checkGroup(agent: ChatAgent, group: string, manual = false) {
   if (group !== "default" && !agent.assetGroups?.some((g) => g.id === group))
     invalid(
       manual
@@ -212,15 +233,14 @@ async function createGroup(
   const issue = assetGroupIdIssue(id);
   if (issue) invalid(issue);
   const displayName = args.name === undefined ? id : text(args.name, "name");
-  const icon = args.icon === undefined ? undefined : text(args.icon, "icon");
-  if (icon && /[/:\\]/.test(icon)) invalid("分组图标请使用 emoji");
-  if (args.description !== undefined && typeof args.description !== "string")
-    invalid("description 需要字符串");
+  const icon = args.icon === undefined ? undefined : groupIcon(args.icon);
+  const details =
+    args.description === undefined ? undefined : description(args.description);
   const group = {
     id,
     displayName,
     ...(icon ? { icon } : {}),
-    ...(args.description ? { description: args.description } : {}),
+    ...(details ? { description: details } : {}),
   };
   let agent = await load(ports, caller(context));
   for (let attempt = 0; ; attempt++) {
@@ -305,6 +325,23 @@ async function readWorkspaceImage(
   return image;
 }
 
+function imageFields(
+  { bytes, mimeType, ext }: { bytes: Buffer; mimeType: string; ext: string },
+  collectionSource: AgentAsset["collectionSource"]
+) {
+  const filename = `${randomUUID()}.${ext}`;
+  return {
+    filename,
+    path: filename,
+    type: "image" as const,
+    mimeType,
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    collectedAt: Date.now(),
+    collectionSource,
+  };
+}
+
 async function collect(
   ports: Ports,
   args: ToolArguments,
@@ -320,11 +357,9 @@ async function collect(
   const source = text(args[sourceField], sourceField);
   const requestedGroup =
     manual || args.group !== undefined ? text(args.group, "group") : "default";
-  const name = text(args.name, "name");
-  if (Array.from(name).length > 128 || /[\x00-\x1f\x7f]/.test(name))
-    invalid("名称限 128 个字符，请使用单行文字");
-  if (args.description !== undefined && typeof args.description !== "string")
-    invalid("description 需要字符串");
+  const name = assetName(args.name);
+  const details =
+    args.description === undefined ? undefined : description(args.description);
   const workspace = sourceField === "source" && source.startsWith("workspace:");
   if (!manual) {
     if (
@@ -346,23 +381,18 @@ async function collect(
   }
   let agent = await load(ports, agentId);
   const group = manual ? requestedGroup : ownGroupId(agent, requestedGroup);
-  checkTarget(agent, group, manual);
+  checkCollection(agent, group, manual);
   const { bytes, mimeType, ext } = workspace
     ? await readWorkspaceImage(ports, source, context)
     : await readAssetImage(ports.readImage, source, context.signal);
-  const filename = `${randomUUID()}.${ext}`;
   const entry: AgentAsset = {
     id: name,
     group,
-    filename,
-    path: filename,
-    type: "image",
-    mimeType,
-    size: bytes.length,
-    ...(args.description ? { description: args.description } : {}),
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    collectedAt: Date.now(),
-    collectionSource: manual ? "manual" : workspace ? "workspace" : "chat",
+    ...(details ? { description: details } : {}),
+    ...imageFields(
+      { bytes, mimeType, ext },
+      manual ? "manual" : workspace ? "workspace" : "chat"
+    ),
   };
   let copied: Awaited<ReturnType<typeof copyAgentAssets>> | undefined;
   try {
@@ -400,7 +430,7 @@ async function collect(
           library: libraryIdentity(agent),
         };
       agent = latest;
-      checkTarget(agent, group, manual);
+      checkCollection(agent, group, manual);
     }
   } catch (error) {
     if (!copied) throw error;
@@ -427,6 +457,180 @@ async function collect(
   }
 }
 
+// 写入只接受查询给出的完整地址，避免正文的近似匹配和去后缀规则选错条目。
+function ownAssetLookup(agent: ChatAgent) {
+  const byRef = new Map<string, AgentAsset | null>();
+  for (const asset of agent.assets ?? []) {
+    const ref = buildAgentAssetRef(asset, agent);
+    byRef.set(ref, byRef.has(ref) ? null : asset);
+  }
+  return (value: JsonValue) => {
+    const ref = text(value, "ref");
+    const prefix = `${AGENT_ASSET_PROTOCOL}${agent.shortId}/`;
+    const key =
+      agent.shortId && ref.startsWith(prefix)
+        ? AGENT_ASSET_PROTOCOL + "self/" + ref.slice(prefix.length)
+        : ref;
+    const asset = byRef.get(key);
+    if (!asset) invalid("请用 query_assets 查询自己素材库中的唯一完整 ref");
+    return asset;
+  };
+}
+
+async function replacementImage(
+  ports: Ports,
+  agent: ChatAgent,
+  source: string,
+  lookup: ReturnType<typeof ownAssetLookup>,
+  context: ToolCallContext
+) {
+  if (source.startsWith(AGENT_ASSET_PROTOCOL)) {
+    const asset = lookup(source);
+    if (asset.type !== "image") invalid("请选择图片素材作为替换来源");
+    const image = await ports.assets.readImage(agent.id, asset, context.signal);
+    return { ...image, ext: image.extension, origin: asset.collectionSource };
+  }
+  if (source.startsWith("workspace:"))
+    return {
+      ...(await readWorkspaceImage(ports, source, context)),
+      origin: "workspace" as const,
+    };
+  assertChatMedia([source], context);
+  return {
+    ...(await readAssetImage(ports.readImage, source, context.signal)),
+    origin: "chat" as const,
+  };
+}
+
+interface LibraryEdit {
+  result: ToolArguments;
+  retired?: AgentAsset[];
+  published?: AgentAsset;
+}
+
+async function updateAsset(
+  ports: Ports,
+  agent: ChatAgent,
+  args: ToolArguments,
+  context: ToolCallContext
+): Promise<LibraryEdit> {
+  const lookup = ownAssetLookup(agent);
+  const current = lookup(args.ref);
+  if (Object.keys(args).length === 1) invalid("请提供要修改的字段");
+  let next = { ...current };
+  if (args.name !== undefined) {
+    next.id = assetName(args.name);
+    if (agent.assets?.some((item) => item !== current && item.id === next.id))
+      throw new ToolRuntimeError(
+        "ASSET_NAME_CONFLICT",
+        "角色已有同名素材，请换一个名称"
+      );
+  }
+  if (next.id !== current.id)
+    syncRelativePresetAssets(
+      agent.presetMessages,
+      new Map([[current.id, next.id]])
+    );
+  if (args.description !== undefined)
+    next.description = description(args.description);
+  if (args.group !== undefined) {
+    next.group = ownGroupId(agent, text(args.group, "group"));
+    checkGroup(agent, next.group);
+  }
+  if (args.source !== undefined) {
+    if (current.type !== "image") invalid("仅图片素材支持换图");
+    const image = await replacementImage(
+      ports,
+      agent,
+      text(args.source, "source"),
+      lookup,
+      context
+    );
+    const entry = { ...next, ...imageFields(image, image.origin) };
+    delete entry.thumbnailPath;
+    const copied = await copyAgentAssets(
+      ports.assets,
+      agent.id,
+      [entry],
+      image.bytes,
+      context
+    );
+    next = { ...copied.assets[0], entryId: current.entryId };
+  }
+  agent.assets = agent.assets!.map((item) => (item === current ? next : item));
+  return {
+    result: { status: "updated", ref: buildAgentAssetRef(next, agent) },
+    ...(args.source !== undefined
+      ? { retired: [current], published: next }
+      : {}),
+  };
+}
+
+async function deleteAssets(
+  agent: ChatAgent,
+  args: ToolArguments,
+  context: ToolCallContext
+): Promise<LibraryEdit> {
+  if (args.ref !== undefined && args.refs !== undefined)
+    invalid("请任选 ref 或 refs");
+  const refs = args.ref !== undefined ? [args.ref] : args.refs;
+  if (!Array.isArray(refs) || !refs.length || refs.length > 256)
+    invalid("请提供单个 ref 或包含 1 至 256 个地址的 refs 数组");
+  const selected = new Set(refs.map(ownAssetLookup(agent)));
+  const affected = syncRelativePresetAssets(
+    agent.presetMessages,
+    new Map([...selected].map((asset) => [asset.id, undefined]))
+  );
+  if (affected) {
+    await context.requestApproval(
+      {
+        kind: "permission",
+        title: "删除素材并移除关联的预设附件？",
+        details: {
+          角色: agent.displayName || agent.name,
+          涉及预设消息数: affected,
+          待删除素材: [...selected].map((asset) => asset.id),
+        },
+      },
+      context.signal,
+      true
+    );
+  }
+  agent.assets = agent.assets!.filter((item) => !selected.has(item));
+  return {
+    result: { status: "deleted", count: selected.size },
+    retired: [...selected],
+  };
+}
+
+function editGroup(
+  agent: ChatAgent,
+  args: ToolArguments,
+  remove: boolean
+): LibraryEdit {
+  const id = ownGroupId(agent, text(args.group, "group"));
+  const group = agent.assetGroups?.find((item) => item.id === id);
+  if (!group || id === "default" || id === "all")
+    invalid("请用 query_assets 查询自己的可编辑分组 ID");
+  if (remove) {
+    agent.assetGroups = agent.assetGroups!.filter((item) => item !== group);
+    let moved = 0;
+    for (const asset of agent.assets ?? []) {
+      if (asset.group !== id) continue;
+      asset.group = "default";
+      moved++;
+    }
+    return { result: { status: "deleted", group: id, moved } };
+  }
+  if (Object.keys(args).length === 1) invalid("请提供要修改的分组字段");
+  if (args.name !== undefined) group.displayName = text(args.name, "name");
+  if (args.description !== undefined)
+    group.description = description(args.description);
+  if (args.icon === "") delete group.icon;
+  else if (args.icon !== undefined) group.icon = groupIcon(args.icon);
+  return { result: { status: "updated", group: id, name: group.displayName } };
+}
+
 const field = (
   name: string,
   description: string,
@@ -435,6 +639,104 @@ const field = (
 ): ToolParameter => ({ name, description, required, type });
 export function createAgentAssetTool(ports: Ports): ToolService {
   const service = ports.assets.tool();
+  function editMethod(
+    name: string,
+    displayName: string,
+    description: string,
+    parameters: ToolParameter[],
+    edit: (
+      agent: ChatAgent,
+      args: ToolArguments,
+      context: ToolCallContext
+    ) => LibraryEdit | Promise<LibraryEdit>
+  ): ToolMethod {
+    return {
+      completionBound: true,
+      metadata: {
+        name,
+        displayName,
+        description,
+        agentCallable: true,
+        parameters,
+        returnType: "object",
+      },
+      summarizeRequest: () => null,
+      async invoke(args, context) {
+        if (
+          Object.keys(args).some(
+            (key) => !parameters.some((p) => p.name === key)
+          )
+        )
+          invalid(
+            `仅支持自己的素材库，参数为 ${parameters.map((p) => p.name).join("、")}`
+          );
+        const agent = await load(ports, caller(context));
+        assertAgentBinding(
+          admitAgentSnapshot(agent).policy,
+          AGENT_ASSET_TOOL,
+          name
+        );
+        context.signal.throwIfAborted();
+        let change: LibraryEdit | undefined;
+        let recycle;
+        try {
+          change = await edit(agent, args, context);
+          if (change.retired)
+            recycle = await ports.assets.prepareRecycle(
+              agent.id,
+              change.retired,
+              context
+            );
+          context.signal.throwIfAborted();
+          // 与追加不同，重新按名称执行可能误改同名的新条目。
+          await ports.agents.save({
+            agent,
+            operationId: `asset-edit-${context.taskId}`,
+            expectedRevision: agent.repositoryRevision!,
+          });
+        } catch (error) {
+          if (change?.published) {
+            try {
+              const discard = await ports.assets.prepareRecycle(
+                agent.id,
+                [change.published],
+                context
+              );
+              await discard(await load(ports, agent.id));
+            } catch {
+              /* 保留原始保存错误 */
+            }
+          }
+          context.signal.throwIfAborted();
+          if (
+            error instanceof ToolRuntimeError &&
+            !(error instanceof ToolRecoveryError)
+          )
+            throw error;
+          if (
+            error instanceof AgentRepositoryError &&
+            error.code === "AGENT_REVISION_CONFLICT"
+          )
+            throw new ToolRuntimeError(
+              error.code,
+              "素材库已更新，请用 query_assets 重新确认后再操作"
+            );
+          throw new ToolRuntimeError(
+            "ASSET_EDIT_FAILED",
+            "修改失败，请检查素材和角色配置后重试"
+          );
+        }
+        if (recycle) {
+          const cleaned = await load(ports, agent.id)
+            .then(recycle)
+            .catch(() => false);
+          if (!cleaned)
+            change.result.warning = "素材库已更新，部分旧文件未能移入回收站";
+        }
+        return change.result;
+      },
+    };
+  }
   return {
     ...service,
     methods: [
@@ -524,6 +826,51 @@ export function createAgentAssetTool(ports: Ports): ToolService {
           }
         },
       },
+      editMethod(
+        "update_asset",
+        "编辑角色素材",
+        "修改自己的素材。只传 ref 和 source 可换图并保留原地址；改名或移动后请使用返回的新 ref。省略的字段保留原值。",
+        [
+          field("ref", "query_assets 返回的自有素材完整地址", true),
+          field("name", "新名称，角色内唯一"),
+          field("description", "新描述，空字符串清除"),
+          field("group", "目标分组 ID，未分组用 default"),
+          field(
+            "source",
+            "换图来源：当前聊天可读的图片资产 ID、workspace:相对路径或自己的图片 ref"
+          ),
+        ],
+        (agent, args, context) => updateAsset(ports, agent, args, context)
+      ),
+      editMethod(
+        "delete_assets",
+        "删除角色素材",
+        "删除自己素材库中的指定条目。请从 query_assets 复制完整地址，单个用 ref，批量用 refs。任一地址无效则整批保留。删除关联的跟随型预设附件需用户确认。",
+        [
+          field("ref", "单个素材完整地址"),
+          field("refs", "1 至 256 个素材完整地址", false, "string[]"),
+        ],
+        deleteAssets
+      ),
+      editMethod(
+        "update_asset_group",
+        "编辑素材分组",
+        "修改自己分组的显示信息，保留分组 ID 和素材地址。",
+        [
+          field("group", "现有分组 ID", true),
+          field("name", "新显示名称"),
+          field("icon", "新图标（emoji），空字符串清除"),
+          field("description", "新用途，空字符串清除"),
+        ],
+        (agent, args) => editGroup(agent, args, false)
+      ),
+      editMethod(
+        "delete_asset_group",
+        "删除素材分组",
+        "删除自己的分组，组内素材移至未分组（default），保留所有素材。",
+        [field("group", "要删除的分组 ID", true)],
+        (agent, args) => editGroup(agent, args, true)
+      ),
       {
         completionBound: true,
         metadata: {

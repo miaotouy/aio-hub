@@ -29,6 +29,10 @@ const readImage = vi.fn(async (id: string) =>
   image(id === "other" ? Buffer.concat([pixel, Buffer.from([1])]) : pixel)
 );
 let root: string, owner: BackendServices;
+const trash = vi.fn((file: string) => fs.unlink(file));
+const privateFile = (file: string) =>
+  path.join(root, "agent-manager/agents", target.id, file);
+const originalRef = "agent-asset://self/handmade/雨夜.v2";
 const client = createBackendToolsClient({
   async call<M extends keyof ToolRuntimeRpc>(
     method: M,
@@ -53,7 +57,11 @@ const command = (method: string, args: ToolArguments) => ({
   method,
   args,
 });
-async function run(method: string, args: ToolArguments) {
+async function run(
+  method: string,
+  args: ToolArguments,
+  observer?: Parameters<typeof client.waitForTask>[1]
+) {
   const task = await owner.tools.submitOwnedAgent(
     { ...command(method, args), agent: target },
     {
@@ -64,7 +72,7 @@ async function run(method: string, args: ToolArguments) {
     undefined,
     scope
   );
-  return client.waitForTask(task.id);
+  return client.waitForTask(task.id, observer);
 }
 async function edit(changes: Partial<ChatAgent>) {
   const agent = (await owner.agents.get(target.id))!;
@@ -87,8 +95,10 @@ function race(changes: Partial<ChatAgent>) {
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), "aio-agent-library-"));
   readImage.mockClear();
+  trash.mockClear();
   owner = new BackendServices({
     root,
+    agentAssetPorts: { trashItem: trash, inspectMedia: vi.fn() },
     mediaAgent: {
       profiles: async () => [],
       generate: vi.fn(),
@@ -319,6 +329,7 @@ it("reuses one private copy across a simultaneous edit and checks duplicate cont
     )
   ).toEqual(pixel);
   readImage.mockClear();
+  trash.mockClear();
   expect(
     await run("query_assets", { name: "雨夜", description: "下雨" })
   ).toMatchObject({
@@ -502,4 +513,221 @@ it("lets the user file an old attachment and recognizes the bytes of legacy entr
   expect(await run("query_assets", { limit: 1, offset: 1 })).toMatchObject({
     result: { total: 2, next_offset: null, items: [{ name: "新图" }] },
   });
+});
+
+it("replaces the bytes behind a ref and its historical binding, then lets the source be deleted", async () => {
+  await run("collect_asset", request);
+  await run("collect_asset", { source: "other", name: "修复版" });
+  const agent = (await owner.agents.get(target.id))!;
+  const old = agent.assets![0];
+  const thumbnailPath = "assets/.thumbnails/old.jpg";
+  await fs.mkdir(path.dirname(privateFile(thumbnailPath)), { recursive: true });
+  await fs.writeFile(privateFile(thumbnailPath), pixel);
+  await edit({
+    assets: [{ ...old, thumbnailPath, usage: "background" }, agent.assets![1]],
+  });
+  const source = "agent-asset://self/default/修复版";
+  expect(await run("update_asset", { ref: originalRef, source })).toMatchObject(
+    {
+      status: "completed",
+      result: { status: "updated", ref: originalRef },
+    }
+  );
+  expect(await run("delete_assets", { ref: source })).toMatchObject({
+    result: { count: 1 },
+  });
+  const saved = (await owner.agents.get(target.id))!;
+  const updated = resolveAgentAssetRef(originalRef, saved)!;
+  expect(updated).toMatchObject({
+    entryId: old.entryId,
+    description: request.description,
+    usage: "background",
+    sha256: agent.assets![1].sha256,
+  });
+  expect(updated.thumbnailPath).toBeUndefined();
+  expect(await fs.readFile(privateFile(updated.path))).toEqual(
+    Buffer.concat([pixel, Buffer.from([1])])
+  );
+  expect(trash).toHaveBeenCalledWith(privateFile(old.path));
+  expect(trash).toHaveBeenCalledWith(privateFile(thumbnailPath));
+});
+
+it("edits metadata, moves a handle and removes the group without dropping the entry", async () => {
+  await run("collect_asset", request);
+  const original = (await owner.agents.get(target.id))!.assets![0];
+  const group = "portrait";
+  const ref = "agent-asset://self/portrait/新%2F立绘";
+  expect(
+    await run("update_asset_group", {
+      group,
+      name: "人物",
+      description: "定稿",
+      icon: "🎨",
+    })
+  ).toMatchObject({ result: { group, name: "人物" } });
+  expect(
+    await run("update_asset", {
+      ref: originalRef,
+      group,
+      name: "新/立绘",
+      description: "",
+    })
+  ).toMatchObject({ result: { ref } });
+  const moved = (await owner.agents.get(target.id))!;
+  expect(moved.assetGroups).toContainEqual({
+    id: group,
+    displayName: "人物",
+    description: "定稿",
+    icon: "🎨",
+  });
+  expect(resolveAgentAssetRef(ref, moved)).toMatchObject({
+    entryId: original.entryId,
+    path: original.path,
+    description: "",
+  });
+  expect(await run("delete_asset_group", { group })).toMatchObject({
+    result: { moved: 1 },
+  });
+  const saved = (await owner.agents.get(target.id))!;
+  expect(saved.assetGroups?.map((g) => g.id)).toEqual(["handmade"]);
+  expect(
+    resolveAgentAssetRef("agent-asset://self/default/新%2F立绘", saved)
+  ).toMatchObject({ group: "default", entryId: original.entryId });
+  expect(trash).not.toHaveBeenCalled();
+});
+
+it("rejects fuzzy or shared targets for the entire batch and recycles only unreferenced files", async () => {
+  await run("collect_asset", request);
+  await run("collect_asset", { source: "other", name: "临时底片" });
+  const agent = (await owner.agents.get(target.id))!;
+  const [avatar, temp] = agent.assets!;
+  const external = sanitizeImportedAgent({
+    ...agent,
+    id: "shared",
+    assets: [avatar],
+  });
+  await owner.agents.save({
+    agent: external,
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  const shared = (await owner.agents.get(external.id))!;
+  await edit({
+    assetLibraries: [{ agentId: shared.id }],
+    avatarHistory: [
+      `appdata://agent-manager/agents/${target.id}/${avatar.path}?v=2`,
+    ],
+  });
+  const foreign = originalRef.replace("/self/", `/${shared.shortId}/`);
+  for (const ref of [
+    foreign,
+    originalRef + ".png",
+    originalRef.replace("handmade", "portrait"),
+  ]) {
+    expect(
+      await run("delete_assets", { refs: [originalRef, ref] })
+    ).toMatchObject({ status: "failed" });
+  }
+  expect(
+    await run("update_asset", { ref: foreign, name: "覆盖" })
+  ).toMatchObject({ status: "failed" });
+  expect(
+    await run("delete_asset_group", {
+      group: "handmade",
+      library: shared.shortId!,
+    })
+  ).toMatchObject({ status: "failed" });
+  expect(
+    await run("update_asset", { ref: originalRef, name: temp.id })
+  ).toMatchObject({ error: { code: "ASSET_NAME_CONFLICT" } });
+  expect(trash).not.toHaveBeenCalled();
+  const refs = [
+    originalRef,
+    originalRef,
+    "agent-asset://self/default/临时底片",
+  ];
+  expect(await run("delete_assets", { refs })).toMatchObject({
+    result: { count: 2 },
+  });
+  expect((await owner.agents.get(target.id))!.assets).toEqual([]);
+  expect((await owner.agents.get(shared.id))!.assets).toEqual(shared.assets);
+  expect(trash.mock.calls).toEqual([[privateFile(temp.path)]]);
+  expect(await fs.readFile(privateFile(avatar.path))).toEqual(pixel);
+});
+
+it("checks replacement media access and keeps the original after a conflicting save", async () => {
+  await run("collect_asset", request);
+  const old = (await owner.agents.get(target.id))!.assets![0];
+  readImage.mockClear();
+  expect(
+    await run("update_asset", { ref: originalRef, source: "hidden" })
+  ).toMatchObject({ error: { code: "REFERENCE_NOT_IN_CONTEXT" } });
+  expect(readImage).not.toHaveBeenCalled();
+  race({ assets: [{ ...old, description: "同时编辑" }] });
+  expect(
+    await run("update_asset", { ref: originalRef, source: "other" })
+  ).toMatchObject({ error: { code: "AGENT_REVISION_CONFLICT" } });
+  expect((await owner.agents.get(target.id))!.assets).toEqual([
+    { ...old, description: "同时编辑" },
+  ]);
+  expect(await fs.readFile(privateFile(old.path))).toEqual(pixel);
+  expect(trash).toHaveBeenCalledTimes(1);
+  const dir = await openWorkspaceDirectory(root, "visible");
+  await fs.writeFile(
+    path.join(dir, "替换.png"),
+    Buffer.concat([pixel, Buffer.from([2])])
+  );
+  trash.mockRejectedValueOnce(Error("trash offline"));
+  expect(
+    await run("update_asset", {
+      ref: originalRef,
+      source: "workspace:替换.png",
+    })
+  ).toMatchObject({
+    status: "completed",
+    result: { ref: originalRef, warning: expect.any(String) },
+  });
+  expect((await owner.agents.get(target.id))!.assets![0]).toMatchObject({
+    entryId: old.entryId,
+    size: pixel.length + 1,
+    collectionSource: "workspace",
+  });
+});
+
+it("keeps relative preset attachments in sync and asks before removing them, leaving fixed bindings intact", async () => {
+  await run("collect_asset", request);
+  const asset = (await owner.agents.get(target.id))!.assets![0];
+  const fixed = {
+    assetId: asset.id,
+    binding: { agentId: target.id, entryId: asset.entryId! },
+  };
+  await edit({
+    presetMessages: [
+      {
+        id: "m",
+        role: "system",
+        content: [],
+        parentId: null,
+        childrenIds: [],
+        status: "complete",
+        timestamp: "2026-01-01",
+        presetAttachments: [{ assetId: asset.id }, fixed],
+      },
+    ],
+  });
+  const name = "初雨";
+  const ref = "agent-asset://self/handmade/初雨";
+  expect(await run("update_asset", { ref: originalRef, name })).toMatchObject({
+    result: { ref },
+  });
+  const attachments = async () =>
+    (await owner.agents.get(target.id))!.presetMessages![0].presetAttachments;
+  expect(await attachments()).toEqual([{ assetId: name }, fixed]);
+  await run("delete_assets", { ref }, { onApproval: async () => "deny" });
+  expect(await attachments()).toEqual([{ assetId: name }, fixed]);
+  expect(trash).not.toHaveBeenCalled();
+  expect(
+    await run("delete_assets", { ref }, { onApproval: async () => "approve" })
+  ).toMatchObject({ result: { count: 1 } });
+  expect(await attachments()).toEqual([fixed]);
 });

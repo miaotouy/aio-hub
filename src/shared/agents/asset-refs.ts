@@ -193,6 +193,33 @@ export function resolveAssetBinding<T extends AssetViewer>(
     return { owner, asset };
 }
 
+/** 只联动本角色按名称查找的预设附件。固定附件始终按原条目身份解析。 */
+export function syncRelativePresetAssets(
+  messages: ChatAgent["presetMessages"],
+  changes: ReadonlyMap<string, string | undefined>
+) {
+  let affected = 0;
+  if (changes.size)
+    for (const message of messages ?? []) {
+      if (
+        !message.presetAttachments?.some(
+          (ref) => ref.binding === undefined && changes.has(ref.assetId)
+        )
+      )
+        continue;
+      affected++;
+      const updated = message.presetAttachments.flatMap((ref) => {
+        if (ref.binding !== undefined || !changes.has(ref.assetId))
+          return [ref];
+        const assetId = changes.get(ref.assetId);
+        return assetId ? [{ ...ref, assetId }] : [];
+      });
+      if (updated.length) message.presetAttachments = updated;
+      else delete message.presetAttachments;
+    }
+  return affected;
+}
+
 export function resolvePresetAsset<T extends AssetViewer>(
   ref: PresetAttachmentRef,
   viewer: T,

@@ -53,7 +53,26 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 2. 调用 `collect_asset({source: "workspace:蹲一个.webp", group: "handmade", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`。`source` 也接受当前聊天可读的图片资产 ID，兼容旧参数 `asset_id`。省略 `group` 时存到未分组（`default`）。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
 3. 换会话后用 `query_assets({group: "handmade"})` 查询该组，直接使用结果里的 `ref`。`{{assets}}` 默认列出可用素材的名称。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到完整地址和使用场景。
 
-### 4.3 让模型看图或据图生成
+### 4.3 换图、编辑和删除
+
+先用 `query_assets({})` 取得自有素材的完整 `ref`。编辑和删除按地址精确匹配。外部共享库只供读取。
+
+```ts
+// 保留星星袜的地址，用库里另一张图的独立副本替换内容。
+const ref = "agent-asset://self/portraits/星星袜";
+const source = "agent-asset://self/draft/修复版";
+update_asset({ ref, source });
+// 换图成功后再清理草稿。单张用 delete_assets({ ref: source })。
+delete_assets({ refs: [source, "agent-asset://self/draft/临时底片"] });
+update_asset_group({ group: "portraits", name: "正式立绘", icon: "🎨" });
+delete_asset_group({ group: "draft" });
+```
+
+- `update_asset` 的 `source` 也接受当前聊天可用的图片资产 ID 和 `workspace:` 图片地址。只换图时 `entryId` 和 `ref` 都保留。传 `name`、`description`、`group` 可分别改名、改描述、移动分组。改名或换组后请使用返回的 `ref`，历史消息沿用原有绑定和解析规则。
+- `delete_assets` 一次最多接收 256 个地址，整批确认后一起保存。改名会同步「跟随当前角色」的预设附件；删除这类附件需用户确认。固定附件保留原绑定。
+- `update_asset_group` 可修改显示名称、图标和描述，保留分组 ID。`delete_asset_group` 将组内素材移至 `default`，回执中的 `moved` 是移动数量。
+
+### 4.4 让模型看图或据图生成
 
 看图、转写和生图使用各自配置的模型。后台按当前对话角色解析 `agent-asset://self/组/名称`，检查图片归属和文件类型。`render_preview` 也能在 Markdown、HTML 和 CSS 背景里使用角色图，发给聊天模型的是渲染后的截图。
 

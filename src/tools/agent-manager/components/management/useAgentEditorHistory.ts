@@ -12,6 +12,7 @@ import {
 import { cloneDeep, isEqual } from "lodash-es";
 import { ElMessageBox } from "element-plus";
 import { customMessage } from "@/utils/customMessage";
+import { syncRelativePresetAssets } from "@/shared/agents/asset-refs";
 import type { AgentEditData, AgentAsset } from "@/shared/agents/types";
 import type { AgentAvatarDraft } from "../../services/agentAvatarDraft";
 
@@ -247,23 +248,7 @@ export function useAgentEditorHistory(
       const handle = handles.get(identity(asset));
       if (handle !== asset.id) changes.set(asset.id, handle);
     }
-    if (changes.size)
-      for (const message of form.presetMessages ?? []) {
-        if (
-          !message.presetAttachments?.some(
-            (ref) => ref.binding === undefined && changes.has(ref.assetId)
-          )
-        )
-          continue;
-        const updated = message.presetAttachments.flatMap((ref) => {
-          if (ref.binding !== undefined || !changes.has(ref.assetId))
-            return [ref];
-          const assetId = changes.get(ref.assetId);
-          return assetId ? [{ ...ref, assetId }] : [];
-        });
-        if (updated.length) message.presetAttachments = updated;
-        else delete message.presetAttachments;
-      }
+    syncRelativePresetAssets(form.presetMessages, changes);
     form.assets = assets;
   }
   provide("agent-update-assets", updateAssets);

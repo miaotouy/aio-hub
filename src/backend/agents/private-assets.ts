@@ -30,6 +30,10 @@ import {
 } from "../../shared/runtime/agent-assets";
 import type { JsonValue } from "../../shared/runtime/tools";
 import type { AgentAsset, ChatAgent } from "../../shared/agents/types";
+import {
+  agentResourceKey,
+  agentResourceReferences,
+} from "../../shared/agents/resource-references";
 import { isAgentId } from "../../shared/agents/identity";
 import { unwrappedAssetPath } from "../../shared/agents/exchange-policy";
 import { inspectAssetLayout } from "./asset-layout";
@@ -884,6 +888,54 @@ export class AgentPrivateAssets {
         }
       }
     );
+  }
+  /** Capture versions before the edit, then recycle only files still unused after saving. */
+  async prepareRecycle(
+    id: string,
+    assets: AgentAsset[],
+    context: ToolCallContext
+  ) {
+    const versions = new Map<string, string>();
+    const key = agentResourceKey(id);
+    let pending = false;
+    for (const asset of assets) {
+      for (const file of [asset.path, asset.thumbnailPath]) {
+        const relative = file?.replace(/\\/g, "/");
+        if (!relative?.startsWith("assets/") || versions.has(relative))
+          continue;
+        try {
+          const stamp = await this.fileVersion(id, removalPath(relative, true));
+          if (stamp) versions.set(relative, stamp);
+        } catch {
+          pending = true;
+        }
+      }
+    }
+    return async (latest: ChatAgent) => {
+      const used = new Set(
+        agentResourceReferences(latest).map(({ value }) => key(value))
+      );
+      const unused = [...versions.keys()].filter(
+        (path) => !used.has(key(path))
+      );
+      for (let i = 0; i < unused.length; i += 256) {
+        const paths = unused.slice(i, i + 256);
+        const { failed } = await this.remove(
+          {
+            agentId: id,
+            paths,
+            expectedVersions: Object.fromEntries(versions),
+          },
+          {
+            ...context,
+            reportProgress: (message, value) =>
+              context.reportProgress(message, value),
+          }
+        );
+        if (failed.length) pending = true;
+      }
+      return !pending;
+    };
   }
   private async remove(
     value: unknown,

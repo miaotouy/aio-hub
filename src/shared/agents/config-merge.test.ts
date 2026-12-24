@@ -129,6 +129,19 @@ it("merges JSON keys and keeps only overlapping changes on the draft side", () =
   ]);
 });
 
+it("combines independent parameter toggles without re-enabling a disabled setting", () => {
+  const result = mergeAgentConfig(
+    { parameters: { enabledParameters: ["maxTokens"] } },
+    { parameters: { enabledParameters: ["temperature"] } },
+    { parameters: { enabledParameters: ["maxTokens", "topP"] } }
+  );
+  expect(result.overlaps).toBe(false);
+  expect(result.merged.parameters.enabledParameters).toEqual([
+    "topP",
+    "temperature",
+  ]);
+});
+
 it("merges independent asset and message entries by their stable identities", () => {
   const first = { entryId: "one", id: "handle", description: "before" };
   const second = { entryId: "two", id: "other", description: "before" };

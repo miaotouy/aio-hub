@@ -54,7 +54,8 @@ function mergeValue(base: unknown, mine: unknown, latest: unknown): MergeValue {
 function mergeObject(
   base: unknown,
   mine: unknown,
-  latest: unknown
+  latest: unknown,
+  parameters = false
 ): MergeValue {
   const result = mergeValue(base, mine, latest);
   if (
@@ -70,6 +71,21 @@ function mergeObject(
   const entries: [string, unknown][] = [];
   let conflict = false;
   for (const key of keys(original, mine, latest)) {
+    // This array records independent toggle membership, not a user-defined sequence.
+    if (
+      parameters &&
+      key === "enabledParameters" &&
+      Array.isArray(mine[key]) &&
+      Array.isArray(latest[key])
+    ) {
+      const was = new Set(Array.isArray(original[key]) ? original[key] : []);
+      const enabled = new Set(latest[key]);
+      for (const field of was)
+        if (!mine[key].includes(field)) enabled.delete(field);
+      for (const field of mine[key]) if (!was.has(field)) enabled.add(field);
+      entries.push([key, [...enabled]]);
+      continue;
+    }
     const child = mergeObject(
       get(original, key),
       get(mine, key),
@@ -250,7 +266,8 @@ export function mergeAgentConfig<T extends object>(
       fine = mergeObject(
         get(original, first),
         get(mine, first),
-        get(remote, first)
+        get(remote, first),
+        first === "parameters"
       );
     } else if (
       (first === "assets" || first === "presetMessages") &&

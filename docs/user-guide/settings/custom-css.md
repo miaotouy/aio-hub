@@ -234,6 +234,44 @@ AIO Hub 基于现代 CSS 变量（CSS Variables）构建，你可以通过覆盖
 - 用 `.chat-input-usage[data-status-id="input-tokens"]` 或 `[data-status-id="context-tokens"]` 选中用量。需要逐项排版时，把 `--chat-input-status-display` 设为 `contents`，再给每个启用的 `[data-status-id]` 指定网格位置。
 - 队列、工具面板、知识库引用和附件分别用 `.chat-input-queue`、`.chat-input-panel`、`.chat-input-references`、`.chat-input-attachments` 定位。悬浮窗专用规则可以从 `.chat-input[data-detached="true"]` 开始写。
 
+### 6. 重排顶栏和两侧面板
+
+在「内置预设」里应用「夜航电台」，试试把聊天窗口拉宽、收窄，再展开右侧功能区。聊天内容宽度达到 600px 时，单条卡片的发言人分列左右；空间收窄后，发言人回到正文上方。切到气泡模式可以保留自己的头像和消息头位置。
+
+如果只想把模型放在智能体下方，可以单独使用这段 CSS：
+
+```css
+@container chat-content (min-width: 560px) {
+  .chat-topbar {
+    --chat-topbar-display: grid;
+    --chat-topbar-groups: contents;
+    --chat-topbar-grid:
+      "handle agent profile view settings pane" auto
+      "handle model profile view settings pane" auto /
+      auto minmax(0, 1fr) minmax(0, max-content) auto auto auto;
+    --chat-topbar-gap: 0 6px;
+    --chat-topbar-model-label: block;
+  }
+  .chat-topbar .chat-topbar-model {
+    justify-self: start;
+    max-width: 100%;
+  }
+}
+```
+
+`handle` 是悬浮窗手柄，`agent`、`model`、`profile` 分别对应智能体、模型、用户档案，`view`、`settings`、`pane` 对应视图、设置和功能区。保留默认分组时，可以直接排列 `handle identity actions`。如果想让顶栏独占一行，在 `.chat-workspace` 里设置 `--chat-topbar-position: relative`、`--chat-topbar-mask: none`、`--chat-message-top-space: 16px` 和 `--chat-transcript-fade: 0px`。
+
+| 目标 | 选择器与用法 |
+| --- | --- |
+| 工作区 | `.chat-workspace[data-pane="split"]` 选中左右并排的工作区；`overlay` 表示浮层，`closed` 表示收起。用 `--chat-gutter` 调整聊天两侧留白。 |
+| 左侧导航 | `.chat-nav-tab[data-active="true"]` 选中当前标签。`.chat-nav-page[data-page="sessions"]` 和 `[data-page="agents"]` 分别对应会话和智能体，内部可定位 `.chat-nav-toolbar`、`.chat-nav-search` 和 `.chat-nav-list`。 |
+| 列表项 | `.chat-nav-item[data-selected="true"]` 选中当前项。会话还可按 `data-depth`、`data-running`、`data-favorite` 区分。标题、统计和操作区分别是 `.chat-nav-title`、`.chat-nav-meta` 和 `.chat-nav-item-actions`。请在列表项内部排版，外层负责滚动定位。 |
+| 右侧功能区 | `.chat-pane-toolbar`、`.chat-pane-tab` 和 `.chat-pane-panel` 对应工具栏、标签和面板。用 `.chat-pane-entry[data-view="tasks"]` 定位后台任务入口，`.chat-pane-portrait` 定位立绘。 |
+| 消息导航与搜索 | `.chat-navigator-point` 选中导航点，`.chat-scroll-action[data-action="scroll-to-bottom"]` 选中跳到底部的按钮；`.chat-search-result[data-selected="true"]` 选中当前搜索结果。 |
+| 思考、工具与审批 | `.chat-message-thinking`、`.chat-message-process[data-state="expanded"]`、`.chat-message-tool-args`、`.chat-message-tool-result` 和 `.chat-approval-item` 分别定位思考、展开的过程、参数、结果与审批项。 |
+
+弹出菜单和标题栏里的按钮有些挂在聊天区外。可以直接用 `.chat-nav-popper`、`.chat-view-menu`、`.chat-agent-switch`、`.chat-model-dialog`，以及 `.chat-topbar-agent[data-location="title"]`、`.chat-topbar-model[data-location="title"]` 定位。
+
 ---
 
 ## 最佳实践

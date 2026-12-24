@@ -148,6 +148,7 @@ export function provideChatAreaContext(options: {
     }
 
     const result = await openModelSelectDialog({
+      dialogClass: "chat-model-dialog",
       current: currentSelection,
       initialCapabilities: { embedding: false, rerank: false },
     });

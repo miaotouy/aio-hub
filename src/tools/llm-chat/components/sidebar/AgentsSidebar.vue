@@ -398,12 +398,17 @@ watch(
 </script>
 
 <template>
-  <div class="agents-sidebar-content" ref="sidebarRef">
+  <div
+    class="agents-sidebar-content chat-nav-page"
+    data-page="agents"
+    ref="sidebarRef"
+  >
     <!-- 搜索和排序工具栏 -->
-    <div class="agents-toolbar">
+    <div class="agents-toolbar chat-nav-toolbar">
       <div class="toolbar-row">
         <el-input
           v-model="searchQuery"
+          class="chat-nav-search"
           data-testid="chat-agent-search"
           :prefix-icon="Search"
           placeholder="搜索名称、描述或标签..."
@@ -416,6 +421,7 @@ watch(
         </el-input>
         <el-dropdown
           trigger="click"
+          popper-class="chat-nav-popper chat-nav-search-menu"
           @command="handleMatchModeChange"
           placement="bottom-end"
         >
@@ -450,12 +456,13 @@ watch(
           </template>
         </el-dropdown>
       </div>
-      <div class="toolbar-row">
+      <div class="toolbar-row chat-nav-actions">
         <el-select
           v-if="allCategories.length > 0"
           v-model="selectedCategory"
           size="small"
           placeholder="全部分类"
+          popper-class="chat-nav-popper chat-nav-select-menu"
           style="flex: 1; min-width: 0"
         >
           <el-option label="全部分类" value="all" />
@@ -469,6 +476,7 @@ watch(
         <el-select
           v-model="agentSortBy"
           size="small"
+          popper-class="chat-nav-popper chat-nav-select-menu"
           :style="{
             flex: allCategories.length > 0 ? '0 0 110px' : '1',
             minWidth: 0,
@@ -500,7 +508,7 @@ watch(
       </div>
     </div>
 
-    <div class="agents-list" ref="parentRef">
+    <div class="agents-list chat-nav-list" ref="parentRef">
       <div
         v-if="displayAgents.length === 0 && !searchQuery"
         class="empty-state"
@@ -561,7 +569,7 @@ watch(
     </div>
 
     <!-- 底部常驻添加按钮 -->
-    <div class="agents-footer">
+    <div class="agents-footer chat-nav-footer">
       <el-button type="primary" @click="handleOpenCreateDialog" :icon="Plus">
         添加智能体
       </el-button>

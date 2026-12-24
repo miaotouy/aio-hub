@@ -1045,7 +1045,9 @@ defineExpose({
 <template>
   <div
     ref="messageRef"
-    class="tool-call-message chat-message"
+    class="tool-call-message chat-message chat-message-tool"
+    data-kind="result"
+    :data-state="isCollapsed ? 'collapsed' : 'expanded'"
     :class="{
       'chat-message-surface': !continuous,
       'compact-tool': continuous,
@@ -1069,7 +1071,8 @@ defineExpose({
     <button
       v-if="!continuous"
       type="button"
-      class="tool-bar"
+      class="tool-bar chat-message-tool-toggle"
+      data-action="toggle-result"
       :class="[statusClass, { 'is-collapsed': isCollapsed }]"
       :aria-expanded="!isCollapsed"
       :aria-label="isCollapsed ? '展开工具结果' : '收起工具结果'"
@@ -1101,13 +1104,14 @@ defineExpose({
     </button>
 
     <div
-      class="tool-content-wrapper"
+      class="tool-content-wrapper chat-message-tool-content"
       :class="{ 'is-wide-layout': isWideLayout }"
     >
       <button
         v-if="continuous"
         type="button"
-        class="tool-summary"
+        class="tool-summary chat-message-tool-header chat-message-tool-toggle"
+        data-action="toggle-result"
         :aria-expanded="!isCollapsed"
         :disabled="collapseLocked"
         @click="toggleCollapse"
@@ -1152,7 +1156,8 @@ defineExpose({
         <button
           v-if="foldImageDetails"
           type="button"
-          class="image-details-toggle"
+          class="image-details-toggle chat-message-tool-toggle"
+          data-action="toggle-image-details"
           :aria-expanded="imageDetailsOpen"
           @click="imageDetailsOpen = !imageDetailsOpen"
         >
@@ -1162,7 +1167,8 @@ defineExpose({
       </div>
       <div
         v-if="!continuous || (detailsExpanded && (auditBadge || vcpDisplay))"
-        class="tool-header"
+        class="tool-header chat-message-tool-header"
+        data-action="toggle-result"
         @click="toggleCollapse"
       >
         <div class="header-left">
@@ -1296,20 +1302,21 @@ defineExpose({
       <transition v-else name="tool-collapse" :css="!props.screenshotMode">
         <div
           v-if="detailsExpanded"
-          class="tool-body-container"
+          class="tool-body-container chat-message-tool-details"
           :class="{ 'is-wide-layout': isWideLayout }"
         >
           <!-- 多工具列表 -->
           <div
             v-if="!vcpDisplay && toolCalls.length > 1"
-            class="tool-calls-list"
+            class="tool-calls-list chat-message-tool-list"
           >
             <div
               v-for="(tc, index) in toolCalls"
               :key="tc.requestId"
-              class="tool-call-item"
+              class="tool-call-item chat-message-tool-call"
+              :data-tool-status="tc.status"
             >
-              <button class="item-header call-toggle" type="button" :aria-expanded="!rowCollapsed(index)"
+              <button class="item-header call-toggle chat-message-tool-toggle" data-action="toggle-call" type="button" :aria-expanded="!rowCollapsed(index)"
                 :disabled="collapseLocked" @click="toggleRow(index)">
                 <span class="item-title">
                   <ChevronRight :size="12" class="summary-chevron" />
@@ -1335,11 +1342,13 @@ defineExpose({
               <small v-if="isOldReceipt(tc)">历史回执 · 编辑前的参数</small>
               <div
                 v-if="tc.rawArgs || tc.nativeArguments !== undefined"
-                class="tool-args-preview mini"
+                class="tool-args-preview mini chat-message-tool-args"
+                :data-state="isArgsCollapsed(tc.requestId) ? 'collapsed' : 'expanded'"
                 :class="{ 'is-collapsed': isArgsCollapsed(tc.requestId) }"
               >
                 <div
-                  class="args-header"
+                  class="args-header chat-message-tool-args-header"
+                  data-action="toggle-arguments"
                   @click="toggleArgsCollapse(tc.requestId)"
                 >
                   <div class="args-title">
@@ -1355,7 +1364,8 @@ defineExpose({
                   </div>
                   <button
                     v-if="!props.screenshotMode"
-                    class="copy-small-btn"
+                    class="copy-small-btn chat-message-tool-button"
+                    data-action="copy-arguments"
                     @click.stop="handleCopyArgs(tc.rawArgs, tc.nativeArguments)"
                   >
                     复制
@@ -1380,12 +1390,13 @@ defineExpose({
                   </div>
                 </div>
               </div>
-              <div v-if="nativeRows" class="tool-result">
+              <div v-if="nativeRows" class="tool-result chat-message-tool-result">
                 <div class="result-header">
                   <div class="result-label">执行结果</div>
                   <button
                     v-if="!props.screenshotMode"
-                    class="preview-btn"
+                    class="preview-btn chat-message-tool-button"
+                    data-action="preview-result"
                     @click="handlePreviewResult(nativeRows[index], tc.toolName)"
                   >
                     <Eye :size="14" />
@@ -1414,11 +1425,13 @@ defineExpose({
             <small v-if="isOldReceipt(toolCalls[0])">历史回执 · 编辑前的参数</small>
           <div
             v-if="toolCalls[0].rawArgs || toolCalls[0].nativeArguments !== undefined"
-            class="tool-args-preview"
+            class="tool-args-preview chat-message-tool-args"
+            :data-state="isArgsCollapsed(toolCalls[0].requestId) ? 'collapsed' : 'expanded'"
             :class="{ 'is-collapsed': isArgsCollapsed(toolCalls[0].requestId) }"
           >
             <div
-              class="args-header"
+              class="args-header chat-message-tool-args-header"
+              data-action="toggle-arguments"
               @click="toggleArgsCollapse(toolCalls[0].requestId)"
             >
               <div class="args-title">
@@ -1434,7 +1447,8 @@ defineExpose({
               </div>
               <button
                 v-if="!props.screenshotMode"
-                class="copy-small-btn"
+                class="copy-small-btn chat-message-tool-button"
+                data-action="copy-arguments"
                 @click.stop="handleCopyArgs(toolCalls[0].rawArgs, toolCalls[0].nativeArguments)"
               >
                 复制
@@ -1475,7 +1489,8 @@ defineExpose({
             <template v-for="(tc, index) in toolCalls" :key="tc.requestId">
               <button
                 v-if="tc.resultMetadata?.shortenedProcessOutput"
-                class="preview-btn"
+                class="preview-btn chat-message-tool-button"
+                data-action="preview-result"
                 @click="showProcessOutput(tc.resultMetadata.taskId)"
               >
                 <Eye :size="14" />
@@ -1564,7 +1579,8 @@ defineExpose({
                 <span class="translation-title">原文</span>
                 <button
                   v-if="!props.screenshotMode"
-                  class="preview-btn"
+                  class="preview-btn chat-message-tool-button"
+                  data-action="preview-result"
                   @click="
                     handlePreviewResult(getDisplayContent(), '原文（执行结果）')
                   "
@@ -1574,7 +1590,7 @@ defineExpose({
                   <span>预览渲染</span>
                 </button>
               </div>
-              <div class="tool-result">
+              <div class="tool-result chat-message-tool-result">
                 <div class="result-header" v-if="!showTranslation">
                   <div class="result-label">执行结果</div>
                   <div class="result-header-actions">
@@ -1593,7 +1609,8 @@ defineExpose({
                     </div>
                     <button
                       v-if="!props.screenshotMode"
-                      class="preview-btn"
+                      class="preview-btn chat-message-tool-button"
+                      data-action="preview-result"
                       @click="
                         handlePreviewResult(getDisplayContent(), '执行结果')
                       "
@@ -1707,7 +1724,8 @@ defineExpose({
                 </div>
                 <button
                   v-if="!props.screenshotMode"
-                  class="preview-btn"
+                  class="preview-btn chat-message-tool-button"
+                  data-action="preview-result"
                   @click="
                     handlePreviewResult(
                       isTranslating
@@ -1753,7 +1771,8 @@ defineExpose({
       <!-- 折叠时的简短预览 -->
       <div
         v-if="!continuous && isCollapsed && !isEditing"
-        class="tool-preview-line"
+        class="tool-preview-line chat-message-tool-preview"
+        data-action="toggle-result"
         @click="toggleCollapse"
       >
         <div class="preview-content">
@@ -1902,7 +1921,11 @@ defineExpose({
   z-index: 2;
   pointer-events: none;
   border-radius: inherit;
-  border: var(--border-width) solid var(--chat-message-border-color, var(--border-color));
+  border: var(--border-width) solid
+    var(
+      --chat-message-tool-border-color,
+      var(--chat-message-border-color, var(--border-color))
+    );
   transition: border-color 0.2s;
 }
 
@@ -1926,10 +1949,10 @@ defineExpose({
   flex-shrink: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
-  background: transparent;
+  border-radius: var(--chat-message-tool-toggle-radius, 4px);
+  background: var(--chat-message-tool-toggle-bg, transparent);
   font: inherit;
-  color: var(--text-color-secondary);
+  color: var(--chat-message-tool-toggle-color, var(--text-color-secondary));
   opacity: 0.6;
   /* 确保侧边栏高度撑满父容器 */
   align-self: stretch;
@@ -1983,7 +2006,7 @@ defineExpose({
 .bar-line {
   flex: 1;
   width: 2px;
-  background-color: currentColor;
+  background-color: var(--chat-message-tool-rail-color, currentColor);
   opacity: 0.2;
   border-radius: 1px;
 }
@@ -2042,7 +2065,7 @@ defineExpose({
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--chat-message-tool-content-gap, 10px);
   min-width: 0;
 }
 
@@ -2053,7 +2076,7 @@ defineExpose({
   display: none;
 }
 .compact-tool .tool-content-wrapper {
-  gap: 0;
+  gap: var(--chat-message-tool-content-gap, 0);
 }
 .tool-summary {
   display: inline-flex;
@@ -2062,11 +2085,11 @@ defineExpose({
   gap: 6px;
   max-width: 100%;
   min-height: 24px;
-  padding: 2px 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-color-light);
+  padding: var(--chat-message-tool-toggle-padding, 2px 0);
+  border: var(--chat-message-tool-toggle-border, 0);
+  border-radius: var(--chat-message-tool-toggle-radius, 3px);
+  background: var(--chat-message-tool-toggle-bg, transparent);
+  color: var(--chat-message-tool-toggle-color, var(--text-color-light));
   font: inherit;
   font-size: 12.5px;
   line-height: 1.4;
@@ -2075,7 +2098,7 @@ defineExpose({
 }
 .tool-summary:hover,
 .tool-summary:focus-visible {
-  color: var(--text-color);
+  color: var(--chat-message-tool-toggle-hover-color, var(--text-color));
 }
 .tool-summary:focus-visible {
   outline: 2px solid var(--primary-color);
@@ -2154,9 +2177,9 @@ defineExpose({
   gap: 8px;
 }
 .compact-tool .tool-result-text {
-  padding: 4px 0;
-  background: transparent;
-  border: 0;
+  padding: var(--chat-message-tool-result-padding, 4px 0);
+  background: var(--chat-message-tool-result-bg, transparent);
+  border: var(--chat-message-tool-result-border, 0);
 }
 .compact-tool .tool-images {
   margin-block: 0;
@@ -2403,11 +2426,14 @@ defineExpose({
 .tool-calls-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px;
-  background-color: var(--input-bg);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  gap: var(--chat-message-tool-list-gap, 12px);
+  padding: var(--chat-message-tool-list-padding, 12px);
+  background-color: var(--chat-message-tool-list-bg, var(--input-bg));
+  border-radius: var(--chat-message-tool-list-radius, 8px);
+  border: var(
+    --chat-message-tool-list-border,
+    var(--border-width) solid var(--border-color)
+  );
 }
 
 .tool-call-item {
@@ -2516,15 +2542,18 @@ defineExpose({
 
 /* 参数展示 */
 .tool-args-preview {
-  padding: 10px;
-  background-color: var(--input-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
+  padding: var(--chat-message-tool-args-padding, 10px);
+  background-color: var(--chat-message-tool-args-bg, var(--input-bg));
+  border: var(
+    --chat-message-tool-args-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-message-tool-args-radius, 8px);
 }
 
 .tool-args-preview.mini {
-  padding: 8px;
-  background-color: var(--card-bg);
+  padding: var(--chat-message-tool-args-padding, 8px);
+  background-color: var(--chat-message-tool-args-bg, var(--card-bg));
 }
 
 .args-header {
@@ -2560,11 +2589,14 @@ defineExpose({
 
 .copy-small-btn {
   font-size: 10px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  border: var(--border-width) solid var(--border-color);
-  background: var(--card-bg);
-  color: var(--text-color-secondary);
+  padding: var(--chat-message-tool-button-padding, 2px 8px);
+  border-radius: var(--chat-message-tool-button-radius, 4px);
+  border: var(
+    --chat-message-tool-button-border,
+    var(--border-width) solid var(--border-color)
+  );
+  background: var(--chat-message-tool-button-bg, var(--card-bg));
+  color: var(--chat-message-tool-button-color, var(--text-color-secondary));
   cursor: pointer;
 }
 
@@ -2623,7 +2655,7 @@ defineExpose({
 .tool-result {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--chat-message-tool-result-gap, 8px);
 }
 
 .result-header {
@@ -2676,14 +2708,17 @@ defineExpose({
 /* 纯文本结果展示 */
 .tool-result-text {
   margin: 0;
-  padding: 12px;
-  background-color: var(--input-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
+  padding: var(--chat-message-tool-result-padding, 12px);
+  background-color: var(--chat-message-tool-result-bg, var(--input-bg));
+  border: var(
+    --chat-message-tool-result-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-message-tool-result-radius, 6px);
   font-family: var(--font-family-mono);
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-color-secondary);
+  color: var(--chat-message-tool-result-color, var(--text-color-secondary));
   white-space: pre-wrap;
   word-break: break-all;
   overflow-x: auto;
@@ -2693,8 +2728,11 @@ defineExpose({
 
 .tool-result-source {
   max-height: 400px;
-  border: var(--border-width) solid var(--border-color);
-  background: var(--input-bg);
+  border: var(
+    --chat-message-tool-result-border,
+    var(--border-width) solid var(--border-color)
+  );
+  background: var(--chat-message-tool-result-bg, var(--input-bg));
 }
 
 /* 预览按钮 */
@@ -2702,12 +2740,15 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
+  padding: var(--chat-message-tool-button-padding, 4px 10px);
   font-size: 12px;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 5px;
-  background: var(--card-bg);
-  color: var(--text-color-secondary);
+  border: var(
+    --chat-message-tool-button-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-message-tool-button-radius, 5px);
+  background: var(--chat-message-tool-button-bg, var(--card-bg));
+  color: var(--chat-message-tool-button-color, var(--text-color-secondary));
   cursor: pointer;
   transition: all 0.2s ease;
   white-space: nowrap;
@@ -2819,10 +2860,13 @@ defineExpose({
   font-size: 12px;
   color: var(--text-color-secondary);
   cursor: pointer;
-  padding: 8px 14px;
-  background-color: var(--input-bg);
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
+  padding: var(--chat-message-tool-preview-padding, 8px 14px);
+  background-color: var(--chat-message-tool-preview-bg, var(--input-bg));
+  border-radius: var(--chat-message-tool-preview-radius, 8px);
+  border: var(
+    --chat-message-tool-preview-border,
+    1px solid var(--border-color)
+  );
   opacity: 0.8;
   transition: all 0.2s ease;
 }

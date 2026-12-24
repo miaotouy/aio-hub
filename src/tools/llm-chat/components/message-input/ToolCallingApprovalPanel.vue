@@ -119,16 +119,19 @@ function unmetScores(requestId: string) {
   <transition name="slide-up">
     <div
       v-if="hasRequests || (waiting && loadFailed)"
-      class="tool-approval-bar"
+      class="tool-approval-bar chat-approval"
+      :data-state="loadFailed ? 'load-failed' : 'pending'"
+      :data-busy="busy.size > 0 || silentBusy ? 'true' : undefined"
+      :data-mode="isSilent ? 'silent' : 'normal'"
       data-testid="tool-approval-bar"
     >
-      <div class="bar-header">
+      <div class="bar-header chat-approval-header">
         <div class="header-left">
           <ShieldCheck :size="16" class="security-icon" />
-          <span class="header-title">工具调用申请</span>
+          <span class="header-title chat-approval-title">工具调用申请</span>
           <span class="request-count">{{ requests.length }} 个待处理</span>
         </div>
-        <div class="header-actions">
+        <div class="header-actions chat-approval-actions">
           <el-button-group v-if="hasRequests" size="small">
             <el-button
               type="primary"
@@ -185,11 +188,11 @@ function unmetScores(requestId: string) {
         读取待审批请求失败
         <el-button link @click="emit('refresh')">重试</el-button>
       </div>
-      <div class="request-list">
+      <div class="request-list chat-approval-list">
         <div
           v-for="item in requests"
           :key="item.id"
-          class="request-item"
+          class="request-item chat-approval-item"
           data-testid="approval-request-item"
           :data-request-id="item.request.requestId"
         >
@@ -279,7 +282,7 @@ function unmetScores(requestId: string) {
               >
                 {{ item.request.validation.reason || "解析或验证错误" }}
               </div>
-              <div class="item-actions">
+              <div class="item-actions chat-approval-item-actions">
                 <el-tooltip
                   v-if="item.request.validation?.isValid === false"
                   content="该工具调用可能存在错误，是否仍要尝试执行？"
@@ -370,7 +373,7 @@ function unmetScores(requestId: string) {
             <!-- 可折叠仲裁证据面板（§3.1） -->
             <button
               v-if="getPresentation(item.request.requestId)"
-              class="arbiter-detail-toggle"
+              class="arbiter-detail-toggle chat-approval-detail-toggle"
               :aria-expanded="expandedArbiterIds.has(item.request.requestId)"
               @click.stop="toggleArbiterDetail(item.request.requestId)"
             >
@@ -496,16 +499,22 @@ function unmetScores(requestId: string) {
 
 <style scoped>
 .tool-approval-bar {
-  margin: 0 8px 12px;
-  padding: 14px;
-  background-color: color-mix(in srgb, var(--card-bg) 94%, var(--el-bg-color));
+  margin: var(--chat-approval-margin, 0 8px 12px);
+  padding: var(--chat-approval-padding, 14px);
+  background-color: var(
+    --chat-approval-bg,
+    color-mix(in srgb, var(--card-bg) 94%, var(--el-bg-color))
+  );
   backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 12px;
-  box-shadow: var(--el-box-shadow-light);
+  border: var(
+    --chat-approval-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-approval-radius, 12px);
+  box-shadow: var(--chat-approval-shadow, var(--el-box-shadow-light));
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--chat-approval-gap, 12px);
   z-index: 100;
   position: relative;
   overflow: hidden;
@@ -515,7 +524,7 @@ function unmetScores(requestId: string) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--chat-approval-header-gap, 16px);
   flex-wrap: wrap;
 }
 
@@ -552,7 +561,7 @@ function unmetScores(requestId: string) {
 .header-title {
   font-weight: 600;
   font-size: 14px;
-  color: var(--text-color-primary);
+  color: var(--chat-approval-title-color, var(--text-color-primary));
 }
 
 .request-count {
@@ -564,7 +573,7 @@ function unmetScores(requestId: string) {
 .request-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--chat-approval-item-gap, 8px);
   max-height: min(45vh, 480px);
   overflow-y: auto;
   padding-right: 4px;
@@ -591,10 +600,13 @@ function unmetScores(requestId: string) {
 .request-item {
   display: block;
   flex-shrink: 0;
-  padding: 10px 12px;
-  background: var(--el-fill-color-blank);
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  padding: var(--chat-approval-item-padding, 10px 12px);
+  background: var(--chat-approval-item-bg, var(--el-fill-color-blank));
+  border-radius: var(--chat-approval-item-radius, 8px);
+  border: var(
+    --chat-approval-item-border,
+    var(--border-width) solid var(--border-color)
+  );
   transition:
     border-color 0.2s ease,
     background-color 0.2s ease,
@@ -832,7 +844,7 @@ function unmetScores(requestId: string) {
 }
 
 .item-actions :deep(.el-button) {
-  padding: 5px 8px;
+  padding: var(--chat-approval-button-padding, 5px 8px);
 }
 
 .bar-footer {

@@ -1,0 +1,553 @@
+/* 夜航电台 · 战术通讯界面。配色随应用的深浅模式切换。 */
+:is(
+  .chat-root,
+  .chat-workspace,
+  .chat-input,
+  .chat-message-row,
+  .chat-message-group,
+  .chat-pane,
+  .chat-menu,
+  .chat-nav-popper,
+  .chat-input-menu,
+  .chat-agent-switch,
+  .chat-model-dialog,
+  .chat-search-panel,
+  .chat-topbar-agent,
+  .chat-topbar-model,
+  .llm-chat-message-toolbar-popover,
+  .llm-chat-branch-selector-popover
+) {
+  --radio-sea: light-dark(#e2eae8, #0b161d);
+  --radio-deck: light-dark(#f3f6ef, #132630);
+  --radio-panel: light-dark(#d2dfdb, #1b3540);
+  --radio-text: light-dark(#132c32, #e3f0ed);
+  --radio-muted: light-dark(#476468, #9bb8bb);
+  --radio-signal: light-dark(#00685f, #70edce);
+  --radio-beacon: light-dark(#974800, #ffc063);
+  --radio-line: color-mix(in srgb, var(--radio-muted) 34%, transparent);
+  --radio-stripes: repeating-linear-gradient(
+    115deg,
+    currentColor 0 3px,
+    transparent 3px 6px
+  );
+  --radio-mono: "Cascadia Mono", Consolas, monospace;
+  --text-color: var(--radio-text);
+  --text-color-primary: var(--radio-text);
+  --text-color-secondary: var(--radio-muted);
+  --text-color-light: var(--radio-muted);
+  --primary-color: var(--radio-signal);
+  --border-color: var(--radio-line);
+  --scrollbar-track-color: transparent;
+  --scrollbar-thumb-color: color-mix(
+    in srgb,
+    var(--radio-signal) 58%,
+    transparent
+  );
+  --scrollbar-thumb-hover-color: var(--radio-signal);
+  --hover-bg: color-mix(in srgb, var(--radio-signal) 12%, transparent);
+  --active-bg: color-mix(in srgb, var(--radio-signal) 17%, transparent);
+  --card-bg: var(--radio-deck);
+  --input-bg: var(--radio-sea);
+  --container-bg: var(--radio-panel);
+  --floating-container-bg: var(--radio-deck);
+  --floating-card-bg: var(--radio-deck);
+  --el-text-color-primary: var(--radio-text);
+  --el-text-color-regular: var(--radio-text);
+  --el-text-color-secondary: var(--radio-muted);
+  --el-text-color-placeholder: var(--radio-muted);
+  --el-border-color: var(--radio-line);
+  --el-border-color-light: var(--radio-line);
+  --el-fill-color: var(--radio-panel);
+  --el-fill-color-lighter: var(--radio-panel);
+  --el-fill-color-light: var(--radio-panel);
+  --el-fill-color-blank: var(--radio-deck);
+  --el-bg-color: var(--radio-deck);
+  --el-bg-color-overlay: var(--radio-deck);
+  --el-color-primary: light-dark(#00776a, #30a98f);
+  color: var(--radio-text);
+}
+
+/* 海图底纹与固定在消息上方的双层通讯栏 */
+.chat-shell {
+  --chat-nav-bg: var(--radio-deck);
+  --chat-main-bg: var(--radio-sea);
+}
+.chat-workspace {
+  --chat-workspace-border: 0;
+  --chat-gutter: 14px;
+  --chat-input-inset: 0px;
+  --chat-transcript-fade: 0px;
+  --chat-message-top-space: 18px;
+}
+.chat-workspace .chat-area {
+  --chart-line: color-mix(in srgb, var(--radio-signal) 5%, transparent);
+  background:
+    linear-gradient(var(--chart-line) 1px, transparent 1px) center / 32px 32px,
+    linear-gradient(90deg, var(--chart-line) 1px, transparent 1px) center / 32px
+      32px,
+    repeating-radial-gradient(
+      circle at 85% 29%,
+      transparent 0 79px,
+      var(--chart-line) 79px 80px
+    ),
+    color-mix(in srgb, var(--radio-sea) 90%, transparent);
+}
+.chat-workspace .chat-topbar {
+  --chat-topbar-display: grid;
+  --chat-topbar-groups: contents;
+  --chat-topbar-grid: "handle agent profile view settings pane" auto
+    "handle model profile view settings pane" auto / auto minmax(0, 1fr)
+    minmax(0, max-content) auto auto auto;
+  --chat-topbar-gap: 0 6px;
+  --chat-topbar-position: relative;
+  --chat-topbar-bg: var(--radio-deck);
+  --chat-topbar-mask: none;
+  --chat-topbar-padding: 8px 14px;
+  --chat-topbar-min-height: 0;
+  --chat-topbar-model-label: block;
+  margin-inline: calc(-1 * var(--chat-gutter));
+  border-bottom: 1px solid var(--radio-line);
+  box-shadow: inset 0 3px var(--radio-signal);
+}
+.chat-topbar::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: 86px;
+  height: 5px;
+  color: var(--radio-beacon);
+  background: var(--radio-stripes) var(--radio-sea);
+  pointer-events: none;
+}
+.chat-topbar .chat-topbar-agent,
+.chat-topbar .chat-topbar-model {
+  justify-self: start;
+  max-width: 100%;
+  border-radius: 0;
+}
+.chat-topbar .chat-topbar-agent-name {
+  color: var(--radio-signal);
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+}
+.chat-topbar .chat-topbar-model {
+  height: 24px;
+  padding-inline-start: 10px;
+}
+.chat-topbar .chat-topbar-model-name,
+.chat-topbar-model[data-location="title"] .chat-topbar-model-name {
+  font-family: var(--radio-mono);
+  letter-spacing: 0.04em;
+}
+.chat-topbar .chat-topbar-profile {
+  max-width: 150px;
+}
+.chat-topbar
+  :is(
+    .chat-topbar-profile,
+    .chat-topbar-settings,
+    .chat-topbar-pane,
+    .view-mode-switcher
+  ) {
+  border-radius: 2px;
+  background: var(--radio-panel);
+  margin: 0;
+}
+.chat-topbar .chat-topbar-pane[aria-expanded="true"] {
+  color: var(--radio-sea);
+  background: var(--radio-signal);
+}
+@container chat-content (max-width: 460px) {
+  .chat-workspace .chat-topbar {
+    --chat-topbar-grid: "handle agent agent agent agent" auto
+      "model model profile actions actions" auto / auto minmax(0, 1fr) auto auto
+      auto;
+    --chat-topbar-gap: 2px 4px;
+    --chat-topbar-padding: 6px;
+  }
+  .chat-topbar .chat-topbar-actions {
+    display: flex;
+    gap: 3px;
+  }
+  .chat-topbar .chat-topbar-profile {
+    --chat-topbar-profile-label: none;
+  }
+  .chat-topbar .chat-topbar-agent {
+    --chat-topbar-agent-label: block;
+  }
+}
+
+/* 标题栏接管身份字段后，把剩余按钮合成一行。 */
+.chat-workspace .chat-topbar:not(:has(.chat-topbar-agent, .chat-topbar-model)) {
+  --chat-topbar-grid: "handle . profile actions" auto / auto 1fr
+    minmax(0, max-content) auto;
+}
+.chat-topbar:not(:has(.chat-topbar-agent, .chat-topbar-model))
+  .chat-topbar-actions {
+  display: flex;
+  gap: 4px;
+}
+
+/* 两侧面板用窄直角滑块，顶部横向标签栏沿用原生细滚动条。 */
+.chat-nav .chat-nav-list::-webkit-scrollbar,
+.chat-pane .chat-pane-start::-webkit-scrollbar {
+  width: 6px;
+}
+.chat-nav .chat-nav-list::-webkit-scrollbar-thumb,
+.chat-pane .chat-pane-body ::-webkit-scrollbar-thumb {
+  border-radius: 1px;
+}
+.chat-pane .chat-pane-tabs-scroll {
+  scrollbar-color: var(--scrollbar-thumb-color) var(--scrollbar-track-color);
+}
+
+/* 导航标签、会话列表和角色列表 */
+.chat-root .chat-sidebar {
+  border-inline-end: 1px solid var(--radio-line);
+}
+.chat-nav .chat-nav-tabs {
+  padding: 12px 10px 8px;
+  gap: 4px;
+  background: var(--radio-sea);
+}
+.chat-nav .chat-nav-tab {
+  padding: 9px;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+  border: 1px solid var(--radio-line);
+}
+.chat-nav .chat-nav-tab[data-active="true"] {
+  color: var(--radio-sea);
+  background: var(--radio-signal);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+.chat-nav .chat-nav-toolbar {
+  background: var(--radio-sea);
+  border-bottom: 1px solid var(--radio-line);
+  padding: 6px 10px 10px;
+}
+.chat-nav
+  .chat-nav-toolbar
+  :is(.el-input__wrapper, .el-button, .el-select__wrapper) {
+  border-radius: 2px;
+}
+.chat-nav .chat-nav-list {
+  padding: 10px 8px;
+}
+.chat-nav .chat-nav-item {
+  position: relative;
+  border: 1px solid transparent;
+  border-inline-start: 3px solid var(--radio-line);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--radio-panel) 52%, transparent);
+  padding: 9px 10px;
+  margin-bottom: 5px;
+  backdrop-filter: none;
+}
+.chat-nav .chat-nav-item:hover {
+  border-color: var(--radio-signal);
+}
+.chat-nav .chat-nav-item[data-selected="true"] {
+  --text-color: #16252b;
+  --text-color-light: #393524;
+  --text-color-secondary: #393524;
+  --container-bg: #0001;
+  --primary-color: #16252b;
+  background: #ffc063;
+  color: #16252b;
+  border-color: #ffc063;
+  box-shadow: inset 4px 0 #16252b;
+}
+.chat-nav .chat-nav-item[data-kind="agent"][data-selected="true"]::before {
+  content: none;
+}
+.chat-nav .chat-nav-item[data-selected="true"]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 6px;
+  color: #16252b;
+  background: var(--radio-stripes);
+}
+.chat-nav .chat-nav-item[data-kind="session"] .chat-nav-item-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.chat-nav .chat-nav-item-bottom {
+  display: contents;
+}
+.chat-nav .chat-nav-item-heading,
+.chat-nav .chat-nav-meta {
+  grid-column: 1;
+}
+.chat-nav .chat-nav-meta {
+  grid-row: 2;
+}
+.chat-nav .chat-nav-item[data-kind="session"] .chat-nav-item-actions {
+  grid-area: 1 / 2 / 3;
+  flex-direction: column-reverse;
+  gap: 2px;
+}
+.chat-nav .chat-nav-item :is(.chat-nav-details, .chat-nav-matches) {
+  grid-column: 1 / -1;
+}
+.chat-nav .chat-nav-meta {
+  gap: 6px;
+  font: 12px var(--radio-mono);
+  color: var(--text-color-light);
+}
+.chat-nav .chat-nav-title {
+  font-weight: 650;
+}
+
+/* 无线电记录。卡片模式下，发言人和电文并排，用户呼号靠右。 */
+.chat-transcript .message-list {
+  padding-inline-start: 12px;
+}
+.chat-transcript .message-list-container:not(.has-navigator) .message-list {
+  padding-inline-end: 12px;
+}
+:is(.chat-message-group, .chat-message-row) {
+  --channel: var(--radio-signal);
+  --chat-message-radius: 2px;
+  --chat-message-avatar-radius: 2px;
+  --chat-message-border-color: color-mix(
+    in srgb,
+    var(--channel) 31%,
+    transparent
+  );
+  --chat-message-bg: color-mix(in srgb, var(--radio-deck) 95%, var(--channel));
+  --chat-message-padding: 16px;
+  --chat-message-bg-blur: 0px;
+  --code-block-bg: var(--radio-sea);
+}
+:is(.chat-message-group, .chat-message-row)[data-actor-role="user"] {
+  --channel: var(--radio-beacon);
+  --chat-message-bg: color-mix(in srgb, var(--radio-deck) 93%, var(--channel));
+}
+.chat-message-row .chat-message-name {
+  color: var(--channel);
+  font-weight: 700;
+}
+.chat-message-row .chat-message-time {
+  font: 12px var(--radio-mono);
+}
+.chat-message-row .chat-message-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--channel);
+  pointer-events: none;
+  z-index: 1;
+}
+.chat-message-row[data-actor-role="user"] .chat-message-surface::before {
+  inset-inline: auto 0;
+}
+.chat-message-row .chat-message-meta {
+  border: 0;
+  padding-top: 4px;
+  font-family: var(--radio-mono);
+}
+.chat-message-content .markdown-blockquote {
+  --md-blockquote-border-color: var(--channel);
+  --md-blockquote-bg-color: var(--radio-sea);
+  --md-blockquote-color: var(--radio-text);
+  --md-blockquote-border-radius: 0;
+}
+/* 固定正文列，引用、正文、工具回执等按原顺序向下排列。 */
+@container chat-content (min-width: 600px) {
+  .chat-message-row[data-layout-mode="card"][data-group-position="single"] {
+    --sender-width: clamp(132px, 19cqi, 185px);
+    --sender-column: 1;
+    --body-column: 2;
+    --columns: var(--sender-width) minmax(0, 1fr);
+    --sender-grid: "avatar identity" auto "details details" auto "tool tool"
+      auto / auto minmax(0, 1fr);
+    --sender-align: flex-start;
+  }
+  .chat-message-row[data-layout-mode="card"][data-group-position="single"][data-actor-role="user"] {
+    --sender-column: 2;
+    --body-column: 1;
+    --columns: minmax(0, 1fr) var(--sender-width);
+    --sender-grid: "identity avatar" auto "details details" auto "tool tool"
+      auto / minmax(0, 1fr) auto;
+    --sender-align: flex-end;
+  }
+  .chat-message-row[data-layout-mode="card"][data-group-position="single"]
+    .chat-message-layout:has(> .chat-message-header) {
+    display: grid;
+    grid-template-columns: var(--columns);
+    column-gap: 18px;
+    align-items: start;
+    & > .chat-message-header {
+      --chat-header-groups: flex;
+      --chat-header-grid: var(--sender-grid);
+      row-gap: 5px;
+      column-gap: 8px;
+      margin-bottom: 0;
+      grid-column: var(--sender-column);
+      grid-row: 1;
+    }
+    & > :not(.chat-message-header, .chat-message-background) {
+      grid-column: var(--body-column);
+      min-width: 0;
+    }
+    & .chat-message-header :is(.chat-message-details, .chat-message-identity) {
+      flex-direction: column;
+      align-items: var(--sender-align);
+    }
+    & .chat-message-name {
+      max-width: 100%;
+    }
+    & .chat-message-header :is(.chat-message-avatar, .chat-message-time) {
+      margin: 0;
+    }
+  }
+}
+@container chat-content (max-width: 340px) {
+  .chat-message-row {
+    --chat-message-padding: 10px;
+  }
+  .chat-message-row[data-layout-mode="card"] .chat-message-header {
+    --chat-header-grid: "avatar identity" auto "details details" auto
+      "tool tool" auto / auto minmax(0, 1fr);
+    --chat-header-groups: flex;
+    row-gap: 4px;
+  }
+}
+
+/* 工具记录、思考和审批 */
+.chat-workspace {
+  --chat-message-process-header-bg: var(--radio-panel);
+  --chat-message-process-header-color: var(--radio-signal);
+  --chat-message-process-header-padding: 3px 8px;
+  --chat-message-process-header-radius: 0;
+  --chat-message-process-content-border: 2px solid var(--radio-line);
+  --chat-message-tool-list-radius: 0;
+  --chat-message-tool-args-radius: 0;
+  --chat-message-tool-result-radius: 0;
+  --chat-message-tool-preview-radius: 0;
+  --chat-message-tool-button-radius: 1px;
+  --chat-approval-bg: var(--radio-deck);
+  --chat-approval-border: 1px solid var(--radio-beacon);
+  --chat-approval-title-color: var(--radio-beacon);
+  --chat-approval-radius: 2px;
+  --chat-approval-item-radius: 0;
+  --chat-approval-item-bg: var(--radio-sea);
+}
+.chat-message-row .chat-message-thinking:not(.is-collapsed) {
+  border-radius: 0;
+  border-inline-start: 2px solid var(--radio-signal);
+}
+.chat-message-row .chat-message-tool-header {
+  font-family: var(--radio-mono);
+}
+.chat-navigator {
+  --chat-navigator-radius: 2px;
+  --chat-navigator-point-radius: 0;
+  --chat-navigator-active-color: var(--radio-beacon);
+  --chat-scroll-action-radius: 1px;
+  --chat-scroll-action-hover-color: var(--radio-sea);
+}
+
+/* 输入台：左侧编辑，右侧发送，工具与用量独立成行。 */
+.chat-input {
+  --chat-input-radius: 3px;
+  --chat-input-bg: var(--radio-deck);
+  --chat-input-border-color: var(--radio-line);
+  --chat-input-focus-color: var(--radio-signal);
+  --chat-input-tool-width: 34px;
+  --chat-input-tool-height: 28px;
+  --chat-input-tool-radius: 1px;
+  --chat-input-submit-size: 40px;
+  --chat-input-submit-radius: 0;
+  --chat-input-send-bg: #ffc063;
+  --chat-input-send-hover-bg: #ffda86;
+  --chat-input-grid: "quick quick quick quick quick" auto
+    "editor editor editor editor submit" auto
+    "handle tools activity status status" auto / auto
+    minmax(var(--chat-input-tool-width), 1fr) auto auto auto;
+  box-shadow: inset 0 -2px var(--radio-signal);
+}
+.chat-input .chat-input-submit {
+  justify-self: end;
+  padding: 2px 2px 6px 8px;
+}
+.chat-input .chat-input-send {
+  color: #152630;
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+}
+.chat-input .chat-input-editor {
+  background: var(--radio-sea);
+}
+.chat-input .chat-input-status {
+  font-family: var(--radio-mono);
+}
+@container chat-input (max-width: 360px) {
+  .chat-input .chat-input-layout:has(.chat-input-activity:not(:empty)) {
+    --chat-input-grid: "quick quick quick quick" auto
+      "editor editor editor submit" auto "activity activity status status" auto
+      "handle tools tools tools" auto / auto
+      minmax(var(--chat-input-tool-width), 1fr) auto auto;
+  }
+}
+
+/* 右侧功能区、浮动操作与弹出菜单 */
+.chat-pane {
+  --chat-pane-bg: var(--radio-deck);
+  --chat-pane-toolbar-height: 50px;
+  --chat-pane-toolbar-bg: var(--radio-sea);
+  --chat-pane-tab-radius: 0;
+  --chat-pane-tab-active-bg: var(--active-bg);
+  --chat-pane-start-padding: 18px 12px;
+  --chat-pane-start-gap: 8px;
+  --chat-pane-entry-bg: var(--radio-panel);
+  --chat-pane-entry-radius: 0;
+  --chat-pane-entry-border: 1px solid var(--radio-line);
+}
+.chat-pane .chat-pane-entry {
+  border-left: 3px solid var(--radio-signal);
+}
+.chat-pane .chat-pane-entry[data-view="tasks"] {
+  border-left-color: var(--radio-beacon);
+}
+.chat-pane .chat-pane-tool {
+  border-radius: 1px;
+}
+.chat-pane .chat-pane-tab.active {
+  box-shadow: inset 0 -2px var(--radio-signal);
+}
+.chat-area .chat-search-panel,
+.chat-agent-switch.quick-agent-switch-container,
+.chat-model-dialog.base-dialog-container,
+:is(.chat-nav-popper, .chat-menu, .chat-input-menu).el-popper {
+  background: var(--radio-deck);
+  border: 1px solid var(--radio-line);
+  border-top: 3px solid var(--radio-signal);
+  border-radius: 2px;
+}
+:is(.chat-input-menu, .chat-nav-popper, .chat-menu) .el-dropdown-menu {
+  background: var(--radio-deck);
+}
+.chat-search-panel .chat-search-result {
+  border-radius: 0;
+}
+.chat-search-panel .chat-search-role {
+  color: var(--radio-signal);
+  background: var(--hover-bg);
+}
+.chat-search-panel [data-role="user"] .chat-search-role,
+.chat-search-panel .chat-search-snippet mark {
+  color: var(--radio-beacon);
+  background: color-mix(in srgb, var(--radio-beacon) 13%, transparent);
+}
+.chat-workspace .chat-search-result.active,
+.chat-agent-switch .chat-agent-option.active {
+  background: var(--active-bg);
+  box-shadow: inset 3px 0 var(--radio-signal);
+}

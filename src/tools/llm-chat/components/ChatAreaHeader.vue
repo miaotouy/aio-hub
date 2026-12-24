@@ -54,14 +54,12 @@ const paneExpanded = computed(
     workspaceContext?.paneVisible.value ?? workspace.workspaceUi.value.expanded
 );
 function togglePane() {
-  const visible =
-    workspaceContext?.paneVisible.value ?? workspace.workspaceUi.value.expanded;
+  const visible = paneExpanded.value;
   if (!visible) workspaceContext?.revealPane();
   workspace.setExpanded(!visible);
 }
 
 interface Props {
-  containerWidth: number;
   isDetached?: boolean;
 }
 
@@ -153,22 +151,13 @@ const inTitle = computed(
 const modelInTitle = computed(
   () => inTitle.value && availableWidth.value >= 380
 );
-const showViewModeText = computed(() => props.containerWidth > 700);
-const showModelName = computed(
-  () => modelInTitle.value || props.containerWidth > 560
-);
-const showProfileName = computed(() => props.containerWidth > 420);
-const showAgentName = computed(
-  () => inTitle.value || props.containerWidth > 300
-);
-
 const chatHeaderStyle = computed(() => {
   const opacity = settings.value.uiPreferences.headerBackgroundOpacity ?? 0.7;
   const blur = settings.value.uiPreferences.headerBlurIntensity ?? 12;
 
   return {
-    backgroundColor: getBlendedBackgroundColor("--card-bg-rgb", opacity),
-    backdropFilter: `blur(${blur}px)`,
+    "--_topbar-background": getBlendedBackgroundColor("--card-bg-rgb", opacity),
+    "--_topbar-blur": `${blur}px`,
   };
 });
 
@@ -177,14 +166,10 @@ defineExpose({ headerRef });
 
 <template>
   <div
-    :class="[
-      'chat-header',
-      {
-        'detached-mode': props.isDetached,
-        compact: props.containerWidth <= 420,
-        'icons-only': !showAgentName,
-      },
-    ]"
+    class="chat-header chat-topbar"
+    :class="{ 'detached-mode': props.isDetached }"
+    :data-agent-in-title="inTitle"
+    :data-model-in-title="modelInTitle"
     :style="chatHeaderStyle"
   >
     <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
@@ -192,17 +177,17 @@ defineExpose({ headerRef });
       v-if="props.isDetached || settings.uiPreferences.enableDetachableHandle"
       ref="headerRef"
       id="llm-chat:chat-area"
-      position="top"
+      position="inline"
       :drag-mode="props.isDetached ? 'window' : 'detach'"
       show-actions
       :collapsible="false"
       :before-reattach="workspaceContext?.beforeReattach"
-      class="detachable-handle"
+      class="detachable-handle chat-topbar-handle"
       @mousedown="emit('drag-start', $event)"
       @detach="emit('detach')"
     />
 
-    <div class="agent-model-info">
+    <div class="agent-model-info chat-topbar-identity">
       <Teleport :to="target || 'body'" :disabled="!inTitle">
         <el-tooltip
           v-if="currentAgent"
@@ -213,18 +198,20 @@ defineExpose({ headerRef });
         >
           <div
             ref="agentInfoRef"
-            class="agent-info clickable"
+            class="agent-info clickable chat-topbar-agent"
+            :data-location="inTitle ? 'title' : 'chat'"
             @click.capture="handleAgentInfoClick"
             @contextmenu.prevent.stop="openAgentMenu"
           >
             <Avatar
+              class="chat-topbar-agent-avatar"
               :src="agentAvatarSrc || ''"
               :alt="currentAgent.displayName || currentAgent.name"
               :size="28"
               shape="square"
               :radius="6"
             />
-            <span v-if="showAgentName" class="agent-name">
+            <span class="agent-name chat-topbar-agent-name">
               {{ currentAgent.displayName || currentAgent.name }}
             </span>
             <el-icon class="dropdown-icon" :size="12">
@@ -239,6 +226,7 @@ defineExpose({ headerRef });
         virtual-triggering
         :virtual-ref="menuTarget"
         trigger="contextmenu"
+        popper-class="chat-menu chat-topbar-agent-menu"
         placement="bottom-start"
         :show-arrow="false"
         @visible-change="!$event && (menuTarget = undefined)"
@@ -284,10 +272,11 @@ defineExpose({ headerRef });
         >
           <div
             :class="[
-              'model-info',
+              'model-info chat-topbar-model',
               'clickable',
               { 'model-invalid': !currentModel },
             ]"
+            :data-location="modelInTitle ? 'title' : 'chat'"
             @click="handleSelectModel"
           >
             <DynamicIcon
@@ -299,7 +288,7 @@ defineExpose({ headerRef });
             <el-icon v-else class="model-icon-fallback" :size="16">
               <AlertCircle />
             </el-icon>
-            <span v-if="showModelName" class="model-name">
+            <span class="model-name chat-topbar-model-name">
               {{
                 currentModel
                   ? currentModel.name || currentModel.id
@@ -317,14 +306,15 @@ defineExpose({ headerRef });
       >
         <button
           type="button"
-          class="user-profile-info"
+          class="user-profile-info chat-topbar-profile"
           :aria-label="profileSource + '：' + effectiveUserProfile.name"
           @click="handleEditUserProfile"
         >
-          <span v-if="showProfileName" class="profile-name">
+          <span class="profile-name chat-topbar-profile-name">
             {{ effectiveUserProfile.displayName || effectiveUserProfile.name }}
           </span>
           <Avatar
+            class="chat-topbar-profile-avatar"
             :src="userProfileAvatarSrc || ''"
             :alt="effectiveUserProfile.displayName || effectiveUserProfile.name"
             :size="28"
@@ -335,15 +325,14 @@ defineExpose({ headerRef });
       </el-tooltip>
       <button
         v-else
-        class="user-profile-info"
+        class="user-profile-info chat-topbar-profile"
         type="button"
         aria-label="新建用户档案"
         title="新建用户档案"
         @click="creatingProfile = true"
       >
         <UserRoundPlus :size="17" /><span
-          v-if="showProfileName"
-          class="profile-name"
+          class="profile-name chat-topbar-profile-name"
           >新建档案</span
         >
       </button>
@@ -354,14 +343,14 @@ defineExpose({ headerRef });
       />
     </div>
 
-    <div class="header-actions">
-      <ViewModeSwitcher :show-label="showViewModeText" />
+    <div class="header-actions chat-topbar-actions">
+      <ViewModeSwitcher />
 
       <el-tooltip content="聊天设置" placement="bottom" :show-after="500">
         <button
           type="button"
           aria-label="聊天设置"
-          class="header-action-button"
+          class="header-action-button chat-topbar-settings"
           @click="showChatSettings = true"
         >
           <el-icon :size="18">
@@ -370,16 +359,15 @@ defineExpose({ headerRef });
         </button>
       </el-tooltip>
       <el-tooltip content="功能区" placement="bottom" :show-after="500">
-        <span
-          ><button
-            type="button"
-            class="header-action-button"
-            aria-label="功能区"
-            :aria-expanded="paneExpanded"
-            @click="togglePane"
-          >
-            <PanelRight :size="18" /></button
-        ></span>
+        <button
+          type="button"
+          class="header-action-button chat-topbar-pane"
+          aria-label="功能区"
+          :aria-expanded="paneExpanded"
+          @click="togglePane"
+        >
+          <PanelRight :size="18" />
+        </button>
       </el-tooltip>
     </div>
   </div>
@@ -396,18 +384,43 @@ defineExpose({ headerRef });
   max-width: min(100%, 300px);
 }
 .chat-header {
-  position: absolute;
+  position: var(--chat-topbar-position, absolute);
+  flex: none;
   top: 0;
   left: 0;
   right: 0;
   z-index: 10;
-  display: flex;
+  display: var(--chat-topbar-display, flex);
+  grid-template: var(--chat-topbar-grid, none);
   align-items: center;
-  gap: 12px;
-  padding: 12px 12px 24px;
-  min-height: 64px;
-  mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
+  gap: var(--chat-topbar-gap, 12px);
+  padding: var(--chat-topbar-padding, 12px 12px 24px);
+  min-height: var(--chat-topbar-min-height, 64px);
+  background: var(--chat-topbar-bg, var(--_topbar-background));
+  backdrop-filter: blur(var(--chat-topbar-blur, var(--_topbar-blur)));
+  mask-image: var(
+    --chat-topbar-mask,
+    linear-gradient(to bottom, black 60%, transparent 100%)
+  );
+}
+
+.chat-topbar-handle {
+  grid-area: handle;
+}
+.chat-topbar-agent {
+  grid-area: agent;
+}
+.chat-topbar-model {
+  grid-area: model;
+}
+.chat-topbar-profile {
+  grid-area: profile;
+}
+.chat-topbar-settings {
+  grid-area: settings;
+}
+.chat-topbar-pane {
+  grid-area: pane;
 }
 
 .chat-header.detached-mode {
@@ -420,15 +433,17 @@ defineExpose({ headerRef });
 }
 
 .agent-model-info {
+  grid-area: identity;
   flex: 1 1 auto;
-  display: flex;
+  display: var(--chat-topbar-groups, flex);
   align-items: center;
   min-width: 0;
 }
 
 .header-actions {
+  grid-area: actions;
   flex: 0 0 auto;
-  display: flex;
+  display: var(--chat-topbar-groups, flex);
   align-items: center;
   min-width: 0;
   justify-content: flex-end;
@@ -476,21 +491,45 @@ defineExpose({ headerRef });
   margin-inline-start: auto;
   min-width: calc(30px + 2 * var(--chip-padding, 8px));
 }
-.chat-header.compact {
-  --chip-padding: 2px;
-  gap: 4px;
-  padding-inline: 4px;
+.model-name {
+  display: var(--chat-topbar-model-label, var(--_show-model, block));
 }
-
-.chat-header.icons-only {
-  flex-wrap: wrap;
-  row-gap: 2px;
+.profile-name {
+  display: var(--chat-topbar-profile-label, var(--_show-profile, block));
 }
-.icons-only .agent-model-info {
-  min-width: min-content;
+.agent-name {
+  display: var(--chat-topbar-agent-label, var(--_show-agent, block));
 }
-.icons-only .header-actions {
-  margin-inline-start: auto;
+/* 标题栏中的身份字段已移出此容器，由标题栏自己的宽度决定展示。 */
+@container chat-content (max-width: 560px) {
+  .chat-topbar .model-name {
+    --_show-model: none;
+  }
+}
+@container chat-content (max-width: 420px) {
+  .chat-header {
+    --chip-padding: 2px;
+    gap: var(--chat-topbar-gap, 4px);
+    padding-inline: var(--chat-topbar-compact-inset, 4px);
+  }
+  .profile-name {
+    --_show-profile: none;
+  }
+}
+@container chat-content (max-width: 300px) {
+  .chat-header {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .chat-topbar .agent-name {
+    --_show-agent: none;
+  }
+  .agent-model-info {
+    min-width: min-content;
+  }
+  .header-actions {
+    margin-inline-start: auto;
+  }
 }
 
 .agent-info.clickable:hover,
@@ -560,7 +599,6 @@ defineExpose({ headerRef });
 .agent-info:hover .dropdown-icon {
   opacity: 1;
   color: var(--primary-color);
-  transform: translateY(1px);
 }
 
 .agent-name,

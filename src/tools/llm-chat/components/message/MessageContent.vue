@@ -1779,8 +1779,19 @@ reportMessageCharacterCount(() => props.message, charCount);
           <span class="translation-title">原文</span>
         </div>
         <template v-for="part in displayRegions" :key="part.id">
-          <div v-if="part.type === 'hosted'" class="hosted-call-list">
-            <div class="hosted-call-label">
+          <div
+            v-if="part.type === 'hosted'"
+            class="hosted-call-list chat-message-tool"
+            data-kind="hosted"
+            :data-state="
+              part.batch.receiptChars
+                ? 'received'
+                : isGenerating
+                  ? 'pending'
+                  : 'missing'
+            "
+          >
+            <div class="hosted-call-label chat-message-tool-header">
               <span
                 >工具调用<template v-if="message.metadata?.vcpResponse?.round">
                   · 第 {{ message.metadata.vcpResponse.round }} 轮</template
@@ -1804,6 +1815,13 @@ reportMessageCharacterCount(() => props.message, charCount);
             v-else-if="
               part.type === 'reasoning' &&
               (part.text.trim() || isStreamingPartActive(message.id, part.id))
+            "
+            class="chat-message-thinking"
+            data-kind="reasoning"
+            :data-state="
+              isReasoning && isStreamingPartActive(message.id, part.id)
+                ? 'thinking'
+                : 'complete'
             "
             rule-id="reasoning-metadata"
             display-name="深度思考"
@@ -1883,15 +1901,37 @@ reportMessageCharacterCount(() => props.message, charCount);
             :enable-enter-animation="originalRendererEnterAnimation"
           />
         </template>
-        <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" :tool-display="rendererSettingsProps.toolDisplay" />
-        <div v-if="nativeRequestPreviews.length" class="native-history-requests">
-          <section v-for="request in nativeRequestPreviews" :key="request.requestId">
+        <NativeToolProgress
+          v-if="nativePreview"
+          :preview="nativePreview"
+          :message="message"
+          :tool-display="rendererSettingsProps.toolDisplay"
+        />
+        <div
+          v-if="nativeRequestPreviews.length"
+          class="native-history-requests chat-message-tool-content"
+        >
+          <section
+            v-for="request in nativeRequestPreviews"
+            :key="request.requestId"
+            class="chat-message-tool"
+            data-kind="native-request"
+            :data-state="request.open ? 'expanded' : 'collapsed'"
+          >
             <small v-if="request.edited">参数已编辑</small>
             <details :open="request.open">
-              <summary @click.prevent="!screenshotMode && historyDisclosure.choose(request.key, !request.open)">
+              <summary
+                class="chat-message-tool-header chat-message-tool-toggle"
+                data-action="toggle-arguments"
+                @click.prevent="
+                  !screenshotMode &&
+                  historyDisclosure.choose(request.key, !request.open)
+                "
+              >
                 {{ request.toolName }}
               </summary>
               <pre
+                class="chat-message-tool-args"
                 @vue:mounted="historyDisclosure.restore(request.key, $event.el)"
                 @scroll.passive="historyDisclosure.remember(request.key, $event.target as HTMLElement)"
               >{{ request.raw }}</pre>
@@ -1942,7 +1982,10 @@ reportMessageCharacterCount(() => props.message, charCount);
       </div>
 
       <!-- 译文区域 -->
-      <div v-if="showTranslation" class="translation-column chat-message-translation">
+      <div
+        v-if="showTranslation"
+        class="translation-column chat-message-translation"
+      >
         <div
           class="translation-header"
           v-if="displayMode === 'both' || displayMode === 'translation'"
@@ -2092,12 +2135,14 @@ reportMessageCharacterCount(() => props.message, charCount);
 <style scoped>
 .native-history-requests {
   display: grid;
-  gap: 6px;
+  gap: var(--chat-message-tool-content-gap, 6px);
   font-size: 12px;
 }
 .native-history-requests summary {
   cursor: pointer;
-  color: var(--text-color-light);
+  padding: var(--chat-message-tool-toggle-padding, 0);
+  background: var(--chat-message-tool-toggle-bg, transparent);
+  color: var(--chat-message-tool-toggle-color, var(--text-color-light));
 }
 .native-history-requests pre {
   max-height: min(240px, 32vh);
@@ -2399,15 +2444,15 @@ reportMessageCharacterCount(() => props.message, charCount);
 
 .hosted-call-list {
   min-width: 0;
-  margin-block: 8px;
+  margin-block: var(--chat-message-tool-hosted-margin, 8px);
 }
 .hosted-call-label {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--chat-message-tool-hosted-header-gap, 4px 12px);
   margin-block-end: 2px;
-  color: var(--text-color-light);
+  color: var(--chat-message-tool-hosted-header-color, var(--text-color-light));
   font-size: 12px;
   line-height: 1.6;
 }

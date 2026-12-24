@@ -18,6 +18,7 @@
  */
 
 import type { CssPreset } from "@/types/css-override";
+import chatRadio from "./css-presets/chat-radio.css?raw";
 import chatShore from "./css-presets/chat-shore.css?raw";
 
 /**
@@ -249,6 +250,13 @@ body::after {
     description:
       "聊天头像独立成列，暖沙色和海绿色区分双方，工具栏移到输入框上方。",
     content: chatShore,
+  },
+  {
+    id: "chat-radio",
+    name: "夜航电台",
+    description:
+      "战术游戏风的通讯台。双层顶栏、海图底纹、琥珀色会话标签，宽屏卡片将双方发言人分列左右。",
+    content: chatRadio,
   },
 ];
 

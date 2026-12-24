@@ -302,8 +302,8 @@ const handleBatchManagerSwitch = (sessionId: string) => {
 </script>
 
 <template>
-  <div class="sessions-sidebar">
-    <div class="sessions-sidebar-header">
+  <div class="sessions-sidebar chat-nav-page" data-page="sessions">
+    <div class="sessions-sidebar-header chat-nav-toolbar">
       <div class="header-top">
         <el-input
           v-model="searchQuery"
@@ -311,7 +311,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
           :prefix-icon="Search"
           clearable
           size="default"
-          class="search-input"
+          class="search-input chat-nav-search"
         >
           <template #suffix v-if="showLoadingIndicator">
             <el-icon class="is-loading"><Loading /></el-icon>
@@ -320,6 +320,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
 
         <el-dropdown
           trigger="click"
+          popper-class="chat-nav-popper chat-nav-search-menu"
           @command="handleMatchModeChange"
           placement="bottom-end"
         >
@@ -365,13 +366,13 @@ const handleBatchManagerSwitch = (sessionId: string) => {
         </el-tooltip>
       </div>
 
-      <div class="header-actions">
+      <div class="header-actions chat-nav-actions">
         <div class="action-left">
           <el-popover
             :persistent="false"
             trigger="click"
             width="320"
-            popper-class="filter-popover"
+            popper-class="filter-popover chat-nav-popper chat-nav-filter-menu"
           >
             <template #reference>
               <div>
@@ -490,7 +491,7 @@ const handleBatchManagerSwitch = (sessionId: string) => {
       </div>
     </div>
 
-    <div class="sessions-list" ref="parentRef">
+    <div class="sessions-list chat-nav-list" ref="parentRef">
       <div v-if="sessions.length === 0" class="empty-state">
         <p>暂无历史会话</p>
         <p class="hint">
@@ -530,9 +531,10 @@ const handleBatchManagerSwitch = (sessionId: string) => {
         >
           <template v-for="row in [rows[virtualItem.index]]" :key="row.key">
             <div
-              class="navigation-row"
+              class="navigation-row chat-nav-tree-row"
+              :data-depth="row.depth"
               :style="{
-                '--session-indent': `${Math.min(row.depth, 2) * 12}px`,
+                '--_chat-nav-indent-depth': Math.min(row.depth, 2),
               }"
             >
               <template v-if="row.kind === 'session'">
@@ -670,7 +672,9 @@ const handleBatchManagerSwitch = (sessionId: string) => {
 .navigation-row {
   display: flex;
   align-items: flex-start;
-  padding-inline-start: var(--session-indent);
+  padding-inline-start: calc(
+    var(--_chat-nav-indent-depth) * var(--chat-nav-session-indent-step, 12px)
+  );
   gap: 2px;
 }
 .navigation-row :deep(.session-item) {

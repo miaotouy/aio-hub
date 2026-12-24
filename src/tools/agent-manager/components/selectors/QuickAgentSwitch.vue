@@ -61,9 +61,13 @@ const getAgentAvatar = (agent: any) => {
       <div
         v-if="visible"
         ref="containerRef"
-        class="quick-agent-switch-container"
+        class="quick-agent-switch-container chat-agent-switch"
         data-overlay-layer
-        :style="{ zIndex, top: `${position.y}px`, left: `${position.x}px` }"
+        :style="{
+          zIndex,
+          '--switch-top': `${position.y}px`,
+          '--switch-left': `${position.x}px`,
+        }"
       >
         <div class="switch-header">
           <span>快捷切换智能体</span>
@@ -74,11 +78,14 @@ const getAgentAvatar = (agent: any) => {
             <span>编辑当前</span>
           </div>
         </div>
-        <div class="agent-list">
+        <div class="agent-list chat-agent-switch-list">
           <div
             v-for="agent in agents"
             :key="agent.id"
-            :class="['agent-item', { active: agent.id === currentAgentId }]"
+            :class="[
+              'agent-item chat-agent-option',
+              { active: agent.id === currentAgentId },
+            ]"
             @click="emit('select', agent.id)"
           >
             <Avatar
@@ -98,13 +105,19 @@ const getAgentAvatar = (agent: any) => {
 <style scoped>
 .quick-agent-switch-container {
   position: fixed;
+  top: var(--switch-top);
+  --switch-x: clamp(8px, var(--switch-left), 100vw - 228px);
+  left: var(--switch-x);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 8px - var(--switch-x)));
   background-color: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   box-shadow: var(--el-box-shadow-light);
-  min-width: 220px;
-  max-height: 400px;
+  min-width: min(220px, calc(100vw - 16px));
+  max-height: min(400px, calc(100vh - var(--switch-top) - 8px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

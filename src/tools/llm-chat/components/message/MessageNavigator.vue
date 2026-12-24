@@ -244,7 +244,8 @@ watch(
     <div
       v-if="showNavigator"
       ref="navigatorElement"
-      class="message-navigator"
+      class="message-navigator chat-navigator chat-scroll-actions"
+      :data-mode="compact ? 'compact' : 'full'"
       :class="{ 'is-compact': compact }"
       @pointerenter="pointerInside = true"
       @pointerleave="leaveNavigator"
@@ -261,13 +262,14 @@ watch(
       >
         <button
           type="button"
-          class="nav-button nav-button-jump"
+          class="nav-button nav-button-jump chat-scroll-action"
+          data-action="scroll-to-top"
           :aria-label="canScrollUp ? '跳转到顶部' : '已在顶部'"
           :disabled="!canScrollUp"
           :class="{ disabled: !canScrollUp }"
           @click="handleScrollToTop"
         >
-          <el-icon :size="14" style="transform: rotate(90deg)">
+          <el-icon :size="14" class="chat-scroll-action-icon">
             <DArrowLeft />
           </el-icon>
         </button>
@@ -287,7 +289,8 @@ watch(
       >
         <button
           type="button"
-          class="nav-button"
+          class="nav-button chat-scroll-action"
+          data-action="scroll-to-prev"
           :aria-label="compact ? '上一条用户消息' : '上一条消息'"
           :disabled="!canScrollUp"
           :class="{ disabled: !canScrollUp }"
@@ -301,7 +304,7 @@ watch(
 
       <nav
         ref="track"
-        class="navigation-points"
+        class="navigation-points chat-navigator-track"
         :aria-label="compact ? '用户消息与压缩历史导航' : '消息与压缩历史导航'"
         @scroll="scrollTrack"
       >
@@ -309,7 +312,12 @@ watch(
           v-for="(point, index) in points"
           :key="point.id"
           type="button"
-          class="navigation-point"
+          class="navigation-point chat-navigator-point"
+          data-action="navigate"
+          :data-kind="point.kind"
+          :data-disabled="
+            point.compression?.enabled === false ? 'true' : undefined
+          "
           :class="[
             `kind-${point.kind}`,
             {
@@ -344,13 +352,15 @@ watch(
         :persistent="false"
       >
         <template #content>
-          <span :id="previewId" class="navigation-preview">{{
-            pointPreview(previewPoint)
-          }}</span>
+          <span
+            :id="previewId"
+            class="navigation-preview chat-navigator-preview"
+            >{{ pointPreview(previewPoint) }}</span
+          >
         </template>
       </el-tooltip>
       <!-- 消息计数器 -->
-      <div class="message-counter">
+      <div class="message-counter chat-navigator-counter">
         <span class="current">{{ currentMessageIndex }}</span>
         <span class="divider">/</span>
         <span class="total">{{ messageCount }}</span>
@@ -370,7 +380,8 @@ watch(
       >
         <button
           type="button"
-          class="nav-button"
+          class="nav-button chat-scroll-action"
+          data-action="scroll-to-next"
           :aria-label="compact ? '下一条用户消息' : '下一条消息'"
           :disabled="!canScrollDown"
           :class="{
@@ -397,7 +408,8 @@ watch(
       >
         <button
           type="button"
-          class="nav-button nav-button-jump"
+          class="nav-button nav-button-jump chat-scroll-action"
+          data-action="scroll-to-bottom"
           aria-label="跳转到底部"
           :disabled="!canScrollDown"
           :class="{
@@ -406,7 +418,7 @@ watch(
           }"
           @click="handleScrollToBottom"
         >
-          <el-icon :size="14" style="transform: rotate(90deg)">
+          <el-icon :size="14" class="chat-scroll-action-icon">
             <DArrowRight />
           </el-icon>
           <span
@@ -430,7 +442,7 @@ watch(
 .navigation-points {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--chat-navigator-point-gap, 2px);
   max-height: min(45vh, 360px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -447,8 +459,8 @@ watch(
   flex-shrink: 0;
   min-height: 18px;
   padding: 4px;
-  color: var(--text-color-light);
-  border-radius: 4px;
+  color: var(--chat-navigator-point-color, var(--text-color-light));
+  border-radius: var(--chat-navigator-point-radius, 4px);
 }
 .navigation-point span {
   display: block;
@@ -483,14 +495,14 @@ watch(
   opacity: 0.25;
 }
 .navigation-point.active {
-  color: var(--primary-color);
+  color: var(--chat-navigator-active-color, var(--primary-color));
 }
 .navigation-point.active span {
   opacity: 1;
 }
 .navigation-point:is(:hover, :focus-visible) {
-  background: var(--hover-bg);
-  outline: 1px solid var(--border-color);
+  background: var(--chat-navigator-point-hover-bg, var(--hover-bg));
+  outline: 1px solid var(--chat-navigator-border-color, var(--border-color));
   outline-offset: -1px;
 }
 .navigation-point:is(:hover, :focus-visible) span {
@@ -510,8 +522,8 @@ watch(
   scrollbar-color: transparent transparent;
 }
 .message-navigator:is(:hover, :focus-within) {
-  background: var(--card-bg);
-  border-color: var(--border-color);
+  background: var(--chat-navigator-bg, var(--card-bg));
+  border-color: var(--chat-navigator-border-color, var(--border-color));
   backdrop-filter: blur(var(--ui-blur));
 }
 
@@ -527,11 +539,11 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 8px 6px;
+  gap: var(--chat-navigator-gap, 6px);
+  padding: var(--chat-navigator-padding, 8px 6px);
 
   border: var(--border-width) solid transparent;
-  border-radius: 16px;
+  border-radius: var(--chat-navigator-radius, 16px);
   background: transparent;
 
   user-select: none;
@@ -554,16 +566,16 @@ watch(
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--text-color-primary);
+  border-radius: var(--chat-scroll-action-radius, 6px);
+  background: var(--chat-scroll-action-bg, var(--el-fill-color-light));
+  color: var(--chat-scroll-action-color, var(--text-color-primary));
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .nav-button:hover:not(.disabled) {
-  background: var(--primary-color);
-  color: white;
+  background: var(--chat-scroll-action-hover-bg, var(--primary-color));
+  color: var(--chat-scroll-action-hover-color, white);
   transform: scale(1.05);
 }
 
@@ -578,14 +590,22 @@ watch(
 
 /* 跳转按钮样式 */
 .nav-button-jump {
-  background: var(--el-fill-color);
-  border: var(--border-width) solid var(--border-color);
+  background: var(--chat-scroll-action-jump-bg, var(--el-fill-color));
+  border: var(--border-width) solid
+    var(--chat-scroll-action-border-color, var(--border-color));
 }
 
 .nav-button-jump:hover:not(.disabled) {
-  background: var(--primary-color);
-  border-color: var(--primary-color);
-  color: white;
+  background: var(--chat-scroll-action-hover-bg, var(--primary-color));
+  border-color: var(
+    --chat-scroll-action-hover-border-color,
+    var(--primary-color)
+  );
+  color: var(--chat-scroll-action-hover-color, white);
+}
+
+.chat-scroll-action-icon {
+  transform: rotate(var(--chat-scroll-action-jump-icon-angle, 90deg));
 }
 
 /* 新消息圆点 */
@@ -595,7 +615,7 @@ watch(
   right: 2px;
   width: 6px;
   height: 6px;
-  background: var(--el-color-danger);
+  background: var(--chat-navigator-unread-color, var(--el-color-danger));
   border-radius: 50%;
   border: 1.5px solid var(--el-bg-color);
   animation: pulse-dot 2s infinite;

@@ -258,6 +258,7 @@ export const useMessageInputStore = defineStore(
     const handleSelectTemporaryModel = async () => {
       const currentSelection = getCurrentModelSelection(temporaryModel);
       const result = await openModelSelectDialog({
+        dialogClass: "chat-model-dialog",
         current: currentSelection,
         initialCapabilities: { embedding: false, rerank: false },
       });
@@ -278,6 +279,7 @@ export const useMessageInputStore = defineStore(
 
       const currentSelection = getCurrentModelSelection(continuationModel);
       const result = await openModelSelectDialog({
+        dialogClass: "chat-model-dialog",
         current: currentSelection,
         initialCapabilities: { embedding: false, rerank: false },
       });

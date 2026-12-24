@@ -25,7 +25,6 @@ import {
   shallowRef,
   defineAsyncComponent,
 } from "vue";
-import { useElementSize } from "@vueuse/core";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { getBranchExportPath } from "@/shared/chat/export-content";
 import type { Asset } from "@/types/asset-management";
@@ -111,8 +110,6 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const chatContentRef = ref<HTMLDivElement>();
-const { width: chatContentWidth } = useElementSize(chatContentRef);
 const chatAreaHeaderRef = ref<InstanceType<typeof ChatAreaHeader>>();
 const messageListRef = ref<InstanceType<typeof MessageList>>();
 const treeGraphRef = ref<InstanceType<typeof FlowTreeGraph>>();
@@ -304,7 +301,7 @@ const contentWidthStyle = computed(() => {
   const maxWidth = settings.value.uiPreferences.contentMaxWidth ?? 800;
   return {
     width: "100%",
-    maxWidth: `${maxWidth}px`,
+    maxWidth: `var(--chat-content-max-width, ${maxWidth}px)`,
     alignSelf: "center",
   };
 });
@@ -474,7 +471,9 @@ defineExpose({
 <template>
   <div
     v-if="isReady"
-    class="chat-area-container"
+    class="chat-area-container chat-area"
+    :data-view="viewMode"
+    :data-detached="props.isDetached"
     tabindex="0"
     @keydown="handleKeyDown"
     @scroll="handleContainerScroll"
@@ -482,20 +481,15 @@ defineExpose({
     <!-- 主内容区 -->
     <div class="main-content">
       <!-- 对话内容区 -->
-      <div
-        ref="chatContentRef"
-        class="chat-content"
-        :class="{ 'has-child-session': fullChild }"
-      >
+      <div class="chat-content" :class="{ 'has-child-session': fullChild }">
         <ChatAreaHeader
           ref="chatAreaHeaderRef"
-          :container-width="chatContentWidth"
           :is-detached="props.isDetached"
           @drag-start="emit('drag-start', $event)"
           @detach="emit('detach')"
         />
 
-        <div v-if="fullChild" class="child-session-banner">
+        <div v-if="fullChild" class="child-session-banner chat-child-banner">
           <el-button
             v-if="parentSession"
             text
@@ -525,7 +519,7 @@ defineExpose({
           embedded
           @choose="ensureChatEntryReady({ promptForModel: true })"
         />
-        <div v-else class="message-list-wrapper">
+        <div v-else class="message-list-wrapper chat-transcript">
           <!-- 根据 viewMode 动态渲染不同的视图 -->
           <template v-if="viewMode === 'linear'">
             <!-- 消息列表 -->
@@ -669,7 +663,7 @@ defineExpose({
 .has-child-session :deep(.chat-header) {
   position: relative;
   flex: none;
-  margin-inline: -12px;
+  margin-inline: calc(-1 * var(--chat-gutter, 12px));
 }
 .has-child-session .message-list-wrapper::before {
   height: 22px;
@@ -745,7 +739,7 @@ defineExpose({
   top: 0;
   left: 0;
   right: 0;
-  height: 60px; /* 渐变的高度 */
+  height: var(--chat-transcript-fade, 60px);
   /* 关键：从 var(--card-bg) 开始渐变，它本身就包含了UI透明度 */
   background: linear-gradient(to bottom, var(--card-bg) 20%, transparent 100%);
   pointer-events: none; /* 允许鼠标事件穿透 */
@@ -754,14 +748,14 @@ defineExpose({
 
 .chat-content {
   flex-direction: column;
-  padding: 0 12px 12px; /* 左右和底部保留边距 */
+  container: chat-content / inline-size;
+  padding: 0 var(--chat-gutter, 12px) var(--chat-bottom-space, 12px);
   /* overflow: hidden; */ /* 解除限制，让 MessageList 可以滚动 */
 }
 
 /* MessageInput 两侧边距，增强层次感 */
 .chat-message-input {
-  margin-left: 8px;
-  margin-right: 8px;
+  margin-inline: var(--chat-input-inset, 8px);
   padding-left: 8px;
   padding-right: 8px;
   flex-shrink: 0; /* 关键：防止输入框被压缩 */

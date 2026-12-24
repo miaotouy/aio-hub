@@ -22,12 +22,14 @@ export interface ModelSelection {
 }
 
 export interface ModelSelectOptions {
+  dialogClass?: string;
   current?: ModelSelection | null;
   initialCapabilities?: Record<string, boolean>;
 }
 
 export const useModelSelectDialog = createGlobalState(() => {
   const isDialogVisible = ref(false);
+  const dialogClass = ref("");
   const currentSelection = ref<ModelSelection | null>(null);
   const initialCapabilities = ref<Record<string, boolean>>({});
 
@@ -39,6 +41,7 @@ export const useModelSelectDialog = createGlobalState(() => {
   const open = (
     options?: ModelSelectOptions
   ): Promise<ModelSelection | null> => {
+    dialogClass.value = options?.dialogClass ?? "";
     currentSelection.value = options?.current || null;
     initialCapabilities.value = options?.initialCapabilities || {};
     isDialogVisible.value = true;
@@ -64,6 +67,7 @@ export const useModelSelectDialog = createGlobalState(() => {
 
   return {
     isDialogVisible,
+    dialogClass,
     currentSelection,
     initialCapabilities,
     open,

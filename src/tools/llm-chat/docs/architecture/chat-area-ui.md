@@ -25,7 +25,7 @@
 
 ### 2.1 `ComponentHeader` 在分离/内嵌模式的差异
 
-- **内嵌模式 (`!isDetached`)**：仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，外壳 [ChatWorkspace.vue](../../components/ChatWorkspace.vue) 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动拖拽分离。窗口尺寸与手柄偏移以整个 `.chat-workspace` 为测量范围，覆盖聊天正文与功能区。
+- **内嵌模式 (`!isDetached`)**：仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)）；传入 `position="inline"` 和 `drag-mode="detach"`，左键按下六点手柄时由 `ChatAreaHeader` emit `drag-start`，外壳 [ChatWorkspace.vue](../../components/ChatWorkspace.vue) 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动拖拽分离。窗口大小取整个 `.chat-workspace`，拖动偏移取按下点相对工作区左上角的位置。主题可以移动手柄或重排顶栏。
 - **分离模式 (`isDetached`)**：始终渲染，传入 `drag-mode="window"`；`ComponentHeader` 的手柄支持原生窗口拖动，头部通过 `-webkit-app-region: drag` 提供窗口拖动区域，交互控件使用 `no-drag`。手柄菜单提供「回归主窗口」与窗口置顶操作。
 - **菜单分离**：内嵌模式下，手柄菜单中的「悬浮窗化」通过 `@detach` 上抛给 [ChatWorkspace.handleDetach](../../components/ChatWorkspace.vue)，由外壳计算工作区尺寸与位置，再调用 `begin_detach_session` 和 `finalize_detach_session` 完成分离。
 
@@ -44,11 +44,19 @@
 
 ### 2.4 响应式收缩策略
 
-[`ChatArea`](../../components/ChatArea.vue) 测量聊天内容区的实际宽度。头部给视图切换、设置和功能区按钮保留空间，智能体、模型、用户档案共享余下宽度；长名称以省略号收尾，头像和图标保留点击区域。聊天区逐渐变窄时，依次隐藏视图文字（≤700px）、模型名（≤560px）、档案名（≤420px）和智能体名（≤300px）。420px 及以下同时收紧按钮间距；仅余图标且一行放不下时，右侧操作整体换行。
+[`ChatArea`](../../components/ChatArea.vue) 在 `.chat-content` 上声明 `container: chat-content / inline-size`，顶栏与视图切换器按容器内容宽度响应。头部给视图切换、设置和功能区按钮保留空间，智能体、模型、用户档案共享余下宽度；长名称以省略号收尾，头像和图标保留点击区域。聊天区逐渐变窄时，依次隐藏视图文字（≤700px）、模型名（≤560px）、档案名（≤420px）和智能体名（≤300px）。420px 及以下同时收紧按钮间距；仅余图标且一行放不下时，右侧操作整体换行。
+
+名称节点保留在 DOM 内，`--chat-topbar-{view,model,profile,agent}-label` 可分别覆盖 `display`。开启标题栏操作后，智能体与模型通过 Teleport 移到标题栏（可用宽度分别达到 220px、380px 时），位置由 `data-location` 标记。
 
 ### 2.5 动态毛玻璃样式
 
 头部 `:style="chatHeaderStyle"` 由 [`chatHeaderStyle` computed](../../components/ChatAreaHeader.vue) 实时生成：以主题 `--card-bg-rgb` 为底色，根据 `settings.uiPreferences.headerBackgroundOpacity` 调用 [`getBlendedBackgroundColor`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再按 `headerBlurIntensity` 设置 `backdrop-filter: blur(...)`。[默认设置](../../../../shared/chat/default-settings.ts)中的不透明度为 `0.3`、模糊强度为 `12px`；组件对缺失值分别回退到 `0.7` 和 `12px`。头部透明度与模糊强度可单独调整。
+
+### 2.6 主题布局与浮层
+
+[夜航电台](../../../../config/css-presets/chat-radio.css) 使用 `--chat-topbar-groups: contents` 把两个分组展开到同一网格。顶栏切到正常文档流时，同步调整 `--chat-message-top-space` 和 `--chat-transcript-fade`。主界面用 `.chat-root`，独立聊天窗从 `.chat-workspace` 开始，独立输入窗从 `.chat-input` 开始。
+
+左栏的 `.chat-nav-item` 放在虚拟列表测量节点内，缩进步长由 `--chat-nav-session-indent-step` 控制。右栏 `.chat-pane` 通过 `data-mode` 和 `data-view` 区分展开方式与当前面板；立绘预览优先读取 `.chat-pane-body` 实测高度。聊天模型选择器通过 `dialogClass` 标记本次打开来源，其他入口沿用通用样式。自定义样式挂在 `body`，让同优先级的规则排在懒加载组件的 `head` 样式之后。具体选择器见[样式覆盖手册](../../../../../docs/user-guide/settings/custom-css.md)。
 
 ## 3. 消息列表与渲染 (Message List & Rendering)
 

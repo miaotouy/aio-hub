@@ -2,12 +2,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
 import { VueDraggableNext } from "vue-draggable-next";
 import { Home, Plus, X, PanelRightClose, GripVertical } from "lucide-vue-next";
 import { useResizable } from "@/composables/useResizable";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
 import {
   MIN_PANE_WIDTH,
+  START_VIEW,
   sharedPanelTypes,
   type ChatPanelDescriptor,
 } from "../../types/workspace";
@@ -33,8 +35,16 @@ function tabTitle(tab: ChatPanelDescriptor) {
   );
 }
 const root = ref<HTMLElement>();
+const body = ref<HTMLElement>();
+const { height: bodyHeight } = useElementSize(body);
+defineExpose({ bodyHeight });
 const tabs = computed(() =>
   workspace.panels.value.filter((p) => p.placement === "pane")
+);
+const viewType = computed(
+  () =>
+    tabs.value.find((tab) => tab.id === workspace.activeView.value)?.type ??
+    START_VIEW
 );
 const orderedTabs = computed({
   get: () => tabs.value,
@@ -123,8 +133,10 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   <aside
     ref="root"
     v-show="visible"
-    class="chat-side-pane"
+    class="chat-side-pane chat-pane"
     :class="{ overlay }"
+    :data-mode="overlay ? 'overlay' : 'split'"
+    :data-view="viewType"
     :style="{ width: `${shownWidth}px` }"
     :role="overlay ? 'dialog' : 'complementary'"
     :aria-modal="overlay || undefined"
@@ -133,16 +145,17 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   >
     <div
       v-if="!overlay"
-      class="pane-resize"
+      class="pane-resize chat-pane-resize"
       role="separator"
       aria-label="调整功能区宽度"
       aria-orientation="vertical"
       @mousedown="startPaneResize"
     />
-    <header class="pane-toolbar">
+    <header class="pane-toolbar chat-pane-toolbar">
       <button
         type="button"
-        class="icon-button"
+        class="icon-button chat-pane-tool"
+        data-action-id="home"
         aria-label="功能起始页"
         :aria-pressed="workspace.activeView.value === 'start'"
         title="功能起始页"
@@ -150,10 +163,14 @@ function navigateTabs(event: KeyboardEvent, index: number) {
       >
         <Home :size="16" />
       </button>
-      <div class="tabs-scroll" role="tablist" aria-label="已打开的功能">
+      <div
+        class="tabs-scroll chat-pane-tabs-scroll"
+        role="tablist"
+        aria-label="已打开的功能"
+      >
         <VueDraggableNext
           v-model="orderedTabs"
-          class="tabs"
+          class="tabs chat-pane-tabs"
           handle=".tab-grip"
           :force-fallback="true"
           :fallback-on-body="true"
@@ -161,13 +178,19 @@ function navigateTabs(event: KeyboardEvent, index: number) {
           <div
             v-for="(tab, index) in tabs"
             :key="tab.id"
-            class="pane-tab"
+            class="pane-tab chat-pane-tab"
+            :data-view="tab.type"
             :class="{ active: workspace.activeView.value === tab.id }"
           >
-            <GripVertical class="tab-grip" :size="12" aria-hidden="true" />
+            <GripVertical
+              class="tab-grip chat-pane-tab-grip"
+              :size="12"
+              aria-hidden="true"
+            />
             <button
               type="button"
               role="tab"
+              class="chat-pane-tab-label"
               :id="`tab-${tab.sourceSessionId}-${tab.id}`"
               :aria-controls="`panel-${tab.sourceSessionId}-${tab.id}`"
               :aria-selected="workspace.activeView.value === tab.id"
@@ -185,7 +208,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
             </button>
             <button
               type="button"
-              class="tab-close"
+              class="tab-close chat-pane-tab-close"
               :aria-label="`关闭${tabTitle(tab)}`"
               @click="workspace.closePanel(tab.id)"
             >
@@ -196,7 +219,8 @@ function navigateTabs(event: KeyboardEvent, index: number) {
       </div>
       <button
         type="button"
-        class="icon-button"
+        class="icon-button chat-pane-tool"
+        data-action-id="add"
         aria-label="打开功能"
         title="打开功能"
         @click="workspace.showStartPage"
@@ -205,7 +229,8 @@ function navigateTabs(event: KeyboardEvent, index: number) {
       </button>
       <button
         type="button"
-        class="icon-button"
+        class="icon-button chat-pane-tool"
+        data-action-id="collapse"
         aria-label="收起功能区"
         title="收起功能区"
         @click="workspace.setExpanded(false)"
@@ -213,13 +238,14 @@ function navigateTabs(event: KeyboardEvent, index: number) {
         <PanelRightClose :size="16" />
       </button>
     </header>
-    <div class="pane-body">
+    <div ref="body" class="pane-body chat-pane-body">
       <ChatSidePaneStartPage v-show="workspace.activeView.value === 'start'" />
       <template v-for="type in sharedPanelTypes" :key="type">
         <div
           v-if="workspace.workspaceUi.value[type]"
           v-show="workspace.activeView.value === type"
-          class="panel-content"
+          class="panel-content chat-pane-panel"
+          :data-view="type"
           role="tabpanel"
           :id="`panel-${workspace.sessionId.value}-${type}`"
           :aria-labelledby="`tab-${workspace.sessionId.value}-${type}`"
@@ -244,7 +270,8 @@ function navigateTabs(event: KeyboardEvent, index: number) {
               sourceId === workspace.sessionId.value &&
               workspace.activeView.value === panel.id
             "
-            class="panel-content"
+            class="panel-content chat-pane-panel"
+            :data-view="panel.type"
             role="tabpanel"
             :id="`panel-${sourceId}-${panel.id}`"
             :aria-labelledby="`tab-${sourceId}-${panel.id}`"
@@ -265,7 +292,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   </aside>
 </template>
 <style scoped>
-.chat-side-pane {
+.chat-pane {
   flex-shrink: 0;
   position: relative;
   z-index: 2;
@@ -273,27 +300,36 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--card-bg);
-  border-left: var(--border-width) solid var(--border-color);
+  background: var(--chat-pane-bg, var(--card-bg));
+  border-left: var(
+    --chat-pane-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-pane-radius, 0);
   box-sizing: border-box;
-  backdrop-filter: blur(var(--ui-blur));
+  backdrop-filter: blur(var(--chat-pane-blur, var(--ui-blur)));
 }
-.chat-side-pane.overlay {
-  background: var(--floating-card-bg);
+.chat-pane:where([data-mode="overlay"]) {
+  background: var(--chat-pane-bg, var(--floating-card-bg));
   position: absolute;
   top: 0;
   right: 0;
   z-index: 20;
-  box-shadow: var(--el-box-shadow-light);
+  box-shadow: var(--chat-pane-overlay-shadow, var(--el-box-shadow-light));
 }
-.pane-toolbar {
-  height: 44px;
+.chat-pane-toolbar {
+  height: var(--chat-pane-toolbar-height, 44px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 6px;
-  border-bottom: var(--border-width) solid var(--border-color);
+  gap: var(--chat-pane-toolbar-gap, 3px);
+  padding: var(--chat-pane-toolbar-padding, 0 6px);
+  background: var(--chat-pane-toolbar-bg, transparent);
+  border-bottom: var(
+    --chat-pane-toolbar-border,
+    var(--border-width) solid var(--border-color)
+  );
+  border-radius: var(--chat-pane-toolbar-radius, 0);
 }
 button {
   font: inherit;
@@ -306,88 +342,107 @@ button:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: -2px;
 }
-.icon-button {
-  width: 28px;
-  height: 28px;
-  border-radius: 5px;
+.chat-pane-tool {
+  width: var(--chat-pane-tool-width, 28px);
+  height: var(--chat-pane-tool-height, 28px);
+  color: var(--chat-pane-tool-color, var(--text-color-light));
+  background: var(--chat-pane-tool-bg, transparent);
+  border-radius: var(--chat-pane-tool-radius, 5px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
 }
-.icon-button:hover,
-.icon-button[aria-pressed="true"] {
-  background: var(--hover-bg);
-  color: var(--primary-color);
+.chat-pane-tool:where(:hover, [aria-pressed="true"]) {
+  background: var(--chat-pane-tool-active-bg, var(--hover-bg));
+  color: var(--chat-pane-tool-active-color, var(--primary-color));
 }
-.tabs-scroll {
+.chat-pane-tabs-scroll {
   flex: 1;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
 }
-.tabs {
+.chat-pane-tabs {
   display: flex;
   width: max-content;
-  min-height: 36px;
+  min-height: var(--chat-pane-tabs-height, 36px);
   align-items: center;
-  gap: 2px;
+  gap: var(--chat-pane-tabs-gap, 2px);
+  padding: var(--chat-pane-tabs-padding, 0);
+  background: var(--chat-pane-tabs-bg, transparent);
+  border-radius: var(--chat-pane-tabs-radius, 0);
 }
-.pane-tab {
+.chat-pane-tab {
   display: flex;
   align-items: center;
-  border-radius: 5px;
-  padding: 0 3px;
-  height: 30px;
-  max-width: 180px;
+  gap: var(--chat-pane-tab-gap, 0);
+  background: var(--chat-pane-tab-bg, transparent);
+  border-radius: var(--chat-pane-tab-radius, 5px);
+  padding: var(--chat-pane-tab-padding, 0 3px);
+  height: var(--chat-pane-tab-height, 30px);
+  max-width: var(--chat-pane-tab-max-width, 180px);
 }
-.pane-tab.active {
-  background: var(--active-bg, var(--hover-bg));
-  color: var(--primary-color);
+.chat-pane-tab:where(:hover) {
+  background: var(
+    --chat-pane-tab-hover-bg,
+    var(--chat-pane-tab-bg, transparent)
+  );
 }
-.pane-tab.active button {
-  color: var(--primary-color);
+.chat-pane-tab:where(.active) {
+  background: var(--chat-pane-tab-active-bg, var(--active-bg, var(--hover-bg)));
+  color: var(--chat-pane-tab-active-color, var(--primary-color));
 }
-.pane-tab [role="tab"] {
-  max-width: 140px;
+.chat-pane-tab:where(.active) button {
+  color: var(--chat-pane-tab-active-color, var(--primary-color));
+}
+.chat-pane-tab-label {
+  max-width: var(--chat-pane-tab-label-max-width, 140px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  padding: 4px;
+  padding: var(--chat-pane-tab-label-padding, 4px);
 }
-.tab-close {
+.chat-pane-tab-close {
   display: flex;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: var(--chat-pane-tab-close-radius, 4px);
 }
-.tab-close:hover {
-  background: var(--hover-bg);
+.chat-pane-tab-close:where(:hover) {
+  background: var(--chat-pane-tab-close-hover-bg, var(--hover-bg));
 }
-.tab-grip {
+.chat-pane-tab-grip {
   cursor: grab;
   flex-shrink: 0;
   color: var(--text-color-light);
 }
-.pane-body,
-.panel-content {
+.chat-pane-body,
+.chat-pane-panel {
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
-.panel-content {
-  height: 100%;
+.chat-pane-body {
+  background: var(--chat-pane-body-bg, transparent);
+  border-radius: var(--chat-pane-body-radius, 0);
 }
-.pane-resize {
+.chat-pane-panel {
+  height: 100%;
+  background: var(--chat-pane-panel-bg, transparent);
+  border-radius: var(--chat-pane-panel-radius, 0);
+}
+.chat-pane-resize {
   position: absolute;
-  left: -3px;
+  left: calc(var(--chat-pane-resize-width, 6px) / -2);
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: var(--chat-pane-resize-width, 6px);
+  background: var(--chat-pane-resize-bg, transparent);
   cursor: col-resize;
   z-index: 5;
 }
-.pane-resize:hover {
-  background: var(--primary-color);
+.chat-pane-resize:where(:hover) {
+  background: var(--chat-pane-resize-hover-bg, var(--primary-color));
 }
 </style>

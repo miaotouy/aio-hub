@@ -31,10 +31,6 @@ import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
  * 提供对话视图和树图视图的切换功能
  */
 
-defineProps<{
-  showLabel?: boolean;
-}>();
-
 const { viewMode } = useLlmChatUiState();
 
 // 当前视图模式的显示信息
@@ -56,12 +52,17 @@ const handleSelect = (mode: "linear" | "force-graph") => {
 </script>
 
 <template>
-  <ElDropdown trigger="click" @command="handleSelect">
-    <div class="view-mode-switcher">
+  <ElDropdown
+    class="chat-topbar-view"
+    popper-class="chat-menu chat-view-menu"
+    trigger="click"
+    @command="handleSelect"
+  >
+    <div class="view-mode-switcher" :aria-label="currentModeInfo.label">
       <ElIcon :size="16">
         <component :is="currentModeInfo.icon" />
       </ElIcon>
-      <span v-if="showLabel" class="mode-label">{{
+      <span class="mode-label chat-topbar-view-name">{{
         currentModeInfo.label
       }}</span>
     </div>
@@ -91,6 +92,15 @@ const handleSelect = (mode: "linear" | "force-graph") => {
 </template>
 
 <style scoped>
+.chat-topbar-view {
+  grid-area: view;
+  -webkit-app-region: no-drag;
+}
+@container chat-content (max-width: 700px) {
+  .mode-label {
+    --_show-view: none;
+  }
+}
 .view-mode-switcher {
   display: flex;
   align-items: center;
@@ -108,15 +118,14 @@ const handleSelect = (mode: "linear" | "force-graph") => {
   background-color: var(--el-fill-color-light);
   color: var(--primary-color);
   border-color: var(--primary-color);
-  transform: translateY(-1px);
 }
 
 .view-mode-switcher:active {
   background-color: var(--el-fill-color);
-  transform: translateY(0);
 }
 
 .mode-label {
+  display: var(--chat-topbar-view-label, var(--_show-view, block));
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;

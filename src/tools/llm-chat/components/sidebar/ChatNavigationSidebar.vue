@@ -63,26 +63,36 @@ defineOptions({ inheritAttrs: false });
 </script>
 
 <template>
-  <div class="right-sidebar">
-    <div class="sidebar-tabs" role="tablist" aria-label="聊天导航">
+  <div class="right-sidebar chat-nav">
+    <div
+      class="sidebar-tabs chat-nav-tabs"
+      role="tablist"
+      aria-label="聊天导航"
+    >
       <button
         role="tab"
+        class="tab-btn chat-nav-tab"
+        data-tab="sessions"
+        :data-active="activeTab === 'sessions'"
         :aria-selected="activeTab === 'sessions'"
-        :class="['tab-btn', { active: activeTab === 'sessions' }]"
+        :class="{ active: activeTab === 'sessions' }"
         @click="activeTab = 'sessions'"
       >
         会话
       </button>
       <button
         role="tab"
+        class="tab-btn chat-nav-tab"
+        data-tab="agents"
+        :data-active="activeTab === 'agents'"
         :aria-selected="activeTab === 'agents'"
-        :class="['tab-btn', { active: activeTab === 'agents' }]"
+        :class="{ active: activeTab === 'agents' }"
         @click="activeTab = 'agents'"
       >
         智能体
       </button>
     </div>
-    <div class="sidebar-content">
+    <div class="sidebar-content chat-nav-pages">
       <SessionsSidebar
         v-if="visitedTabs.has('sessions')"
         v-show="activeTab === 'sessions'"
@@ -102,7 +112,7 @@ defineOptions({ inheritAttrs: false });
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--card-bg);
+  background: var(--chat-nav-bg, var(--card-bg));
 }
 
 .sidebar-tabs {

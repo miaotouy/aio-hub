@@ -68,7 +68,8 @@ function zoom(event: WheelEvent) {
 <template>
   <div
     :class="{ editing, failed }"
-    class="portrait"
+    class="portrait chat-pane-portrait"
+    :data-position="config.order"
     @pointerdown="start"
     @pointermove="move"
     @lostpointercapture="stop"
@@ -77,15 +78,15 @@ function zoom(event: WheelEvent) {
     <span v-if="failed">立绘加载失败，请在聊天工作区重新选图</span>
     <img
       v-else
+      class="chat-pane-portrait-image"
       :key="src"
       :src="src"
       alt=""
       draggable="false"
       @error="failed = true"
       :style="{
-        objectPosition: anchor,
-        transformOrigin: anchor,
-        transform:
+        '--_portrait-config-anchor': anchor,
+        '--_portrait-config-transform':
           'translate(' +
           config.x +
           '%,' +
@@ -93,38 +94,53 @@ function zoom(event: WheelEvent) {
           '%) scale(' +
           config.scale / 100 +
           ')',
-        opacity: config.opacity / 100,
+        '--_portrait-config-opacity': config.opacity / 100,
       }"
     />
   </div>
 </template>
 <style scoped>
-.portrait {
+.chat-pane-portrait {
   position: relative;
   overflow: hidden;
   min-height: 0;
-  mask-image: v-bind(mask);
+  mask-image: var(--chat-pane-portrait-mask, v-bind(mask));
+  background: var(--chat-pane-portrait-bg, transparent);
+  border-radius: var(--chat-pane-portrait-radius, 0);
   user-select: none;
 }
-.portrait.failed {
-  flex-basis: auto !important;
+.chat-pane-portrait.failed {
+  flex-basis: auto;
   mask-image: none;
   font-size: 12px;
   color: var(--text-color-secondary);
   text-align: center;
 }
-.portrait.editing {
+.chat-pane-portrait.editing {
   cursor: grab;
   touch-action: none;
 }
-.portrait.editing:active {
+.chat-pane-portrait.editing:active {
   cursor: grabbing;
 }
-.portrait img {
+.chat-pane-portrait-image {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: var(--chat-pane-portrait-fit, contain);
+  object-position: var(
+    --chat-pane-portrait-anchor,
+    var(--_portrait-config-anchor)
+  );
+  transform-origin: var(
+    --chat-pane-portrait-anchor,
+    var(--_portrait-config-anchor)
+  );
+  transform: var(
+    --chat-pane-portrait-transform,
+    var(--_portrait-config-transform)
+  );
+  opacity: var(--chat-pane-portrait-opacity, var(--_portrait-config-opacity));
   pointer-events: none;
 }
 </style>

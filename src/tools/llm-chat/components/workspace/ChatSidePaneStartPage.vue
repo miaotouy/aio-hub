@@ -103,7 +103,7 @@ const children = computed(() => {
 });
 </script>
 <template>
-  <div class="pane-start">
+  <div class="pane-start chat-pane-start" data-view="start">
     <SidebarPortrait
       v-if="src"
       :src="src"
@@ -112,12 +112,13 @@ const children = computed(() => {
       @adjust="emit('adjust', $event)"
       class="pane-portrait"
       :class="{ above: config.order === 'top' }"
-      :style="{ flexBasis: config.height + '%' }"
+      :style="{ '--_portrait-config-height': config.height + '%' }"
     />
-    <div class="pane-actions" :inert="!!preview">
-      <h3>打开功能</h3>
+    <div class="pane-actions chat-pane-entries" :inert="!!preview">
+      <h3 class="chat-pane-start-title">打开功能</h3>
       <button
-        class="launcher"
+        class="launcher chat-pane-entry"
+        data-view="parameters"
         type="button"
         @click="workspace.openPanel('parameters')"
       >
@@ -131,7 +132,8 @@ const children = computed(() => {
         <ChevronRight :size="16" />
       </button>
       <button
-        class="launcher"
+        class="launcher chat-pane-entry"
+        data-view="tasks"
         type="button"
         @click="workspace.openPanel('tasks')"
       >
@@ -148,7 +150,8 @@ const children = computed(() => {
         <ChevronRight :size="16" />
       </button>
       <button
-        class="launcher"
+        class="launcher chat-pane-entry"
+        data-view="workspace"
         type="button"
         @click="workspace.openPanel('workspace')"
       >
@@ -159,12 +162,17 @@ const children = computed(() => {
         </span>
         <ChevronRight :size="16" />
       </button>
-      <h4>{{ chatPanelDefinitions.companion.title }}</h4>
-      <p v-if="!children.length">当前会话的子任务会显示在这里。</p>
+      <h4 class="chat-pane-start-section">
+        {{ chatPanelDefinitions.companion.title }}
+      </h4>
+      <p v-if="!children.length" class="chat-pane-start-empty">
+        当前会话的子任务会显示在这里。
+      </p>
       <button
         v-for="task in children"
         :key="task.childSessionId"
-        class="launcher"
+        class="launcher chat-pane-entry"
+        data-view="companion"
         type="button"
         @click="
           workspace.openPanel('companion', {
@@ -188,7 +196,7 @@ const children = computed(() => {
   </div>
 </template>
 <style scoped>
-.pane-start {
+.chat-pane-start {
   height: 100%;
   overflow: auto;
   display: flex;
@@ -196,18 +204,26 @@ const children = computed(() => {
   container-type: size;
   box-sizing: border-box;
   color: var(--text-color);
+  background: var(--chat-pane-start-bg, transparent);
+  border-radius: var(--chat-pane-start-radius, 0);
 }
-.pane-actions {
+.chat-pane-entries {
   flex: none;
-  padding: 24px 16px;
+  display: grid;
+  grid-template-columns: repeat(
+    var(--chat-pane-start-columns, 1),
+    minmax(0, 1fr)
+  );
+  gap: var(--chat-pane-start-gap, 0);
+  padding: var(--chat-pane-start-padding, 24px 16px);
 }
 .pane-portrait {
-  flex: 0 1 auto;
-  order: 1;
+  flex: 0 1 var(--chat-pane-portrait-height, var(--_portrait-config-height));
+  order: var(--chat-pane-portrait-order, 1);
   margin-top: auto;
 }
-.pane-portrait.above {
-  order: -1;
+.pane-portrait:where(.above) {
+  order: var(--chat-pane-portrait-order, -1);
   margin: 0;
 }
 @container (max-height:345px) {
@@ -215,46 +231,53 @@ const children = computed(() => {
     display: none;
   }
 }
-h3 {
-  font-size: 16px;
-  margin: 0 0 18px;
+.chat-pane-start-title,
+.chat-pane-start-section,
+.chat-pane-start-empty {
+  grid-column: 1 / -1;
 }
-h4 {
+.chat-pane-start-title {
+  font-size: 16px;
+  margin: var(--chat-pane-start-title-margin, 0 0 18px);
+}
+.chat-pane-start-section {
   font-size: 12px;
   color: var(--text-color-light);
-  margin: 30px 10px 10px;
+  margin: var(--chat-pane-start-section-margin, 30px 10px 10px);
   font-weight: 500;
 }
-p {
+.chat-pane-start-empty {
   font-size: 13px;
   color: var(--text-color-light);
-  margin: 14px 10px;
+  /* Grid item margins do not collapse with the section heading. */
+  margin: var(--chat-pane-start-empty-margin, 4px 10px 14px);
   line-height: 1.7;
 }
-.launcher {
+.chat-pane-entry {
   width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 10px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-color);
+  gap: var(--chat-pane-entry-gap, 12px);
+  padding: var(--chat-pane-entry-padding, 12px 10px);
+  background: var(--chat-pane-entry-bg, transparent);
+  border: var(--chat-pane-entry-border, 1px solid transparent);
+  border-radius: var(--chat-pane-entry-radius, 6px);
+  color: var(--chat-pane-entry-color, var(--text-color));
   text-align: left;
   cursor: pointer;
 }
-.launcher:hover {
-  background: var(--hover-bg);
+.chat-pane-entry:where(:hover) {
+  background: var(--chat-pane-entry-hover-bg, var(--hover-bg));
 }
-.launcher:focus-visible {
+.chat-pane-entry:focus-visible {
   outline: 2px solid var(--primary-color);
 }
-.launcher > svg {
+.chat-pane-entry > svg {
   flex-shrink: 0;
   color: var(--text-color-light);
 }
-.launcher > span {
+.chat-pane-entry > span {
   flex: 1;
   min-width: 0;
 }

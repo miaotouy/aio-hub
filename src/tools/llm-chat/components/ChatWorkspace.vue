@@ -22,6 +22,7 @@ const errorHandler = createModuleErrorHandler("ChatWorkspace");
 const { settings } = useChatSettings();
 const workspace = useChatWorkspace();
 const containerRef = ref<HTMLElement>();
+const paneRef = ref<InstanceType<typeof ChatSidePane>>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
 defineExpose({
   scrollToMessage: (id: string) => chatAreaRef.value?.scrollToMessage(id),
@@ -55,7 +56,9 @@ function revealPane() {
 }
 provide(CHAT_WORKSPACE_CONTEXT, {
   paneWidth,
-  paneBodyHeight: computed(() => Math.max(0, height.value - 44)),
+  paneBodyHeight: computed(
+    () => paneRef.value?.bodyHeight || Math.max(0, height.value - 44)
+  ),
   paneVisible,
   revealPane,
   beforeReattach: workspace.flush,
@@ -66,7 +69,7 @@ const { createResizeHandler } = useWindowResize();
 const handleResizeStart = createResizeHandler("SouthEast");
 
 const handleDragStart = (e: MouseEvent) => {
-  if (props.isDetached) return;
+  if (props.isDetached || e.button !== 0) return;
 
   const headerRef = chatAreaRef.value?.headerRef?.headerRef;
   if (headerRef) {
@@ -77,11 +80,8 @@ const handleDragStart = (e: MouseEvent) => {
       config.width = rect.width;
       config.height = rect.height;
 
-      // 重新计算手柄偏移量，使其相对于整体容器
-      const headerEl = headerRef.$el as HTMLElement;
-      const headerRect = headerEl.getBoundingClientRect();
-      config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-      config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+      config.handleOffsetX = e.clientX - rect.left;
+      config.handleOffsetY = e.clientY - rect.top;
     }
 
     // 应用开发者设置：强制允许原生缩放
@@ -147,6 +147,8 @@ const handleDetach = async () => {
   <div
     ref="containerRef"
     class="chat-workspace"
+    :data-detached="isDetached"
+    :data-pane="paneVisible ? (canSplit ? 'split' : 'overlay') : 'closed'"
     :class="{ 'detached-mode': isDetached }"
   >
     <div
@@ -163,10 +165,11 @@ const handleDetach = async () => {
     />
     <div
       v-if="paneVisible && !canSplit"
-      class="pane-scrim"
+      class="pane-scrim chat-pane-scrim"
       @click="workspace.setExpanded(false)"
     />
     <ChatSidePane
+      ref="paneRef"
       :visible="paneVisible"
       :overlay="!canSplit"
       :width="paneWidth"
@@ -191,7 +194,10 @@ const handleDetach = async () => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: var(--border-width) solid var(--border-color);
+  border: var(
+    --chat-workspace-border,
+    var(--border-width) solid var(--border-color)
+  );
 }
 .workspace-chat {
   flex: 1;

@@ -52,14 +52,7 @@ export interface LlmChatUiState {
 
   // ModelParametersEditor 折叠状态
   basicParamsExpanded: boolean;
-  advancedParamsExpanded: boolean;
   contextManagementExpanded: boolean;
-  contextCompressionExpanded: boolean;
-  cacheOptimizationExpanded: boolean;
-  postProcessingExpanded: boolean;
-  safetySettingsExpanded: boolean;
-  specialFeaturesExpanded: boolean;
-  customParamsExpanded: boolean;
 
   // 会话视图模式
   viewMode: "linear" | "force-graph";
@@ -82,14 +75,7 @@ const defaultUiState: LlmChatUiState = {
   currentAgentId: null,
   presetMessagesExpanded: true,
   basicParamsExpanded: true,
-  advancedParamsExpanded: false,
   contextManagementExpanded: true,
-  contextCompressionExpanded: false,
-  cacheOptimizationExpanded: false,
-  postProcessingExpanded: false,
-  safetySettingsExpanded: false,
-  specialFeaturesExpanded: false,
-  customParamsExpanded: false,
   viewMode: "linear",
   version: "2.0.0",
 };

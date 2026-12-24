@@ -546,7 +546,6 @@ function truncateText(text: string, maxLength: number): string {
   gap: 8px;
   padding: 10px 14px 12px 8px;
   background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   transition:
@@ -554,6 +553,10 @@ function truncateText(text: string, maxLength: number): string {
     background-color 0.2s ease,
     color 0.2s ease,
     opacity 0.2s ease;
+}
+
+.message-card:not(.message-card-compact) {
+  backdrop-filter: blur(var(--ui-blur));
 }
 
 .message-card:hover {
@@ -853,10 +856,12 @@ function truncateText(text: string, maxLength: number): string {
 
 /* 紧凑模式：名称和配置共用中间一列，操作区始终靠右。 */
 .message-card-compact {
+  background: transparent;
+  border-color: transparent;
   align-items: center;
   gap: 6px;
   padding: 6px 10px 6px 6px;
-  min-height: 44px;
+  min-height: 38px;
   box-sizing: border-box;
   border-radius: 6px;
   cursor: pointer;
@@ -884,12 +889,7 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 .message-card-compact:hover {
-  border-color: var(--el-color-primary);
-  background-color: color-mix(
-    in srgb,
-    var(--el-color-primary) 8%,
-    var(--card-bg)
-  );
+  background-color: color-mix(in srgb, var(--el-color-primary) 8%, transparent);
 }
 
 .message-card-compact.disabled .compact-title {

@@ -324,7 +324,14 @@
           </VueDraggableNext>
 
           <div v-if="localMessages.length === 0" class="empty-state">
-            <el-empty description="暂无预设消息，点击上方按钮添加">
+            <el-button
+              v-if="props.compact"
+              text
+              type="primary"
+              @click="handleAddMessage()"
+              >添加第一条消息</el-button
+            >
+            <el-empty v-else description="暂无预设消息，点击上方按钮添加">
               <el-button type="primary" @click="handleAddMessage()"
                 >添加第一条消息</el-button
               >
@@ -1512,19 +1519,19 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
   min-height: 300px;
 }
 
+.agent-preset-editor.compact .messages-container {
+  max-height: min(400px, 40vh);
+}
 .agent-preset-editor.compact .messages-scroll-wrapper {
-  padding: 8px;
+  padding: 0;
 }
 .compact-group-switches {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin-bottom: 8px;
-  padding: 8px;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  padding-bottom: 8px;
+  border-bottom: var(--border-width) solid var(--border-color);
 }
 
 .compact-group-switches-header {
@@ -1548,9 +1555,7 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
   justify-content: space-between;
   gap: 8px;
   min-height: 34px;
-  padding: 6px 8px;
-  border-radius: 4px;
-  background: var(--input-bg);
+  padding: 4px 6px;
 }
 
 .compact-group-switch-row.is-disabled {
@@ -1588,10 +1593,10 @@ async function handleBatchSave(newMessages: ChatMessageNode[]) {
 }
 
 .agent-preset-editor.compact .messages-list {
-  gap: 6px;
+  gap: 2px;
 }
 .agent-preset-editor.compact .empty-state {
-  min-height: 100px;
+  min-height: 40px;
   font-size: 13px;
 }
 

@@ -92,7 +92,7 @@ export function useThinkingControl() {
     return value.thinkingEnabled === true ? "开" : "默认";
   });
   const customParametersHint =
-    "自定义参数生效中，请在参数面板或渠道模型设置中调整";
+    "自定义参数生效中，请在智能体的「模型与生成」或渠道模型设置中调整";
   const description = computed(() => {
     if (resolved.value.source === "custom") return customParametersHint;
     const state = isDefault.value

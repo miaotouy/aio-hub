@@ -79,9 +79,14 @@
 
 共享编辑器位于 [`ModelParametersEditor.vue`](../../../agent-manager/components/parameters/ModelParametersEditor.vue)，由 [`parameterConfigs`](../../../../shared/chat/parameter-config.ts) 驱动单条参数控件，分组、搜索元数据和模型可见性规则集中在 [`parameterEditorConfig.ts`](../../../agent-manager/components/parameters/parameterEditorConfig.ts)。
 
-智能体完整设置页提供「模型参数」「上下文」两页：前者承载模型选择、基础参数、高级参数、安全设置、特殊功能与自定义参数，后者承载上下文管理、压缩、后处理与图片压缩。聊天侧边栏保留全部原有分组和操作入口。两个入口通过 [`useAgentModelContext`](../../../agent-manager/composables/useAgentModelContext.ts) 解析目标智能体的模型、渠道和 Token 上限，并复用同一套参数控件与预算联动。
+聊天侧栏的「生成参数」按模型能力提供输出上限、Temperature、Top P、思考和联网搜索。已启用的 `maxCompletionTokens` 有值且渠道支持时，输出上限编辑该字段。「上下文管理」显示用量、自动裁剪历史和上下文上限。
 
-- 编辑页将 `parameters` 深拷贝到表单草稿，点击保存或切换编辑对象时写入智能体；跨页编辑保留启用列表、嵌套配置和隐藏参数。
+- 「全部参数」打开智能体的「模型与生成」，可调整 Top K、惩罚项、Seed、停止序列、安全设置、思考摘要和自定义参数等。
+- 「压缩与处理」打开「上下文处理」，可调整截断保留字符数、上下文压缩、后处理、缓存优化和图片压缩。
+
+两个入口通过 [`useAgentModelContext`](../../../agent-manager/composables/useAgentModelContext.ts) 解析目标智能体的模型、渠道和 Token 上限，并复用同一套参数控件与预算联动。
+
+- 编辑页将 `parameters` 深拷贝到表单草稿，点击「关闭」或切换编辑对象时写入智能体；跨页编辑保留启用列表、嵌套配置和隐藏参数。
 - 侧边栏即时写入当前智能体。`toolDisplay` 与 `visualGuideline` 随智能体编辑页加载、保存。展示偏好在「回复呈现」和「工具与方法」编辑。
 - 编辑页分组默认展开并独立管理折叠状态；侧边栏沿用聊天 UI 的折叠偏好。`groups` 属性控制展示分组，`presentation` 区分两个入口。
 - 上下文统计通过 `externalStats` 由侧边栏传入；共享编辑器直接消费输入数据。完整设置页只展示配置。
@@ -103,7 +108,7 @@
 
 ### 3.3 思考参数的生效计算与输入区快捷编辑
 
-输入区、生成请求与上下文统计共用 [`parameter-config.ts`](../../../../shared/chat/parameter-config.ts) 中的 `resolveEffectiveThinking()`。调用方传入原始 Agent 参数、会话覆写、请求级 `ThinkingOverride`、目标模型和渠道；解析顺序为自定义参数、请求覆写、会话/Agent、渠道模型 `defaultThinking`、服务端默认。继承值受当前白名单与目标模型能力限制；越界等级回落默认，持久化原值继续保留。模型级 `customParameters` 按实际发包语义参与计算：抽象字段低于显式请求值，原生协议字段覆盖适配器生成值，同名字段由 Agent/会话自定义参数覆盖。自定义参数接管时，控件展示实际值并提示到参数面板或渠道模型设置调整。`applyThinkingOverride()` 根据同一结果构造请求副本并同步白名单。
+输入区、生成请求与上下文统计共用 [`parameter-config.ts`](../../../../shared/chat/parameter-config.ts) 中的 `resolveEffectiveThinking()`。调用方传入原始 Agent 参数、会话覆写、请求级 `ThinkingOverride`、目标模型和渠道；解析顺序为自定义参数、请求覆写、会话/Agent、渠道模型 `defaultThinking`、服务端默认。继承值受当前白名单与目标模型能力限制；越界等级回落默认，持久化原值继续保留。模型级 `customParameters` 按实际发包语义参与计算：抽象字段低于显式请求值，原生协议字段覆盖适配器生成值，同名字段由 Agent/会话自定义参数覆盖。自定义参数接管时，控件展示实际值并提示到「模型与生成」或渠道模型设置调整。`applyThinkingOverride()` 根据同一结果构造请求副本并同步白名单。
 
 常规输入区编辑通过 `useChatParameterActions` 写入 Agent，同时清理当前会话冲突字段并修正启用列表。分离窗口由主窗口代理，并在接受回执中返回 Agent 和会话参数投影。挂载临时模型时，快捷编辑写入会话草稿的 `temporaryThinking`；更换或清除模型会清空该覆写。`reasoningEffort: ""` 与 `thinkingEnabled: null` 表示跳过继承、恢复模型或服务端默认。消息换模型重试沿用继承与目标清洗，并支持请求级 `thinkingOverride`。
 
@@ -130,7 +135,7 @@
 
 ### 3.7 `enabledParameters` 白名单 UI
 
-**没有独立的"启用列表编辑器"面板**，而是把启用/停用开关直接内嵌到每个 [`ParameterItem`](../../../agent-manager/components/parameters/ParameterItem.vue) 的右上角 `el-switch`（受 `hideSwitch` 控制，少数固定项如 `maxContextTokens` 隐藏开关默认启用）。状态由 [`isParameterEnabled()`](../../../agent-manager/components/parameters/ModelParametersEditor.vue) 与 [`toggleParameterEnabled()`](../../../agent-manager/components/parameters/ModelParametersEditor.vue) 双向管理，开关切换会立刻把 key 加入 / 移出 `enabledParameters` 数组；最终发送给 LLM 时由 [`buildEffectiveParameters()`](../../../../shared/chat/parameter-config.ts) 严格按白名单过滤。
+[`ParameterItem`](../../../agent-manager/components/parameters/ParameterItem.vue) 的开关控制参数是否写入 `enabledParameters`。侧栏把布尔参数的启用开关和值合并成「默认 / 开 / 关」：选择「开」或「关」会同时启用该字段并写入布尔值，选择「默认」移除该字段的启用标记，保留已设值。发送请求时由 [`buildEffectiveParameters()`](../../../../shared/chat/parameter-config.ts) 按启用列表过滤。
 
 ### 3.8 `enabledParameters` 智能初始化
 

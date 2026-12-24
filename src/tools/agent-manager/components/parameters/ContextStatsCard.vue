@@ -426,11 +426,7 @@ const compressionPercent = computed(() =>
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin-bottom: 16px;
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  background: var(--card-bg);
+  margin-top: 8px;
   color: var(--text-color-secondary);
   overflow-wrap: anywhere;
 }
@@ -438,22 +434,7 @@ const compressionPercent = computed(() =>
   color: var(--warning-color);
 }
 
-/* 上下文统计卡片 */
-.context-stats-card {
-  margin-bottom: 20px;
-}
-
-/* 汇总卡片布局 */
 .summary-card {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--primary-color) 2%, var(--card-bg)),
-    color-mix(in srgb, var(--primary-color) 1%, var(--card-bg))
-  );
-  backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 12px;
-  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;

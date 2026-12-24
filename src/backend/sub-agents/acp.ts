@@ -1,8 +1,15 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { access, realpath } from "node:fs/promises";
+import { access, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join, relative } from "node:path";
+import {
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { Writable } from "node:stream";
 import { runCapturedProcess } from "../../background-runtime/host/process-runner";
@@ -26,7 +33,7 @@ const refused = () =>
     "无法完成 ACP 请求，请检查适配器安装、登录或原生权限设置。"
   );
 
-type AcpProvider = "claude" | "antigravity";
+type AcpProvider = "claude" | "antigravity" | "dsh";
 const acpLaunch: Record<
   AcpProvider,
   {
@@ -50,6 +57,13 @@ const acpLaunch: Record<
     missing:
       "找不到 Antigravity CLI。请安装 agy，并让 AIO Hub 能从 PATH 找到该程序。",
   },
+  dsh: {
+    program: "dsh",
+    args: ["--profile", "acp"],
+    env: {},
+    missing:
+      "找不到 DeepSeek Harness CLI（dsh）。请安装 @deepseek-ai/dsh，并让 AIO Hub 能从 PATH 找到该程序。",
+  },
 };
 
 export interface AcpPermission {
@@ -62,6 +76,12 @@ export interface AcpPermission {
   completeDetails: boolean;
   approve?: string;
   deny?: string;
+}
+
+interface AcpToolCall {
+  title: string;
+  settled: boolean;
+  rawInput?: unknown;
 }
 
 interface Prompt {
@@ -83,7 +103,187 @@ interface Prompt {
   ) => Promise<ExternalAgentAnswers | undefined>;
 }
 
-function permission(params: Fields, provider: AcpProvider): AcpPermission {
+const fileExists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false
+  );
+
+async function findNodeExecutable(preferredRoot?: string) {
+  const names = process.platform === "win32" ? ["node.exe", "node"] : ["node"];
+  const programFiles = process.env.ProgramFiles;
+  const programFilesX86 = process.env["ProgramFiles(x86)"];
+  const roots = [
+    preferredRoot,
+    programFiles && join(programFiles, "nodejs"),
+    programFilesX86 && join(programFilesX86, "nodejs"),
+    ...(process.env.PATH ?? "").split(delimiter),
+  ];
+  for (const root of roots) {
+    if (!root || !isAbsolute(root)) continue;
+    for (const name of names) {
+      const path = join(root, name);
+      if (await fileExists(path)) return path;
+    }
+  }
+}
+
+async function dshShim(executable: string) {
+  const root = dirname(executable);
+  const packageRoots = [
+    join(root, "node_modules", "@deepseek-ai", "dsh"),
+    join(root, "..", "@deepseek-ai", "dsh"),
+    join(root, "..", "node_modules", "@deepseek-ai", "dsh"),
+  ];
+  for (const packageRoot of packageRoots) {
+    try {
+      const manifest = fields(
+        JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8"))
+      );
+      const bin =
+        typeof manifest.bin === "string"
+          ? manifest.bin
+          : string(fields(manifest.bin).dsh);
+      if (!bin) continue;
+      const entry = resolve(packageRoot, bin);
+      const rel = relative(packageRoot, entry);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel)) continue;
+      if (!(await fileExists(entry))) continue;
+      const node = await findNodeExecutable(root);
+      if (node) return { node, entry };
+    } catch {
+      continue;
+    }
+  }
+}
+
+const invalidDshShim = (path: string) =>
+  new ToolRuntimeError(
+    "ACP_CLI_UNAVAILABLE",
+    "找到 DSH 启动脚本（" +
+      path +
+      "），但无法解析可执行的 Node 入口。请重新安装 @deepseek-ai/dsh，并确认 Node 可从 PATH 找到。"
+  );
+
+function dshPermission(
+  params: Fields,
+  toolCalls: Map<string, AcpToolCall>,
+  project: string
+): AcpPermission {
+  const call = fields(params.toolCall);
+  const options = Array.isArray(params.options)
+    ? params.options.map(fields)
+    : [];
+  const option = (kind: string) =>
+    string(options.find((item) => item.kind === kind)?.optionId) || undefined;
+  const id = string(call.toolCallId);
+  const stored = toolCalls.get(id);
+  const correlated = stored && !stored.settled ? stored : undefined;
+  const input =
+    correlated?.rawInput &&
+    typeof correlated.rawInput === "object" &&
+    !Array.isArray(correlated.rawInput)
+      ? (correlated.rawInput as Fields)
+      : undefined;
+  const rawTitle = correlated?.title || string(call.title).trim();
+  const title = rawTitle.slice(0, 240) || "外部工具请求";
+  const base = {
+    kind: "",
+    title,
+    paths: [] as string[],
+    completePaths: false,
+    completeDetails: false,
+    approve: option("allow_once"),
+    deny: option("reject_once"),
+  };
+  if (!input) return base;
+  const toolName = correlated?.title.toLowerCase();
+  const projectRoot = resolve(project);
+  const resolvePath = (value: unknown) => {
+    const path = string(value);
+    if (!path || path.length > 4096) return "";
+    const absolute = resolve(projectRoot, path);
+    return absolute.length <= 4096 ? absolute : "";
+  };
+  let kind = "";
+  let paths: string[] = [];
+  let command: string | undefined;
+  let change: string | undefined;
+  let completePaths = false;
+  let completeDetails = false;
+  if (toolName === "bash" || toolName === "pwsh") {
+    const raw = string(input.command);
+    if (raw) {
+      const workdir = string(input.workdir);
+      const cwd = resolve(projectRoot, workdir);
+      command = cwd !== projectRoot ? `工作目录：${cwd}\n命令：${raw}` : raw;
+      const permissionMode = string(input.sandbox_permissions);
+      if (permissionMode) command += `\n原生权限：${permissionMode}`;
+      kind = "execute";
+      completeDetails = command.length <= 8000;
+    }
+  } else if (toolName === "read" || toolName === "read_image") {
+    kind = "read";
+    const path = resolvePath(input.file_path);
+    if (path) {
+      paths = [path];
+      completePaths = true;
+      completeDetails = true;
+    }
+  } else if (toolName === "write" || toolName === "edit") {
+    kind = "edit";
+    const path = resolvePath(input.file_path);
+    const content =
+      toolName === "write"
+        ? typeof input.content === "string"
+          ? input.content
+          : undefined
+        : typeof input.old_string === "string" &&
+            typeof input.new_string === "string"
+          ? "原内容：\n" +
+            input.old_string +
+            "\n\n新内容：\n" +
+            input.new_string
+          : undefined;
+    if (path && content !== undefined) {
+      paths = [path];
+      change = content;
+      completePaths = true;
+      completeDetails = content.length <= 8000;
+    }
+  } else if (toolName === "apply_patch") {
+    kind = "edit";
+    if (typeof input.input === "string") change = input.input;
+  } else if (toolName === "glob" || toolName === "grep") {
+    kind = "search";
+    const path = resolvePath(input.path);
+    if (path) {
+      paths = [path];
+      completePaths = true;
+    }
+  } else {
+    return base;
+  }
+  return {
+    kind,
+    title,
+    paths,
+    completePaths,
+    command: command?.slice(0, 8000) || undefined,
+    change: change?.slice(0, 8000) || undefined,
+    completeDetails,
+    approve: base.approve,
+    deny: base.deny,
+  };
+}
+
+function permission(
+  params: Fields,
+  provider: AcpProvider,
+  toolCalls: Map<string, AcpToolCall>,
+  project: string
+): AcpPermission {
+  if (provider === "dsh") return dshPermission(params, toolCalls, project);
   const call = fields(params.toolCall);
   const input = fields(call.rawInput);
   const options = Array.isArray(params.options)
@@ -202,25 +402,46 @@ export class AcpAgent {
 
   async executable() {
     const { program, missing } = acpLaunch[this.provider];
-    const name = process.platform === "win32" ? `${program}.exe` : program;
     const roots = [
       join(homedir(), ".local", "bin"),
       join(homedir(), ".bun", "bin"),
       process.env.APPDATA && join(process.env.APPDATA, "npm"),
       ...(process.env.PATH ?? "").split(delimiter),
     ];
+    const names =
+      process.platform === "win32"
+        ? this.provider === "dsh"
+          ? [`${program}.exe`, `${program}.cmd`, `${program}.bat`]
+          : [`${program}.exe`]
+        : [program];
+    let invalid: string | undefined;
     for (const root of roots) {
       if (!root || !isAbsolute(root)) continue;
-      const path = join(root, name);
-      if (
-        await access(path).then(
-          () => true,
-          () => false
-        )
-      )
+      for (const name of names) {
+        const path = join(root, name);
+        if (!(await fileExists(path))) continue;
+        if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(name)) {
+          if (await dshShim(path)) return path;
+          invalid ??= path;
+          continue;
+        }
         return path;
+      }
     }
+    if (invalid) throw invalidDshShim(invalid);
     throw new ToolRuntimeError("ACP_CLI_UNAVAILABLE", missing);
+  }
+
+  private async launch() {
+    const executable = await this.executable();
+    const { args, env } = acpLaunch[this.provider];
+    if (this.provider !== "dsh") return { executable, args, env };
+    if (/\.(?:cmd|bat)$/i.test(executable)) {
+      const shim = await dshShim(executable);
+      if (!shim) throw invalidDshShim(executable);
+      return { executable: shim.node, args: [shim.entry, ...args], env };
+    }
+    return { executable, args, env };
   }
 
   private async connect<T>(
@@ -230,8 +451,7 @@ export class AcpAgent {
     signal?: AbortSignal,
     handleMessage?: (message: Fields, send: Send) => boolean
   ) {
-    const executable = await this.executable();
-    const { args, env } = acpLaunch[this.provider];
+    const { executable, args, env } = await this.launch();
     signal?.throwIfAborted();
     const pending = new Map<
       number,
@@ -354,7 +574,7 @@ export class AcpAgent {
   async prompt(input: Prompt) {
     input.signal.throwIfAborted();
     const transport = new AbortController();
-    const toolCalls = new Map<string, { title: string; settled: boolean }>();
+    const toolCalls = new Map<string, AcpToolCall>();
     let lastPlan = "";
     const reportTool = (update: Fields) => {
       const id = string(update.toolCallId);
@@ -365,7 +585,17 @@ export class AcpAgent {
       if (!title) return;
       const { status } = update;
       const settled = status === "completed" || status === "failed";
-      if (id) toolCalls.set(id, { title, settled });
+      if (id)
+        toolCalls.set(id, {
+          title,
+          settled,
+          rawInput:
+            this.provider === "dsh" && !settled
+              ? update.rawInput !== undefined
+                ? update.rawInput
+                : previous?.rawInput
+              : undefined,
+        });
       if (!settled) {
         if (update.sessionUpdate === "tool_call" && !previous)
           input.onActivity("tool", title);
@@ -403,6 +633,7 @@ export class AcpAgent {
       input.onActivity("plan", plan);
     };
     const clientRequests = new Map<string | number, AbortController>();
+    const seenPermissionRequests = new Set<string | number>();
     let sessionId = input.sessionId;
     let active = false;
     let answer = "";
@@ -440,7 +671,8 @@ export class AcpAgent {
         input.onSession(sessionId);
       }
       input.signal.throwIfAborted();
-      await request("session/set_mode", { sessionId, modeId: "default" });
+      if (this.provider !== "dsh")
+        await request("session/set_mode", { sessionId, modeId: "default" });
       input.signal.throwIfAborted();
       active = true;
       input.onReady();
@@ -516,18 +748,27 @@ export class AcpAgent {
         message.method === "session/request_permission" &&
         (typeof id === "number" || typeof id === "string")
       ) {
+        if (this.provider === "dsh" && seenPermissionRequests.has(id))
+          return true;
         if (
           !active ||
           params.sessionId !== sessionId ||
           input.signal.aborted ||
           clientRequests.has(id)
         ) {
+          if (this.provider === "dsh") seenPermissionRequests.add(id);
           send({ id, result: { outcome: { outcome: "cancelled" } } });
           return true;
         }
         const controller = new AbortController();
         clientRequests.set(id, controller);
-        const details = permission(params, this.provider);
+        if (this.provider === "dsh") seenPermissionRequests.add(id);
+        const details = permission(
+          params,
+          this.provider,
+          toolCalls,
+          input.project
+        );
         void input
           .decide(details, controller.signal)
           .then(

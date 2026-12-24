@@ -298,7 +298,10 @@ it("reads a Codex rollout across a long record that is still being written", asy
     await writeFile(rollout, start + large);
     const after = await codex.end(session);
     expect(after).toBe(Buffer.byteLength(start));
-    expect(await codex.read(session, after)).toEqual({ events: [], next: after });
+    expect(await codex.read(session, after)).toEqual({
+      events: [],
+      next: after,
+    });
 
     await appendFile(rollout, "\n" + record({ type: "task_complete" }) + "\n");
     const reply = await codex.read(session, after);
@@ -822,7 +825,10 @@ describe("Codex Desktop task settlement", () => {
         activities: activities.slice(-5),
       });
 
-      const pending = await owner.ask(args, { ...context, taskId: "cancel-op" });
+      const pending = await owner.ask(args, {
+        ...context,
+        taskId: "cancel-op",
+      });
       const pendingId = JSON.parse(pending.result).taskId;
       const pendingInput = queue.mock.calls[1][2];
       page.push(
@@ -1020,16 +1026,20 @@ it("edits queued work and only sends an interrupt follow-up after cancellation",
 it.each([
   ["claude-acp", "claude", "claude-agent-acp"],
   ["agy-acp", "antigravity", "agy"],
+  ["dsh-acp", "dsh", "dsh"],
 ] as const)(
   "routes an escalated %s request only through the owning workbench session",
   async (runtime, provider, executable) => {
     const root = await mkdtemp(join(tmpdir(), "aio-acp-approval-"));
     const acp = new AcpAgent(provider);
     vi.spyOn(acp, "executable").mockResolvedValue(executable);
-    const reviewContext = vi.fn(async () => ({
-      action: "escalate",
-      reason: "请确认是否覆盖现有文件。",
-    }));
+    const reviewContext = vi.fn(async () => {
+      if (provider === "dsh") throw new Error("Approval model unavailable");
+      return {
+        action: "escalate",
+        reason: "请确认是否覆盖现有文件。",
+      };
+    });
     const backend = {
       toolApprovalPolicy: { reviewContext },
     } as unknown as BackendServices;
@@ -1059,7 +1069,8 @@ it.each([
       undefined,
       undefined,
       provider === "claude" ? acp : undefined,
-      provider === "antigravity" ? acp : undefined
+      provider === "antigravity" ? acp : undefined,
+      provider === "dsh" ? acp : undefined
     );
     owner.start();
     try {
@@ -1077,7 +1088,7 @@ it.each([
       const create = () =>
         call("externalAgents.link", {
           project: root,
-          executor: "ACP",
+          executor: provider === "dsh" ? "DSH" : "ACP",
           runtime,
         });
       const [link, otherLink] = await Promise.all([create(), create()]);
@@ -1094,7 +1105,9 @@ it.each([
         ]);
         expect(page.approvals?.[0].taskId).toBe(receipt.taskId);
         expect(page.approvals?.[0].reviewReason).toBe(
-          "请确认是否覆盖现有文件。"
+          provider === "dsh"
+            ? "审批模型暂时不可用，请人工确认。"
+            : "请确认是否覆盖现有文件。"
         );
         return page.approvals![0].id;
       });
@@ -1368,3 +1381,421 @@ it.each([
     }
   }
 );
+
+function fakeDshProcess(
+  nativeId: string,
+  onPrompt: (
+    id: number,
+    params: Record<string, unknown>,
+    deliver: (frame: object) => void,
+    onResponse: (id: number, handler: () => void) => void
+  ) => void
+) {
+  const requests: Array<{ method: string; params: Record<string, unknown> }> =
+    [];
+  const responses: Array<{ id: number; result?: unknown }> = [];
+  const handlers = new Map<number, () => void>();
+  const runProcess = vi
+    .spyOn(processRunner, "runCapturedProcess")
+    .mockImplementation(async (_executable, _args, options) => {
+      const deliver = (frame: object) =>
+        options.onStdoutChunk?.(
+          Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n")
+        );
+      const stdin = new Writable({
+        write(bytes, _encoding, complete) {
+          const message = JSON.parse(bytes.toString()) as {
+            id?: number;
+            method?: string;
+            params?: Record<string, unknown>;
+            result?: unknown;
+          };
+          if (message.method) {
+            const params = message.params ?? {};
+            requests.push({ method: message.method, params });
+            if (message.method === "initialize")
+              deliver({
+                id: message.id,
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: {
+                    sessionCapabilities: { list: {}, resume: {} },
+                  },
+                },
+              });
+            else if (message.method === "session/new")
+              deliver({ id: message.id, result: { sessionId: nativeId } });
+            else if (message.method === "session/set_mode")
+              deliver({
+                id: message.id,
+                error: { code: -32601, message: "Method not found" },
+              });
+            else if (message.method === "session/prompt")
+              onPrompt(message.id!, params, deliver, (id, handler) =>
+                handlers.set(id, handler)
+              );
+          } else if (typeof message.id === "number") {
+            responses.push({ id: message.id, result: message.result });
+            handlers.get(message.id)?.();
+            handlers.delete(message.id);
+          }
+          complete();
+        },
+      });
+      return new Promise((resolve, reject) => {
+        stdin.once("finish", () =>
+          resolve({ exitCode: 0, stdout: "", stderr: "" })
+        );
+        stdin.once("error", reject);
+        options.onStdin?.(stdin);
+      });
+    });
+  return { runProcess, requests, responses };
+}
+
+it("dispatches a source Chat request to DSH and delivers its result once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aio-dsh-dispatch-"));
+  const nativeId = "dsh-source-session";
+  const dsh = new AcpAgent("dsh");
+  vi.spyOn(dsh, "executable").mockResolvedValue("dsh");
+  const fake = fakeDshProcess(nativeId, (id, params, deliver) => {
+    const prompt = params.prompt as Array<{ text: string }>;
+    deliver({
+      method: "session/update",
+      params: {
+        sessionId: nativeId,
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: `收到：${prompt[0].text}` },
+        },
+      },
+    });
+    deliver({ id, result: { stopReason: "end_turn" } });
+  });
+  const deliverExternal = vi.fn(async () => true);
+  const backend = {
+    agents: { get: async () => ({ id: "agent" }) },
+    sessions: {
+      get: async () => ({ index: { id: "source" } }),
+      generations: {
+        get: async () => ({
+          id: "generation",
+          operationId: "generation-op",
+          sessionId: "source",
+          nodeIds: ["dispatch"],
+        }),
+      },
+      subAgents: {
+        ownerOfGeneration: async () => undefined,
+        deliverExternal,
+      },
+    },
+    chatSessions: { resourceRuns: () => [], reconcile: async () => {} },
+    withRepositoryAccess: async (run: () => Promise<unknown>) => run(),
+  } as unknown as BackendServices;
+  const owner = new ExternalAgentRuntime(
+    root,
+    backend,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    dsh
+  );
+  owner.start();
+  try {
+    const call = <K extends keyof ExternalAgentRpc>(
+      method: K,
+      params: ExternalAgentRpc[K]["params"]
+    ) => owner.call(method, params) as Promise<ExternalAgentRpc[K]["result"]>;
+    const link = (await call("externalAgents.link", {
+      project: root,
+      executor: "DSH",
+      runtime: "dsh-acp",
+    })) as ExternalAgentLink;
+    const context = {
+      agent: { id: "agent" },
+      chatSessionId: "source",
+      chatGenerationId: "generation",
+      taskId: "tool-task",
+      signal: new AbortController().signal,
+    } as ToolCallContext;
+    const args = { agentId: `dsh-acp-${link.id}`, message, mode: "background" };
+    await expect(owner.ask(args, context)).rejects.toMatchObject({
+      code: "EXTERNAL_DISPATCH_DENIED",
+    });
+    await call("externalAgents.permission", {
+      linkId: link.id,
+      permission: { sourceSessionId: "source", agentId: "agent" },
+    });
+    expect(await owner.available(context)).toEqual([
+      expect.objectContaining({ id: `dsh-acp-${link.id}`, name: "DSH" }),
+    ]);
+    const accepted = await owner.ask(args, context);
+    expect(accepted.executionMetadata).toMatchObject({
+      externalAgentTask: {
+        linkId: link.id,
+        executor: "DSH",
+        runtime: "dsh-acp",
+      },
+    });
+    const taskId = (JSON.parse(accepted.result) as { taskId: string }).taskId;
+    expect(JSON.parse((await owner.ask(args, context)).result).taskId).toBe(
+      taskId
+    );
+    await vi.waitFor(() => expect(deliverExternal).toHaveBeenCalledTimes(1), {
+      timeout: 4500,
+      interval: 50,
+    });
+    expect(deliverExternal).toHaveBeenCalledWith({
+      taskId,
+      sessionId: "source",
+      dispatchNodeId: "dispatch",
+      executor: "DSH",
+      text: `DSH 下游任务已完成\n收到：${message}`,
+    });
+    expect(
+      fake.requests.filter((item) => item.method === "session/prompt")
+    ).toHaveLength(1);
+  } finally {
+    await owner.shutdown();
+    fake.runProcess.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("correlates DSH permission decisions with ordered tool_call commands", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aio-dsh-permission-"));
+  const nativeId = "dsh-permission-session";
+  const dsh = new AcpAgent("dsh");
+  vi.spyOn(dsh, "executable").mockResolvedValue("dsh");
+  const options = [
+    { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+    { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+  ];
+  const fake = fakeDshProcess(nativeId, (id, _params, deliver, onResponse) => {
+    const request = (callId: string, command: string, permissionId: number) => {
+      deliver({
+        method: "session/update",
+        params: {
+          sessionId: nativeId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: callId,
+            title: "pwsh",
+            kind: "other",
+            status: "in_progress",
+            rawInput: { command },
+          },
+        },
+      });
+      deliver({
+        id: permissionId,
+        method: "session/request_permission",
+        params: {
+          sessionId: nativeId,
+          toolCall: { toolCallId: callId },
+          options,
+        },
+      });
+    };
+    request("call-allow", "Set-Content note.txt 'one'", 401);
+    onResponse(401, () => request("call-reject", "Remove-Item note.txt", 402));
+    onResponse(402, () => {
+      deliver({
+        method: "session/update",
+        params: {
+          sessionId: nativeId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "DSH 决策完成" },
+          },
+        },
+      });
+      deliver({ id, result: { stopReason: "end_turn" } });
+    });
+  });
+  const owner = new ExternalAgentRuntime(
+    root,
+    {} as BackendServices,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    dsh
+  );
+  owner.start();
+  try {
+    const call = <K extends keyof ExternalAgentRpc>(
+      method: K,
+      params: ExternalAgentRpc[K]["params"]
+    ) => owner.call(method, params) as Promise<ExternalAgentRpc[K]["result"]>;
+    const link = (await call("externalAgents.link", {
+      project: root,
+      executor: "DSH",
+      runtime: "dsh-acp",
+    })) as ExternalAgentLink;
+    const receipt = await call("externalAgents.send", {
+      linkId: link.id,
+      operationId: crypto.randomUUID(),
+      message: "Update note.txt",
+    });
+    const read = () => call("externalAgents.read", { linkId: link.id });
+    const firstApproval = await vi.waitFor(async () => {
+      const page = await read();
+      expect(page.receipts).toMatchObject([
+        { taskId: receipt.taskId, status: "awaiting_approval" },
+      ]);
+      expect(page.approvals).toHaveLength(1);
+      expect(page.approvals![0]).toMatchObject({
+        command: "Set-Content note.txt 'one'",
+        canApprove: true,
+      });
+      return page.approvals![0].id;
+    });
+    expect(fake.responses).toEqual([]);
+    await call("externalAgents.decide", {
+      linkId: link.id,
+      approvalId: firstApproval,
+      decision: "approve",
+    });
+    const secondApproval = await vi.waitFor(async () => {
+      const page = await read();
+      expect(page.approvals).toHaveLength(1);
+      expect(page.approvals![0]).toMatchObject({
+        command: "Remove-Item note.txt",
+        canApprove: true,
+      });
+      return page.approvals![0].id;
+    });
+    await call("externalAgents.decide", {
+      linkId: link.id,
+      approvalId: secondApproval,
+      decision: "deny",
+    });
+    await vi.waitFor(async () => {
+      const page = await read();
+      expect(page.approvals).toEqual([]);
+      expect(
+        page.receipts.find((item) => item.taskId === receipt.taskId)
+      ).toMatchObject({ status: "completed" });
+      expect(page.events).toContainEqual(
+        expect.objectContaining({
+          taskId: receipt.taskId,
+          kind: "assistant",
+          text: "DSH 决策完成",
+        })
+      );
+    });
+    expect(fake.responses.map(({ id, result }) => [id, result])).toEqual([
+      [401, { outcome: { outcome: "selected", optionId: "allow-once" } }],
+      [402, { outcome: { outcome: "selected", optionId: "reject-once" } }],
+    ]);
+  } finally {
+    await owner.shutdown();
+    fake.runProcess.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("cancels a pending DSH permission request with the managed turn", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aio-dsh-cancel-"));
+  const nativeId = "dsh-cancel-session";
+  const dsh = new AcpAgent("dsh");
+  vi.spyOn(dsh, "executable").mockResolvedValue("dsh");
+  const fake = fakeDshProcess(nativeId, (id, _params, deliver, onResponse) => {
+    deliver({
+      method: "session/update",
+      params: {
+        sessionId: nativeId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "call-cancel",
+          title: "pwsh",
+          kind: "other",
+          status: "in_progress",
+          rawInput: { command: "Remove-Item important.txt" },
+        },
+      },
+    });
+    deliver({
+      id: 601,
+      method: "session/request_permission",
+      params: {
+        sessionId: nativeId,
+        toolCall: { toolCallId: "call-cancel" },
+        options: [
+          { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
+          { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+        ],
+      },
+    });
+    onResponse(601, () => deliver({ id, result: { stopReason: "cancelled" } }));
+  });
+  const owner = new ExternalAgentRuntime(
+    root,
+    {} as BackendServices,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    dsh
+  );
+  owner.start();
+  try {
+    const call = <K extends keyof ExternalAgentRpc>(
+      method: K,
+      params: ExternalAgentRpc[K]["params"]
+    ) => owner.call(method, params) as Promise<ExternalAgentRpc[K]["result"]>;
+    const link = (await call("externalAgents.link", {
+      project: root,
+      executor: "DSH",
+      runtime: "dsh-acp",
+    })) as ExternalAgentLink;
+    const receipt = await call("externalAgents.send", {
+      linkId: link.id,
+      operationId: crypto.randomUUID(),
+      message: "Remove important.txt",
+    });
+    const read = () => call("externalAgents.read", { linkId: link.id });
+    const approvalId = await vi.waitFor(async () => {
+      const page = await read();
+      expect(page.receipts).toMatchObject([
+        { taskId: receipt.taskId, status: "awaiting_approval" },
+      ]);
+      expect(page.approvals).toHaveLength(1);
+      expect(page.approvals![0]).toMatchObject({
+        command: "Remove-Item important.txt",
+      });
+      return page.approvals![0].id;
+    });
+    expect(
+      await call("externalAgents.stop", {
+        linkId: link.id,
+        taskId: receipt.taskId,
+      })
+    ).toEqual({ status: "cancelled" });
+    expect(fake.requests.map((item) => item.method)).toContain(
+      "session/cancel"
+    );
+    expect(fake.responses).toEqual([
+      { id: 601, result: { outcome: { outcome: "cancelled" } } },
+    ]);
+    const page = await read();
+    expect(page.approvals).toEqual([]);
+    expect(
+      page.receipts.find((item) => item.taskId === receipt.taskId)
+    ).toMatchObject({ status: "cancelled" });
+    await expect(
+      call("externalAgents.decide", {
+        linkId: link.id,
+        approvalId,
+        decision: "approve",
+      })
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  } finally {
+    await owner.shutdown();
+    fake.runProcess.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -106,7 +106,7 @@ const approvalSettings = (
 };
 export const isExternalAgentId = (id: unknown): id is string =>
   typeof id === "string" &&
-  ["codex-", "claude-managed-", "claude-acp-", "agy-acp-"].some(
+  ["codex-", "claude-managed-", "claude-acp-", "agy-acp-", "dsh-acp-"].some(
     (prefix) => id.startsWith(prefix) && codexId.test(id.slice(prefix.length))
   );
 const runtimeKind = (value: unknown): ExternalAgentRuntimeKind => {
@@ -115,7 +115,8 @@ const runtimeKind = (value: unknown): ExternalAgentRuntimeKind => {
     value === "claude-managed" ||
     value === "claude-background" ||
     value === "claude-acp" ||
-    value === "agy-acp"
+    value === "agy-acp" ||
+    value === "dsh-acp"
   )
     return value;
   return invalid("请选择支持的外部执行方式。");
@@ -324,12 +325,14 @@ export class ExternalAgentRuntime {
     private codex = new CodexDesktop(),
     private claude = new ClaudeCode(),
     private acp = new AcpAgent("claude"),
-    private antigravity = new AcpAgent("antigravity")
+    private antigravity = new AcpAgent("antigravity"),
+    private dsh = new AcpAgent("dsh")
   ) {}
 
   private acpFor(kind?: ExternalAgentRuntimeKind) {
     if (kind === "claude-acp") return this.acp;
     if (kind === "agy-acp") return this.antigravity;
+    if (kind === "dsh-acp") return this.dsh;
   }
 
   start() {

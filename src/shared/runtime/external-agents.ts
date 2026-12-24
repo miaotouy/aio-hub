@@ -1,7 +1,12 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 export type ExternalAgentRuntimeKind =
-  "codex" | "claude-managed" | "claude-background" | "claude-acp" | "agy-acp";
+  | "codex"
+  | "claude-managed"
+  | "claude-background"
+  | "claude-acp"
+  | "agy-acp"
+  | "dsh-acp";
 interface ExternalAgentCapabilities {
   session: "create" | "discover" | "create-or-discover";
   nextMessage: "local-queue" | "codex-queue" | "terminal";
@@ -49,6 +54,13 @@ const EXTERNAL_AGENT_CAPABILITIES: Record<
     native: "resume",
     approval: "workbench",
   },
+  "dsh-acp": {
+    session: "create",
+    nextMessage: "local-queue",
+    stop: "turn",
+    native: "none",
+    approval: "workbench",
+  },
 };
 
 export function externalAgentCapabilities(
@@ -62,6 +74,7 @@ export function externalAgentRuntimeName(
 ) {
   if (kind === "codex") return "Codex Desktop";
   if (kind === "agy-acp") return "Antigravity";
+  if (kind === "dsh-acp") return "DSH";
   return "Claude Code";
 }
 export type ExternalNativeState =

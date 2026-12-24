@@ -393,6 +393,16 @@ export class AgentRepository {
       })
     );
   }
+  private inspectProjection(record: RecordFile, raw: string | null) {
+    const { id } = record;
+    return inspectJsonProjection(
+      this.projectionPath(id),
+      raw,
+      record,
+      (digest) =>
+        this.optional(`agent-manager/repository-backups/${id}/${digest}.json`)
+    );
+  }
   private async migrateSavedDocument(record: RecordFile, shortId: string) {
     if (!record.document) return;
     const { id } = record;
@@ -405,13 +415,7 @@ export class AgentRepository {
       return;
     }
     const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
-    const { state, observed } = await inspectJsonProjection(
-      this.projectionPath(id),
-      raw,
-      record,
-      (digest) =>
-        this.optional(`agent-manager/repository-backups/${id}/${digest}.json`)
-    );
+    const { state, observed } = await this.inspectProjection(record, raw);
     // Preserve an external edit and still accept the migration in the repository.
     const next = {
       ...record,
@@ -1021,18 +1025,28 @@ export class AgentRepository {
           missing: false,
           removed: false as const,
         };
-      this.compare(record, command.expectedRevision);
-      if (!record) return fail("AGENT_NOT_FOUND", "智能体已删除");
+      if (!record?.document) return fail("AGENT_NOT_FOUND", "智能体已删除");
       const raw = await this.optional(
         `agent-manager/agents/${command.id}/agent.json`
       );
       if (raw === null)
         return { agent: null, missing: true, removed: false as const };
+      const { state, observed } = await this.inspectProjection(record, raw);
+      // A plain reload of an already published file is a read, even for a stale window.
+      // Accepting a preview or importing an external edit still pins the reviewed revision.
+      if (state !== "current" || command.expectedFileHash !== undefined)
+        this.compare(record, command.expectedRevision);
       if (
         command.expectedFileHash !== undefined &&
-        hash(raw) !== command.expectedFileHash
+        observed !== command.expectedFileHash
       )
         fail("AGENT_EXTERNAL_CHANGED", "文件再次发生变化，请核对最新内容");
+      if (state === "current")
+        return {
+          agent: this.snapshot(record),
+          missing: false,
+          removed: false as const,
+        };
       const agent = await this.normalize(raw, command.id);
       agent.shortId =
         this.shortIds.identities.get(command.id)?.shortId ??

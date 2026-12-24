@@ -472,6 +472,36 @@ describe("Agent authoritative repository", () => {
       repositoryRevision: 2,
     });
   });
+  it("reloads a published file from a stale window but still checks real imports and previews", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const preview = await repository.previewFile("agent-1");
+    await save(repository, { ...preview.document, name: "Latest" });
+    const refresh = (expectedRevision: number, expectedFileHash?: string) =>
+      repository.refreshFile({
+        id: "agent-1",
+        operationId: crypto.randomUUID(),
+        expectedRevision,
+        expectedFileHash,
+      });
+    for (const revision of [1, 2]) {
+      expect((await refresh(revision)).agent).toMatchObject({
+        name: "Latest",
+        repositoryRevision: 2,
+      });
+    }
+    await expect(refresh(1, preview.fileHash)).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    await put("agent-manager/agents/agent-1/agent.json", {
+      ...fixture(),
+      name: "External",
+    });
+    await expect(refresh(1)).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    expect((await repository.get("agent-1"))?.name).toBe("Latest");
+  });
   it("imports external edits explicitly with CAS and retains canonical data when the projection is missing", async () => {
     const repository = new AgentRepository(root);
     await save(repository, fixture());

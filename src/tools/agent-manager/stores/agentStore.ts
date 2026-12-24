@@ -623,11 +623,18 @@ export const useAgentStore = defineStore("llmChatAgent", {
      * 更新智能体的最后使用时间
      */
     updateLastUsed(agentId: string): void {
-      const agent = this.agents.find((a) => a.id === agentId);
-      if (agent) {
-        agent.lastUsedAt = getLocalISOString();
-        this.persistAgent(agent);
-      }
+      if (!this.getAgentById(agentId)) return;
+      // 仅在保存成功后更新时间，避免旧窗口因这次自动写入被识别成有草稿。
+      const lastUsedAt = getLocalISOString();
+      void this.saveAgentDraft(agentId, () => ({ lastUsedAt })).catch(
+        (error) => {
+          if (error?.code === "AGENT_REVISION_CONFLICT") {
+            void this.loadAgents(true);
+            return;
+          }
+          logger.warn("智能体最近使用时间更新失败", { agentId, error });
+        }
+      );
     },
 
     /**

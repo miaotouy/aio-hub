@@ -15,8 +15,13 @@
 -->
 
 <script setup lang="ts">
-import { computed, inject, ref } from "vue";
-import { ElTooltip, ElIcon } from "element-plus";
+import { computed, inject, nextTick, ref, shallowRef } from "vue";
+import {
+  ElTooltip,
+  ElIcon,
+  ElDropdown,
+  type DropdownInstance,
+} from "element-plus";
 import {
   UserRoundPlus,
   Settings2,
@@ -36,6 +41,9 @@ import {
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useChatAreaContext } from "../composables/useChatAreaContext";
 import ViewModeSwitcher from "./message/ViewModeSwitcher.vue";
+import ChatAgentActionDialogs from "./ChatAgentActionDialogs.vue";
+import AgentActionMenuItems from "@/tools/agent-manager/components/management/AgentActionMenuItems.vue";
+import { useAgentPresetUpdates } from "@/tools/agent-manager/composables/useAgentPresetUpdates";
 import QuickAgentSwitch from "@/tools/agent-manager/components/selectors/QuickAgentSwitch.vue";
 import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
 import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
@@ -97,7 +105,26 @@ const agentInfoRef = ref<HTMLElement | null>(null);
 const isAgentSwitchVisible = ref(false);
 const agentSwitchPosition = ref({ x: 0, y: 0 });
 
+const { updates: presetUpdates } = useAgentPresetUpdates();
+const agentActions = ref<InstanceType<typeof ChatAgentActionDialogs>>();
+const agentMenu = ref<DropdownInstance>();
+const menuTarget = shallowRef<{
+  id: string;
+  getBoundingClientRect: () => DOMRect;
+}>();
+async function openAgentMenu({ clientX, clientY }: MouseEvent) {
+  if (!currentAgent.value) return;
+  isAgentSwitchVisible.value = false;
+  menuTarget.value = {
+    id: currentAgent.value.id,
+    getBoundingClientRect: () => new DOMRect(clientX, clientY, 0, 0),
+  };
+  await nextTick();
+  agentMenu.value?.handleOpen();
+}
+
 const handleAgentInfoClick = (e: MouseEvent) => {
+  agentMenu.value?.handleClose();
   const rect = agentInfoRef.value?.getBoundingClientRect();
   if (rect) {
     agentSwitchPosition.value = {
@@ -179,7 +206,8 @@ defineExpose({ headerRef });
       <Teleport :to="target || 'body'" :disabled="!inTitle">
         <el-tooltip
           v-if="currentAgent"
-          content="点击切换当前绑定的智能体"
+          content="点击切换智能体，右键管理"
+          :disabled="!!menuTarget || isAgentSwitchVisible"
           placement="bottom"
           :show-after="500"
         >
@@ -187,7 +215,7 @@ defineExpose({ headerRef });
             ref="agentInfoRef"
             class="agent-info clickable"
             @click.capture="handleAgentInfoClick"
-            @contextmenu.prevent
+            @contextmenu.prevent.stop="openAgentMenu"
           >
             <Avatar
               :src="agentAvatarSrc || ''"
@@ -205,6 +233,30 @@ defineExpose({ headerRef });
           </div>
         </el-tooltip>
       </Teleport>
+      <ElDropdown
+        v-if="currentAgent && menuTarget?.id === currentAgent.id"
+        ref="agentMenu"
+        virtual-triggering
+        :virtual-ref="menuTarget"
+        trigger="contextmenu"
+        placement="bottom-start"
+        :show-arrow="false"
+        @visible-change="!$event && (menuTarget = undefined)"
+        @command="agentActions?.handleAgentAction($event, currentAgent)"
+      >
+        <template #dropdown>
+          <AgentActionMenuItems
+            :refreshing="
+              !!agentActions?.refreshingAgentIds.has(currentAgent.id)
+            "
+            :has-update="presetUpdates.has(currentAgent.id)"
+          />
+        </template>
+      </ElDropdown>
+      <ChatAgentActionDialogs
+        ref="agentActions"
+        :edit-current="handleEditAgent"
+      />
       <QuickAgentSwitch
         v-if="currentAgent"
         :visible="isAgentSwitchVisible"

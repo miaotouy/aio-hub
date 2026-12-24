@@ -59,13 +59,14 @@ const workspace = group(
     action(
       "workspace.edit-current-agent",
       "从顶栏编辑当前智能体",
-      "点击对话顶栏的智能体头像或名称，在「快捷切换智能体」右上角点击「编辑当前」。",
+      "右键点击顶栏的智能体头像或名称，选择「编辑」。也可以左键打开「快捷切换智能体」，点击「编辑当前」。",
       "在当前聊天窗口打开「编辑智能体」。",
       {
         condition: "顶栏已显示当前智能体。",
         persistence: "点击编辑器底部的「保存修改」应用草稿。",
         sources: [
           `${components}/ChatAreaHeader.vue`,
+          `${components}/ChatAgentActionDialogs.vue`,
           "src/tools/agent-manager/components/selectors/QuickAgentSwitch.vue",
         ],
       }

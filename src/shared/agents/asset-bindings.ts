@@ -25,9 +25,13 @@ export function resolveMessageAsset<T extends AssetViewer>(
   libraries: readonly T[] = []
 ) {
   const binding = bindings?.[ref];
-  return binding !== undefined
-    ? resolveAssetBinding(binding, agent, libraries)
-    : resolveOwnedAssetRef(ref, agent, libraries);
+  if (binding) {
+    const original = resolveAssetBinding(binding, agent, libraries);
+    if (original) return original;
+  }
+  // 覆盖导入会重建条目 ID。沿用正文地址查找，但短码改绑后不能串到另一个角色。
+  const match = resolveOwnedAssetRef(ref, agent, libraries, "message");
+  if (!binding || match?.owner.id === binding.agentId) return match;
 }
 
 /** Called before recording the history delta. A copied or edited address keeps its original identity. */
@@ -47,6 +51,7 @@ export function bindMessageAssets(
   for (const ref of refs) {
     if (existing?.[ref]) next[ref] = existing[ref];
     else if (agent && !prior?.has(ref) && agent.id === node.metadata?.agentId) {
+      // 三段地址的模糊结果仅用于显示，避免把猜中的近似名称永久写进历史。
       const match = resolveOwnedAssetRef(ref, agent, libraries);
       if (match?.asset.entryId)
         next[ref] = { agentId: match.owner.id, entryId: match.asset.entryId };

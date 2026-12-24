@@ -170,7 +170,7 @@ describe("message image asset fallback", () => {
     wrapper.unmount();
   });
 
-  it("uses bound entries for Markdown and HTML and shows missing images after deletion", () => {
+  it("prefers the original entry and recovers both Markdown and HTML after an asset reimport", () => {
     const ref = "agent-asset://self/default/tea";
     const content = `<img src="${ref}"> ![tea](${ref})`;
     const bindings = { [ref]: { agentId: agent.id, entryId: "original" } };
@@ -193,11 +193,13 @@ describe("message image asset fallback", () => {
       bindings
     );
     expect(resolved.match(/assets\/original.png/g)).toHaveLength(2);
-    const missing = processMessageAssetsSync(
+    const recovered = processMessageAssetsSync(
       content,
       { ...agent, assets: [other] },
       bindings
     );
+    expect(recovered.match(/assets\/new.png/g)).toHaveLength(2);
+    const missing = processMessageAssetsSync(content, agent, bindings);
     expect(missing.match(/data-agent-asset-missing/g)).toHaveLength(2);
     expect(
       render("![broken](agent-asset://self/default/%)").querySelector(

@@ -229,7 +229,7 @@ export class AgentImports {
       readAgentSchemaVersion(config);
       const exchange = readAgentAssetExchange(config);
       clearExchangeMetadata(config);
-      // 包内条目属于来源角色；确认复用目标角色原文件时再沿用本地身份。
+      // 包内条目属于来源角色；确认与目标角色的本地素材相同时再沿用本地身份。
       const oldEntryIds = config.assets?.map((asset) => asset.entryId);
       for (const asset of config.assets ?? []) asset.entryId = randomUUID();
       if (config.moduleConfig)
@@ -311,9 +311,9 @@ export class AgentImports {
       const document = validateAgentDocument(sanitizeImportedAgent(draft), id);
       if (current?.assetLibraries !== undefined)
         document.assetLibraries = current.assetLibraries;
-      if (exchange.assetNamespace && current && config.assets) {
+      if (current && config.assets) {
         // Resolve reused local entries before any member can save an incoming reference.
-        const { changes } = prepareAgentAssetRestore(
+        const { bySlot } = prepareAgentAssetRestore(
           config,
           entry.files,
           bytes.subarray(start, start + size),
@@ -323,7 +323,7 @@ export class AgentImports {
         await this.assets.relinkImportedAssets(
           current,
           document.assets,
-          { directory: null, changes },
+          bySlot,
           signal
         );
       }
@@ -461,13 +461,6 @@ export class AgentImports {
             !restored.changes.some(({ slot }) => slot === "icon")
           )
             await this.assets.relinkAvatar(current, agent, context.signal);
-          if (current && plan.config.assets && !plan.exchange.assetNamespace)
-            await this.assets.relinkImportedAssets(
-              current,
-              agent.assets,
-              restored,
-              context.signal
-            );
           context.signal.throwIfAborted();
           const books = plan.books.length
             ? await this.worldbooks!.importMany(randomUUID(), plan.books)

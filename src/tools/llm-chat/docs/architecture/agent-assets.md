@@ -29,12 +29,12 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 ### 3.1 协议格式
 
-推荐格式：`agent-asset://self/{group}/{id}`。例如 `agent-asset://self/setting/雨夜.v2`。`self` 指发言角色，未分组和失效分组统一归入 `default`。只在指定组里匹配完整名称，再尝试去掉已知媒体后缀。历史单段和两段引用沿用旧规则。
+推荐格式：`agent-asset://self/{group}/{id}`。例如 `agent-asset://self/setting/雨夜.v2`。`self` 指发言角色，未分组和失效分组统一归入 `default`。也可用角色短码指定已授权的素材库。名称含点时优先完整匹配，再尝试去掉已知媒体后缀。历史单段和两段引用沿用旧规则。
 
 ### 3.2 路径解析流程
 
 1.  **正则匹配**: 渲染器识别消息中的 `agent-asset://` 链接。
-2.  **资产检索**: 消息有 `metadata.assetBindings` 时用原作者和 `entryId` 找回条目。已绑定的条目删除后显示缺失占位。同名新图只供新引用使用。
+2.  **资产检索**: 聊天渲染和阅读版导出先用 `metadata.assetBindings` 中的角色 ID 和 `entryId` 查找，改名、换组后仍能找到原条目。缺少绑定或覆盖导入重建了条目时，用正文地址在原角色可读范围内查找：先按原组名称和文件名精确匹配，再跨组精确匹配，最后在原组做模糊匹配。每次读取时解析，旧会话无需迁移。
 3.  **物理转换**: 窗口的 `resolveAgentAssetUrlSync` 匹配资产后，通过缓存的数据根目录拼出本地路径。
 4.  **安全渲染**: `convertAgentAssetToUrl` 通过平台 `convertFileSrc` 生成当前桌面宿主可显示的 URL。
 

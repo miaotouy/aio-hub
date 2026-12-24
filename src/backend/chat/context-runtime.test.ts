@@ -2549,6 +2549,72 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
 });
 
+it("offers prompt injection only for local text tools missing their instructions", async () => {
+  const { agents, registry } = runtime.backend!;
+  await registry.register({
+    id: "guide",
+    name: "Guide",
+    methods: [
+      {
+        metadata: {
+          name: "read",
+          agentCallable: true,
+          returnType: "string",
+          parameters: [],
+        },
+        invoke: () => "chapter",
+      },
+    ],
+  });
+  const check = async (
+    patch: Partial<typeof DEFAULT_TOOL_CALL_CONFIG>,
+    text = "Use guide.read"
+  ) => {
+    const agent = (await agents.get("agent"))!;
+    agent.presetMessages![0].content = textMessageParts(text);
+    agent.toolCallConfig = {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      toolToggles: { guide: true },
+      ...patch,
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return preview({ purpose: "statistics" });
+  };
+  expect((await check({})).statistics.missingToolPrompt).toBe(true);
+  const auto = { formatMode: "auto" as const };
+  expect((await check(auto)).statistics.missingToolPrompt).toBe(true);
+  const repaired = await check({ ...auto, autoInjectIfMacroMissing: true });
+  expect(repaired.statistics.missingToolPrompt).toBeFalsy();
+  expect(JSON.stringify(repaired.finalMessages)).toContain(
+    "<<<[TOOL_DEFINITION]>>>"
+  );
+  expect(
+    (await check({}, "{{tool_prompt}}")).statistics.missingToolPrompt
+  ).toBeFalsy();
+  expect(
+    (
+      await check(
+        {},
+        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」guide「末」\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>"
+      )
+    ).statistics.missingToolPrompt
+  ).toBeFalsy();
+  expect(
+    (await check({ toolToggles: {} })).statistics.missingToolPrompt
+  ).toBeFalsy();
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[0].capabilities = { toolUse: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const native = await check(auto);
+  expect(native.statistics.nativeToolTokenCount).toBeGreaterThan(0);
+  expect(native.statistics.missingToolPrompt).toBeFalsy();
+});
+
 it("reports unavailable tool references in active presets", async () => {
   const { registry, agents } = runtime.backend!;
   const method = (name: string, bridgeNative?: null) => ({

@@ -67,6 +67,15 @@ const toolDefinitionSlot =
   /(?<!\\)\{\{\s*(?:tool_prompt|tools\s*(?:::[^}]*)?)\s*\}\}/;
 const toolUsageSlot = /(?<!\\)\{\{\s*tool_usage\s*\}\}/;
 
+/** 手写 VCP 请求示例和定义也可以向模型说明调用格式。 */
+export function hasToolInstructions(text: string): boolean {
+  return (
+    toolDefinitionSlot.test(text) ||
+    text.includes("<<<[TOOL_DEFINITION]>>>") ||
+    text.includes("<<<[TOOL_REQUEST]>>>")
+  );
+}
+
 export function hasToolSourceSlot(text: string, includeUsage = false): boolean {
   return (
     toolDefinitionSlot.test(text) ||

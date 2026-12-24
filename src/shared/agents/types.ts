@@ -303,6 +303,7 @@ export interface GreetingMessage {
   attachments?: Asset[];
 }
 
+/** 旧角色和导入包的缺省值，保留原有的文本投递与提示词布局。 */
 export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   enabled: false,
   mode: "auto",
@@ -323,6 +324,15 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   rateLimitEnabled: false,
   rateLimitInterval: 0,
 };
+
+export function createNewAgentToolConfig(): ToolCallConfig {
+  return {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    formatMode: "auto",
+    autoInjectIfMacroMissing: true,
+  };
+}
+
 export type PresetGroupSelectionMode = "checkbox" | "radio";
 
 export interface PresetMessageGroup {

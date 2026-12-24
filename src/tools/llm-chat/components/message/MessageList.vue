@@ -340,6 +340,7 @@ provide(rendererLayoutRevisionKey, layoutRevision);
 
 // 当前可见的消息索引 (1-based)
 const currentVisibleIndex = ref(0);
+const isAtBottom = ref(true);
 
 // -------------------- ResizeObserver：内容高度变化时自动跟随底部 --------------------
 let resizeObserver: ResizeObserver | null = null;
@@ -511,6 +512,7 @@ const scrollToPrev = () => scrollToNavigation("prev");
 // 更新当前可见索引
 const updateVisibleIndex = () => {
   if (!messagesContainer.value || props.messages.length === 0) {
+    isAtBottom.value = true;
     currentVisibleIndex.value = 0;
     navigationIndex.value = 0;
     if (crossedCompressionIds.value.size)
@@ -523,6 +525,7 @@ const updateVisibleIndex = () => {
   const referenceY = containerRect.top + MESSAGE_NAVIGATION_OFFSET + 2;
   const atBottom =
     container.scrollHeight - container.clientHeight - container.scrollTop <= 2;
+  isAtBottom.value = atBottom;
   updateCompressionCrossings(referenceY, atBottom);
   if (
     isNearBottom.value &&
@@ -1042,6 +1045,7 @@ defineExpose({
   scrollToPrev,
   scrollToMessageId,
   getScrollElement,
+  isAtBottom,
   currentVisibleIndex,
   navigationPoints,
   navigationIndex,

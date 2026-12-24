@@ -4,7 +4,11 @@ import { sheetRequest, type SheetRequest } from "../../shared/sticker-sheet";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { lookup } from "mime-types";
-import type { ChatAgent, AgentAsset } from "../../shared/agents/types";
+import {
+  createNewAgentToolConfig,
+  type ChatAgent,
+  type AgentAsset,
+} from "../../shared/agents/types";
 import { textMessageParts } from "../../shared/chat/content";
 import { buildAgentAssetRef } from "../../shared/agents/asset-refs";
 import {
@@ -415,6 +419,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             {
               id: `agent-${randomUUID()}`,
               name: text(args.name, "name"),
+              toolCallConfig: createNewAgentToolConfig(),
               createdAt: new Date().toISOString(),
               profileId: caller?.profileId ?? "",
               modelId: caller?.modelId ?? "",

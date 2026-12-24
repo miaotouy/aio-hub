@@ -65,6 +65,7 @@ import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUt
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { createDefaultChatRegexConfig } from "@/shared/chat/chat-regex";
 import {
+  createNewAgentToolConfig,
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
 } from "../../../../shared/agents/types";
@@ -355,10 +356,10 @@ function formValues(source: Partial<ChatAgent>) {
   // Lazy sections must open on an already normalized baseline, including after undo.
   form.recallConfig.bindings ??= [];
   form.recallConfig.groups ??= [];
-  form.toolCallConfig = {
-    ...editorCopy(DEFAULT_TOOL_CALL_CONFIG),
-    ...form.toolCallConfig,
-  };
+  form.toolCallConfig =
+    props.mode === "create" && !values.toolCallConfig
+      ? createNewAgentToolConfig()
+      : { ...editorCopy(DEFAULT_TOOL_CALL_CONFIG), ...form.toolCallConfig };
   migrateSkillAgentConfig(form.toolCallConfig);
   form.knowledgeAccess = normalizeAgentKnowledgeAccess(form.knowledgeAccess);
   form.toolDisplay = toolDisplayPreferences(values);

@@ -46,6 +46,7 @@ import type { ChatAgent } from "../../../../shared/agents/types";
 import type { InjectionMessage } from "../../../../shared/chat/context";
 import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../shared/chat/anchors";
 import {
+  hasToolInstructions,
   hasToolSourceSlot,
   isChatHistoryDisabled,
   isPresetSourceAnchor,
@@ -485,7 +486,6 @@ export function createInjectionAssembler({
       }
       if (
         toolCallConfig?.enabled &&
-        toolCallConfig.autoInjectIfMacroMissing &&
         suppressTools !== "all" &&
         !ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.TOOL)
       ) {
@@ -493,7 +493,18 @@ export function createInjectionAssembler({
           (msg: ChatMessageNode) => hasToolSourceSlot(getMessageText(msg), true)
         );
 
-        if (!hasToolMacros) {
+        if (
+          !hasToolMacros &&
+          !toolCallConfig.autoInjectIfMacroMissing &&
+          context.toolDelivery?.transport === "local_text" &&
+          context.toolMethods?.some((tool) => tool.methods.length) &&
+          !activePresetMessages.some((msg) =>
+            hasToolInstructions(getMessageText(msg))
+          )
+        ) {
+          context.sharedData.set("missingToolPrompt", true);
+        }
+        if (!hasToolMacros && toolCallConfig.autoInjectIfMacroMissing) {
           // 创建保底宏消息，包含定义、用法说明和运行时上下文
           const autoMacroMsg: any = {
             id: runtimePlacement ? "auto-tool-static" : "auto-tool-macro",

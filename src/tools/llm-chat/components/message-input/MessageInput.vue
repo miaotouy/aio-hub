@@ -29,6 +29,7 @@ import {
   onBeforeUnmount,
   unref,
 } from "vue";
+import { TriangleAlert, X } from "lucide-vue-next";
 import { useElementSize, useWindowSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
 import { isNativeRuntime } from "@/platform/core/env";
@@ -106,6 +107,7 @@ const toggleStreaming = () => {
 interface Props {
   disabled: boolean;
   isDetached?: boolean; // 是否在悬浮窗中
+  readingHistory?: boolean;
   /** 聊天搜索面板是否打开；由 ChatArea 提供 */
   searchOpen?: boolean;
   /** 宿主是否提供聊天搜索；独立分离的输入框窗口不提供 */
@@ -293,15 +295,46 @@ const {
 });
 
 const { currentAgentId } = useLlmChatUiState();
+const toolPromptDismissed = ref(false);
 watch([currentAgentId, () => chatStore.currentSessionId], () => {
+  toolPromptDismissed.value = false;
   if (activePanel.value && activePanel.value.id !== "input-settings")
     panel.close();
 });
 
+const agentStore = useAgentStore();
+const savingToolPrompt = ref(false);
+const showToolPromptHint = computed(() => {
+  const id = currentAgentId.value;
+  if (!id || props.readingHistory || toolPromptDismissed.value) return false;
+  const config = agentStore.getAgentById(id)?.toolCallConfig;
+  return (
+    chatStore.contextStats?.missingToolPrompt &&
+    !chatStore.contextStatsError &&
+    config?.enabled &&
+    config.formatMode !== "native" &&
+    !config.autoInjectIfMacroMissing
+  );
+});
+async function enableToolPrompt() {
+  const id = currentAgentId.value;
+  if (!id || savingToolPrompt.value || !showToolPromptHint.value) return;
+  savingToolPrompt.value = true;
+  try {
+    await agentStore.saveAgentDraft(id, ({ toolCallConfig }) => ({
+      toolCallConfig: { ...toolCallConfig!, autoInjectIfMacroMissing: true },
+    }));
+    customMessage.success("已为该智能体开启保底注入，下次发送时生效");
+  } catch (error) {
+    errorHandler.error(error, "保存工具设置失败，请重试");
+  } finally {
+    savingToolPrompt.value = false;
+  }
+}
+
 /**
  * 检查附件是否会使用转写
  */
-const agentStore = useAgentStore();
 const getWillUseTranscription = (asset: Asset): boolean => {
   let modelId = "";
   let profileId = "";
@@ -709,6 +742,29 @@ const handleDragStart = (e: MouseEvent) => {
     @mousedown="handleDragStart"
     @paste.capture="handleQqImagePaste"
   >
+    <div v-if="showToolPromptHint" class="tool-prompt-hint" role="status">
+      <TriangleAlert :size="15" aria-hidden="true" />
+      <span title="模型可能把工具调用直接写进回复"
+        >VCP 文本缺少工具调用说明</span
+      >
+      <el-button
+        link
+        type="primary"
+        size="small"
+        :loading="savingToolPrompt"
+        @click="enableToolPrompt"
+      >
+        开启保底注入
+      </el-button>
+      <button
+        type="button"
+        class="dismiss-hint"
+        aria-label="关闭工具调用提示"
+        @click="toolPromptDismissed = true"
+      >
+        <X :size="14" aria-hidden="true" />
+      </button>
+    </div>
     <div v-if="isDraggingOver" class="file-drop-hint" role="status">
       {{
         isPathOnlyDrop ? "松开插入路径" : "松开添加附件 · 按住 Alt 仅插入路径"
@@ -918,10 +974,91 @@ const handleDragStart = (e: MouseEvent) => {
   border-radius: 24px;
   border: var(--border-width) solid var(--border-color);
   background: var(--container-bg);
-  backdrop-filter: blur(var(--ui-blur));
+  isolation: isolate;
   transition:
     border-color 0.2s,
     background-color 0.2s;
+}
+
+/* 输入框和上方浮条分别模糊各自的背景，避免父级滤镜隔断浮条的取样。 */
+.message-input-container::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: blur(var(--ui-blur));
+}
+
+.tool-prompt-hint {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 10px);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 12px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 18px;
+  color: var(--el-text-color-primary);
+  background: var(--floating-container-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  box-shadow: var(--el-box-shadow-light);
+  font-size: 12px;
+  line-height: 18px;
+}
+.tool-prompt-hint > svg {
+  flex: none;
+  color: var(--el-color-warning);
+}
+.tool-prompt-hint > span {
+  min-width: 0;
+}
+.tool-prompt-hint .el-button {
+  flex: none;
+  color: color-mix(
+    in srgb,
+    var(--el-color-primary) 70%,
+    var(--el-text-color-primary)
+  );
+}
+.tool-prompt-hint .el-button:hover {
+  text-decoration: underline;
+}
+.dismiss-hint {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.dismiss-hint:hover {
+  color: var(--el-text-color-primary);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.tool-approval-bar + .message-input-container .tool-prompt-hint {
+  display: none;
+}
+/* 分离输入窗顶部只有 32px 的留白。 */
+.detached-mode .tool-prompt-hint {
+  bottom: calc(100% + 4px);
+  padding-block: 1px;
+}
+.detached-mode .tool-prompt-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .message-input-container.dragging-over {
@@ -959,7 +1096,10 @@ const handleDragStart = (e: MouseEvent) => {
   box-shadow:
     0 4px 8px rgba(0, 0, 0, 0.3),
     0 2px 4px rgba(0, 0, 0, 0.1);
-  /* 分离模式下使用专用的底层背景 */
+  background-color: transparent;
+}
+
+.message-input-container.detached-mode::before {
   background-color: var(--detached-base-bg, var(--container-bg));
 }
 
@@ -970,7 +1110,7 @@ const handleDragStart = (e: MouseEvent) => {
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 0;
+  z-index: -1;
   background-image: var(--wallpaper-url);
   background-size: cover;
   background-position: center;

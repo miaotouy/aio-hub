@@ -588,6 +588,7 @@ defineExpose({
         <MessageInput
           v-if="isInputVisible && !fullChild"
           class="chat-message-input"
+          :reading-history="messageListRef?.isAtBottom === false"
           :disabled="finalDisabled"
           @send="handleSendMessage"
           @abort="emit('abort', $event)"

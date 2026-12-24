@@ -101,6 +101,31 @@ describe("agentStore migration loading", () => {
     expect(store.agents).toHaveLength(1);
   });
 
+  it("starts blank agents with automatic delivery and preserves existing text presets", () => {
+    const store = useAgentStore();
+    const id = store.createAgent("New", "profile", "model", {}, false);
+    const config = store.getAgentById(id)!.toolCallConfig!;
+    expect(config).toMatchObject({
+      enabled: false,
+      formatMode: "auto",
+      autoInjectIfMacroMissing: true,
+    });
+    const legacy = {
+      ...config,
+      enabled: true,
+      autoInjectIfMacroMissing: false,
+    };
+    delete legacy.formatMode;
+    const copy = store.createAgent(
+      "Copy",
+      "profile",
+      "model",
+      { toolCallConfig: legacy },
+      false
+    );
+    expect(store.getAgentById(copy)?.toolCallConfig).toEqual(legacy);
+  });
+
   it("keeps an explicit opt-out when creating an agent from a preset", () => {
     const store = useAgentStore();
     const imageCompression = {

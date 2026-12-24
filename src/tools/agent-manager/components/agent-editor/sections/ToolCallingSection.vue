@@ -26,6 +26,12 @@ import {
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue";
 import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
+import {
+  hasToolInstructions,
+  hasToolSourceSlot,
+  ownsPresetSource,
+  PRESET_SOURCE_ANCHORS,
+} from "@/shared/chat/anchors";
 import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import { useAgentToolConfig } from "../useAgentToolConfig";
 import { useAgentEditorNavigation } from "../navigation";
@@ -38,7 +44,6 @@ import { toolCatalog } from "@/services/tool-catalog";
 import { toolPresentationRegistry } from "@/presentation/tools";
 
 // 宏示例常量（避免格式化工具添加空格）
-const toolsMacro = "{{tools}}";
 const toolPromptMacro = "{{tool_prompt}}";
 const toolsParamMacro = "{{tools::id}}";
 
@@ -99,9 +104,18 @@ const isToolsMacroMissing = computed(() => {
   return !someEnabledPresetText(
     editForm.presetMessages ?? [],
     editForm.presetGroups ?? [],
-    (text) => /\{\{\s*(?:tools|tool_prompt)\s*(?:::[^{}]*)?\}\}/.test(text)
+    hasToolInstructions
   );
 });
+const canInjectToolPrompt = computed(
+  () =>
+    !ownsPresetSource(editForm, PRESET_SOURCE_ANCHORS.TOOL) &&
+    !someEnabledPresetText(
+      editForm.presetMessages ?? [],
+      editForm.presetGroups ?? [],
+      (text) => hasToolSourceSlot(text, true)
+    )
+);
 
 const switchToPersonality = () =>
   navigateTo({ sectionId: "character.prompts", settingId: "presetMessages" });
@@ -260,27 +274,21 @@ const pasteAllToolSettings = async () => {
 
       <!-- 宏缺失警告 -->
       <transition name="el-zoom-in-top">
-        <div v-if="isToolsMacroMissing" class="macro-warning-alert">
-          <el-alert
-            :type="
-              editForm.toolCallConfig.autoInjectIfMacroMissing
-                ? 'info'
-                : 'warning'
-            "
-            :closable="false"
-            show-icon
-          >
+        <div
+          v-if="
+            isToolsMacroMissing &&
+            (!canInjectToolPrompt ||
+              !editForm.toolCallConfig.autoInjectIfMacroMissing)
+          "
+          class="macro-warning-alert"
+        >
+          <el-alert type="warning" :closable="false" show-icon>
             <template #title>
               <div class="alert-title-content">
-                <span v-if="editForm.toolCallConfig.autoInjectIfMacroMissing">
-                  自动注入已启用
-                </span>
-                <span v-else>
-                  提示词中未发现 <code>{{ toolsMacro }}</code> 宏
-                </span>
+                <span>VCP 文本缺少工具调用说明</span>
                 <div class="alert-actions">
                   <el-button
-                    v-if="!editForm.toolCallConfig.autoInjectIfMacroMissing"
+                    v-if="canInjectToolPrompt"
                     type="primary"
                     size="small"
                     @click="
@@ -301,13 +309,14 @@ const pasteAllToolSettings = async () => {
               </div>
             </template>
             <template #default>
-              <span v-if="editForm.toolCallConfig.autoInjectIfMacroMissing">
-                工具定义将自动注入到对话历史之前。你也可以在"提示词与开场"中手动添加
-                <code>{{ toolsMacro }}</code> 宏以精确控制注入位置。
-              </span>
-              <span v-else>
-                智能体需要此宏来感知当前启用的工具定义。你可以开启"自动注入"，或在"提示词与开场"中手动添加此宏。
-              </span>
+              <span v-if="canInjectToolPrompt"
+                >开启保底注入后，使用文本投递时会自动补齐工具说明。</span
+              >
+              <span v-else
+                >预设自行管理工具提示，请在启用的提示词中加入
+                <code>{{ toolPromptMacro }}</code
+                >。</span
+              >
             </template>
           </el-alert>
         </div>
@@ -598,16 +607,11 @@ const pasteAllToolSettings = async () => {
 
 .alert-title-content {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   width: 100%;
   gap: 12px;
-}
-
-.alert-title-content code {
-  color: var(--el-color-primary);
-  font-weight: bold;
-  margin: 0 4px;
 }
 
 .alert-actions {

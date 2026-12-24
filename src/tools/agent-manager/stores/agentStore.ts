@@ -28,6 +28,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { DEFAULT_AGENT_IMAGE_COMPRESSION } from "@/shared/chat/image-dimensions";
 import { defineStore } from "pinia";
+import { ElMessageBox } from "element-plus";
 import { toRaw } from "vue";
 import { listen } from "@/platform/native/events";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
@@ -901,8 +902,9 @@ export const useAgentStore = defineStore("llmChatAgent", {
       agent: ChatAgent | null;
       removed: boolean;
       missing: boolean;
+      cancelled?: boolean;
     }> {
-      return enqueueAgentWrite(agentId, async () => {
+      const result = await enqueueAgentWrite(agentId, async () => {
         const { refreshAgentFromFile } = useAgentStorage();
         const result = preview
           ? await refreshAgentFromFile(
@@ -950,6 +952,25 @@ export const useAgentStore = defineStore("llmChatAgent", {
 
         return result;
       });
+      if (!result.review) return result;
+      const { revision, fileHash, changes } = result.review;
+      const agent = this.getAgentById(agentId);
+      const confirmed = await ElMessageBox.confirm(
+        `「${agent?.displayName || agent?.name}」的配置文件修改了${changes.join("、")}。确认文件来源后再应用这些设置。`,
+        "应用外部配置修改？",
+        {
+          confirmButtonText: "应用修改",
+          cancelButtonText: "取消",
+          type: "warning",
+          lockScroll: false,
+        }
+      ).then(
+        () => true,
+        () => false
+      );
+      if (!confirmed)
+        return { agent: null, missing: false, removed: false, cancelled: true };
+      return this.refreshAgentFromFile(agentId, { revision, fileHash });
     },
 
     /**

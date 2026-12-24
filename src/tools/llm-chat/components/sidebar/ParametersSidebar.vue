@@ -206,6 +206,7 @@ const refreshCurrentAgentFromFile = async () => {
   try {
     const result = await actions.refreshAgent(agent.id);
 
+    if (result.cancelled) return;
     if (result.agent) {
       customMessage.success(`智能体 "${name}" 已从配置文件刷新`);
     } else if (result.missing) {

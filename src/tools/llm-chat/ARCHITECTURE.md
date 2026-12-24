@@ -548,7 +548,7 @@ graph LR
     - `sessionHistory`: 会话级撤销/重做历史栈。
     - `sessionLifecycle`: 会话创建、删除、切换、收藏等生命周期管理。
   - `isCurrentSessionGenerating`: 确保生成状态指示器仅对当前会话生效，不受后台其他会话生成任务干扰。
-  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时`loadAgentDetails()` 优先复用已加载详情；显式导入外部修改走 `refreshAgentFromFile()`。
+  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时`loadAgentDetails()` 优先复用已加载详情；普通外部文件修改由后台监听同步，右键菜单和参数面板通过 `refreshAgentFromFile()` 手动刷新或确认权限变化。
   - `useUserProfileStore`（来自 `user-profile-manager`）: 用户档案和 `globalProfileId` 的外部数据源。`loadProfiles()` 使用防重复请求的全量加载，`getEffectiveProfile()` 统一封装 Agent 绑定优先、全局默认回退的解析规则。
   - `useChatInputManager`: 会话级输入框草稿与附件状态管理。
   - `useLlmChatUiState`: UI 状态（侧边栏折叠、`currentAgentId` 等）。选择变化会更新最近使用时间，并在聊天上下文中将当前会话绑定到对应 `displayAgentId`。

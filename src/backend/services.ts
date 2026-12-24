@@ -1059,6 +1059,7 @@ export class BackendServices {
       await startupTiming.measure("configurationImportCleanup", () =>
         repositoryInputs.initialize()
       );
+      await agents.watchFiles((action) => this.withRepositoryAccess(action));
       // Core APIs become available while plugin initialization runs under its own lifetime.
       this.pluginPreparation = pluginRuntime.refresh().then(
         () => {},
@@ -2073,6 +2074,7 @@ export class BackendServices {
     // Preserve dependency order and drain every owner, even if an earlier close fails.
     for (const close of [
       () => this.ready.catch(() => {}),
+      () => this.agents.stopWatching(),
       () => this.macroOwner.dispose(),
       () =>
         Promise.allSettled([...this.contextScopes].map((dispose) => dispose())),

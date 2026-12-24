@@ -49,7 +49,12 @@ export interface AgentRepositoryRpc {
   };
   "agents.refreshFile": {
     params: AgentIdentityCommand & { expectedFileHash?: string };
-    result: { agent: ChatAgent | null; missing: boolean; removed: false };
+    result: {
+      agent: ChatAgent | null;
+      missing: boolean;
+      removed: false;
+      review?: { revision: number; fileHash: string; changes: string[] };
+    };
   };
 }
 export const AGENT_REPOSITORY_METHODS = [

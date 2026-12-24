@@ -119,7 +119,7 @@
     </div>
 
     <!-- 下部：更改列表 -->
-    <div class="changes-list-wrapper">
+    <div :key="currentRepoPath" class="changes-list-wrapper">
       <el-collapse v-model="activeCollapseNames" class="changes-collapse">
         <!-- 暂存的更改 -->
         <el-collapse-item name="staged" class="collapse-item">

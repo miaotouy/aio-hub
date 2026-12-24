@@ -38,7 +38,7 @@ const searchQuery = ref("");
 
 // 过滤和排序逻辑
 const filteredAgents = computed(() => {
-  let result = agentStore.agents;
+  let result = agentStore.sortedAgents;
 
   if (searchQuery.value.trim()) {
     const query = searchQuery.value.toLowerCase();
@@ -52,12 +52,7 @@ const filteredAgents = computed(() => {
     );
   }
 
-  // 按最后使用时间排序
-  return [...result].sort((a, b) => {
-    const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-    const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-    return bTime - aTime;
-  });
+  return result;
 });
 
 // 虚拟列表

@@ -177,6 +177,7 @@ export type {
 interface AgentStoreState {
   /** 所有智能体列表 */
   agents: ChatAgent[];
+  usage: Record<string, string>;
   repositoryUpdates: Record<string, AgentRepositoryUpdate>;
   repositoryGenerations: Record<string, number>;
 }
@@ -184,6 +185,7 @@ interface AgentStoreState {
 export const useAgentStore = defineStore("llmChatAgent", {
   state: (): AgentStoreState => ({
     agents: [],
+    usage: {},
     repositoryUpdates: {},
     repositoryGenerations: {},
   }),
@@ -198,31 +200,13 @@ export const useAgentStore = defineStore("llmChatAgent", {
         return state.agents.find((agent) => agent.id === id);
       },
 
-    /**
-     * 按最后使用时间排序的智能体列表
-     */
     sortedAgents: (state): ChatAgent[] => {
-      return [...state.agents].sort((a, b) => {
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      });
+      const time = (agent: ChatAgent) =>
+        Date.parse(state.usage[agent.id] ?? agent.lastUsedAt ?? "") || 0;
+      return [...state.agents].sort((a, b) => time(b) - time(a));
     },
-
-    /**
-     * 默认智能体（最近使用的或第一个）
-     */
-    defaultAgent: (state): ChatAgent | null => {
-      if (state.agents.length === 0) return null;
-
-      // 返回最近使用的智能体
-      const sorted = [...state.agents].sort((a, b) => {
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      });
-
-      return sorted[0];
+    defaultAgent(): ChatAgent | null {
+      return this.sortedAgents[0] ?? null;
     },
   },
   actions: {
@@ -624,17 +608,14 @@ export const useAgentStore = defineStore("llmChatAgent", {
      */
     updateLastUsed(agentId: string): void {
       if (!this.getAgentById(agentId)) return;
-      // 仅在保存成功后更新时间，避免旧窗口因这次自动写入被识别成有草稿。
-      const lastUsedAt = getLocalISOString();
-      void this.saveAgentDraft(agentId, () => ({ lastUsedAt })).catch(
-        (error) => {
-          if (error?.code === "AGENT_REVISION_CONFLICT") {
-            void this.loadAgents(true);
-            return;
-          }
-          logger.warn("智能体最近使用时间更新失败", { agentId, error });
-        }
-      );
+      void useAgentStorage()
+        .markUsed(agentId)
+        .then((at) => {
+          this.usage = { ...this.usage, [agentId]: at };
+        })
+        .catch((error) =>
+          logger.warn("智能体最近使用时间更新失败", { agentId, error })
+        );
     },
 
     /**
@@ -883,6 +864,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
               continue;
             }
             const { agents, indexedCount, issues = [] } = snapshot;
+            this.usage = snapshot.usage ?? {};
             complete = agents.length === indexedCount && !issues.length;
             if (issues.length)
               customMessage.warning(

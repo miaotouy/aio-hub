@@ -172,7 +172,10 @@ const handleRefreshAgents = async () => {
 // 过滤和排序后的智能体列表（非搜索模式）
 const filteredAndSortedAgents = computed(() => {
   const start = performance.now();
-  let agents = [...agentStore.agents];
+  let agents =
+    agentSortBy.value === "lastUsed"
+      ? agentStore.sortedAgents
+      : agentStore.agents;
 
   // 0. 子智能体可见性过滤：仅作为子智能体使用的专项节点不进入主聊天角色列表
   agents = agents.filter(
@@ -209,27 +212,24 @@ const filteredAndSortedAgents = computed(() => {
   }
 
   // 3. 排序
-  agents.sort((a, b) => {
-    switch (agentSortBy.value) {
-      case "lastUsed":
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      case "name":
-        const nameA = a.displayName || a.name;
-        const nameB = b.displayName || b.name;
-        return nameA.localeCompare(nameB, undefined, {
-          sensitivity: "base",
-          numeric: true,
-        });
-      case "createdAt":
-        const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-        const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-        return bCreated - aCreated;
-      default:
-        return 0;
-    }
-  });
+  if (agentSortBy.value !== "lastUsed")
+    agents.sort((a, b) => {
+      switch (agentSortBy.value) {
+        case "name":
+          const nameA = a.displayName || a.name;
+          const nameB = b.displayName || b.name;
+          return nameA.localeCompare(nameB, undefined, {
+            sensitivity: "base",
+            numeric: true,
+          });
+        case "createdAt":
+          const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return bCreated - aCreated;
+        default:
+          return 0;
+      }
+    });
 
   const end = performance.now();
   console.log(

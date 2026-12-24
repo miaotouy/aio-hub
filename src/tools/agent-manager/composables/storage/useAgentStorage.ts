@@ -110,6 +110,7 @@ export function useAgentStorage() {
     };
   }
   return {
+    markUsed: backendAgentsClient.markUsed,
     loadAgent,
     loadAgentsState,
     loadAgentsAll,

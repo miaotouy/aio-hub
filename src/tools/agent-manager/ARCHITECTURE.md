@@ -60,6 +60,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 ```
 {appConfigDir}/agent-manager/
+├── state/usage.json               # 按角色 ID 记录最近使用时间
 ├── repository/{agentId}.json       # 权威实体：版本、完整配置或删除标记、操作回执
 ├── repository.lock                # 跨进程事务锁
 ├── repository-backups/{agentId}/…  # 迁移原文与外部配置备份
@@ -71,6 +72,8 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 ```
 
 每个权威实体单文件原子替换，版本、配置与操作回执一起提交。列表从权威实体构建；历史索引保留在原位置。`repositoryRevision` 仅附在编辑快照上，落盘正文和导出文件会剥离该字段。
+
+选择智能体时，`agents.markUsed` 只更新 `state/usage.json`。大厅、聊天侧栏、编辑器切换列表和搜索共用这份排序记录，旧配置里的 `lastUsedAt` 作为首次选择前的回退。最近使用记录独立于配置版本和编辑草稿。
 
 ### 3.2 写入契约
 

@@ -877,6 +877,7 @@ pub async fn background_runtime_call(
             | "userProfiles.previewFile"
             | "userProfiles.refreshFile"
             | "agents.list"
+            | "agents.markUsed"
             | "agents.get"
             | "agents.save"
             | "agents.delete"

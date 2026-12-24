@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   save: vi.fn(),
   refresh: vi.fn(),
+  markUsed: vi.fn(),
   listen: vi.fn(),
   stop: vi.fn(),
   error: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("../composables/storage/useAgentStorage", () => ({
   useAgentStorage: () => ({
     loadAgentsState: mocks.list,
     loadAgent: mocks.load,
+    markUsed: mocks.markUsed,
     persistAgent: mocks.save,
     refreshAgentFromFile: mocks.refresh,
   }),
@@ -206,22 +208,25 @@ it("preserves drafts across ordinary subsequent loads and never reseeds defaults
   expect(defaults).not.toHaveBeenCalled();
 });
 
-it("reloads a newer agent when a last-used write conflicts without making the old version a draft", async () => {
+it("orders recently selected agents independently of a local draft and saved updates", async () => {
   const s = store();
+  const b = { ...agent(), id: "b", lastUsedAt: "2026-01-01" };
+  mocks.list.mockResolvedValue(snapshot([agent(), b]));
   await s.loadAgents();
   await flushPromises();
-  mocks.save.mockRejectedValueOnce(
-    Object.assign(Error("stale"), { code: "AGENT_REVISION_CONFLICT" })
-  );
-  mocks.list.mockResolvedValue(snapshot([agent(2, "External")]));
+  expect(s.defaultAgent?.id).toBe("b");
+  mocks.markUsed.mockResolvedValueOnce("2026-04-01");
   s.updateLastUsed("a");
   await flushPromises();
-  expect(s.getAgentById("a")).toMatchObject({
-    name: "External",
-    repositoryRevision: 2,
+  expect(s.defaultAgent?.id).toBe("a");
+  expect(mocks.save).not.toHaveBeenCalled();
+  mocks.list.mockResolvedValue({
+    ...snapshot([agent(2, "External"), b]),
+    usage: { a: "2026-04-01" },
   });
+  await s.loadAgents(true);
+  expect(s.defaultAgent?.name).toBe("External");
   expect(s.repositoryUpdates).toEqual({});
-  expect(mocks.save).toHaveBeenCalledOnce();
 });
 
 it("orders external-file refresh after queued saves and uses their accepted revision", async () => {

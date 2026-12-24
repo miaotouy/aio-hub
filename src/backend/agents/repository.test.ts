@@ -472,6 +472,25 @@ describe("Agent authoritative repository", () => {
       repositoryRevision: 2,
     });
   });
+  it("records usage across restarts without publishing or invalidating the agent draft", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const draft = (await repository.get("agent-1"))!;
+    const filename = path.join(root, "agent-manager/agents/agent-1/agent.json");
+    const original = await fs.readFile(filename, "utf8");
+    const at = await repository.markUsed(draft.id);
+    expect(await fs.readFile(filename, "utf8")).toEqual(original);
+    const restarted = new AgentRepository(root);
+    expect((await restarted.list()).usage?.[draft.id]).toBe(at);
+    expect(
+      (await save(restarted, { ...draft, name: "Changed" })).revision
+    ).toBe(2);
+    await fs.writeFile(filename, "external edit in progress");
+    await restarted.markUsed(draft.id);
+    expect(await fs.readFile(filename, "utf8")).toBe(
+      "external edit in progress"
+    );
+  });
   it("reloads a published file from a stale window but still checks real imports and previews", async () => {
     const repository = new AgentRepository(root);
     await save(repository, fixture());

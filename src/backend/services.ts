@@ -1900,6 +1900,8 @@ export class BackendServices {
           "智能体操作参数无效"
         );
       switch (method as keyof AgentRepositoryRpc) {
+        case "agents.markUsed":
+          return this.agents.markUsed((payload as { id: string }).id);
         case "agents.get":
           return this.agents.get((payload as { id: string }).id);
         case "agents.save":

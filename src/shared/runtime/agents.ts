@@ -27,12 +27,14 @@ export interface RetiredAgentBindingsCleanup {
 }
 export interface AgentRepositorySnapshot {
   agents: ChatAgent[];
+  usage?: Record<string, string>;
   indexedCount: number;
   issues: AgentRepositoryIssue[];
   retiredBindingsCleanup?: RetiredAgentBindingsCleanup;
 }
 export interface AgentRepositoryRpc {
   "agents.list": { params: null; result: AgentRepositorySnapshot };
+  "agents.markUsed": { params: { id: string }; result: string };
   "agents.get": { params: { id: string }; result: ChatAgent | null };
   "agents.save": { params: AgentWriteCommand; result: AgentWriteReceipt };
   "agents.delete": { params: AgentIdentityCommand; result: AgentWriteReceipt };
@@ -47,6 +49,7 @@ export interface AgentRepositoryRpc {
 }
 export const AGENT_REPOSITORY_METHODS = [
   "agents.list",
+  "agents.markUsed",
   "agents.get",
   "agents.save",
   "agents.delete",
@@ -64,6 +67,7 @@ export function createAgentRepositoryClient(
 ) {
   return {
     list: () => transport.call("agents.list", null),
+    markUsed: (id: string) => transport.call("agents.markUsed", { id }),
     get: (id: string) => transport.call("agents.get", { id }),
     save: (command: AgentWriteCommand) =>
       transport.call("agents.save", command),

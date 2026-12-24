@@ -743,6 +743,32 @@ export class AgentRepository {
     }
     return this.initialized;
   }
+  private async readUsage(): Promise<Record<string, string>> {
+    const raw = await this.optional("agent-manager/state/usage.json");
+    if (!raw) return {};
+    const entries = JSON.parse(raw);
+    return Object.fromEntries(
+      Object.entries(entries).filter(
+        (pair): pair is [string, string] =>
+          typeof pair[1] === "string" && Number.isFinite(Date.parse(pair[1]))
+      )
+    );
+  }
+  async markUsed(id: string): Promise<string> {
+    identity(id);
+    await this.initialize();
+    return this.transaction(async () => {
+      if (!this.shortIds.identities.has(id))
+        return fail("AGENT_NOT_FOUND", "智能体已删除");
+      const usage = await this.readUsage();
+      const now = new Date().toISOString();
+      await writeAtomic(
+        this.safe("agent-manager/state/usage.json"),
+        JSON.stringify({ ...usage, [id]: now })
+      );
+      return now;
+    });
+  }
   async list(takeCleanupNotice = false): Promise<AgentRepositorySnapshot> {
     await this.initialize();
     return this.transaction(async () => {
@@ -782,6 +808,10 @@ export class AgentRepository {
       if (retiredBindingsCleanup) this.pendingMigrations.clear();
       return {
         agents,
+        usage: await this.readUsage().catch((error) => {
+          this.logger.warn("读取智能体使用记录失败", { error });
+          return {};
+        }),
         ...(retiredBindingsCleanup ? { retiredBindingsCleanup } : {}),
         indexedCount: new Set([
           ...agents.map((agent) => agent.id),

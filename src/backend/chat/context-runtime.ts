@@ -205,6 +205,7 @@ export class ChatContextRuntime {
     const binding = pending?.temporaryModel ?? historical;
     report?.("正在加载智能体和模型配置…");
     const scope = await this.pipelines.createScope({
+      sessionId: session.detail.id,
       agent: command.agent ?? { id: agentId },
       themeVariables,
       profileId: binding?.profileId,

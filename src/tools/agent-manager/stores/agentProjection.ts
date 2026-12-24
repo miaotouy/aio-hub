@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { mergeAgentConfig } from "@/shared/agents/config-merge";
 import type { ChatAgent } from "../../../shared/agents/types";
 import type { AgentRepositorySnapshot } from "@/shared/runtime/agents";
 import { stableJson } from "@/shared/runtime/json";
@@ -14,6 +15,9 @@ const same = (a: ChatAgent, b: ChatAgent) =>
 export class AgentProjection {
   private saved = new Map<string, ChatAgent>();
   initialized = false;
+  baseline(id: string) {
+    return this.saved.get(id);
+  }
   remember(agent: ChatAgent) {
     this.saved.set(agent.id, clone(agent));
   }
@@ -61,6 +65,23 @@ export class AgentProjection {
           this.remember(remote);
         } else this.forget(local.id);
       } else {
+        if (
+          baseline &&
+          remote &&
+          (remote.repositoryRevision ?? 0) > (baseline.repositoryRevision ?? 0)
+        ) {
+          const { merged, overlaps } = mergeAgentConfig(
+            baseline,
+            local,
+            remote
+          );
+          if (!overlaps) {
+            this.remember(remote);
+            changed.push(local.id);
+            agents.push(clone(merged));
+            continue;
+          }
+        }
         // Keep the old revision too: a dirty projection cannot silently overwrite another window's edit.
         agents.push(local);
         if (remote ? !baseline || !same(remote, baseline) : !!baseline)

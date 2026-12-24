@@ -71,7 +71,7 @@ export const lifecycle = group(
       "lifecycle.refresh",
       "从配置文件刷新",
       "选择「从配置文件刷新」。",
-      "重新载入该智能体的磁盘配置并更新列表；文件缺失时按提示处理。"
+      "名称、预设、模型参数和素材说明等外部修改会自动同步。手动刷新会重新读取文件；涉及工具权限等设置时，先核对来源再确认应用。"
     ),
     action(
       "lifecycle.directory",

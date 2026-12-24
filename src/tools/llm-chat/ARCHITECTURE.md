@@ -277,7 +277,7 @@ graph TD
 为了增强智能体的表现力和沉浸感，系统支持智能体携带专属的私有媒体资产。
 
 - **私有化存储**: 资产存储在智能体的专属目录下（`assets/`），确保数据的自包含性。
-- **引用协议**：`agent-asset://self/{group}/{id}` 支持 HTML / Markdown 行内渲染。`metadata.assetBindings` 记录正文地址对应的作者和 `entryId`，分支、编辑历史和导出共用。旧消息按原地址查找。
+- **引用协议**：`agent-asset://self/{group}/{id}` 支持 HTML / Markdown 行内渲染。`metadata.assetBindings` 记录正文地址对应的作者和 `entryId`，分支、编辑历史和导出共用。回放与阅读版导出优先查绑定，未命中时按[正文地址与名称](./docs/architecture/agent-assets.md#32-路径解析流程)在同一角色的可读素材中查找。
 - **资产分组**: 支持自定义分组（如 `stickers`, `bgm`, `scenes`）。
 - **宏集成**: 通过 `{{assets}}` 宏向 LLM 注入可用资产列表及引用格式说明。
 
@@ -548,7 +548,7 @@ graph LR
     - `sessionHistory`: 会话级撤销/重做历史栈。
     - `sessionLifecycle`: 会话创建、删除、切换、收藏等生命周期管理。
   - `isCurrentSessionGenerating`: 确保生成状态指示器仅对当前会话生效，不受后台其他会话生成任务干扰。
-  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时`loadAgentDetails()` 优先复用已加载详情；显式导入外部修改走 `refreshAgentFromFile()`。
+  - `useAgentStore`（来自 `agent-manager`）: 智能体配置的外部数据源。`loadAgents()` 统一全量加载，调用方不应把索引项当成可安全持久化的半完整对象；需要时`loadAgentDetails()` 优先复用已加载详情；普通外部文件修改由后台监听同步，右键菜单和参数面板通过 `refreshAgentFromFile()` 手动刷新或确认权限变化。
   - `useUserProfileStore`（来自 `user-profile-manager`）: 用户档案和 `globalProfileId` 的外部数据源。`loadProfiles()` 使用防重复请求的全量加载，`getEffectiveProfile()` 统一封装 Agent 绑定优先、全局默认回退的解析规则。
   - `useChatInputManager`: 会话级输入框草稿与附件状态管理。
   - `useLlmChatUiState`: UI 状态（侧边栏折叠、`currentAgentId` 等）。选择变化会更新最近使用时间，并在聊天上下文中将当前会话绑定到对应 `displayAgentId`。

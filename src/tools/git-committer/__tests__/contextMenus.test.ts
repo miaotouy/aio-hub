@@ -198,7 +198,7 @@ describe("buildFileContextMenuItems", () => {
     expect(list).not.toContain("file:discard");
   });
 
-  it("disables file-content view and reveal for deleted files", () => {
+  it("lets deleted files be copied even when the worktree view is unavailable", () => {
     const items = buildFileContextMenuItems(
       { path: "src/gone.ts", status: "D" },
       false
@@ -206,6 +206,7 @@ describe("buildFileContextMenuItems", () => {
     expect(items.find((i) => i.id === "file:open-file")?.disabled).toBe(true);
     expect(items.find((i) => i.id === "file:reveal")?.disabled).toBe(true);
     expect(items.find((i) => i.id === "file:open-diff")?.disabled).toBeFalsy();
+    expect(items.find((i) => i.id === "file:copy-content")?.disabled).toBeFalsy();
   });
 });
 
@@ -236,9 +237,10 @@ describe("buildCommitContextMenuItems", () => {
 });
 
 describe("buildCommitFileContextMenuItems", () => {
-  it("offers diff opening and both path copying variants", () => {
+  it("offers diff opening, content copying and both path copying variants", () => {
     expect(ids(buildCommitFileContextMenuItems())).toEqual([
       "commit-file:open-diff",
+      "commit-file:copy-content",
       "commit-file:copy-path",
       "commit-file:copy-relative",
     ]);

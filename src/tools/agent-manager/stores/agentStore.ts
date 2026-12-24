@@ -1,3 +1,4 @@
+import { mergeAgentConfig } from "@/shared/agents/config-merge";
 import { migrateAgentSchema } from "@/shared/agents/agent-schema";
 import { toolDisplayPreferences } from "@/shared/chat/tool-display";
 import { replaceMessageText } from "../../../shared/chat/content";
@@ -27,6 +28,7 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { DEFAULT_AGENT_IMAGE_COMPRESSION } from "@/shared/chat/image-dimensions";
 import { defineStore } from "pinia";
+import { ElMessageBox } from "element-plus";
 import { toRaw } from "vue";
 import { listen } from "@/platform/native/events";
 import { hasNativeRuntimeMarker } from "@/platform/core/env";
@@ -106,62 +108,19 @@ function enqueueAgentWrite<T>(
 
 const copyAgent = (agent: ChatAgent): ChatAgent =>
   JSON.parse(JSON.stringify(agent));
-const sameValue = (left: unknown, right: unknown) =>
-  JSON.stringify(left) === JSON.stringify(right);
-
-/** Rebase independently changed fields while retaining the completed write. */
-function mergeSnapshotFields<T extends object>(
-  saved: T,
-  before: T,
-  current: T
-): T {
-  const merged = { ...saved };
-  for (const key of new Set([
-    ...Object.keys(before),
-    ...Object.keys(current),
-  ])) {
-    if (sameValue(Reflect.get(before, key), Reflect.get(current, key)))
-      continue;
-    if (Object.prototype.hasOwnProperty.call(current, key))
-      Reflect.set(merged, key, Reflect.get(current, key));
-    else Reflect.deleteProperty(merged, key);
+function applySnapshot(current: ChatAgent, merged: ChatAgent) {
+  for (const key of Object.keys(current)) {
+    if (!Object.hasOwn(merged, key)) Reflect.deleteProperty(current, key);
   }
-  return merged;
+  Object.assign(current, merged);
 }
-
+/** Reapply edits made while a save was in flight, including changes to other messages. */
 function mergeAgentSnapshot(
   saved: ChatAgent,
   before: ChatAgent,
   current: ChatAgent
-): ChatAgent {
-  const merged = mergeSnapshotFields(saved, before, current);
-  if (!sameValue(before.presetMessages, current.presetMessages)) {
-    const originals = new Map(
-      before.presetMessages?.map((message) => [message.id, message])
-    );
-    const latest = new Map(
-      current.presetMessages?.map((message) => [message.id, message])
-    );
-    const persisted = new Map(
-      saved.presetMessages?.map((message) => [message.id, message])
-    );
-    const ids = (agent: ChatAgent) =>
-      agent.presetMessages?.map((message) => message.id);
-    const order = sameValue(ids(before), ids(current))
-      ? saved.presetMessages
-      : current.presetMessages;
-    merged.presetMessages = (order ?? [])
-      .filter((message) => !originals.has(message.id) || latest.has(message.id))
-      .map((message) => {
-        const local = latest.get(message.id);
-        const original = originals.get(message.id);
-        const savedMessage = persisted.get(message.id) ?? message;
-        return local && original
-          ? mergeSnapshotFields(savedMessage, original, local)
-          : (local ?? savedMessage);
-      });
-  }
-  return copyAgent(merged);
+) {
+  return copyAgent(mergeAgentConfig(before, current, saved).merged);
 }
 
 // 重新导出类型，保持向后兼容
@@ -177,6 +136,7 @@ export type {
 interface AgentStoreState {
   /** 所有智能体列表 */
   agents: ChatAgent[];
+  usage: Record<string, string>;
   repositoryUpdates: Record<string, AgentRepositoryUpdate>;
   repositoryGenerations: Record<string, number>;
 }
@@ -184,6 +144,7 @@ interface AgentStoreState {
 export const useAgentStore = defineStore("llmChatAgent", {
   state: (): AgentStoreState => ({
     agents: [],
+    usage: {},
     repositoryUpdates: {},
     repositoryGenerations: {},
   }),
@@ -198,31 +159,13 @@ export const useAgentStore = defineStore("llmChatAgent", {
         return state.agents.find((agent) => agent.id === id);
       },
 
-    /**
-     * 按最后使用时间排序的智能体列表
-     */
     sortedAgents: (state): ChatAgent[] => {
-      return [...state.agents].sort((a, b) => {
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      });
+      const time = (agent: ChatAgent) =>
+        Date.parse(state.usage[agent.id] ?? agent.lastUsedAt ?? "") || 0;
+      return [...state.agents].sort((a, b) => time(b) - time(a));
     },
-
-    /**
-     * 默认智能体（最近使用的或第一个）
-     */
-    defaultAgent: (state): ChatAgent | null => {
-      if (state.agents.length === 0) return null;
-
-      // 返回最近使用的智能体
-      const sorted = [...state.agents].sort((a, b) => {
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      });
-
-      return sorted[0];
+    defaultAgent(): ChatAgent | null {
+      return this.sortedAgents[0] ?? null;
     },
   },
   actions: {
@@ -424,20 +367,17 @@ export const useAgentStore = defineStore("llmChatAgent", {
           snapshot.presetMessages ?? [],
           snapshot.presetGroups
         );
-        const receipt = await useAgentStorage().persistAgent(snapshot);
+        const receipt = await useAgentStorage().persistAgent(
+          snapshot,
+          projection(this).baseline(agentId)
+        );
         snapshot.repositoryRevision = receipt.revision;
-        projection(this).remember(snapshot);
+        const accepted = receipt.saved ?? snapshot;
+        projection(this).remember(accepted);
         delete this.repositoryUpdates[agentId];
         const latest = this.agents.find((agent) => agent.id === agentId);
         if (latest) {
-          const merged = mergeAgentSnapshot(snapshot, before, latest);
-          for (const key of [
-            "toolDisplay",
-            "defaultToolCallCollapsed",
-          ] as const) {
-            if (!(key in merged)) delete latest[key];
-          }
-          Object.assign(latest, merged);
+          applySnapshot(latest, mergeAgentSnapshot(accepted, before, latest));
         }
       });
     },
@@ -614,7 +554,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
         delete this.repositoryUpdates[agentId];
         const current = this.getAgentById(agentId);
         if (current)
-          Object.assign(current, mergeAgentSnapshot(saved, before, current));
+          applySnapshot(current, mergeAgentSnapshot(saved, before, current));
         logger.info("Agent 预设资产导入完成", { agentId });
       });
     },
@@ -623,11 +563,15 @@ export const useAgentStore = defineStore("llmChatAgent", {
      * 更新智能体的最后使用时间
      */
     updateLastUsed(agentId: string): void {
-      const agent = this.agents.find((a) => a.id === agentId);
-      if (agent) {
-        agent.lastUsedAt = getLocalISOString();
-        this.persistAgent(agent);
-      }
+      if (!this.getAgentById(agentId)) return;
+      void useAgentStorage()
+        .markUsed(agentId)
+        .then((at) => {
+          this.usage = { ...this.usage, [agentId]: at };
+        })
+        .catch((error) =>
+          logger.warn("智能体最近使用时间更新失败", { agentId, error })
+        );
     },
 
     /**
@@ -677,17 +621,18 @@ export const useAgentStore = defineStore("llmChatAgent", {
           snapshot.presetGroups,
           next.id
         );
-        const receipt = await storage.persistAgent(copyAgent(snapshot));
+        const receipt = await storage.persistAgent(copyAgent(snapshot), disk);
         if (receipt) {
           snapshot.repositoryRevision = receipt.revision;
           if (receipt.shortId) snapshot.shortId = receipt.shortId;
         }
-        projection(this).remember(snapshot);
+        const accepted = receipt?.saved ?? snapshot;
+        projection(this).remember(accepted);
         delete this.repositoryUpdates[agentId];
 
         const current = this.agents.find((item) => item.id === agentId);
         if (!current) return;
-        const merged = mergeAgentSnapshot(snapshot, beforeWrite, current);
+        const merged = mergeAgentSnapshot(accepted, beforeWrite, current);
         const latestSelection = current.presetMessages?.find(
           (message) =>
             message.isEnabled !== false &&
@@ -701,7 +646,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
           merged.presetGroups,
           latestSelection?.id
         );
-        Object.assign(current, merged);
+        applySnapshot(current, merged);
       });
     },
 
@@ -818,13 +763,21 @@ export const useAgentStore = defineStore("llmChatAgent", {
             current.presetGroups
           );
           const snapshot = copyAgent(current);
-          const receipt = await persistAgentToStorage(copyAgent(snapshot));
+          const receipt = await persistAgentToStorage(
+            copyAgent(snapshot),
+            projection(this).baseline(agent.id)
+          );
           if (receipt) {
-            current.repositoryRevision = receipt.revision;
-            if (receipt.shortId)
-              current.shortId = snapshot.shortId = receipt.shortId;
-            snapshot.repositoryRevision = receipt.revision;
-            projection(this).remember(snapshot);
+            const accepted = receipt.saved ?? {
+              ...snapshot,
+              repositoryRevision: receipt.revision,
+            };
+            if (receipt.shortId) accepted.shortId = receipt.shortId;
+            projection(this).remember(accepted);
+            applySnapshot(
+              current,
+              mergeAgentSnapshot(accepted, snapshot, current)
+            );
             delete this.repositoryUpdates[agent.id];
           }
         }
@@ -876,6 +829,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
               continue;
             }
             const { agents, indexedCount, issues = [] } = snapshot;
+            this.usage = snapshot.usage ?? {};
             complete = agents.length === indexedCount && !issues.length;
             if (issues.length)
               customMessage.warning(
@@ -948,8 +902,9 @@ export const useAgentStore = defineStore("llmChatAgent", {
       agent: ChatAgent | null;
       removed: boolean;
       missing: boolean;
+      cancelled?: boolean;
     }> {
-      return enqueueAgentWrite(agentId, async () => {
+      const result = await enqueueAgentWrite(agentId, async () => {
         const { refreshAgentFromFile } = useAgentStorage();
         const result = preview
           ? await refreshAgentFromFile(
@@ -964,13 +919,22 @@ export const useAgentStore = defineStore("llmChatAgent", {
         const index = this.agents.findIndex((agent) => agent.id === agentId);
 
         if (result.agent) {
-          projection(this).remember(result.agent);
-          delete this.repositoryUpdates[agentId];
-          if (index >= 0) {
-            this.agents.splice(index, 1, result.agent);
-          } else {
-            this.agents.push(result.agent);
+          const next = projection(this).reconcile(
+            index >= 0 ? [this.agents[index]] : [],
+            { agents: [result.agent], indexedCount: 1, issues: [] }
+          );
+          if (next.updates[agentId]) {
+            this.repositoryUpdates[agentId] = next.updates[agentId];
+            throw new Error(
+              "配置已读取，当前窗口有同一项设置的修改，请在编辑器中核对"
+            );
           }
+          delete this.repositoryUpdates[agentId];
+          if (index >= 0) this.agents.splice(index, 1, next.agents[0]);
+          else this.agents.push(next.agents[0]);
+          if (next.changed.length)
+            this.repositoryGenerations[agentId] =
+              (this.repositoryGenerations[agentId] ?? 0) + 1;
 
           logger.info("智能体内存状态已刷新", { agentId });
           return result;
@@ -988,6 +952,25 @@ export const useAgentStore = defineStore("llmChatAgent", {
 
         return result;
       });
+      if (!result.review) return result;
+      const { revision, fileHash, changes } = result.review;
+      const agent = this.getAgentById(agentId);
+      const confirmed = await ElMessageBox.confirm(
+        `「${agent?.displayName || agent?.name}」的配置文件修改了${changes.join("、")}。确认文件来源后再应用这些设置。`,
+        "应用外部配置修改？",
+        {
+          confirmButtonText: "应用修改",
+          cancelButtonText: "取消",
+          type: "warning",
+          lockScroll: false,
+        }
+      ).then(
+        () => true,
+        () => false
+      );
+      if (!confirmed)
+        return { agent: null, missing: false, removed: false, cancelled: true };
+      return this.refreshAgentFromFile(agentId, { revision, fileHash });
     },
 
     /**

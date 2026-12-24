@@ -49,6 +49,7 @@ import { chatMediaTokenOptions } from "./media-input";
 import { CompressionContextCache } from "./execution/compression-context-cache";
 const logger = createModuleLogger("backend/chat/pipeline");
 export interface ChatPipelineScopeOptions {
+  sessionId?: string;
   themeVariables?: Record<string, string>;
   agent: ToolAgentReference;
   profileId?: string;
@@ -147,6 +148,7 @@ export class ChatPipelineRuntime {
         });
         let readAgentAsset = false;
         scope = await this.resources.createScope({
+          sessionId: options.sessionId,
           models: profile.models,
           signal,
           slicing: settings.requestSettings.longImageSlicing,

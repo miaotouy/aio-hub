@@ -452,12 +452,8 @@ function openSession(
       if (loadFormRequestId !== request)
         throw new Error("编辑对象已切换，请重新保存");
       const saved = await commit(value, id, request);
-      return {
-        ...saved,
-        repositoryRevision:
-          agentStore.getAgentById(id)?.repositoryRevision ??
-          value.repositoryRevision,
-      };
+      // The backend may have combined independent edits from another window.
+      return toData(agentStore.getAgentById(id) ?? null) ?? saved;
     },
     read: async () => toData(await backendAgentsClient.get(id)),
     reload: async () => toData(await agentStore.reloadSavedAgent(id)),

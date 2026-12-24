@@ -776,6 +776,8 @@ it("exports identical self links by speaker and pinned entry, even when author l
   first.assets.push({ ...first.assets[0], entryId: "replacement" });
   first.assets[0].id = "原图";
   external.assets[0].id = "重命名";
+  // 覆盖导入重建条目后，阅读版定位到现存图片，JSON 仍保留原始消息。
+  second.assets[0].entryId = "second-reimported";
   const input = await branchOptions();
   input.options.includeAgentInfo = false;
   const branch = await branchPreview(input);
@@ -787,7 +789,7 @@ it("exports identical self links by speaker and pinned entry, even when author l
       "![甲](agent-asset-entry://first/first-original)"
     );
     expect(result.content).toContain(
-      '<img src="agent-asset-entry://second/second-original">'
+      '<img src="agent-asset-entry://second/second-reimported">'
     );
   }
   const json = JSON.parse(

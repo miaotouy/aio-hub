@@ -79,6 +79,7 @@ pub struct GitBranchItem {
 #[serde(rename_all = "camelCase")]
 pub struct GitTagItem {
     pub name: String,
+    pub object_id: String,
     pub hash: String,
     pub message: Option<String>,
     pub tagger: Option<String>,
@@ -1499,30 +1500,31 @@ fn read_git_tags(repo: &Repository) -> Vec<GitTagItem> {
         for name_opt in tag_names.iter() {
             let Some(name) = name_opt else { continue };
             if let Ok(reference) = repo.find_reference(&format!("refs/tags/{}", name)) {
-                let target_oid = reference.target();
-                if let Ok(obj) = reference.peel(git2::ObjectType::Any) {
-                    let (hash, msg, tagger, date) = if let Ok(tag_obj) = obj.clone().into_tag() {
-                        let d = tag_obj.tagger().map(|sig| {
+                if let Ok(target) = reference.peel(git2::ObjectType::Any) {
+                    let annotation = reference
+                        .peel(git2::ObjectType::Tag)
+                        .ok()
+                        .and_then(|object| object.into_tag().ok());
+                    let (message, tagger, date) = if let Some(tag) = annotation {
+                        let date = tag.tagger().and_then(|sig| {
                             let time = sig.when();
                             chrono::DateTime::from_timestamp(time.seconds(), 0)
                                 .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-                                .unwrap_or_default()
                         });
                         (
-                            tag_obj.target_id().to_string(),
-                            tag_obj.message().map(|m| m.to_string()),
-                            tag_obj.tagger().and_then(|t| t.name().map(|s| s.to_string())),
-                            d,
+                            tag.message().map(str::to_owned),
+                            tag.tagger().and_then(|sig| sig.name().map(str::to_owned)),
+                            date,
                         )
                     } else {
-                        let h = target_oid.map(|o| o.to_string()).unwrap_or_else(|| obj.id().to_string());
-                        (h, None, None, None)
+                        (None, None, None)
                     };
 
                     tags.push(GitTagItem {
                         name: name.to_string(),
-                        hash,
-                        message: msg,
+                        hash: target.id().to_string(),
+                        object_id: reference.target().unwrap_or(target.id()).to_string(),
+                        message,
                         tagger,
                         date,
                     });
@@ -1530,7 +1532,8 @@ fn read_git_tags(repo: &Repository) -> Vec<GitTagItem> {
             }
         }
     }
-    tags.reverse();
+    // Loose refs and packed refs are enumerated separately. Sort them together.
+    tags.sort_unstable_by(|a, b| b.name.cmp(&a.name));
     tags
 }
 
@@ -1539,6 +1542,34 @@ fn read_git_tags(repo: &Repository) -> Vec<GitTagItem> {
 pub async fn git_get_tags(path: String) -> Result<Vec<GitTagItem>, String> {
     let repo = open_repo(&path)?;
     Ok(read_git_tags(&repo))
+}
+
+/// 读取推送目标的原始标签引用，保留附注标签自身的对象 ID。
+#[tauri::command]
+pub async fn git_get_remote_tags(
+    app: AppHandle,
+    path: String,
+    remote_name: String,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let urls = run_git_with_guard(
+        &app,
+        &path,
+        ["remote", "get-url", "--push", "--all", "--", &remote_name],
+    )
+    .await?;
+    let mut targets = urls.lines();
+    let url = targets.next().ok_or("缺少推送地址")?;
+    if targets.next().is_some() {
+        return Err("该远程仓库配置了多个推送地址".into());
+    }
+    let output = run_git_with_guard(&app, &path, ["ls-remote", "--tags", "--refs", "--", url])
+        .await
+        .map_err(|_| "读取远端标签失败，请检查网络或仓库访问权限")?;
+    Ok(output
+        .lines()
+        .filter_map(|line| line.split_once("\trefs/tags/"))
+        .map(|(oid, name)| (name.to_owned(), oid.to_owned()))
+        .collect())
 }
 
 /// 创建标签。显式类型优先，兼容旧调用按消息推断类型。
@@ -1990,6 +2021,43 @@ mod tests {
         assert!(local_sync_blocker(&target, true).unwrap().is_some());
         std::fs::write(target.path().join("MERGE_HEAD"), format!("{base}\n")).unwrap();
         assert!(compare_local(to, from).unwrap().blocked_reason.is_some());
+    }
+
+    #[tokio::test]
+    async fn repo_overview_sorts_new_tags_alongside_packed_tags() {
+        let temp = test_tempdir();
+        let repo = Repository::init(temp.path()).expect("init repository");
+        let commit = repo
+            .find_object(create_initial_commit(&repo), None)
+            .unwrap();
+        let tagger = git2::Signature::now("AIO Hub Test", "test@example.com").unwrap();
+        repo.tag("v1.0.0", &commit, &tagger, "Initial release", false)
+            .unwrap();
+        let pack = std::process::Command::new("git")
+            .current_dir(temp.path())
+            .args(["pack-refs", "--all"])
+            .output()
+            .expect("run git pack-refs");
+        assert!(
+            pack.status.success(),
+            "{}",
+            String::from_utf8_lossy(&pack.stderr)
+        );
+        repo.tag_lightweight("v1.0.1", &commit, false).unwrap();
+
+        let overview = git_get_repo_overview(temp.path().to_string_lossy().into_owned())
+            .await
+            .expect("load repository overview");
+        let names: Vec<_> = overview.tags.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["v1.0.1", "v1.0.0"]);
+        let commit_hash = commit.id().to_string();
+        assert!(overview.tags.iter().all(|tag| tag.hash == commit_hash));
+        assert_eq!(overview.tags[0].object_id, commit_hash);
+        assert_eq!(
+            overview.tags[1].object_id,
+            repo.refname_to_id("refs/tags/v1.0.0").unwrap().to_string()
+        );
+        assert_eq!(overview.tags[1].message.as_deref(), Some("Initial release"));
     }
 
     #[test]

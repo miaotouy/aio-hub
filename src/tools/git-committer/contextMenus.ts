@@ -172,6 +172,7 @@ export function buildTabContextMenuItems(
   }
   items.push(
     sep(),
+    { id: "tab:copy-content", label: "复制文件内容", icon: Copy },
     { id: "tab:copy-path", label: "复制完整路径", icon: Copy },
     { id: "tab:copy-relative", label: "复制相对路径", icon: FolderGit2 },
     { id: "tab:reveal", label: "在资源管理器中显示", icon: FolderOpen }
@@ -208,6 +209,7 @@ export function buildFileContextMenuItems(
       disabled: deleted,
     },
     sep(),
+    { id: "file:copy-content", label: "复制文件内容", icon: Copy },
     { id: "file:copy-path", label: "复制完整路径", icon: Copy },
     { id: "file:copy-relative", label: "复制相对路径", icon: FolderGit2 },
     {
@@ -260,6 +262,7 @@ export function buildCommitContextMenuItems(ctx: {
 export function buildCommitFileContextMenuItems(): GitContextMenuItem[] {
   return [
     { id: "commit-file:open-diff", label: "打开文件差异", icon: FileDiff },
+    { id: "commit-file:copy-content", label: "复制文件内容", icon: Copy },
     { id: "commit-file:copy-path", label: "复制完整路径", icon: Copy },
     {
       id: "commit-file:copy-relative",

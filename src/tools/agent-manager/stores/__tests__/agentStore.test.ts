@@ -22,6 +22,7 @@ const storageMocks = vi.hoisted(() => ({
   loadAgentsState: vi.fn(),
   loadAgent: vi.fn(),
   persistAgent: vi.fn(),
+  markUsed: vi.fn(),
 }));
 const startup = vi.hoisted(() => ({ profiles: [] as any[], prepare: vi.fn() }));
 vi.mock("../../services/prepareAgentPreset", () => ({
@@ -478,32 +479,23 @@ describe("agentStore versioned draft writes", () => {
     ]);
     expect(store.agents[0].name).toBe("Second");
   });
-  it("edits the selected Agent while last-used is still being saved", async () => {
+  it("edits the selected agent independently of a pending usage write", async () => {
     const store = useAgentStore();
     store.agents = [{ ...agent, repositoryRevision: 4 }];
-    const started = deferred(),
-      release = deferred();
-    let revision = 4;
-    storageMocks.persistAgent.mockImplementation(
-      async (snapshot: ChatAgent) => {
-        expect(snapshot.repositoryRevision).toBe(revision);
-        if (revision === 4) {
-          started.resolve();
-          await release.promise;
-        }
-        return { id: snapshot.id, revision: ++revision };
-      }
-    );
-    store.updateLastUsed(agent.id);
-    await started.promise;
-    const edit = store.saveAgentDraft(agent.id, () => ({ modelId: "changed" }));
-    release.resolve();
-    await edit;
-    expect(store.getAgentById(agent.id)).toMatchObject({
-      repositoryRevision: 6,
-      modelId: "changed",
-      lastUsedAt: expect.any(String),
+    const release = deferred();
+    storageMocks.markUsed.mockImplementation(async () => {
+      await release.promise;
+      return "2026-04-01";
     });
+    storageMocks.persistAgent.mockResolvedValue({ id: agent.id, revision: 5 });
+    store.updateLastUsed(agent.id);
+    await store.saveAgentDraft(agent.id, () => ({ modelId: "changed" }));
+    release.resolve();
+    expect(store.getAgentById(agent.id)).toMatchObject({
+      repositoryRevision: 5,
+      modelId: "changed",
+    });
+    expect(storageMocks.persistAgent).toHaveBeenCalledOnce();
   });
   it("retains a rejected stale draft and its baseline for user-directed merge", async () => {
     const store = useAgentStore();

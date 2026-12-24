@@ -18,6 +18,8 @@ import {
   type CodexEvent,
 } from "./codex-desktop";
 import { ExternalAgentRuntime, observeExternalTask } from "./external-runtime";
+import { createSubAgentTool } from "./tool";
+import type { SubAgentRuntime } from "./runtime";
 import { ClaudeCode } from "./claude-code";
 import { AcpAgent } from "./acp";
 import * as processRunner from "../../background-runtime/host/process-runner";
@@ -755,14 +757,37 @@ describe("Codex Desktop task settlement", () => {
       const accepted = await owner.ask(args, context);
       expect(await owner.ask(args, context)).toEqual(accepted);
       expect(queue).toHaveBeenCalledTimes(1);
+      const id = JSON.parse(accepted.result).taskId as string;
+      const tool = createSubAgentTool(
+        () => ({ external: owner }) as SubAgentRuntime
+      );
+      const inspect = async (
+        name: string,
+        options: { activity?: number } = {}
+      ) => {
+        const method = tool.methods.find(({ metadata }) => metadata.name === name)!;
+        const output = await method.invoke({ taskId: id, ...options }, context);
+        return JSON.parse(output as string);
+      };
+      expect(await inspect("get_task_status", { activity: 2 })).toEqual({
+        status: expect.objectContaining({ taskId: id, status: "queued" }),
+        count: 0,
+        activities: [],
+      });
       const sent = queue.mock.calls[0][2];
       page = [
         event("older", "end", "", "旧结果"),
         event("correct", "start"),
         event("correct", "user", sent),
-        event("correct", "end", "", "本次结果"),
-        event("unrelated", "end", "", "之后的原生轮次"),
       ];
+      const activityEvents = Array.from({ length: 9 }, (_, index) =>
+        event("correct", "tool", `步骤 ${index + 1}`)
+      );
+      page.push(
+        ...activityEvents,
+        event("correct", "end", "", "本次结果"),
+        event("unrelated", "end", "", "之后的原生轮次")
+      );
       owner.start();
       await vi.waitFor(() => expect(deliverExternal).toHaveBeenCalledTimes(1), {
         timeout: 4500,
@@ -779,6 +804,25 @@ describe("Codex Desktop task settlement", () => {
         await owner.call("externalAgents.read", { linkId: link.id })
       ).toMatchObject({
         receipts: [{ status: "completed", resultDelivery: "delivered" }],
+      });
+      const status = expect.objectContaining({ taskId: id, status: "completed" });
+      const summary = "本次结果";
+      const activities = activityEvents.map(({ text }) =>
+        expect.objectContaining({ kind: "tool", text })
+      );
+      expect(await inspect("get_task_status")).toEqual({ status, summary });
+      expect(await inspect("get_task_status", { activity: 20 })).toEqual({
+        status,
+        summary,
+        count: 8,
+        activities: activities.slice(-8),
+      });
+      expect(await inspect("get_task_activity")).toEqual({
+        taskId: id,
+        state: "completed",
+        summary,
+        count: 5,
+        activities: activities.slice(-5),
       });
 
       const pending = await owner.ask(args, {

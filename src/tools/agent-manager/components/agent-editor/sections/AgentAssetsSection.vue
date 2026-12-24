@@ -35,6 +35,9 @@ const sortedAssetGroups = computed(() => {
 });
 
 const collection = computed(() => editForm.assetCollection);
+const collectionMacro = computed(
+  () => `{{assets::${collection.value?.group}::full}}`
+);
 function selectGroup(group: string) {
   editForm.assetCollection = { enabled: false, ...collection.value, group };
 }
@@ -113,7 +116,7 @@ function setLimit(
     <div class="section-group" data-setting-id="assetCollection">
       <div class="section-group-title">自主收藏</div>
       <div class="form-hint">
-        角色可以把自己在当前对话中生成的图片收进指定分组。请同时在工具调用里启用「智能体私有资产」。
+        角色可以把当前对话中可读的图片和工作区图片收进指定分组。请同时在工具调用里启用「智能体私有资产」。
       </div>
       <div v-if="!sortedAssetGroups.length" class="form-hint">
         请先在资产管理器中创建分组。
@@ -141,6 +144,11 @@ function setLimit(
           />
         </div>
         <template v-if="collection?.enabled">
+          <div class="form-hint">
+            想让角色在新对话里挑选收藏的图片，可在预设消息中加入
+            <code style="user-select: all">{{ collectionMacro }}</code>
+            ，列出图片地址和说明。
+          </div>
           <div class="collection-controls">
             <label>
               条数上限

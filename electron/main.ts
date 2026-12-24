@@ -1347,6 +1347,7 @@ async function command(
     case "git_get_commit_detail":
     case "git_get_remote_url":
     case "git_get_tags":
+    case "git_get_remote_tags":
     case "git_stash_list":
     case "git_get_repo_overview":
     case "git_load_repository_stream":

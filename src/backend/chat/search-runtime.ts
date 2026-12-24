@@ -195,7 +195,10 @@ export class ChatSearchRuntime {
           const snapshot = await this.backend.agents.list();
           for (const agent of snapshot.agents) {
             more = await visit(
-              agent as unknown as Record<string, unknown>,
+              {
+                ...agent,
+                lastUsedAt: snapshot.usage?.[agent.id] ?? agent.lastUsedAt,
+              },
               "agent",
               "agent-manager/agents/" + agent.id + "/agent.json"
             );

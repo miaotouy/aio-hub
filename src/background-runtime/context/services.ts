@@ -16,6 +16,7 @@ import type { LlmModelInfo } from "../../types/llm-profiles";
 import type { LongImageSlicingConfig } from "../../shared/ocr/image-slice-plan";
 
 type ScopeOptions = {
+  sessionId?: string;
   models: readonly Pick<
     LlmModelInfo,
     "id" | "tokenizerProfileId" | "capabilities"
@@ -97,6 +98,7 @@ export class BackgroundContextServices {
         getAssetRoot: () => this.host.getAssetRoot(signal),
         getLocalSecurity: () => this.host.getLocalSecurity(signal),
         resolveVcpToolMedia: this.resolveVcpToolMedia,
+        sessionId: options.sessionId,
         authorizeAgentAsset: options.authorizeAgentAsset,
       },
       signal

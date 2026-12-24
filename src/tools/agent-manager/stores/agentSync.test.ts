@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   save: vi.fn(),
   refresh: vi.fn(),
+  markUsed: vi.fn(),
   listen: vi.fn(),
   stop: vi.fn(),
   error: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("../composables/storage/useAgentStorage", () => ({
   useAgentStorage: () => ({
     loadAgentsState: mocks.list,
     loadAgent: mocks.load,
+    markUsed: mocks.markUsed,
     persistAgent: mocks.save,
     refreshAgentFromFile: mocks.refresh,
   }),
@@ -204,6 +206,50 @@ it("preserves drafts across ordinary subsequent loads and never reseeds defaults
   await flushPromises();
   expect(s.agents).toEqual([]);
   expect(defaults).not.toHaveBeenCalled();
+});
+
+it("orders recently selected agents independently of a local draft and saved updates", async () => {
+  const s = store();
+  const b = { ...agent(), id: "b", lastUsedAt: "2026-01-01" };
+  mocks.list.mockResolvedValue(snapshot([agent(), b]));
+  await s.loadAgents();
+  await flushPromises();
+  expect(s.defaultAgent?.id).toBe("b");
+  mocks.markUsed.mockResolvedValueOnce("2026-04-01");
+  s.updateLastUsed("a");
+  await flushPromises();
+  expect(s.defaultAgent?.id).toBe("a");
+  expect(mocks.save).not.toHaveBeenCalled();
+  mocks.list.mockResolvedValue({
+    ...snapshot([agent(2, "External"), b]),
+    usage: { a: "2026-04-01" },
+  });
+  await s.loadAgents(true);
+  expect(s.defaultAgent?.name).toBe("External");
+  expect(s.repositoryUpdates).toEqual({});
+});
+
+it("keeps unsaved fields across a reload and preserves overlapping drafts for review", async () => {
+  const s = store();
+  await s.loadAgents();
+  await flushPromises();
+  s.agents[0].description = "My draft";
+  mocks.refresh.mockResolvedValueOnce({ agent: agent(2, "New name") });
+  await s.refreshAgentFromFile("a");
+  expect(s.agents[0]).toMatchObject({
+    name: "New name",
+    description: "My draft",
+    repositoryRevision: 2,
+  });
+  mocks.refresh.mockResolvedValueOnce({
+    agent: { ...agent(3, "New name"), description: "Their draft" },
+  });
+  await expect(s.refreshAgentFromFile("a")).rejects.toThrow();
+  expect(s.agents[0]).toMatchObject({
+    description: "My draft",
+    repositoryRevision: 2,
+  });
+  expect(s.repositoryUpdates.a).toBe("updated");
 });
 
 it("orders external-file refresh after queued saves and uses their accepted revision", async () => {

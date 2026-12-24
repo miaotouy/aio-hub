@@ -143,7 +143,14 @@ export function createAgentImageAccess(
     };
   }
   async function readPreview(ref: string, context: ToolCallContext) {
-    return (await load(ref, context)).data;
+    const { owner, data } = await load(ref, context);
+    return {
+      ...data,
+      library: {
+        name: owner.displayName || owner.name,
+        shortId: owner.shortId ?? null,
+      },
+    };
   }
   return { read, readForInspection, guard, readPreview, recheck };
 }

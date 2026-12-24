@@ -15,11 +15,16 @@ import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { createAgentImageAccess } from "./agents/image-access";
-import { createAgentImageInspector } from "./agents/image-inspection";
+import { workspaceImageReader } from "./agents/workspace-image";
+import {
+  createAgentImageInspector,
+  createImageInfoReader,
+} from "./agents/image-inspection";
 import { AgentPrivateAssets } from "./agents/private-assets";
 import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
+import { enableQueryFiles } from "./tools/query-files";
 import { createAgentAssetTool } from "./agents/asset-library";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -717,13 +722,23 @@ export class BackendServices {
         (id) => agents.get(id),
         privateAssets
       );
+      const readWorkspaceImage = workspaceImageReader(
+        root,
+        loadPolicy ?? (async () => (await this.fileSettings.read()).config)
+      );
+      const imageInfo = createImageInfoReader(nativeRuntimeRoot);
       const inspectImage = createAgentImageInspector({
+        readWorkspaceImage,
+        runtimeRoot: nativeRuntimeRoot,
+        media: assetMedia,
+        previews: visualPreviews,
         images,
         models,
         generation: (id) => sessions.generations.get(id),
         chatSettings: assetMedia?.chatSettings,
       });
       const fileTool = createFileOperatorTool(root, {
+        agentImages: images.readPreview,
         ...(visualPreviews.available && {
           renderPreview: {
             ...visualPreviews.chat(assetMedia, images.recheck),
@@ -739,7 +754,7 @@ export class BackendServices {
       if (assetMedia)
         fileTool.methods.push(
           ...[
-            inspectAssetMedia(assetMedia, inspectImage),
+            inspectAssetMedia(assetMedia, inspectImage, imageInfo),
             getAssetMediaPath(assetMedia),
           ].map((method) => ({
             ...method,
@@ -863,11 +878,15 @@ export class BackendServices {
           })
         ).tool(),
         assetDescriptions.tool(),
-        createAgentAssetTool({
-          agents,
-          assets: privateAssets,
-          readImage: mediaAgent?.readReferenceImage,
-        }),
+        enableQueryFiles(
+          createAgentAssetTool({
+            readWorkspaceImage,
+            agents,
+            assets: privateAssets,
+            readImage: mediaAgent?.readReferenceImage,
+          }),
+          registry
+        ),
         createAgentManagementTool({
           splitSheet: nativeRuntimeRoot
             ? (bytes, request, signal) =>
@@ -913,7 +932,7 @@ export class BackendServices {
           nativeRuntimeRoot ?? root
         ).tool(),
         createProcessTool(root, replacementJournals, processExecution),
-        createDistilleryTool(distilleryExecution),
+        enableQueryFiles(createDistilleryTool(distilleryExecution), registry),
         createPluginPackageTool(root, plugins, pluginRuntime, recycleFile),
         createPluginOcrTool(plugins, pluginRuntime, registry),
         ...(skills
@@ -941,6 +960,7 @@ export class BackendServices {
           ? [
               createMediaAgentTool({
                 ...mediaAgent,
+                imageInfo,
                 agentImages: images.read,
                 generate: (options, kind, context, check) =>
                   mediaAgent.generate(
@@ -962,7 +982,7 @@ export class BackendServices {
               }),
             ]
           : []),
-        fileTool,
+        enableQueryFiles(fileTool, registry),
         createCanvasFileTool(
           canvasFiles,
           canvasProjects,
@@ -1039,6 +1059,7 @@ export class BackendServices {
       await startupTiming.measure("configurationImportCleanup", () =>
         repositoryInputs.initialize()
       );
+      await agents.watchFiles((action) => this.withRepositoryAccess(action));
       // Core APIs become available while plugin initialization runs under its own lifetime.
       this.pluginPreparation = pluginRuntime.refresh().then(
         () => {},
@@ -1880,8 +1901,14 @@ export class BackendServices {
           "智能体操作参数无效"
         );
       switch (method as keyof AgentRepositoryRpc) {
+        case "agents.markUsed":
+          return this.agents.markUsed((payload as { id: string }).id);
         case "agents.get":
           return this.agents.get((payload as { id: string }).id);
+        case "agents.patch":
+          return this.agents.patch(
+            payload as AgentRepositoryRpc["agents.patch"]["params"]
+          );
         case "agents.save":
           return this.agents.save(
             payload as AgentRepositoryRpc["agents.save"]["params"]
@@ -2047,6 +2074,7 @@ export class BackendServices {
     // Preserve dependency order and drain every owner, even if an earlier close fails.
     for (const close of [
       () => this.ready.catch(() => {}),
+      () => this.agents.stopWatching(),
       () => this.macroOwner.dispose(),
       () =>
         Promise.allSettled([...this.contextScopes].map((dispose) => dispose())),

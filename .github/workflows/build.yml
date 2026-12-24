@@ -1,4 +1,4 @@
-name: 构建和发布
+name: 桌面构建
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch: # 允许手动触发
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -210,11 +210,23 @@ jobs:
           esac
 
           # 提取 updater 专用产物和签名。未启用 createUpdaterArtifacts 时这里不会复制到文件。
-          find src-tauri/target/${{ matrix.target }}/release/bundle -type f \( -name "*.sig" -o -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} dist-artifacts/ \; 2>/dev/null || true
+          find src-tauri/target/${{ matrix.target }}/release/bundle -type f \( -name "*.sig" -o -name "*.zip" -o -name "*.app.tar.gz" -o -name "*.AppImage.tar.gz" \) -exec cp {} dist-artifacts/ \; 2>/dev/null || true
 
           # 显示准备好的文件列表
           echo "准备上传的文件："
           ls -lh dist-artifacts/
+
+      - name: 为重打包的 AppImage 更新签名
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          APPIMAGE=$(find dist-artifacts -maxdepth 1 -type f -name '*.AppImage' -print -quit)
+          if [[ -n "$APPIMAGE" && -f "$APPIMAGE.sig" ]]; then
+            bun run tauri signer sign "$APPIMAGE"
+          fi
 
       - name: 打包 Windows 便携版
         if: matrix.target == 'x86_64-pc-windows-msvc'
@@ -228,12 +240,11 @@ jobs:
         with:
           name: aio-hub-${{ steps.get-version.outputs.version }}-${{ steps.platform-name.outputs.name }}.${{ steps.platform-name.outputs.ext }}
           path: dist-artifacts/*
-          if-no-files-found: warn
+          if-no-files-found: error
+          overwrite: true
 
-  # Flatpak 构建 (独立 Job)
   build-flatpak:
     runs-on: ubuntu-22.04
-    needs: build # 等待主构建完成
 
     steps:
       - name: 检出代码
@@ -272,6 +283,10 @@ jobs:
 
       - name: 安装前端依赖
         run: bun install
+
+      - name: 校验桌面端版本与 tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: bun run version:check -- --target desktop --tag "${{ github.ref_name }}"
 
       - name: 构建应用 (使用 tauri build 确保资源嵌入)
         run: bun run tauri:build
@@ -328,144 +343,5 @@ jobs:
         with:
           name: aio-hub-${{ steps.get-version.outputs.version }}-linux-x64.flatpak
           path: AIO.Hub_${{ steps.get-version.outputs.version_num }}_amd64.flatpak
-          if-no-files-found: warn
-
-  # 统一发布 Job - 等待所有构建完成后统一上传到 Release
-  release:
-    runs-on: ubuntu-latest
-    needs: [build, build-flatpak]
-    # 允许 Tag 触发或手动触发时运行
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
-
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v4
-        with:
-          # 发布说明需要比较相邻标签，必须保留完整历史与标签。
-          fetch-depth: 0
-
-      - name: 设置 Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-
-      - name: 获取发布信息
-        id: get-release-info
-        shell: bash
-        run: |
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            # 标签触发：使用真实版本号
-            VERSION="${{ github.ref_name }}"
-            RELEASE_NAME="AIO Hub ${VERSION}"
-            IS_MAIN_DRAFT="false"
-          else
-            # 手动触发：使用 main 草案，标记提交哈希
-            VERSION="main"
-            RELEASE_NAME="AIO Hub main 草案 (${SHORT_SHA})"
-            IS_MAIN_DRAFT="true"
-          fi
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
-          echo "name=${RELEASE_NAME}" >> $GITHUB_OUTPUT
-          echo "is_main_draft=${IS_MAIN_DRAFT}" >> $GITHUB_OUTPUT
-
-      - name: 下载所有构建产物
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: false
-
-      - name: 整理发布文件
-        shell: bash
-        run: |
-          mkdir -p release-files
-
-          # 遍历所有 artifact 目录，将文件复制到 release-files
-          echo "=== 下载的 Artifacts 结构 ==="
-          find artifacts -type f -ls
-
-          echo "=== 复制文件到 release-files ==="
-          # 复制所有构建产物（排除目录）
-          find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.deb" -o -name "*.AppImage" -o -name "*.flatpak" -o -name "*.zip" -o -name "*.tar.gz" -o -name "*.sig" \) -exec cp {} release-files/ \;
-
-          echo "=== 准备上传的文件 ==="
-          ls -lh release-files/
-
-      - name: 生成发布说明
-        shell: bash
-        run: |
-          cat > release-notes.md <<'EOF'
-          ## 🎉 新版本发布
-
-
-
-          ### 下载说明
-          - **Windows**:
-            - `.exe` (x64 安装程序)
-            - `-Portable.zip` (便携版，完整解压后运行 EXE，数据存放在同级 data 目录)
-          - **macOS**:
-            - `_aarch64.dmg` (Apple Silicon: M1/M2/M3)
-            - `_x64.dmg` (Intel 芯片)
-          - **Linux**:
-            - `.deb` (Debian/Ubuntu)
-            - `.AppImage` (通用)
-            - `.flatpak` (沙盒版)
-
-          ### 注意事项
-          - macOS 用户首次打开可能需要在"系统偏好设置 > 安全性与隐私"中允许运行，或参考 https://github.com/miaotouy/aio-hub/blob/main/docs/guide/macos-gatekeeper-fix.md 中的运行方法
-          - Linux 用户使用 AppImage 需要先添加执行权限: `chmod +x *.AppImage`
-          EOF
-
-          CURRENT_REF="${{ github.sha }}"
-          CURRENT_LABEL="${{ steps.get-release-info.outputs.version }}"
-          REPOSITORY="${{ github.repository }}"
-
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            # 当前标签本身不参与候选，确保取得其前一个可达标签。
-            PREVIOUS_TAG="$(git describe --tags --abbrev=0 "${CURRENT_REF}^" 2>/dev/null || true)"
-            COMPARE_TARGET="${CURRENT_LABEL}"
-          else
-            # 手动 main 草案与最近标签比较，并使用当前提交作为比较终点。
-            PREVIOUS_TAG="$(git describe --tags --abbrev=0 "${CURRENT_REF}" 2>/dev/null || true)"
-            COMPARE_TARGET="${CURRENT_REF}"
-          fi
-
-          {
-            echo
-            echo "<details>"
-            if [[ -n "${PREVIOUS_TAG}" ]]; then
-              echo "<summary>查看完整提交记录（${PREVIOUS_TAG}...${CURRENT_LABEL}）</summary>"
-              echo
-              git log --format="- [\`%h\`](https://github.com/${REPOSITORY}/commit/%H) %s" "${PREVIOUS_TAG}..${CURRENT_REF}"
-              echo
-              echo "[查看完整比较](https://github.com/${REPOSITORY}/compare/${PREVIOUS_TAG}...${COMPARE_TARGET})"
-            else
-              echo "<summary>查看完整提交记录（首个标签）</summary>"
-              echo
-              git log --format="- [\`%h\`](https://github.com/${REPOSITORY}/commit/%H) %s" "${CURRENT_REF}"
-            fi
-            echo "</details>"
-          } >> release-notes.md
-
-      - name: 生成 updater 清单
-        shell: bash
-        run: |
-          bun run release:updater-manifest -- \
-            --dir release-files \
-            --tag "${{ steps.get-release-info.outputs.version }}" \
-            --repo "${{ github.repository }}" \
-            --notes-file release-notes.md \
-            --out release-files/latest.json
-
-      - name: 创建 Release 并上传所有文件
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.get-release-info.outputs.version }}
-          name: ${{ steps.get-release-info.outputs.name }}
-          body_path: release-notes.md
-          draft: true
-          prerelease: ${{ steps.get-release-info.outputs.is_main_draft == 'true' || contains(steps.get-release-info.outputs.version, 'beta') || contains(steps.get-release-info.outputs.version, 'alpha') || contains(steps.get-release-info.outputs.version, 'dev') }}
-          make_latest: ${{ steps.get-release-info.outputs.is_main_draft != 'true' }}
-          files: release-files/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          if-no-files-found: error
+          overwrite: true

@@ -17,7 +17,11 @@ import {
   type ToolCallContext,
   type ToolMethod,
 } from "../tools/types";
-import { type createFileAccess, targetPath } from "./file-access";
+import {
+  type createFileAccess,
+  decodeWorkspaceReference,
+  targetPath,
+} from "./file-access";
 import type { AssetMediaPorts } from "./inspect-media";
 import type { FileOperationLanes } from "./lanes";
 import {
@@ -86,7 +90,7 @@ export function createRenderPreviewMethod(
       name: "render_preview",
       displayName: "预览聊天作品",
       description:
-        "回执附截图。作品内的角色图片可用 query_assets 返回的 ref。展示作品时将本次的 embed 独占一行；补答或修改后重新预览。",
+        "预览工作区里已保存的 Markdown、HTML 或 SVG 作品并附截图。角色图片可用素材 ref。展示时将本次 embed 独占一行；修改后重新预览。",
       agentCallable: true,
       requiresVisualPreview: true,
       executionMode: "sync",
@@ -95,7 +99,8 @@ export function createRenderPreviewMethod(
           name: "path",
           type: "string",
           required: true,
-          description: "会话工作区相对路径，如 scene/card.md",
+          description:
+            "会话工作区相对路径，如 scene/card.md 或 workspace:scene/card.md",
         },
         {
           name: "mode",
@@ -114,14 +119,16 @@ export function createRenderPreviewMethod(
       returnType: "object",
     },
     async invoke(args, context) {
+      context.signal.throwIfAborted();
+      const file =
+        typeof args.path === "string"
+          ? decodeWorkspaceReference(args.path)
+          : args.path;
       try {
-        return await preview(args, context);
+        return await preview({ ...args, path: file }, context);
       } catch (error) {
         context.signal.throwIfAborted();
-        if (
-          typeof args.path !== "string" ||
-          !ports.hasPreview?.(args.path, context)
-        )
+        if (typeof file !== "string" || !ports.hasPreview?.(file, context))
           throw error;
         const reason = error instanceof Error ? error.message : "预览失败";
         throw new ToolRuntimeError(

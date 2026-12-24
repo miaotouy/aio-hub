@@ -210,6 +210,10 @@
                 <Tag :size="14" class="menu-item-icon" />
                 <span>新建标签 (Tag)...</span>
               </el-dropdown-item>
+              <el-dropdown-item command="push-tag">
+                <CloudUpload :size="14" class="menu-item-icon" />
+                <span>推送标签...</span>
+              </el-dropdown-item>
               <el-dropdown-item divided command="stash-save">
                 <Archive :size="14" class="menu-item-icon" />
                 <span>储藏：储藏当前更改 (Stash)</span>
@@ -276,6 +280,26 @@
         </el-button>
       </el-tooltip>
     </div>
+    <el-dialog
+      v-model="pageShowPushTags"
+      append-to-body
+      title="推送标签"
+      width="min(580px, 90vw)"
+      :lock-scroll="false"
+      destroy-on-close
+    >
+      <RepoTagList
+        v-if="currentRepoOverview"
+        :key="currentRepoPath"
+        :repo-path="currentRepoPath"
+        :tags="currentRepoOverview.tags"
+        :remotes="currentRepoOverview.remotes"
+        push-only
+      />
+      <span v-else>{{
+        isLoadingOverview ? "正在读取本地标签…" : "读取标签失败，请重新打开"
+      }}</span>
+    </el-dialog>
     <CreateTagDialog
       v-if="showCreateTagDialog"
       v-model="showCreateTagDialog"
@@ -285,12 +309,15 @@
 </template>
 
 <script setup lang="ts">
+import { usePageOverlay } from "@/composables/usePageOverlay";
+import RepoTagList from "./RepoTagList.vue";
 import CreateTagDialog from "./CreateTagDialog.vue";
 import { ref, watch, computed } from "vue";
 import {
   GitBranch,
   ArrowDown,
   ArrowUp,
+  CloudUpload,
   ArrowRightLeft,
   RefreshCw,
   FolderOpen,
@@ -325,7 +352,8 @@ import {
   openRepoOverviewTab,
 } from "../composables/useGitCommitterRunner";
 import {
-  repoOverview,
+  currentRepoOverview,
+  isLoadingOverview,
   loadRepoOverview,
   checkoutBranch,
   createBranch,
@@ -343,6 +371,8 @@ import GitSearchDropdown from "./GitSearchDropdown.vue";
 
 // 复用统一的工作流 Composable（拉取/推送运行态按仓库隔离）
 const showCreateTagDialog = ref(false);
+const showPushTags = ref(false);
+const { visible: pageShowPushTags } = usePageOverlay(showPushTags);
 
 const {
   isPulling,
@@ -412,7 +442,7 @@ const handleOpenRepoFolder = async () => {
 };
 
 const branchList = computed(() => {
-  return repoOverview.value?.branches || [];
+  return currentRepoOverview.value?.branches || [];
 });
 
 const handleBranchPopoverShow = () => {
@@ -480,6 +510,10 @@ const handleMoreCommand = async (command: string) => {
         .catch(() => {});
       break;
     }
+    case "push-tag":
+      showPushTags.value = true;
+      await loadRepoOverview(repoPath);
+      break;
     case "new-tag": {
       showCreateTagDialog.value = true;
       break;

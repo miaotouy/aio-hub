@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { deepEqual } from "@/utils/sync-helpers";
+import { mergeAgentConfig } from "../shared/agents/config-merge";
 
 export interface EditorDifference {
   key: string;
@@ -49,12 +50,16 @@ const metadata = new Set([
   "lastUsedAt",
 ]);
 
-/** Compare business fields against the exact snapshot that was opened. Arrays are ordered units. */
+/** Compare business fields against the exact snapshot that was opened. */
 export function mergeEditorChanges<T extends object>(
   base: T,
   draft: T,
   latest: T
 ) {
+  // AgentEditData always carries the model binding, including an empty selection.
+  if ("profileId" in base && "modelId" in base)
+    return mergeAgentConfig<T>(base, draft, latest);
+
   const original = base as Record<string, unknown>;
   const mine = draft as Record<string, unknown>;
   const remote = latest as Record<string, unknown>;

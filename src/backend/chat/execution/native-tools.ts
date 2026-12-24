@@ -30,6 +30,11 @@ import type {
   ToolExecutionResult,
 } from "../../../shared/tool-calling/types";
 import type { MethodMetadata } from "../../../services/types";
+import {
+  LOAD_TOOLS,
+  nativeDirectory,
+  projectFileSearch,
+} from "./native-directory";
 import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
 
 type NativeCall = NonNullable<LlmResponse["toolCalls"]>[number];
@@ -43,14 +48,21 @@ export interface NativeToolPlan {
   adapterId: NonNullable<LlmRequestOptions["managedNativeTools"]>;
   declarations: NativeDefinitions;
   methodSources?: NativeToolMethodSource[];
-  parseCalls(calls: readonly NativeCall[]): Promise<ParsedToolRequest[]>;
+  loadGroup?(group: string): boolean;
+  parseCalls(
+    calls: readonly NativeCall[],
+    history?: boolean
+  ): Promise<ParsedToolRequest[]>;
 }
 
 export { resolveNativeToolAdapter } from "../../../shared/chat/native-tool-adapter";
 
 function functionName(toolId: string, method: string): string {
-  if (toolId === COMPACTION_TOOL_ID && method === COMPACTION_METHOD)
-    return COMPACTION_METHOD;
+  if (
+    toolId === COMPACTION_TOOL_ID &&
+    (method === COMPACTION_METHOD || method === LOAD_TOOLS)
+  )
+    return method;
   const hash = createHash("sha256")
     .update(JSON.stringify([toolId, method]))
     .digest("hex")
@@ -68,8 +80,8 @@ export function createNativeToolPlan(
     string,
     { toolId: string; label: string; method: MethodMetadata }
   >();
-  const declarations: NativeDefinitions = [];
-  const methodSources: NativeToolMethodSource[] = [];
+  let declarations: NativeDefinitions = [];
+  let methodSources: NativeToolMethodSource[] = [];
   const search = projectSearch(definitions, config, searchContext?.access);
   if (search.targets.size) {
     declarations.push(
@@ -77,7 +89,13 @@ export function createNativeToolPlan(
     );
     methodSources.push(searchSource(search.targets));
   }
-  for (const tool of search.definitions) {
+  const { primary, deferred } = nativeDirectory(search.definitions, config);
+  const loaded = new Set<string>();
+  let contentSearch: MethodMetadata | undefined;
+  function register(tool: ToolDefinitionInput) {
+    const projected = projectFileSearch(tool, config);
+    if (projected.content) contentSearch = projected.content;
+    tool = projected.tool;
     for (const method of tool.methods) {
       if (!isNativeToolMethod(method)) continue;
       const name = functionName(tool.toolId, method.name);
@@ -89,11 +107,32 @@ export function createNativeToolPlan(
       );
     }
   }
+  for (const tool of primary) register(tool);
   return {
     adapterId,
-    declarations,
-    methodSources,
-    async parseCalls(calls) {
+    get declarations() {
+      return declarations;
+    },
+    get methodSources() {
+      return methodSources;
+    },
+    loadGroup(group) {
+      const tools = deferred.get(group);
+      if (!tools) return false;
+      if (!loaded.has(group)) {
+        loaded.add(group);
+        // Keep earlier request snapshots intact and append to the stable prefix.
+        declarations = declarations.slice();
+        methodSources = methodSources.slice();
+        for (const tool of tools) register(tool);
+      }
+      return true;
+    },
+    async parseCalls(calls, history = false) {
+      if (history) {
+        // Reparse uses today's authorized methods, including those normally loaded on demand.
+        for (const group of deferred.keys()) this.loadGroup?.(group);
+      }
       const ids = new Set<string>();
       for (const call of calls) {
         if (!call.id?.trim() || ids.has(call.id))
@@ -105,7 +144,17 @@ export function createNativeToolPlan(
       return Promise.all(
         calls.map(async (call) => {
           const { name, arguments: rawBlock } = call.function;
-          const target = targets.get(name);
+          const target =
+            targets.get(name) ??
+            (history &&
+            contentSearch &&
+            name === functionName("aio-file-operator", "search_content")
+              ? {
+                  toolId: "aio-file-operator",
+                  label: "文件交互工具 / 搜索文件内容",
+                  method: contentSearch,
+                }
+              : undefined);
           const request: ParsedToolRequest = {
             requestId: call.id,
             toolId: target?.toolId ?? "",
@@ -137,6 +186,24 @@ export function createNativeToolPlan(
             );
             if (Object.keys(args).some((key) => !allowed.has(key)))
               return reject("工具请求包含未声明的参数");
+            if (
+              contentSearch &&
+              target.toolId === "aio-file-operator" &&
+              target.method.name === "search_files"
+            ) {
+              if (args.query !== undefined) {
+                request.methodName = contentSearch.name;
+                request.methodDisplayName = contentSearch.displayName;
+              } else if (
+                args.pattern === undefined ||
+                args.extensions !== undefined ||
+                args.includeHidden !== undefined ||
+                args.caseSensitive !== undefined
+              )
+                return reject(
+                  "请提供文件名 pattern；正文过滤选项需同时传 query"
+                );
+            }
           } else {
             const match =
               typeof args.source === "string" &&

@@ -52,6 +52,7 @@ export interface PreviewDisplay {
 }
 interface Run {
   owner: string;
+  canViewImages: boolean;
   display?: PreviewDisplay;
   editedCanvas?: boolean;
   images: Map<string, string>;
@@ -66,7 +67,7 @@ function unavailable(message: string): never {
   throw new ToolRuntimeError("VISUAL_PREVIEW_UNAVAILABLE", message);
 }
 
-/** Screenshots are deliberately kept outside both the task journal and the session document. */
+/** Inspection images and screenshots are deliberately kept outside both the task journal and the session document. */
 export class VisualPreviews {
   private jobs = new Map<string, Pending>();
   private runs = new Map<string, Run>();
@@ -74,9 +75,15 @@ export class VisualPreviews {
   get available() {
     return !!this.notify;
   }
-  begin(id: string, owner: string, display?: PreviewDisplay) {
+  begin(
+    id: string,
+    owner: string,
+    display?: PreviewDisplay,
+    canViewImages = !!display
+  ) {
     this.runs.set(id, {
       owner,
+      canViewImages,
       display,
       images: new Map(),
       snapshots: new Map(),

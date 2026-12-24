@@ -1,8 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from "vitest";
+import { resolveMessageAsset } from "./asset-bindings";
 import type { AgentAsset } from "./types";
 import {
+  type AssetViewer,
   buildAgentAssetRef,
   ensureAgentAssetEntryIds,
   resolveAgentAssetRef,
@@ -71,6 +73,54 @@ it("retains old group self, filename, fuzzy and cross-group exact fallbacks", ()
       asset
     );
   }
+});
+
+it("recovers stale message bindings by filename and cross-group name before fuzzy matching", () => {
+  const ref = "agent-asset://self/scenes/检查清单.png";
+  const bindings = { [ref]: { agentId: "author", entryId: "retired" } };
+  const similar = image("检查清单中");
+  const moved = image("检查清单", "self");
+  const renamed = { ...image("新名字"), filename: "检查清单.webp" };
+  const resolve = (assets: AgentAsset[]) =>
+    resolveMessageAsset(ref, { id: "author", assetGroups, assets }, bindings)
+      ?.asset;
+  expect(resolve([similar, moved, renamed])).toBe(renamed);
+  expect(resolve([similar, moved])).toBe(moved);
+  expect(resolve([similar])).toBe(similar);
+  expect(resolve([image("检查清单中", "self")])).toBeUndefined();
+});
+
+it("limits message recovery to the original library and its readable groups", () => {
+  const ref = "agent-asset://k7m3x9pa/scenes/喝水";
+  const bindings = { [ref]: { agentId: "library", entryId: "old" } };
+  const viewer: AssetViewer = {
+    id: "author",
+    assetLibraries: ["library", "other"].map((agentId) => ({
+      agentId,
+      groupIds: ["scenes"],
+    })),
+  };
+  const visible = image("喝水中");
+  const owner = {
+    id: "library",
+    shortId: "k7m3x9pa",
+    assetGroups,
+    assets: [image("喝水", "self"), visible],
+  };
+  expect(resolveMessageAsset(ref, viewer, bindings, [owner])?.asset).toBe(
+    visible
+  );
+  expect(
+    resolveMessageAsset(ref, viewer, bindings, [{ ...owner, id: "other" }])
+  ).toBeUndefined();
+  expect(
+    resolveMessageAsset<AssetViewer>(
+      ref,
+      { ...viewer, assetLibraries: [] },
+      bindings,
+      [owner]
+    )
+  ).toBeUndefined();
 });
 
 it("keeps old entry identities stable across reload, rename and moves, and repairs duplicates", () => {

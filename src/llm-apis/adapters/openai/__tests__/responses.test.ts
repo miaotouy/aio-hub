@@ -275,7 +275,7 @@ describe("OpenAI Adapter - Responses", () => {
     );
   });
 
-  it("replays stored output items in the next request", async () => {
+  it("replays stored output items in the next request with full replay enabled", async () => {
     const reasoningItem = {
       id: "rs_1",
       type: "reasoning",
@@ -329,7 +329,10 @@ describe("OpenAI Adapter - Responses", () => {
       ],
     };
 
-    await callOpenAiResponsesApi(mockProfile, options);
+    await callOpenAiResponsesApi(
+      { ...mockProfile, options: { responsesReasoningReplay: "all" } },
+      options
+    );
 
     const [, fetchOptions] = (fetchWithTimeout as any).mock.calls[0];
     const body = JSON.parse(fetchOptions.body);
@@ -342,7 +345,7 @@ describe("OpenAI Adapter - Responses", () => {
   });
 
   async function sentBody(
-    settings: Record<string, string>,
+    settings: LlmProfile["options"],
     options: Partial<LlmRequestOptions>
   ) {
     vi.mocked(fetchWithTimeout).mockResolvedValue(
@@ -363,6 +366,7 @@ describe("OpenAI Adapter - Responses", () => {
   }
 
   it.each([
+    [undefined, ["r3", "r4"]],
     ["all", ["r1", "r2", "r3", "r4"]],
     ["previous", ["r2", "r3", "r4"]],
     ["current", ["r3", "r4"]],
@@ -390,7 +394,7 @@ describe("OpenAI Adapter - Responses", () => {
         ]),
       });
       const body = await sentBody(
-        { responsesReasoningReplay: policy },
+        policy === undefined ? undefined : { responsesReasoningReplay: policy },
         {
           messages: [
             { role: "user", content: "A" },

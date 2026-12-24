@@ -12,6 +12,10 @@ export interface AgentIdentityCommand {
   id: string;
   expectedRevision: number;
 }
+/** Missing before/after denotes an absent field, distinct from an explicit null. */
+export interface AgentPatchCommand extends AgentIdentityCommand {
+  edits: { key: string; before?: unknown; after?: unknown }[];
+}
 export interface AgentWriteReceipt {
   id: string;
   shortId?: string;
@@ -27,13 +31,16 @@ export interface RetiredAgentBindingsCleanup {
 }
 export interface AgentRepositorySnapshot {
   agents: ChatAgent[];
+  usage?: Record<string, string>;
   indexedCount: number;
   issues: AgentRepositoryIssue[];
   retiredBindingsCleanup?: RetiredAgentBindingsCleanup;
 }
 export interface AgentRepositoryRpc {
   "agents.list": { params: null; result: AgentRepositorySnapshot };
+  "agents.markUsed": { params: { id: string }; result: string };
   "agents.get": { params: { id: string }; result: ChatAgent | null };
+  "agents.patch": { params: AgentPatchCommand; result: ChatAgent };
   "agents.save": { params: AgentWriteCommand; result: AgentWriteReceipt };
   "agents.delete": { params: AgentIdentityCommand; result: AgentWriteReceipt };
   "agents.previewFile": {
@@ -42,12 +49,19 @@ export interface AgentRepositoryRpc {
   };
   "agents.refreshFile": {
     params: AgentIdentityCommand & { expectedFileHash?: string };
-    result: { agent: ChatAgent | null; missing: boolean; removed: false };
+    result: {
+      agent: ChatAgent | null;
+      missing: boolean;
+      removed: false;
+      review?: { revision: number; fileHash: string; changes: string[] };
+    };
   };
 }
 export const AGENT_REPOSITORY_METHODS = [
   "agents.list",
+  "agents.markUsed",
   "agents.get",
+  "agents.patch",
   "agents.save",
   "agents.delete",
   "agents.previewFile",
@@ -64,7 +78,10 @@ export function createAgentRepositoryClient(
 ) {
   return {
     list: () => transport.call("agents.list", null),
+    markUsed: (id: string) => transport.call("agents.markUsed", { id }),
     get: (id: string) => transport.call("agents.get", { id }),
+    patch: (command: AgentPatchCommand) =>
+      transport.call("agents.patch", command),
     save: (command: AgentWriteCommand) =>
       transport.call("agents.save", command),
     delete: (command: AgentIdentityCommand) =>

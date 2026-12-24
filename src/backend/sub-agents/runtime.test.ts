@@ -360,16 +360,32 @@ it("runs a foreground subtask through the production generation owner and return
   });
   expect(generation.delegationDepth).toBe(1);
   expect(requests).toHaveLength(1);
-  const inspect = await runtime.backend!.tools.submitAgent({
-    operationId: crypto.randomUUID(),
-    toolId: "sub-agent",
-    method: "get_task_status",
-    args: { taskId: handle.taskId },
-    agent: { id: "parent" },
+  const inspect = async (method: string, args: ToolArguments = {}) => {
+    const query = await runtime.backend!.tools.submitAgent({
+      operationId: crypto.randomUUID(),
+      toolId: "sub-agent",
+      method,
+      args: { taskId: handle.taskId, ...args },
+      agent: { id: "parent" },
+    });
+    return JSON.parse((await finish(query.id)).result as string);
+  };
+  const { recentActivity, ...status } = task;
+  expect(await inspect("get_task_status")).toEqual({
+    status: JSON.parse(JSON.stringify(status)),
   });
-  expect(
-    JSON.parse((await finish(inspect.id)).result as string).status
-  ).toMatchObject({ taskId: handle.taskId, state: "completed" });
+  expect(recentActivity.at(-1)?.summary).toBe("child reply");
+  expect(await inspect("get_task_status", { activity: "0" })).toEqual({
+    status: JSON.parse(JSON.stringify(status)),
+    count: 1,
+    activities: recentActivity.slice(-1),
+  });
+  expect(await inspect("get_task_activity", { limit: 1.9 })).toEqual({
+    taskId: handle.taskId,
+    state: "completed",
+    count: 1,
+    activities: recentActivity.slice(-1),
+  });
   const cancel = await runtime.backend!.tools.submitAgent({
     operationId: crypto.randomUUID(),
     toolId: "sub-agent",
@@ -470,6 +486,21 @@ it("accepts background work immediately, queues continuation, and appends guidan
     )
   ).toHaveLength(1);
   expect(requests).toHaveLength(3);
+  const toolGuidance = await runtime.backend!.tools.submitAgent({
+    operationId: crypto.randomUUID(),
+    toolId: "sub-agent",
+    method: "send_task_message",
+    args: { taskId: last.taskId, message: "guidance from the parent Agent" },
+    agent: { id: "parent" },
+  });
+  expect(JSON.parse((await finish(toolGuidance.id)).result as string)).toMatchObject({
+    taskId: last.taskId,
+    appended: true,
+  });
+  const updated = await runtime.backend!.sessions.get(first.childSessionId);
+  expect(Object.values(updated!.detail.nodes).map(getMessageText)).toContain(
+    "guidance from the parent Agent"
+  );
 });
 it("cancels the actual model signal and enforces saved caller ownership", async () => {
   let signal: AbortSignal | undefined;

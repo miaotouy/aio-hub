@@ -43,6 +43,7 @@ interface PathAccess {
 }
 interface TransferAccess extends PathAccess {
   security: FileSecurity;
+  paths?: ReadonlyMap<string, string>;
 }
 type Info = Pick<
   Stats,
@@ -845,7 +846,7 @@ async function stageContent(
 type FileWrite =
   | {
       content: Uint8Array;
-      expected: string | null;
+      expected?: string | null;
     }
   | {
       entries: ReadonlyMap<string, Uint8Array>;
@@ -968,7 +969,7 @@ export async function publishFile(
 ) {
   access.security.ensureSize(content.byteLength);
   await access.guard([filename]);
-  const target = await canonicalPath(filename);
+  const target = access.paths?.get(filename) ?? (await canonicalPath(filename));
   await journals.assertAvailable([target], context.taskId);
   const existing = await stat(target);
   if ((existing ? version(existing) : null) !== expected)
@@ -1112,6 +1113,30 @@ export async function relocate(
     journals
   );
 }
+
+/** Copy a snapshot from an authorized source that has no public filesystem path. */
+export async function copyFileBytes(
+  destination: string,
+  content: Uint8Array,
+  overwrite: boolean,
+  access: TransferAccess,
+  context: ToolCallContext,
+  journals: FileReplacementJournals
+) {
+  access.security.ensureSize(content.byteLength);
+  await access.guard([destination]);
+  // The recovery record only needs the physical destination for a byte-backed copy.
+  return runTransfer(
+    "write_file",
+    destination,
+    destination,
+    overwrite,
+    access,
+    context,
+    journals,
+    { content }
+  );
+}
 /** Copies a stable private tree while omitting explicitly named derived files. */
 export async function copyDirectory(
   source: string,
@@ -1212,8 +1237,9 @@ async function runTransfer(
     path.dirname(destination) === destination
   )
     throw new ToolRuntimeError("FILE_PATH_CONFLICT", "请指定具体子目录或文件");
-  const from = await canonicalPath(source),
-    to = await canonicalPath(destination);
+  const from = access.paths?.get(source) ?? (await canonicalPath(source)),
+    to = access.paths?.get(destination) ?? (await canonicalPath(destination));
+  await access.guard([source, destination]);
   if (!write && (withinPath(from, to) || withinPath(to, from)))
     throw new ToolRuntimeError(
       "FILE_PATH_CONFLICT",
@@ -1222,15 +1248,20 @@ async function runTransfer(
   if (!write) await assertIndependentTransferPaths(from, to, context.signal);
   await journals.assertAvailable([from, to], context.taskId);
   const existing = await stat(to);
-  if (write && (existing ? version(existing) : null) !== write.expected)
+  const preparedFile =
+    write && "content" in write && write.expected !== undefined;
+  if (
+    write?.expected !== undefined &&
+    (existing ? version(existing) : null) !== write.expected
+  )
     changed("文件已被其他程序修改，请重新读取后重试");
-  if (write && "content" in write && existing && !existing.isFile())
-    throw new ToolRuntimeError("INVALID_FILE", "请选择普通文件");
   if (existing && !overwrite)
     throw new ToolRuntimeError(
       "FILE_EXISTS",
       "目标已存在，请确认覆盖或选择其他路径"
     );
+  if (write && "content" in write && existing && !existing.isFile())
+    throw new ToolRuntimeError("INVALID_FILE", "请选择普通文件");
   if (existing?.isSymbolicLink())
     throw new ToolRuntimeError(
       "FILE_LINK_UNSUPPORTED",
@@ -1312,12 +1343,12 @@ async function runTransfer(
       await stageContent(
         stage,
         write.content,
-        existing?.mode ?? 0o600,
+        preparedFile ? (existing?.mode ?? 0o600) : 0o600,
         access,
         staged,
         operation,
         context.signal,
-        existing ? await captureFileMetadata(to) : undefined
+        preparedFile && existing ? await captureFileMetadata(to) : undefined
       );
     else
       await copyTree(
@@ -1357,7 +1388,7 @@ async function runTransfer(
     );
     await verify(published, access, true);
     // Keep before-images and publication identities until the companion database commits.
-    if (write && "content" in write) return operation.record.id;
+    if (preparedFile) return operation.record.id;
     operation.phase("committed");
     committed = true;
     if (held) {
@@ -1459,6 +1490,7 @@ async function runTransfer(
   else operation.finish();
   if (!cleaned) failure = { error: retained };
   if (failure) throw failure.error;
+  return to;
 }
 
 /** Verify every member again immediately before its companion database transaction. */

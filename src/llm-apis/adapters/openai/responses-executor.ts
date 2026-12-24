@@ -99,7 +99,7 @@ export const executeOpenAiResponses = async (
 };
 
 function reasoningReplayStart(messages: LlmMessage[], policy: unknown): number {
-  if (policy !== "current" && policy !== "previous") return 0;
+  if (policy === "all") return 0;
   let turns = policy === "previous" ? 2 : 1;
   for (let i = messages.length - 1; i >= 0; i--) {
     const { role, turnContinuation, content } = messages[i];

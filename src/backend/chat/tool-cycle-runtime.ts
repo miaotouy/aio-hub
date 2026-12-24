@@ -199,8 +199,7 @@ export class ChatToolCycleRuntime {
               )
                 mediaScope = extendMediaScope(
                   mediaScope ?? {},
-                  result.localMedia,
-                  binding.agentId
+                  result.localMedia
                 );
             }
             return task;

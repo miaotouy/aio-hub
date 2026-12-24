@@ -98,4 +98,4 @@ Agent 写一段冒险剧情，想在两段对白之间放一张角色卡。它�
 
 ### 给 Agent 的提示词示例
 
-> 正文和混排卡片默认直接写，方便用户边生成边读。需要检查局部布局时，把那部分混排原文写入会话工作区 `scene/card.md`，例如在 `<details>` 里放 Markdown 表格、在 `<div>` 里放 Mermaid 围栏。调用 `render_preview`，参数为 `{"path":"scene/card.md","mode":"message"}`，看截图后按需修改并重新预览。看过效果后仍可直接写正文。若要整块展示这件作品，在对应位置单独一行贴本次执行成功回执里的 `embed`，例如 `【embed::workspace:scene/card.md】`。要同时交付工作区原稿，再附上 `[打开原稿](workspace:scene/card.md)`。
+> 聊天正文及其中的混排内容默认直接写，方便用户边生成边读。需要检查局部布局时，把那部分混排原文写入会话工作区 `scene/card.md`，例如在 `<details>` 里放 Markdown 表格、在 `<div>` 里放 Mermaid 围栏。调用 `render_preview`，参数为 `{"path":"scene/card.md","mode":"message"}`，看截图后按需修改并重新预览。看过效果后仍可直接写正文。若要整块展示这件作品，在对应位置单独一行贴本次执行成功回执里的 `embed`，例如 `【embed::workspace:scene/card.md】`。要同时交付工作区原稿，再附上 `[打开原稿](workspace:scene/card.md)`。

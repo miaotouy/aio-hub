@@ -1,11 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolMethodDescriptor } from "../runtime/tools";
+
 export const fileOperatorMethods: ToolMethodDescriptor[] = [
   {
     name: "get_working_directory",
     displayName: "获取工作目录",
-    description: "返回工作区绝对路径，缺失时创建。",
+    description:
+      "创建或查询工作区。聊天已提供当前路径，查询共享目录选 global。",
     parameters: [
       {
         name: "scope",
@@ -26,7 +28,6 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
       {
         name: "startLine",
@@ -60,14 +61,18 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "write",
     displayName: "写入或追加文本",
     description:
-      "write 写全文，同名时按策略覆盖或加序号；append 追加，缺失时新建。",
+      "默认写全文并创建父目录；同名按策略覆盖或另存，按回执路径使用。append 追加。",
     parameters: [
-      { name: "mode", type: "'write' | 'append'", required: true },
+      {
+        name: "mode",
+        type: "'write' | 'append'",
+        required: false,
+        defaultValue: "write",
+      },
       {
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
       { name: "content", type: "string", required: true },
       {
@@ -89,7 +94,6 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
     ],
     returnType: "Promise<FileOperationResult>",
@@ -105,7 +109,6 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
       { name: "mode", type: "'stat' | 'list' | 'exists'", required: false },
     ],
@@ -121,7 +124,6 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
       {
         name: "search",
@@ -149,7 +151,6 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "path",
         type: "string",
         required: true,
-        description: "绝对路径",
       },
     ],
     returnType: "Promise<FileOperationResult>",
@@ -159,11 +160,20 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "transfer",
     displayName: "复制或移动文件和目录",
     description:
-      "源和目标均用绝对路径。move 可改名，跨盘先复制再删源。覆盖目录会整棵替换，旧目标多余条目会被删除。",
+      "move 可改名，跨盘先复制再删源。覆盖目录会整棵替换，旧目标多余条目会被删除。角色图片可复制到当前会话工作区。",
     parameters: [
       { name: "mode", type: "'copy' | 'move'", required: true },
-      { name: "sourcePath", type: "string", required: true },
-      { name: "targetPath", type: "string", required: true },
+      {
+        name: "sourcePath",
+        type: "string",
+        required: true,
+        description: "copy 也接受角色图片 ref",
+      },
+      {
+        name: "targetPath",
+        type: "string",
+        required: true,
+      },
       {
         name: "allowOverwrite",
         type: "boolean",
@@ -183,8 +193,8 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
       {
         name: "directoryPath",
         type: "string",
-        required: true,
-        description: "起始目录绝对路径",
+        required: false,
+        description: "聊天默认工作区",
       },
       {
         name: "pattern",
@@ -222,14 +232,20 @@ export const backendFileOperatorMethods: ToolMethodDescriptor[] = [
       {
         name: "directoryPath",
         type: "string",
-        required: true,
-        description: "起始目录绝对路径",
+        required: false,
+        description: "聊天默认工作区",
       },
       {
         name: "query",
         type: "string",
         required: true,
         description: "单行字面量，1–256 字符",
+      },
+      {
+        name: "pattern",
+        type: "string",
+        required: false,
+        description: "按文件名过滤，支持 * 和 ?",
       },
       {
         name: "extensions",

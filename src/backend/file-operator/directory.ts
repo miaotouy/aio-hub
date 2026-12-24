@@ -22,6 +22,7 @@ import {
 
 interface DirectoryAccess {
   guard(paths?: string[]): Promise<void>;
+  paths?: ReadonlyMap<string, string>;
 }
 /** Directory creation owns only its recorded, initially absent path chain. Existing directories keep their contents. */
 export async function createDirectory(
@@ -36,7 +37,7 @@ export async function createDirectory(
     throw new ToolRuntimeError("INVALID_ARGUMENTS", "目录创建方法无效");
   context.signal.throwIfAborted();
   await access.guard([filename]);
-  const target = await canonicalPath(filename);
+  const target = access.paths?.get(filename) ?? (await canonicalPath(filename));
   await journals.assertAvailable([target]);
   const plan = await planTransferParents(target, access, true);
   if (!plan) {

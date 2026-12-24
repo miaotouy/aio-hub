@@ -16,11 +16,16 @@ import { ElMessageBox } from "element-plus";
 import { invoke } from "@/platform/native/core";
 import { useGitContextMenu } from "./useGitContextMenu";
 import { errorHandler } from "./useGitCommitterErrorHandler";
-import { buildFileContextMenuItems } from "../contextMenus";
+import {
+  buildCommitFileContextMenuItems,
+  buildFileContextMenuItems,
+} from "../contextMenus";
 import { copyTextToClipboard, getFileName, joinRepoPath } from "../utils";
-import type { RepoTabSession } from "../types";
+import type { CommitFileChange, RepoTabSession } from "../types";
 import { currentRepoPath, currentSession } from "./useGitCommitterState";
 import {
+  copyGitFileContent,
+  openCommitFileDiffTab,
   openDiffTab,
   openFileTab,
   stageFile,
@@ -30,7 +35,7 @@ import {
 
 /**
  * 更改列表文件行的右键菜单（Sidebar 文件列表与 ChangesDiffView 共用）。
- * 动作自包含：暂存/取消暂存/放弃/复制路径/资源管理器定位/打开视图。
+ * 动作自包含：暂存/取消暂存/放弃/复制内容和路径/资源管理器定位/打开视图。
  */
 export function useGitFileContextMenu() {
   const contextMenu = useGitContextMenu();
@@ -97,6 +102,9 @@ export function useGitFileContextMenu() {
       case "file:open-file":
         openFileTab(file.path, false, undefined, tabSession);
         break;
+      case "file:copy-content":
+        await copyGitFileContent(repoPath, { path: file.path, isStaged });
+        break;
       case "file:copy-path":
         await copyTextToClipboard(
           joinRepoPath(repoPath, file.path),
@@ -122,4 +130,43 @@ export function useGitFileContextMenu() {
   };
 
   return { showFileMenu };
+}
+
+/** 提交历史与提交更改总览共用历史文件菜单。 */
+export function useGitCommitFileContextMenu() {
+  const contextMenu = useGitContextMenu();
+
+  return (
+    repoPath: string,
+    commitHash: string,
+    file: CommitFileChange,
+    event: MouseEvent,
+    tabSession: RepoTabSession = currentSession.value
+  ) => {
+    contextMenu.show(event, buildCommitFileContextMenuItems(), {
+      dispatch: async (itemId) => {
+        switch (itemId) {
+          case "commit-file:open-diff":
+            openCommitFileDiffTab(commitHash, file.path, undefined, tabSession);
+            break;
+          case "commit-file:copy-content":
+            await copyGitFileContent(repoPath, {
+              path: file.path,
+              isStaged: false,
+              commitHash,
+            });
+            break;
+          case "commit-file:copy-path":
+            await copyTextToClipboard(
+              joinRepoPath(repoPath, file.path),
+              "已复制完整路径"
+            );
+            break;
+          case "commit-file:copy-relative":
+            await copyTextToClipboard(file.path, "已复制相对路径");
+            break;
+        }
+      },
+    });
+  };
 }

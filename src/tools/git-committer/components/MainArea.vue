@@ -119,6 +119,7 @@
           v-else-if="isCommitViewTabActive"
           :repo-path="repoPath"
           :commit-hash="activeTabInfo?.commitHash || ''"
+          :tab-session="session"
         />
 
         <ChangesDiffView
@@ -334,6 +335,7 @@ import {
   closeOtherDiffTabs,
   closeDiffTabsToRight,
   closeAllDiffTabs,
+  copyGitFileContent,
   loadCommitFileDiff,
   loadFileDiff,
   openDiffTab,
@@ -738,6 +740,9 @@ const handleTabMenuAction = async (
       break;
     case "tab:unstage":
       await unstageFile(repoPath, tab.path);
+      break;
+    case "tab:copy-content":
+      await copyGitFileContent(repoPath, tab);
       break;
     case "tab:copy-path":
       await copyTextToClipboard(

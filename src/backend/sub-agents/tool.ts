@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ToolService } from "../tools/types";
+import type { ToolCallContext, ToolService } from "../tools/types";
 import { isExternalAgentId } from "./external-runtime";
 import { subAgentTerminal } from "./journal";
 import type { SubAgentRuntime } from "./runtime";
@@ -10,6 +10,35 @@ const task = {
   required: true,
   description: "派发返回的任务 ID",
 };
+
+async function readTask(
+  runtime: SubAgentRuntime,
+  taskId: string,
+  context: ToolCallContext
+) {
+  const external = await runtime.external?.ownedTask(taskId, context);
+  if (external) {
+    return {
+      taskId: external.receipt.taskId,
+      state: external.receipt.status,
+      status: external.receipt,
+      summary: external.outcome,
+      recentActivity: external.activities ?? [],
+    };
+  }
+  const { recentActivity, ...status } = await runtime.get(taskId, context);
+  return { taskId: status.taskId, state: status.state, status, recentActivity };
+}
+
+function activityResult(recentActivity: readonly unknown[], requested: unknown) {
+  const limit =
+    typeof requested === "number" && Number.isFinite(requested)
+      ? Math.max(1, Math.min(8, Math.floor(requested)))
+      : 5;
+  const activities = recentActivity.slice(-limit);
+  return { count: activities.length, activities };
+}
+
 export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
   return {
     id: "sub-agent",
@@ -60,25 +89,28 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
           name: "get_task_status",
           displayName: "查询子任务状态",
           agentCallable: true,
-          parameters: [task],
+          parameters: [
+            task,
+            {
+              name: "activity",
+              type: "number",
+              description: "同时返回最近的活动条数（1–8），省略时仅查询状态",
+            },
+          ],
           returnType: "Promise<string>",
         },
         async invoke(args, context) {
-          const external = await owner().external?.ownedTask(
-            String(args.taskId ?? ""),
-            context
-          );
-          if (external)
-            return JSON.stringify({
-              status: external.receipt,
-              summary: external.outcome,
-            });
-          const snapshot = await owner().get(
+          const { status, summary, recentActivity } = await readTask(
+            owner(),
             String(args.taskId ?? ""),
             context
           );
           return JSON.stringify({
-            status: { ...snapshot, recentActivity: undefined },
+            status,
+            summary,
+            ...(args.activity === undefined
+              ? {}
+              : activityResult(recentActivity, args.activity)),
           });
         },
       },
@@ -91,37 +123,16 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
           returnType: "Promise<string>",
         },
         async invoke(args, context) {
-          const external = await owner().external?.ownedTask(
+          const { taskId, state, summary, recentActivity } = await readTask(
+            owner(),
             String(args.taskId ?? ""),
             context
           );
-          if (external) {
-            const limit =
-              typeof args.limit === "number" && Number.isFinite(args.limit)
-                ? Math.max(1, Math.min(8, Math.floor(args.limit)))
-                : 5;
-            const activities = (external.activities ?? []).slice(-limit);
-            return JSON.stringify({
-              taskId: external.receipt.taskId,
-              state: external.receipt.status,
-              summary: external.outcome,
-              count: activities.length,
-              activities,
-            });
-          }
-          const snapshot = await owner().get(
-            String(args.taskId ?? ""),
-            context
-          );
-          const limit =
-            typeof args.limit === "number" && Number.isFinite(args.limit)
-              ? Math.max(1, Math.min(8, Math.floor(args.limit)))
-              : 5;
           return JSON.stringify({
-            taskId: snapshot.taskId,
-            state: snapshot.state,
-            count: Math.min(limit, snapshot.recentActivity.length),
-            activities: snapshot.recentActivity.slice(-limit),
+            taskId,
+            state,
+            summary,
+            ...activityResult(recentActivity, args.limit),
           });
         },
       },
@@ -136,11 +147,6 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
           parameters: [
             task,
             { name: "message", type: "string", required: true },
-            {
-              name: "delivery",
-              type: "string",
-              description: "旧参数，当前固定追加消息",
-            },
           ],
           returnType: "Promise<string>",
         },

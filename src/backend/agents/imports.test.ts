@@ -21,6 +21,7 @@ import {
   AGENT_ASSET_TOOL,
 } from "../../shared/runtime/agent-assets";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
+import { resolveMessageAsset } from "../../shared/agents/asset-bindings";
 import { getMessageText } from "../../shared/chat/message-parts";
 import { AgentRepository } from "./repository";
 import * as transfer from "../file-operator/transfer";
@@ -626,8 +627,66 @@ it.each(["update", "overwrite"] as const)(
     ).toEqual(pixel);
   }
 );
+it("replays a renamed and moved asset after a bundled overwrite with a foreign entry ID", async () => {
+  const filename = crypto.randomUUID() + ".png";
+  const asset = {
+    id: "测试图像",
+    filename,
+    path: `assets/${filename}`,
+    type: "image",
+  };
+  const files = [{ path: asset.path, offset: 0, size: pixel.length }];
+  const created = await run(
+    await input(
+      [entry({ config: { ...config(), assets: [asset] }, files })],
+      pixel
+    )
+  );
+  const agents = runtime.backend!.agents;
+  const current = (await agents.get(result(created).saved[0].id))!;
+  const original = current.assets![0];
+  const ref = "agent-asset://self/default/测试图像";
+  const bindings = {
+    [ref]: { agentId: current.id, entryId: original.entryId! },
+  };
+  const assetGroups = [{ id: "faces", displayName: "表情" }];
+  const renamed = { id: "改名实验", group: "faces" };
+  const receipt = await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: current.repositoryRevision!,
+    agent: { ...current, assetGroups, assets: [{ ...original, ...renamed }] },
+  });
+  const task = await run(
+    await input(
+      [
+        entry({
+          mode: "overwrite",
+          target: { id: current.id, revision: receipt.revision },
+          files,
+          config: {
+            ...config(),
+            assetGroups,
+            assetNamespace: { agentId: "source", shortId: "source01" },
+            assets: [{ ...asset, ...renamed, entryId: "source-entry" }],
+          },
+        }),
+      ],
+      pixel
+    )
+  );
+  expect(task.status, JSON.stringify(task)).toBe("completed");
+  const saved = (await agents.get(current.id))!;
+  const restored = resolveMessageAsset(ref, saved, bindings)?.asset;
+  expect(restored).toMatchObject({ ...renamed, entryId: original.entryId });
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", current.id, restored!.path)
+    )
+  ).toEqual(pixel);
+});
+
 it("repairs earlier YAML paths while honoring replacement files from the same import", async () => {
-  const assets = ["歪头", "大哭"].map((id) => ({
+  const assets = ["歪头", "大哭", "原名"].map((id) => ({
     id,
     filename: id + ".png",
     type: "image",
@@ -638,7 +697,7 @@ it("repairs earlier YAML paths while honoring replacement files from the same im
   const dir = path.join(root, "agent-manager/agents", current.id);
   await fs.mkdir(path.join(dir, "assets/.thumbnails"), { recursive: true });
   for (const asset of assets) {
-    await fs.writeFile(path.join(dir, "assets", asset.filename), pixel);
+    await fs.writeFile(path.join(dir, "assets", asset.filename), "old");
     await fs.writeFile(
       path.join(dir, "assets/.thumbnails", asset.id + ".jpg"),
       pixel
@@ -650,20 +709,30 @@ it("repairs earlier YAML paths while honoring replacement files from the same im
         entry({
           mode: "update",
           target: { id: current.id, revision: current.repositoryRevision! },
-          config: { ...config(), assets },
-          files: [assets[1].path, assets[1].thumbnailPath].map((path, i) => ({
-            path,
-            offset: i * 3,
-            size: 3,
-          })),
+          config: {
+            ...config(),
+            assets: [assets[0], assets[1], { ...assets[2], id: "新名" }],
+          },
+          files: [assets[1].path, assets[1].thumbnailPath, assets[2].path].map(
+            (path, i) => ({
+              path,
+              offset: i * 3,
+              size: 3,
+            })
+          ),
         }),
       ],
-      Buffer.from("newpic")
+      Buffer.from("newpicold")
     )
   );
   expect(task.status, JSON.stringify(task)).toBe("completed");
-  const [local, replaced] = (await runtime.backend!.agents.get(current.id))!
-    .assets!;
+  const [local, replaced, renamed] = (await runtime.backend!.agents.get(
+    current.id
+  ))!.assets!;
+  expect(renamed).toMatchObject({
+    id: "新名",
+    entryId: current.assets![2].entryId,
+  });
   expect(local.entryId).toBeTruthy();
   expect(local.entryId).toBe(current.assets![0].entryId);
   expect(replaced.entryId).toBeTruthy();

@@ -94,7 +94,7 @@ export async function branches(repo: GitRepository, rawNames = false) {
 }
 export async function tags(repo: GitRepository) {
   const format =
-    "%(refname:short)%00%(objectname)%00%(*objectname)%00%(objecttype)%00%(contents)%00%(taggername)%00%(taggerdate:format:%Y-%m-%d %H:%M)%00";
+    "%(refname:strip=2)%00%(objectname)%00%(*objectname)%00%(objecttype)%00%(contents)%00%(taggername)%00%(taggerdate:format:%Y-%m-%d %H:%M)%00";
   const fields = (
     await repo.command(["for-each-ref", "--format=" + format, "refs/tags/"])
   ).stdout
@@ -109,12 +109,39 @@ export async function tags(repo: GitRepository) {
     result.push({
       name: name.replace(/^\n/, ""),
       hash: peeled || hash,
+      objectId: hash,
       message: type === "tag" ? message : null,
       tagger: type === "tag" ? tagger || null : null,
       date: type === "tag" ? date || null : null,
     });
   }
   return result.reverse();
+}
+export async function remoteTags(repo: GitRepository, name: unknown) {
+  if (typeof name !== "string" || !name) throw new Error("请选择远程仓库");
+  const urls = await repo.command([
+    "remote",
+    "get-url",
+    "--push",
+    "--all",
+    "--",
+    name,
+  ]);
+  const targets = urls.stdout.toString("utf8").trimEnd().split(/\r?\n/);
+  if (targets.length !== 1) throw new Error("该远程仓库配置了多个推送地址");
+  const output = await repo
+    .remoteCommand(["ls-remote", "--tags", "--refs", "--", targets[0]])
+    .catch(() => {
+      throw new Error("读取远端标签失败，请检查网络或仓库访问权限");
+    });
+  const entries = output.stdout
+    .toString("utf8")
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const [oid, tag] = line.split("\trefs/tags/");
+      return tag ? [[tag, oid]] : [];
+    });
+  return Object.fromEntries(entries);
 }
 export async function stashes(repo: GitRepository) {
   const output = await repo.command(

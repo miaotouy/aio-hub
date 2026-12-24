@@ -430,9 +430,9 @@ graph TD
 
 用户在「媒体生成中心 → Agent 模型」中为每类媒体添加多个渠道模型。点击「设为默认」将该模型移到首位并保存，其余模型保持原有顺序。首个可用绑定作为默认模型；生成调用可通过 `model` 指定列表中的完整模型标识，省略时沿用默认模型。旧单模型字符串按单项列表读取，新设置保存为模型标识数组。绑定留空或失效时，调用返回对应设置入口。
 
-`list_models` 列出全部已绑定且可用的模型、渠道和生成方法，`model` 是完整的渠道模型标识，`isDefault` 标记默认模型。`get_model_parameters` 接收 `kind`（`image`、`video`、`speech` 或 `music`）和可选的 `model`，返回对应模型的参数名、类型、必填标记、默认值、可选值和约束。`generate` 只公布公共字段，模型参数放在 `params` 中，图片引用放在 `inputs` 中。查询结果用 `path` 标明嵌套字段的位置，查询与生成共用同一份模型定义。自由尺寸的快捷预设以示例返回，宽高和像素限制单独列出。
+`list_models` 列出全部已绑定且可用的模型、渠道和生成方法，`model` 是完整的渠道模型标识，`isDefault` 标记默认模型。`get_model_parameters` 接收 `kind`（`image`、`video`、`speech` 或 `music`）和可选的 `model`。回执包含模型信息及 `parameters`，图片模型还带 `transparency`。每项用 `path` 标明 `params` 或 `inputs` 下的位置，并提供类型、默认值、可选值和约束等适用信息。公共字段见 `generate` 的方法声明。自由尺寸的快捷预设以示例返回，宽高和像素限制单独列出。
 
-`generate` 通过 `kind` 选择媒体类型。图片的 OpenAI Images 与 Responses 协议支持扩展字段，后者写入 `tools` 中的 `image_generation` 对象。`get_model_parameters` 在该参数下列出协议、保留字段、数量范围和示例。普通参数先按模型配置整理，显式 `params` 通过 `providerParams` 独立传递，在适配器组包时覆盖同名字段。`params.n` 单独校验并写入生成数量，导出预检与请求共用。JSON 保留原始类型，编辑请求的 multipart 参数只接收字符串、数字和布尔值。附件仍走资产引用。渠道选定后复核实际协议，遇到不兼容的成员会在发送前提示。详见[调用示例与统一入口计划](./docs/Plan/agent-media-generation.md)。
+图片的 OpenAI Images 与 Responses 协议支持扩展字段，后者写入 `tools` 中的 `image_generation` 对象。普通参数先按模型配置整理，显式 `params` 通过 `providerParams` 独立传递，在适配器组包时覆盖同名字段。批量生成的范围随 `params.n` 返回。OpenAI Images 模型未配置批量能力时只接受 `n: 1`，Responses 每次生成一张。生成数量同时用于导出预检。JSON 保留原始类型，编辑请求的 multipart 参数只接收字符串、数字和布尔值。渠道选定后复核实际协议，遇到不兼容的参数会在发送前提示。
 
 `get_task_status` 省略参数时列出当前角色在本会话中最近 20 个生成任务摘要，包含状态、进度、错误或成品资产 ID；传入生成回执的 `task_id` 可查完整成品路径和导出结果。历史 `generate_*` 回执和新任务均可查询。`queue_ms` 记录等待媒体队列槽位的耗时，`execution_ms` 从取得槽位计到资产入库完成。图片回执按可用信息提供 `requested_size` 和 `assets[].actual_size`，实际像素来自资产入库读出的宽高。
 
@@ -440,7 +440,9 @@ graph TD
 
 生成回执的 `assets` 始终包含资产 ID、应用内 `path` 和本机 `localPath`，成功导出的条目另含 `exportPath`；关闭自动回图仍返回这些文件元数据。导出结果单独放在 `export`：生成入库成功而导出失败时，保留 `assetIds`、原文件路径和已经完成的导出文件，并返回具体错误，调用方可补存成品。导出参数仅由后台消费。受信 VCP 回调的转写与图片省略分支也保留文件回执。
 
-工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 按顺序混排角色图片地址与 `{"asset_id":"聊天图片ID"}`，也可以沿用纯聊天图片参数 `inputs.reference_asset_ids`，两者选一。遮罩用 `inputs.mask_asset_id`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取，生成参数只留可复用的普通附件引用。
+工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 按顺序混排 `query_assets` 返回的角色图片地址与 `{"asset_id":"聊天图片ID"}`。局部编辑时把原图放入 `inputs.reference_images`，遮罩填 `inputs.mask_asset_id`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取，生成参数只留可复用的普通附件引用。
+
+旧调用中的 `inputs.reference_asset_ids` 继续接受聊天图片 ID 字符串数组，与 `inputs.reference_images` 互斥。
 
 物理渠道选定后，专用图片适配器读参考附件，对话式适配器使用多模态用户消息。虚拟渠道沿用成员和回退策略。每次调用适配器前复核角色图片的条目身份和路径，并按实际渠道检查已知图数上限和遮罩支持。任一项无法使用时，停止发送并指出对应输入。
 

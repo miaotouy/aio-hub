@@ -71,10 +71,11 @@ export function buildAgentAssetRef(
 const mediaSuffix =
   /\.(?:png|apng|jpe?g|gif|webp|avif|bmp|tiff?|svg|ico|heic|heif|mp3|wav|flac|ogg|oga|m4a|aac|opus|wma|mp4|m4v|webm|mov|mkv|avi|ogv|wmv|flv)$/i;
 
-/** 先切段再解码，避免名称中的 %2F 变成路径层级。三段地址只匹配本组 handle。 */
+/** 先切段再解码，避免名称中的 %2F 变成路径层级。工具只按组内名称读取三段地址，消息正文还可按文件名和相似度查找。 */
 export function resolveAgentAssetRef(
   ref: string,
-  agent: Library
+  agent: Library,
+  mode: "address" | "message" = "address"
 ): AgentAsset | undefined {
   if (!ref.startsWith(AGENT_ASSET_PROTOCOL) || !agent.assets?.length) return;
   const parts = ref.slice(AGENT_ASSET_PROTOCOL.length).split("/");
@@ -88,18 +89,29 @@ export function resolveAgentAssetRef(
   if (segments.length === 3) {
     const [namespace, group, handle] = segments;
     if (namespace !== "self" && namespace !== agent.shortId) return;
-    const exact = (id: string) =>
-      agent.assets?.find(
-        (asset) =>
-          asset.id === id && effectiveAssetGroup(asset, agent) === group
+    const stem = handle.replace(mediaSuffix, "") || handle;
+    const inGroup = (asset: AgentAsset) =>
+      effectiveAssetGroup(asset, agent) === group;
+    if (mode === "message")
+      return matchMessageName(
+        agent.assets,
+        agent.assets.filter(inGroup),
+        handle,
+        stem
       );
-    const asset = exact(handle);
-    if (asset) return asset;
-    const stem = handle.replace(mediaSuffix, "");
-    return stem && stem !== handle ? exact(stem) : undefined;
+    const exact = (id: string) =>
+      agent.assets?.find((a) => a.id === id && inGroup(a));
+    return exact(handle) ?? (stem !== handle ? exact(stem) : undefined);
   }
   const [group, id] = segments.length === 2 ? segments : ["", segments[0]];
-  return resolveLegacy(agent.assets, group, group ? withoutExtension(id) : id);
+  const candidates = group
+    ? agent.assets.filter((a) => (a.group || "default") === group)
+    : agent.assets;
+  return matchMessageName(
+    agent.assets,
+    candidates,
+    group ? withoutExtension(id) : id
+  );
 }
 
 /** 外库只按完整角色 ID 授权。每次读取按条目当前所在分组判断范围。 */
@@ -139,7 +151,8 @@ export async function loadAssetLibraries(
 export function resolveOwnedAssetRef<T extends AssetViewer>(
   ref: string,
   viewer: T,
-  libraries: readonly T[]
+  libraries: readonly T[],
+  mode: "address" | "message" = "address"
 ): OwnedAsset<T> | undefined {
   const namespace = /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
   let owner = viewer;
@@ -149,11 +162,22 @@ export function resolveOwnedAssetRef<T extends AssetViewer>(
     if (candidates.length !== 1) return;
     owner = candidates[0];
   }
-  const asset = resolveAgentAssetRef(ref, owner);
+  // 先限定候选范围，避免未授权分组的同名素材抢先命中。
+  const library =
+    mode === "message" && owner.id !== viewer.id
+      ? {
+          shortId: owner.shortId,
+          assetGroups: owner.assetGroups,
+          assets: owner.assets?.filter((a) =>
+            canReadAgentAsset(viewer, owner, a)
+          ),
+        }
+      : owner;
+  const asset = resolveAgentAssetRef(ref, library, mode);
   if (asset && canReadAgentAsset(viewer, owner, asset)) return { owner, asset };
 }
 
-/** 已经绑定过的条目即使缺失，也不能退回 Handle 或短码查找。 */
+/** 只查指定条目。固定预设附件直接使用结果，消息正文还可继续按地址找。 */
 export function resolveAssetBinding<T extends AssetViewer>(
   binding: NonNullable<PresetAttachmentRef["binding"]>,
   viewer: T,
@@ -185,22 +209,26 @@ function withoutExtension(filename: string): string {
   return dot > 0 ? filename.slice(0, dot) : filename;
 }
 
-/** 旧消息优先原组，允许按文件名和跨组精确回退；模糊查找仍限于指定组。 */
-function resolveLegacy(assets: AgentAsset[], group: string, id: string) {
-  const candidates = group
-    ? assets.filter((a) => (a.group || "default") === group)
-    : assets;
+/** 原组精确 → 跨组精确 → 原组模糊。完整名称优先于去掉媒体后缀的名称。 */
+function matchMessageName(
+  assets: AgentAsset[],
+  candidates: AgentAsset[],
+  handle: string,
+  stem = handle
+) {
   const exact = (items: AgentAsset[]) =>
-    items.find((a) => a.id === id) ??
-    items.find((a) => withoutExtension(a.filename) === id);
-  const found = exact(candidates) ?? (group ? exact(assets) : undefined);
+    items.find((a) => a.id === handle) ??
+    (handle !== stem ? items.find((a) => a.id === stem) : undefined) ??
+    items.find((a) => withoutExtension(a.filename) === stem);
+  const found =
+    exact(candidates) ?? (candidates !== assets ? exact(assets) : undefined);
   if (found) return found;
   let best: AgentAsset | undefined;
   let threshold = 0.7;
   for (const asset of candidates) {
     const score = Math.max(
-      similarity(id, asset.id),
-      similarity(id, withoutExtension(asset.filename))
+      similarity(stem, asset.id),
+      similarity(stem, withoutExtension(asset.filename))
     );
     if (score > threshold) {
       best = asset;

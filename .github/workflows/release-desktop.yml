@@ -1,0 +1,260 @@
+name: 桌面发布草稿
+
+on:
+  workflow_run:
+    workflows: [桌面构建]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 版本标签的桌面构建 run ID（Actions 运行页面网址末尾的数字）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  resolve:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+      sha: ${{ steps.source.outputs.sha }}
+      tag: ${{ steps.source.outputs.tag }}
+    steps:
+      - name: 确认构建来源
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo '::error::请输入 Actions 运行页面网址末尾的数字。'
+            exit 1
+          fi
+
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          if ! jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .path == ".github/workflows/build.yml" and .head_repository.full_name == $repo
+            and (.event == "push" or .event == "workflow_dispatch")
+          ' <<< "$RUN" >/dev/null; then
+            echo '::error::请选择本仓库 build.yml 的桌面构建。'
+            exit 1
+          fi
+
+          REF=$(jq -r .head_branch <<< "$RUN")
+          SHA=$(jq -r .head_sha <<< "$RUN")
+          if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]]; then
+            TAG="$REF"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_run && $(jq -r .event <<< "$RUN") == workflow_dispatch ]]; then
+            TAG=main
+          else
+            echo '::error::请选择由桌面版本标签触发的构建。'
+            exit 1
+          fi
+
+          printf 'run_id=%s\nsha=%s\ntag=%s\n' "$RUN_ID" "$SHA" "$TAG" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: desktop-draft-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+
+    steps:
+      - name: 检出发布工作流所在版本
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 校验版本标签与构建提交
+        id: version
+        env:
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        shell: bash
+        run: |
+          if [[ "$RELEASE_TAG" == main ]]; then
+            # 手动分支构建可能来自后续已删除或改写的分支。
+            git cat-file -e "$SOURCE_SHA^{commit}" 2>/dev/null || git fetch origin "$SOURCE_SHA"
+          elif [[ $(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}") != "$SOURCE_SHA" ]]; then
+            echo "::error::标签 $RELEASE_TAG 与构建记录中的提交不一致。"
+            exit 1
+          fi
+
+          VERSION=$(git show "$SOURCE_SHA:package.json" | jq -er .version)
+          if [[ "$RELEASE_TAG" != main && "$RELEASE_TAG" != "v$VERSION" ]]; then
+            echo "::error::标签 $RELEASE_TAG 与构建提交中的桌面版本 $VERSION 不一致。"
+            exit 1
+          fi
+          printf 'artifact_prefix=aio-hub-v%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: 下载指定构建的产物
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ needs.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          pattern: ${{ steps.version.outputs.artifact_prefix }}-*
+          path: artifacts
+
+      - name: 整理发布文件
+        env:
+          PREFIX: ${{ steps.version.outputs.artifact_prefix }}
+        shell: bash
+        run: |
+          export LC_ALL=C
+          shopt -s nullglob
+          missing=()
+          bundles=(
+            'windows-x64.exe/*.exe'
+            'windows-x64.exe/*-Portable.zip'
+            'macos-x64.dmg/*.dmg'
+            'macos-arm64.dmg/*.dmg'
+            'linux-x64.deb-appimage/*.deb'
+            'linux-x64.deb-appimage/*.AppImage'
+            'linux-x64.flatpak/*.flatpak'
+          )
+          for bundle in "${bundles[@]}"; do
+            compgen -G "artifacts/$PREFIX-$bundle" >/dev/null || missing+=("$bundle")
+          done
+
+          if ((${#missing[@]})); then
+            {
+              echo '缺少以下产物，补齐后可重新生成草稿。'
+              printf -- '- `%s`\n' "${missing[@]}"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              echo '::error::桌面构建产物未齐全，详情见运行摘要。'
+              exit 1
+            fi
+          fi
+
+          mkdir -p artifacts release-files
+          # GitHub 会改写带空格的资产名，先统一文件名以生成准确的 updater URL。
+          while IFS= read -r -d '' file; do
+            name=${file##*/}
+            cp -- "$file" "release-files/${name//[^a-zA-Z0-9._-]/.}"
+          done < <(find artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.flatpak' -o -name '*.zip' -o -name '*.app.tar.gz' -o -name '*.AppImage.tar.gz' -o -name '*.sig' \) -print0)
+          files=(release-files/*)
+          if ((${#files[@]} == 0)); then
+            echo '::error::该构建暂无可用产物，等至少一个平台上传后再试。'
+            exit 1
+          fi
+
+      - name: 设置 Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: 生成发布说明
+        env:
+          CURRENT_REF: ${{ needs.resolve.outputs.sha }}
+          CURRENT_LABEL: ${{ needs.resolve.outputs.tag }}
+        shell: bash
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## 🎉 新版本发布
+
+
+
+          ### 下载说明
+          - **Windows**:
+            - `.exe` (x64 安装程序)
+            - `-Portable.zip` (便携版，完整解压后运行 EXE，数据存放在同级 data 目录)
+          - **macOS**:
+            - `_aarch64.dmg` (Apple Silicon: M1/M2/M3)
+            - `_x64.dmg` (Intel 芯片)
+          - **Linux**:
+            - `.deb` (Debian/Ubuntu)
+            - `.AppImage` (通用)
+            - `.flatpak` (沙盒版)
+
+          ### 注意事项
+          - macOS 用户首次打开可能需要在"系统偏好设置 > 安全性与隐私"中允许运行，或参考 https://github.com/miaotouy/aio-hub/blob/main/docs/guide/macos-gatekeeper-fix.md 中的运行方法
+          - Linux 用户使用 AppImage 需要先添加执行权限: `chmod +x *.AppImage`
+          EOF
+
+          if [[ "$CURRENT_LABEL" != main ]]; then
+            # 当前标签本身不参与候选，确保取得其前一个可达标签。
+            PREVIOUS_TAG="$(git describe --tags --abbrev=0 "${CURRENT_REF}^" 2>/dev/null || true)"
+            COMPARE_TARGET="${CURRENT_LABEL}"
+          else
+            # 手动 main 草案与最近标签比较，并使用当前提交作为比较终点。
+            PREVIOUS_TAG="$(git describe --tags --abbrev=0 "${CURRENT_REF}" 2>/dev/null || true)"
+            COMPARE_TARGET="${CURRENT_REF}"
+          fi
+
+          {
+            echo
+            echo "<details>"
+            if [[ -n "${PREVIOUS_TAG}" ]]; then
+              echo "<summary>查看完整提交记录（${PREVIOUS_TAG}...${CURRENT_LABEL}）</summary>"
+              echo
+              git log --format="- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${PREVIOUS_TAG}..${CURRENT_REF}"
+              echo
+              echo "[查看完整比较](https://github.com/${GITHUB_REPOSITORY}/compare/${PREVIOUS_TAG}...${COMPARE_TARGET})"
+            else
+              echo "<summary>查看完整提交记录（首个标签）</summary>"
+              echo
+              git log --format="- [\`%h\`](https://github.com/${GITHUB_REPOSITORY}/commit/%H) %s" "${CURRENT_REF}"
+            fi
+            echo "</details>"
+          } >> release-notes.md
+
+      - name: 创建或更新 Release 草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        shell: bash
+        run: |
+          existing=''
+          if existing=$(gh release view "$RELEASE_TAG" --json isDraft,body 2> release-view-error); then
+            if [[ $(jq -r .isDraft <<< "$existing") != true ]]; then
+              echo "::error::Release $RELEASE_TAG 已发布，请在 Releases 页面处理后续资产。"
+              exit 1
+            fi
+            if [[ "$RELEASE_TAG" != main ]]; then
+              jq -r .body <<< "$existing" > release-notes.md
+            fi
+          elif [[ $(cat release-view-error) != 'release not found' ]]; then
+            cat release-view-error >&2
+            exit 1
+          fi
+
+          if [[ "$RELEASE_TAG" == main ]]; then
+            title="AIO Hub main 草案 (${SOURCE_SHA:0:7})"
+            if [[ -z "$existing" ]]; then
+              gh release create main --draft --prerelease --latest=false --target "$SOURCE_SHA" --title "$title" --notes-file release-notes.md
+            else
+              gh release edit main --target "$SOURCE_SHA" --title "$title" --notes-file release-notes.md
+            fi
+          elif [[ -z "$existing" ]]; then
+            flags=(--verify-tag --latest=true)
+            if [[ "${RELEASE_TAG%%+*}" == *-* ]]; then
+              flags=(--verify-tag --prerelease --latest=false)
+            fi
+            gh release create "$RELEASE_TAG" --draft "${flags[@]}" --title "AIO Hub $RELEASE_TAG" --notes-file release-notes.md
+          fi
+
+          gh release upload "$RELEASE_TAG" release-files/* --clobber
+
+          bun run release:updater-manifest -- \
+            --dir release-files \
+            --tag "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --notes-file release-notes.md \
+            --out release-files/latest.json
+          if [[ -f release-files/latest.json ]]; then
+            gh release upload "$RELEASE_TAG" release-files/latest.json --clobber
+          fi

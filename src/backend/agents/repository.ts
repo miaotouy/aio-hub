@@ -1,12 +1,18 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { validateAgentModuleConfig } from "../../shared/agents/module-contributions";
+import {
+  mergeAgentConfig,
+  changedAgentFields,
+} from "../../shared/agents/config-merge";
 import { stableJson } from "../../shared/runtime/json";
 import type { JsonValue } from "../../shared/runtime/tools";
 import { ensureAgentAssetEntryIds } from "../../shared/agents/asset-refs";
 import { isAgentId } from "../../shared/agents/identity";
 import { createModuleLogger } from "../logging";
 import fs from "node:fs/promises";
+import { watch, type FSWatcher } from "node:fs";
+import { acceptsFileEdit, permissionChanges } from "./file-edits";
 import path from "node:path";
 import { randomInt } from "node:crypto";
 import { isAgentShortId } from "../../shared/agents/exchange-format";
@@ -42,7 +48,9 @@ import {
 import { stripDefaultContextCompressionPromptsFromParameters } from "../../shared/chat/llm";
 import type {
   AgentIdentityCommand,
+  AgentPatchCommand,
   AgentRepositoryIssue,
+  AgentRepositoryRpc,
   AgentRepositorySnapshot,
   AgentWriteCommand,
   AgentWriteReceipt,
@@ -178,6 +186,12 @@ function document(value: unknown, id: string): ChatAgent {
 export class AgentRepository {
   private readonly logger = createModuleLogger("backend/agents");
   private initialized?: Promise<void>;
+  private watcher?: FSWatcher;
+  private readonly fileTimers = new Map<
+    string,
+    ReturnType<typeof setTimeout>
+  >();
+  private readonly observed = new Map<string, number>();
   private issues: AgentRepositoryIssue[] = [];
   private readonly pendingMigrations = new Map<
     string,
@@ -224,6 +238,59 @@ export class AgentRepository {
   invalidateAfterRestore() {
     this.initialized = undefined;
     this.pendingMigrations.clear();
+    this.observed.clear();
+  }
+  async watchFiles(run: (action: () => Promise<void>) => Promise<void>) {
+    if (this.watcher || !this.changed) return;
+    try {
+      const root = this.safe("agent-manager");
+      await fs.mkdir(root, { recursive: true });
+      this.watcher = watch(
+        root,
+        { recursive: true, persistent: false },
+        (_, filename) => {
+          const name = String(filename ?? "").replaceAll("\\", "/");
+          const id =
+            /^agents\/([^/]+)\/agent\.json$/.exec(name)?.[1] ??
+            /^repository\/([^/]+)\.json$/.exec(name)?.[1];
+          if (!isAgentId(id)) return;
+          clearTimeout(this.fileTimers.get(id));
+          this.fileTimers.set(
+            id,
+            setTimeout(() => {
+              this.fileTimers.delete(id);
+              void run(async () => {
+                await this.initialize();
+                await this.transaction(async () => {
+                  const record = await this.readRecord(id);
+                  if (!record) return;
+                  if (record.revision !== this.observed.get(id)) {
+                    this.indexShortIds(record);
+                    this.changed?.();
+                  } else if (record.document) {
+                    await this.syncFile(record).catch(() => this.changed?.());
+                  }
+                });
+              }).catch((error) =>
+                this.logger.warn("读取智能体文件变化失败", { id, error })
+              );
+            }, 240)
+          );
+        }
+      );
+      this.watcher.on("error", (error) => {
+        this.stopWatching();
+        this.logger.warn("智能体文件监听已停止，可手动刷新", { error });
+      });
+    } catch (error) {
+      this.logger.warn("智能体文件监听启动失败，可手动刷新", { error });
+    }
+  }
+  stopWatching() {
+    this.watcher?.close();
+    this.watcher = undefined;
+    for (const timer of this.fileTimers.values()) clearTimeout(timer);
+    this.fileTimers.clear();
   }
   private async transaction<T>(operation: () => Promise<T>): Promise<T> {
     const key = this.rootKey;
@@ -278,6 +345,7 @@ export class AgentRepository {
     return this.transaction(async () => [...this.shortIds.identities.values()]);
   }
   private indexShortIds(record: RecordFile) {
+    this.observed.set(record.id, record.revision);
     const index = this.shortIds;
     const agent = record.document;
     if (agent) {
@@ -385,12 +453,47 @@ export class AgentRepository {
         )
     );
   }
+  /** Read external edits even after a missed event. Keep the last accepted document on parse or review errors. */
+  private async syncFile(record: RecordFile): Promise<RecordFile> {
+    const { id } = record;
+    const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
+    const { state } = await this.inspectProjection(record, raw);
+    if (state === "pending") await this.materialize(record);
+    if (state !== "conflict" || raw === null) return record;
+    const current = this.snapshot(record)!;
+    const candidate = document(parseProjection(raw), id);
+    if (!acceptsFileEdit(current, candidate))
+      return fail(
+        "AGENT_EXTERNAL_CHANGED",
+        `「${current.displayName || current.name}」有外部配置改动，请选择「从配置文件刷新」核对`
+      );
+    if (current.lastUsedAt) candidate.lastUsedAt = current.lastUsedAt;
+    else delete candidate.lastUsedAt;
+    const next = {
+      ...record,
+      document: candidate,
+      revision: record.revision + 1,
+      projection: importedProjection(raw),
+    };
+    await this.commit(next);
+    return next;
+  }
   private async materializeCleanup(record: RecordFile) {
     await this.materialize(record).catch((error) =>
       this.logger.warn("旧工具绑定已清理，智能体配置文件同步待重试", {
         id: record.id,
         error,
       })
+    );
+  }
+  private inspectProjection(record: RecordFile, raw: string | null) {
+    const { id } = record;
+    return inspectJsonProjection(
+      this.projectionPath(id),
+      raw,
+      record,
+      (digest) =>
+        this.optional(`agent-manager/repository-backups/${id}/${digest}.json`)
     );
   }
   private async migrateSavedDocument(record: RecordFile, shortId: string) {
@@ -405,13 +508,7 @@ export class AgentRepository {
       return;
     }
     const raw = await this.optional(`agent-manager/agents/${id}/agent.json`);
-    const { state, observed } = await inspectJsonProjection(
-      this.projectionPath(id),
-      raw,
-      record,
-      (digest) =>
-        this.optional(`agent-manager/repository-backups/${id}/${digest}.json`)
-    );
+    const { state, observed } = await this.inspectProjection(record, raw);
     // Preserve an external edit and still accept the migration in the repository.
     const next = {
       ...record,
@@ -739,6 +836,32 @@ export class AgentRepository {
     }
     return this.initialized;
   }
+  private async readUsage(): Promise<Record<string, string>> {
+    const raw = await this.optional("agent-manager/state/usage.json");
+    if (!raw) return {};
+    const entries = JSON.parse(raw);
+    return Object.fromEntries(
+      Object.entries(entries).filter(
+        (pair): pair is [string, string] =>
+          typeof pair[1] === "string" && Number.isFinite(Date.parse(pair[1]))
+      )
+    );
+  }
+  async markUsed(id: string): Promise<string> {
+    identity(id);
+    await this.initialize();
+    return this.transaction(async () => {
+      if (!this.shortIds.identities.has(id))
+        return fail("AGENT_NOT_FOUND", "智能体已删除");
+      const usage = await this.readUsage();
+      const now = new Date().toISOString();
+      await writeAtomic(
+        this.safe("agent-manager/state/usage.json"),
+        JSON.stringify({ ...usage, [id]: now })
+      );
+      return now;
+    });
+  }
   async list(takeCleanupNotice = false): Promise<AgentRepositorySnapshot> {
     await this.initialize();
     return this.transaction(async () => {
@@ -750,14 +873,15 @@ export class AgentRepository {
         try {
           const record = await this.readRecord(id);
           if (record?.document) {
-            agents.push(this.snapshot(record)!);
-            await this.materialize(record).catch((error) =>
+            const synced = await this.syncFile(record).catch((error) => {
               issues.push({
                 id,
                 message:
                   error instanceof Error ? error.message : "配置文件同步失败",
-              })
-            );
+              });
+              return record;
+            });
+            agents.push(this.snapshot(synced)!);
           }
         } catch (error) {
           issues.push({
@@ -778,6 +902,10 @@ export class AgentRepository {
       if (retiredBindingsCleanup) this.pendingMigrations.clear();
       return {
         agents,
+        usage: await this.readUsage().catch((error) => {
+          this.logger.warn("读取智能体使用记录失败", { error });
+          return {};
+        }),
         ...(retiredBindingsCleanup ? { retiredBindingsCleanup } : {}),
         indexedCount: new Set([
           ...agents.map((agent) => agent.id),
@@ -791,8 +919,8 @@ export class AgentRepository {
     await this.initialize();
     return this.transaction(async () => {
       const record = await this.readRecord(id);
-      if (record?.document) await this.materialize(record).catch(() => {});
-      return record ? this.snapshot(record) : null;
+      if (!record?.document) return null;
+      return this.snapshot(await this.syncFile(record).catch(() => record));
     });
   }
   private operation(
@@ -824,6 +952,61 @@ export class AgentRepository {
         "智能体已在其他窗口更新，请保留草稿并重新加载后合并"
       );
   }
+  async patch(command: AgentPatchCommand): Promise<ChatAgent> {
+    this.operation(command);
+    identity(command.id);
+    const { id, edits, operationId } = command;
+    if (
+      !Array.isArray(edits) ||
+      edits.some((edit) => !edit || typeof edit.key !== "string")
+    )
+      return fail("INVALID_AGENT_COMMAND", "智能体修改内容无效");
+    const fingerprint = hash(
+      stableJson([
+        "patch",
+        id,
+        command.expectedRevision,
+        edits,
+      ] as unknown as JsonValue)
+    );
+    await this.initialize();
+    return this.transaction(async () => {
+      const stored = await this.readRecord(id);
+      if (!stored?.document)
+        return fail("AGENT_NOT_FOUND", "智能体已删除，请保留草稿");
+      if (this.replay(stored, operationId, fingerprint))
+        return this.snapshot(stored)!;
+      const record = await this.syncFile(stored);
+      const latest = this.snapshot(record)!;
+      // Compare just the fields the caller saw. Unrelated changes already belong to latest.
+      const side = (which: "before" | "after") => ({
+        ...latest,
+        ...Object.fromEntries(edits.map((edit) => [edit.key, edit[which]])),
+      });
+      const base = side("before"),
+        draft = side("after");
+      const keys = new Set(edits.map(({ key }) => key));
+      if (changedAgentFields(base, draft).some((key) => !keys.has(key)))
+        return fail(
+          "INVALID_AGENT_COMMAND",
+          "智能体关联设置缺失，请重新打开编辑器"
+        );
+      const { merged, overlaps } = mergeAgentConfig(base, draft, latest);
+      if (overlaps)
+        return fail(
+          "AGENT_REVISION_CONFLICT",
+          "同一项设置已有其他修改，请核对后再保存"
+        );
+      if (!changedAgentFields(latest, merged).length) return latest;
+      const saved = await this.writeDocument(
+        document(merged, id),
+        record,
+        operationId,
+        fingerprint
+      );
+      return this.snapshot(saved)!;
+    });
+  }
   async save(
     command: AgentWriteCommand,
     importReferences?: ReadonlySet<string>
@@ -849,63 +1032,79 @@ export class AgentRepository {
             replay.shortId ?? this.shortIds.identities.get(agent.id)?.shortId,
         };
       this.compare(record, command.expectedRevision);
-      const before = record ? await this.materialize(record) : null;
-      if (
-        !record &&
-        (await this.optional(`agent-manager/agents/${agent.id}/agent.json`)) !==
-          null
-      )
-        fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
-      const index = this.shortIds;
-      agent.shortId =
-        index.identities.get(agent.id)?.shortId ??
-        index.reserved.get(agent.id) ??
-        allocateShortId(index);
-      const importShortIds = new Set(record?.importShortIds);
-      for (const code of importReferences ?? [])
-        if (
-          code !== agent.shortId &&
-          index.reservedCodes.has(code) &&
-          !index.used.has(code)
-        )
-          importShortIds.add(code);
-      const receipt = {
-        id: agent.id,
-        shortId: agent.shortId,
-        revision: (record?.revision ?? 0) + 1,
-        deleted: false,
-      };
-      // 旧条目在读取时已补齐；保存时还缺 ID 的是新建条目。保留原请求指纹以便重放。
-      for (const asset of agent.assets ?? [])
-        asset.entryId ||= crypto.randomUUID();
-      ensureAgentAssetEntryIds(agent);
-      const removed = pruneRetiredAgentBindings(agent);
-      const next: RecordFile = {
-        schema: 1,
-        id: agent.id,
-        revision: receipt.revision,
-        document: agent,
-        ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
-        projection: await pendingProjection(
-          this.projectionPath(agent.id),
-          before,
-          agent
-        ),
-        operations: boundedOperationReceipts(record?.operations, {
-          id: command.operationId,
-          value: { fingerprint, receipt },
-        }),
-      };
-      await this.commit(next, removed);
-      // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
-      await this.materialize(next).catch((error) =>
-        this.logger.warn("智能体已保存，配置文件同步待重试", {
-          id: next.id,
-          error,
-        })
+      const saved = await this.writeDocument(
+        agent,
+        record,
+        command.operationId,
+        fingerprint,
+        importReferences
       );
-      return receipt;
+      return saved.operations[command.operationId].receipt;
     });
+  }
+  private async writeDocument(
+    agent: ChatAgent,
+    record: RecordFile | null,
+    operationId: string,
+    fingerprint: string,
+    importReferences?: ReadonlySet<string>
+  ): Promise<RecordFile> {
+    const before = record ? await this.materialize(record) : null;
+    if (
+      !record &&
+      (await this.optional(`agent-manager/agents/${agent.id}/agent.json`)) !==
+        null
+    )
+      fail("AGENT_EXTERNAL_CHANGED", "该智能体已有配置文件，请先导入配置");
+    const index = this.shortIds;
+    agent.shortId =
+      index.identities.get(agent.id)?.shortId ??
+      index.reserved.get(agent.id) ??
+      allocateShortId(index);
+    const importShortIds = new Set(record?.importShortIds);
+    for (const code of importReferences ?? [])
+      if (
+        code !== agent.shortId &&
+        index.reservedCodes.has(code) &&
+        !index.used.has(code)
+      )
+        importShortIds.add(code);
+    const receipt = {
+      id: agent.id,
+      shortId: agent.shortId,
+      revision: (record?.revision ?? 0) + 1,
+      deleted: false,
+    };
+    // 旧条目在读取时已补齐；保存时还缺 ID 的是新建条目。保留原请求指纹以便重放。
+    for (const asset of agent.assets ?? [])
+      asset.entryId ||= crypto.randomUUID();
+    ensureAgentAssetEntryIds(agent);
+    const removed = pruneRetiredAgentBindings(agent);
+    const next: RecordFile = {
+      schema: 1,
+      id: agent.id,
+      revision: receipt.revision,
+      document: agent,
+      ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
+      projection: await pendingProjection(
+        this.projectionPath(agent.id),
+        before,
+        agent
+      ),
+      operations: boundedOperationReceipts(record?.operations, {
+        id: operationId,
+        value: { fingerprint, receipt },
+      }),
+    };
+    await this.commit(next, removed);
+    // The envelope is already durable. A projection failure must not turn acceptance into a reported rejection.
+    await this.materialize(next).catch((error) =>
+      this.logger.warn("智能体已保存，配置文件同步待重试", {
+        id: next.id,
+        error,
+      })
+    );
+    return next;
   }
   /** Internal bundled-default admission. Saved entities win; an explicit deletion can be reset. */
   async materializeMissing(input: ChatAgent): Promise<void> {
@@ -999,7 +1198,7 @@ export class AgentRepository {
   }
   async refreshFile(
     command: AgentIdentityCommand & { expectedFileHash?: string }
-  ) {
+  ): Promise<AgentRepositoryRpc["agents.refreshFile"]["result"]> {
     this.operation(command);
     identity(command.id);
     await this.initialize();
@@ -1021,18 +1220,46 @@ export class AgentRepository {
           missing: false,
           removed: false as const,
         };
-      this.compare(record, command.expectedRevision);
-      if (!record) return fail("AGENT_NOT_FOUND", "智能体已删除");
+      if (!record?.document) return fail("AGENT_NOT_FOUND", "智能体已删除");
       const raw = await this.optional(
         `agent-manager/agents/${command.id}/agent.json`
       );
       if (raw === null)
         return { agent: null, missing: true, removed: false as const };
+      const { state, observed } = await this.inspectProjection(record, raw);
+      // A plain reload of an already published file is a read, even for a stale window.
+      // Accepting a preview or importing an external edit still pins the reviewed revision.
+      if (state === "conflict" || command.expectedFileHash !== undefined)
+        this.compare(record, command.expectedRevision);
       if (
         command.expectedFileHash !== undefined &&
-        hash(raw) !== command.expectedFileHash
+        observed !== command.expectedFileHash
       )
         fail("AGENT_EXTERNAL_CHANGED", "文件再次发生变化，请核对最新内容");
+      if (state === "pending") await this.materialize(record);
+      if (state !== "conflict")
+        return {
+          agent: this.snapshot(record),
+          missing: false,
+          removed: false as const,
+        };
+      if (command.expectedFileHash === undefined) {
+        const candidate = await this.normalize(
+          raw,
+          command.id,
+          undefined,
+          true
+        );
+        pruneRetiredAgentBindings(candidate);
+        const changes = permissionChanges(this.snapshot(record)!, candidate);
+        if (changes.length)
+          return {
+            agent: null,
+            missing: false,
+            removed: false,
+            review: { revision: record.revision, fileHash: hash(raw), changes },
+          };
+      }
       const agent = await this.normalize(raw, command.id);
       agent.shortId =
         this.shortIds.identities.get(command.id)?.shortId ??

@@ -105,7 +105,7 @@ export interface AgentAsset {
   sha256?: string;
   /** 收藏时间，Unix 毫秒。 */
   collectedAt?: number;
-  collectionSource?: "generated" | "manual";
+  collectionSource?: "generated" | "manual" | "chat" | "workspace";
 }
 
 /** Recall 与 Knowledge binding 共用的展示分组。 */

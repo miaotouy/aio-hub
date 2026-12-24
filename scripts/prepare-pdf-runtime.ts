@@ -83,4 +83,19 @@ export async function preparePdfRuntime(output: string, target: string) {
     throw new AggregateError(sheet.logs, "拼图处理器构建失败");
   if (!worker.success)
     throw new AggregateError(worker.logs, "PDF Worker 构建失败");
+  const inspection = await Bun.build({
+    entrypoints: [
+      path.join(
+        root,
+        "src/background-runtime/context/image-inspection-worker.ts"
+      ),
+    ],
+    outdir: directory,
+    naming: "image-inspection.mjs",
+    target: "bun",
+    format: "esm",
+    external: ["@napi-rs/canvas"],
+  });
+  if (!inspection.success)
+    throw new AggregateError(inspection.logs, "图片检视处理器构建失败");
 }

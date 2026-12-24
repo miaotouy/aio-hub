@@ -329,13 +329,6 @@ export class VcpRuntime {
               ...projected.assetIds,
             ]),
           ];
-          if (projected.collectibleMediaAssetIds?.length)
-            current.caller.collectibleMediaAssetIds = [
-              ...new Set([
-                ...(current.caller.collectibleMediaAssetIds ?? []),
-                ...projected.collectibleMediaAssetIds,
-              ]),
-            ];
           return projected;
         }),
     };

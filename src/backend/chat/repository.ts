@@ -46,7 +46,6 @@ import {
   messageAssetPattern,
 } from "../../shared/agents/asset-bindings";
 import { getMessageText } from "../../shared/chat/message-parts";
-import { visitSessionMessageNodes } from "../../shared/chat/content";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
 import { SessionTreeError } from "../../shared/chat/tree";
 import fs from "node:fs/promises";
@@ -63,7 +62,6 @@ import {
   identity,
   normalizeDocument,
   normalizePortableDocument,
-  retainImageAuthors,
   sessionIndex,
   documentFromRow,
   sessionMetadata,
@@ -890,10 +888,6 @@ export class SessionRepository {
       const document = documentFromRow(row);
       let targetNodeId: string | undefined;
       try {
-        if (mutation.kind === "update" && mutation.updates)
-          retainImageAuthors(mutation.updates, document.nodes[mutation.nodeId]);
-        if (mutation.kind === "branchFromEdit" && mutation.nodeData)
-          retainImageAuthors(mutation.nodeData);
         targetNodeId = applyTreeMutation(
           document,
           input.mutation,
@@ -1150,11 +1144,7 @@ export class SessionRepository {
           );
         }
       }
-      if (!importing && !accepted)
-        visitSessionMessageNodes(document, retainImageAuthors);
       if (accepted) {
-        for (const node of Object.values(document.nodes))
-          retainImageAuthors(node, accepted.nodes[node.id]);
         document.history = accepted.history;
         document.historyIndex = accepted.historyIndex;
         document = normalizeDocument(document);
@@ -1394,10 +1384,6 @@ export class SessionRepository {
     await this.backup({ id: input.id, relative: "refresh", raw });
     return this.accepted(input, "refresh", () => {
       const previous = this.expected(input.id, input.expectedRevision)!;
-      const accepted = documentFromRow(previous);
-      visitSessionMessageNodes(document, (node) =>
-        retainImageAuthors(node, accepted.nodes[node.id])
-      );
       const receipt = this.put(document, Number(previous.revision) + 1);
       this.database
         .prepare("UPDATE exports SET content_hash=? WHERE id=?")

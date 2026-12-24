@@ -4,7 +4,7 @@
 
 ## 📋 Workflow 列表
 
-### 1. `build.yml` - 构建和发布
+### 1. `build.yml` - 桌面构建
 
 **触发条件：**
 
@@ -17,24 +17,24 @@
 - ✅ macOS (Intel) - 生成 `.dmg` 镜像
 - ✅ macOS (Apple Silicon) - 生成 `.dmg` 镜像
 - ✅ Linux (x64) - 生成 `.deb` 和 `.AppImage`
+- ✅ Linux Flatpak (x64) - 生成 `.flatpak`
 
 macOS Intel 使用 `macos-15-intel`，Apple Silicon 使用 `macos-latest`，让 Bun
 安装的 Koffi、Canvas 原生依赖与构建目标保持一致。Linux GNU 包中的 Koffi 仅携带
 `linux_<arch>` 运行库；同一 npm 包内的 `musl_<arch>` 运行库会让 AppImage 打包器
 因缺少 musl 依赖而退出。Tauri Action 构建开启 `--verbose`，便于直接查看打包器错误。
 
-**发布流程：**
+Flatpak 与其他平台并行运行。每个任务完成后立即将安装包、updater 产物及签名上传到该次 Actions 运行的 Artifacts。
 
-1. 检出代码
-2. 安装 Bun、Rust 和系统依赖
-3. 缓存 Rust 编译产物
-4. 安装前端依赖
-5. 使用 Tauri Action 构建应用
-6. 整理安装包、updater 产物和签名文件
-7. 如存在签名 updater 产物，生成 `latest.json`
-8. 自动创建 GitHub Release（草稿模式）并上传构建产物
+### 2. `release-desktop.yml` - 桌面发布草稿
 
-### 2. `pr-check.yml` - PR 检查
+桌面构建成功且产物齐全后，自动创建或更新草稿 Release。标签构建使用对应的版本标签，手动运行的分支构建使用 `main` 草稿。存在签名 updater 产物时，会生成并上传 `latest.json`。
+
+平台仍在排队或构建失败时，可在 Actions 选择「桌面发布草稿」，点击 **Run workflow**，填入标签构建页面网址末尾的数字。工作流会将该次运行已上传的产物放进同一标签的草稿，并在运行摘要列出待补文件。平台补齐后，自动发布工作流会更新草稿，也可再次手动运行。标签草稿已有的发布说明会保留，正式发布仍在 Releases 页面操作。
+
+发布工作流需先进入默认分支，GitHub 才能在桌面构建完成时自动触发它。
+
+### 3. `pr-check.yml` - PR 检查
 
 **触发条件：**
 
@@ -47,7 +47,7 @@ macOS Intel 使用 `macos-15-intel`，Apple Silicon 使用 `macos-latest`，让 
 - Rust 代码检查（cargo check）
 - Rust 单元测试（cargo test）
 
-### 3. `build-mobile.yml` - 移动端构建和发布
+### 4. `build-mobile.yml` - 移动端构建和发布
 
 Android release APK 会在构建时签名，并在上传前通过 `apksigner` 验签。正式 tag
 构建必须配置稳定的 Android 发布密钥；手动草稿构建可使用工作流临时生成的测试密钥。
@@ -58,10 +58,7 @@ Android release APK 会在构建时签名，并在上传前通过 `apksigner` �
 
 1. **更新版本号**
 
-   同步更新以下三个文件中的版本号：
-   - `package.json` 中的 `version`
-   - `src-tauri/Cargo.toml` 中的 `version`
-   - `src-tauri/tauri.conf.json` 中的 `version`
+   使用 `bun run version:set -- desktop <version>` 更新根 `package.json` 的桌面版本，再运行 `bun run version:check`。
 
 2. **提交更改**
 
@@ -100,7 +97,7 @@ Android release APK 会在构建时签名，并在上传前通过 `apksigner` �
 ### 手动触发构建
 
 1. 前往 [GitHub Actions](https://github.com/miaotouy/aio-hub/actions) 页面
-2. 选择 "构建和发布" workflow
+2. 选择「桌面构建」工作流
 3. 点击 "Run workflow" 按钮
 4. 选择分支并触发
 
@@ -187,7 +184,7 @@ strategy:
 
 1. **版本号一致性**
 
-   确保三个配置文件中的版本号完全一致，否则可能导致构建问题。
+   版本标签需与根 `package.json` 的桌面版本一致，例如 `0.8.0-alpha.4` 对应 `v0.8.0-alpha.4`。
 
 2. **标签命名规范**
 
@@ -195,14 +192,14 @@ strategy:
 
 3. **Release 草稿**
 
-   所有构建都会创建草稿 Release，需要手动发布。这是为了给你机会：
+   产物齐全后自动生成草稿 Release，手动生成草稿时也可以先上传已有平台的包。正式发布前可以：
    - 检查构建产物
    - 补充更新日志
    - 修改发布说明
 
 4. **构建失败处理**
 
-   如果某个平台构建失败，不会影响其他平台的构建。可以在 Actions 页面查看详细日志。
+   可以在 Actions 页面查看详细日志并重跑失败任务。同一次运行中其他平台已上传的产物仍可用于草稿。
 
 5. **缓存机制**
 
@@ -225,7 +222,7 @@ A:
 
 **Q: 如何修改 Release 说明模板？**
 
-A: 编辑 `build.yml` 中“生成发布说明”步骤写出的 `release-notes.md` 内容。该文件同时用于 GitHub Release 正文和 updater `latest.json` 的 `notes` 字段。
+A: 编辑 `release-desktop.yml` 中「生成发布说明」步骤写出的 `release-notes.md` 内容。新建草稿时该文件用于 GitHub Release 正文，生成 updater `latest.json` 时使用当前标签草稿的正文。
 
 **Q: 能否支持更多平台？**
 

@@ -62,6 +62,20 @@ const optionalStat = (name: string) =>
     if (e.code !== "ENOENT") throw e;
     return undefined;
   });
+function uniqueFilenames(assets: AgentAsset[]) {
+  const index = new Map<string, AgentAsset | null>();
+  for (const asset of assets) {
+    if (asset?.filename)
+      index.set(asset.filename, index.has(asset.filename) ? null : asset);
+  }
+  return index;
+}
+async function fileDigest(file: string, signal: AbortSignal) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file, { signal }))
+    hash.update(chunk);
+  return hash.digest("hex");
+}
 function invalid(message = "资产操作参数无效"): never {
   throw new ToolRuntimeError("AGENT_ASSET_INVALID", message);
 }
@@ -244,10 +258,7 @@ export class AgentPrivateAssets {
     if (!info?.isFile()) return;
     if (info.size !== candidateSize || asset.sha256)
       return { size: info.size, sha256: asset.sha256 };
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file, { signal }))
-      hash.update(chunk);
-    return { size: info.size, sha256: hash.digest("hex") };
+    return { size: info.size, sha256: await fileDigest(file, signal) };
   }
   private async list(id: unknown, signal: AbortSignal) {
     const directory = applicationPath(this.root, this.base(id) + "/assets");
@@ -484,8 +495,9 @@ export class AgentPrivateAssets {
     if (!relative.startsWith("assets/")) return;
     const uploaded = unwrappedAssetPath(relative);
     for (const candidate of new Set([relative, uploaded])) {
-      const info = await optionalStat(await this.target(id, candidate, true));
-      if (info?.isFile()) return { path: candidate, size: info.size };
+      const absolute = await this.target(id, candidate, true);
+      const info = await optionalStat(absolute);
+      if (info?.isFile()) return { path: candidate, absolute, size: info.size };
     }
   }
 
@@ -529,26 +541,42 @@ export class AgentPrivateAssets {
     if (match && (await exists(match))) agent.icon = match;
   }
 
-  /** Keep imported metadata, but bind unbundled resources to the target's saved files. */
+  /** 随包素材沿用相同内容的本地身份；仅有配置时还需接回本机文件。 */
   async relinkImportedAssets(
     current: ChatAgent,
     incoming: AgentAsset[] | undefined,
-    restored: AgentAssetRestoreResult,
+    bundled: ReadonlyMap<string, Uint8Array>,
     signal: AbortSignal
   ) {
     if (!Array.isArray(incoming) || !Array.isArray(current.assets)) return;
-    const published = new Set(restored.changes.map(({ slot }) => slot));
     const byId = new Map(current.assets.map((asset) => [asset.id, asset]));
+    const localFiles = uniqueFilenames(current.assets);
+    const incomingFiles = uniqueFilenames(incoming);
     for (const [index, asset] of incoming.entries()) {
       signal.throwIfAborted();
-      if (!asset?.id || published.has(`assets.${index}.path`)) continue;
-      const local = byId.get(asset.id);
-      if (
-        !local ||
-        local.filename !== asset.filename ||
-        local.type !== asset.type
-      )
+      if (!asset?.id) continue;
+      const bytes = bundled.get(`assets.${index}.path`);
+      let local = byId.get(asset.id);
+      if (local?.filename !== asset.filename) {
+        // 名称可编辑，跨设备改名时用两侧唯一的原文件名定位候选。
+        if (!bytes || !incomingFiles.get(asset.filename)) continue;
+        local = localFiles.get(asset.filename) ?? undefined;
+      }
+      if (!local?.entryId || local.type !== asset.type) continue;
+      if (bytes) {
+        // 配置中的摘要可能过期。仅同大小的候选需要读盘，随包文件仍按新批次发布。
+        try {
+          const file = await this.localAssetFile(current.id, local.path);
+          if (file?.size !== bytes.byteLength) continue;
+          const digest = createHash("sha256").update(bytes).digest("hex");
+          if (digest === (await fileDigest(file.absolute, signal)))
+            asset.entryId = local.entryId;
+        } catch (error) {
+          signal.throwIfAborted();
+          logger.warn("旧素材无法核对，按新条目导入", error);
+        }
         continue;
+      }
       const file = await this.localAssetFile(current.id, local.path);
       if (!file) continue;
       asset.entryId = local.entryId;
@@ -556,7 +584,7 @@ export class AgentPrivateAssets {
       else delete asset.sha256;
       asset.path = file.path;
       asset.size = file.size;
-      if (published.has(`assets.${index}.thumbnailPath`)) continue;
+      if (bundled.has(`assets.${index}.thumbnailPath`)) continue;
       const thumbnail = await this.localAssetFile(
         current.id,
         local.thumbnailPath

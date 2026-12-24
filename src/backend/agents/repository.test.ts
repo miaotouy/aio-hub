@@ -472,6 +472,172 @@ describe("Agent authoritative repository", () => {
       repositoryRevision: 2,
     });
   });
+  it("rebases patches, preserves removed fields and rejects only overlapping changes", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, {
+      ...fixture(),
+      description: "old",
+      parameters: { temperature: 0.3 },
+    });
+    const initial = (await repository.get("agent-1"))!;
+    const change = {
+      id: initial.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: 1,
+      edits: [
+        { key: "description", before: "old" },
+        {
+          key: "parameters",
+          before: initial.parameters,
+          after: { temperature: 0.7 },
+        },
+      ],
+    };
+    await save(repository, {
+      ...initial,
+      name: "Other window",
+      parameters: { ...initial.parameters, topP: 0.4 },
+    });
+    const saved = await repository.patch(change);
+    expect(saved).toMatchObject({
+      name: "Other window",
+      parameters: { temperature: 0.7, topP: 0.4 },
+      repositoryRevision: 3,
+    });
+    expect(saved.description).toBeUndefined();
+    expect(await repository.patch(change)).toEqual(saved);
+    await expect(
+      repository.patch({
+        ...change,
+        operationId: crypto.randomUUID(),
+        edits: [
+          {
+            key: "parameters",
+            before: initial.parameters,
+            after: { temperature: 0.9 },
+          },
+        ],
+      })
+    ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
+    expect(await new AgentRepository(root).get(initial.id)).toEqual(saved);
+  });
+  it("notifies an open window on file edits and combines a later missed edit with a parameter patch", async () => {
+    const notify = vi.fn();
+    const repository = new AgentRepository(root, notify);
+    await save(repository, fixture());
+    const file = path.join(root, "agent-manager/agents/agent-1/agent.json");
+    const original = JSON.parse(await fs.readFile(file, "utf8"));
+    await repository.watchFiles((action) => action());
+    try {
+      notify.mockClear();
+      const edited = { ...original, name: "Outside" };
+      await fs.writeFile(file, JSON.stringify(edited));
+      await vi.waitFor(() => expect(notify).toHaveBeenCalled(), {
+        timeout: 4000,
+      });
+      expect(await repository.get("agent-1")).toMatchObject({
+        name: "Outside",
+        repositoryRevision: 2,
+      });
+      expect(await fs.readFile(file, "utf8")).toBe(JSON.stringify(edited));
+    } finally {
+      repository.stopWatching();
+    }
+    await fs.writeFile(
+      file,
+      JSON.stringify({ ...original, name: "Offline edit" })
+    );
+    const updated = await repository.patch({
+      id: "agent-1",
+      operationId: crypto.randomUUID(),
+      expectedRevision: 1,
+      edits: [{ key: "parameters", before: {}, after: { temperature: 0.7 } }],
+    });
+    expect(updated).toMatchObject({
+      name: "Offline edit",
+      parameters: { temperature: 0.7 },
+      repositoryRevision: 4,
+    });
+    await fs.writeFile(file, "{");
+    expect(await repository.get("agent-1")).toEqual(updated);
+    expect(await fs.readFile(file, "utf8")).toBe("{");
+  });
+  it("keeps tool grants pending until the exact external file is confirmed", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const file = path.join(root, "agent-manager/agents/agent-1/agent.json");
+    const edit = JSON.parse(await fs.readFile(file, "utf8"));
+    edit.toolCallConfig.autoApproveTools = { process: true };
+    await fs.writeFile(file, JSON.stringify(edit));
+    expect((await repository.get("agent-1"))?.repositoryRevision).toBe(1);
+    const refresh = (expectedFileHash?: string) =>
+      repository.refreshFile({
+        id: "agent-1",
+        operationId: crypto.randomUUID(),
+        expectedRevision: 1,
+        expectedFileHash,
+      });
+    const { review } = await refresh();
+    expect(review?.changes.length).toBeGreaterThan(0);
+    expect((await repository.get("agent-1"))?.repositoryRevision).toBe(1);
+    await fs.writeFile(file, JSON.stringify({ ...edit, name: "Further edit" }));
+    await expect(refresh(review!.fileHash)).rejects.toMatchObject({
+      code: "AGENT_EXTERNAL_CHANGED",
+    });
+    const confirmed = await refresh((await refresh()).review!.fileHash);
+    expect(confirmed.agent?.toolCallConfig?.autoApproveTools.process).toBe(
+      true
+    );
+  });
+  it("records usage across restarts without publishing or invalidating the agent draft", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const draft = (await repository.get("agent-1"))!;
+    const filename = path.join(root, "agent-manager/agents/agent-1/agent.json");
+    const original = await fs.readFile(filename, "utf8");
+    const at = await repository.markUsed(draft.id);
+    expect(await fs.readFile(filename, "utf8")).toEqual(original);
+    const restarted = new AgentRepository(root);
+    expect((await restarted.list()).usage?.[draft.id]).toBe(at);
+    expect(
+      (await save(restarted, { ...draft, name: "Changed" })).revision
+    ).toBe(2);
+    await fs.writeFile(filename, "external edit in progress");
+    await restarted.markUsed(draft.id);
+    expect(await fs.readFile(filename, "utf8")).toBe(
+      "external edit in progress"
+    );
+  });
+  it("reloads a published file from a stale window but still checks real imports and previews", async () => {
+    const repository = new AgentRepository(root);
+    await save(repository, fixture());
+    const preview = await repository.previewFile("agent-1");
+    await save(repository, { ...preview.document, name: "Latest" });
+    const refresh = (expectedRevision: number, expectedFileHash?: string) =>
+      repository.refreshFile({
+        id: "agent-1",
+        operationId: crypto.randomUUID(),
+        expectedRevision,
+        expectedFileHash,
+      });
+    for (const revision of [1, 2]) {
+      expect((await refresh(revision)).agent).toMatchObject({
+        name: "Latest",
+        repositoryRevision: 2,
+      });
+    }
+    await expect(refresh(1, preview.fileHash)).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    await put("agent-manager/agents/agent-1/agent.json", {
+      ...fixture(),
+      name: "External",
+    });
+    await expect(refresh(1)).rejects.toMatchObject({
+      code: "AGENT_REVISION_CONFLICT",
+    });
+    expect((await repository.get("agent-1"))?.name).toBe("Latest");
+  });
   it("imports external edits explicitly with CAS and retains canonical data when the projection is missing", async () => {
     const repository = new AgentRepository(root);
     await save(repository, fixture());

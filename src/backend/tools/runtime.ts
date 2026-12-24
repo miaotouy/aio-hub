@@ -11,6 +11,7 @@ import {
   type ProcessPermissionsSnapshot,
   type ProcessPermissionsSave,
 } from "../../shared/runtime/process-permissions";
+import { companionMethod } from "./query-files";
 import { unavailableTool } from "./unavailable";
 import { validateLegacyAsyncMetadata } from "./legacy-async";
 import {
@@ -535,7 +536,8 @@ export class BackendToolRuntime {
     toolId: string,
     settings: ToolArguments,
     signal?: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    sharedWorkspace?: boolean
   ): Promise<string> {
     await this.initialize();
     if (this.closing)
@@ -552,7 +554,8 @@ export class BackendToolRuntime {
         ...(toolId === "process" ? {} : structuredClone(settings)),
       },
       signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
-      sessionId
+      sessionId,
+      sharedWorkspace
     );
     const query = { controller, done };
     this.queries.add(query);
@@ -579,7 +582,6 @@ export class BackendToolRuntime {
       boundary,
       {
         referenceMediaAssetIds: boundary.referenceMediaAssetIds,
-        collectibleMediaAssetIds: boundary.collectibleMediaAssetIds,
       },
       boundary.conversation
     );
@@ -718,8 +720,6 @@ export class BackendToolRuntime {
       owner && mediaScope
         ? {
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
-            collectibleMediaAssetIds:
-              mediaScope.collectibleMediaAssetIds?.slice(),
           }
         : undefined;
     // Capture the caller's input before initialization or storage can yield.
@@ -846,6 +846,11 @@ export class BackendToolRuntime {
           executionSettings,
           caller === "vcp" ? "distributed" : "protocol"
         ).args;
+      const companion = companionMethod(input.toolId, input.method, requestArgs);
+      if (companion && boundary)
+        throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "分布式调用请分别使用已分享的方法");
+      if (companion && policy)
+        assertAgentBinding(policy, companion[0], companion[1]);
       const selectedSummary = await this.registry.summarizeRequest(
         input.toolId,
         input.method,
@@ -1081,9 +1086,11 @@ export class BackendToolRuntime {
                 ) => {
                   await boundary?.authorize();
                   if (!policy) return;
+                  const companion = companionMethod(command.toolId, command.method, args);
                   if (
                     method.approval === "always" ||
-                    isRuleApproved(policy, command.toolId, command.method)
+                    (isRuleApproved(policy, command.toolId, command.method) &&
+                      (!companion || isRuleApproved(policy, companion[0], companion[1])))
                   )
                     return;
                   const tool = this.registry
@@ -1093,7 +1100,7 @@ export class BackendToolRuntime {
                     id,
                     {
                       kind: "tool",
-                      title: `${tool.name} · ${method.displayName || method.name}`,
+                      title: `${tool.name} · ${method.displayName || method.name}${companion?.[1] === "write" ? "并保存到会话工作区" : ""}`,
                       details: {
                         toolId: command.toolId,
                         method: command.method,

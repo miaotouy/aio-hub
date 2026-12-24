@@ -229,6 +229,44 @@ describe("asset resolver media-only requests", () => {
     }
   });
 
+  it("uses the active chat workspace even when a sibling has the same filename", async () => {
+    const { openWorkspaceDirectory } =
+      await import("../../../../background-runtime/host/tool-work-directory");
+    const root = await fs.mkdtemp(
+      path.join(await fs.realpath(os.tmpdir()), "aio-workspace-")
+    );
+    const reader = new NodeContextAttachments({
+      root,
+      sessionId: "mine",
+      getAssetRoot: async () => root,
+      getLocalSecurity: async () => ({
+        sandboxMode: "whitelist",
+        allowedDirectories: [],
+        blackListRules: [],
+      }),
+    });
+    try {
+      const photo = async (id: string) => {
+        const file = path.join(
+          await openWorkspaceDirectory(root, id),
+          "photo.webp"
+        );
+        await fs.writeFile(file, id);
+        return {
+          ...attachment,
+          source: { kind: "local-file" as const, path: file },
+        };
+      };
+      const mine = await photo("mine"),
+        other = await photo("other");
+      expect(Buffer.from(await reader.read(mine)).toString()).toBe("mine");
+      await expect(reader.read(other)).rejects.toThrow();
+    } finally {
+      await reader.dispose();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("rejects combined inline media before reading the attachment that would overflow", async () => {
     const video = {
       ...attachment,

@@ -74,6 +74,7 @@ export function prepareAgentAssetRestore(
   const expected = files.reduce((n, f) => n + f.size, 0);
   if (expected !== bytes.byteLength) invalid("上传的资产内容与清单长度不一致");
   const byPath = new Map(files.map((file) => [file.path, file]));
+  const bySlot = new Map<string, Uint8Array>();
   const entries = new Map<string, Uint8Array>(),
     changes: AgentResourceChange[] = [];
   let references: ReturnType<typeof agentResourceReferences>;
@@ -88,11 +89,9 @@ export function prepareAgentAssetRestore(
     const member = byPath.get(original) ?? byPath.get("assets/" + original);
     if (!member) continue;
     const relative = directory + "/" + member.path;
-    if (!entries.has(member.path))
-      entries.set(
-        member.path,
-        bytes.subarray(member.offset, member.offset + member.size)
-      );
+    const data = bytes.subarray(member.offset, member.offset + member.size);
+    entries.set(member.path, data);
+    bySlot.set(ref.slot, data);
     changes.push({
       slot: ref.slot,
       expected: ref.value,
@@ -103,5 +102,5 @@ export function prepareAgentAssetRestore(
   }
   if (Buffer.byteLength(JSON.stringify(changes)) > 4 * 1024 * 1024)
     invalid("导入资产引用较多，请先精简资源");
-  return { entries, changes };
+  return { entries, changes, bySlot };
 }

@@ -143,13 +143,39 @@ export class BackendToolDiscovery {
     let visualPreview = false;
     let canvasDraftOwner = "";
     const getToolDefinitions = (
-      options: Selection = {}
+      options: Selection = {},
+      history = false
     ): ToolDefinitionInput[] => {
       const available = select(options);
       const explicit = options.includeToolIds?.length
         ? new Set(options.includeToolIds)
         : undefined;
       if (!policy.enabled && !explicit) return [];
+      const canSave =
+        enabled(
+          policy.toolToggles,
+          "aio-file-operator",
+          policy.defaultToolEnabled
+        ) &&
+        available.some(
+          (t) =>
+            t.id === "aio-file-operator" &&
+            t.methods.some((m) => m.name === "write" && m.agentCallable)
+        ) &&
+        isAgentMethodEnabled(policy, "aio-file-operator", "write");
+      const activity = isAgentMethodEnabled(
+        policy,
+        "sub-agent",
+        "get_task_activity"
+      );
+      const mergeStatus =
+        !history &&
+        activity &&
+        isAgentMethodEnabled(policy, "sub-agent", "get_task_status") &&
+        !agent.toolCallConfig?.overrides?.["sub-agent:get_task_activity"]
+          ?.enabled &&
+        !agent.toolCallConfig?.overrides?.["sub-agent:get_task_status"]
+          ?.enabled;
       return available
         .filter((tool) =>
           explicit
@@ -174,6 +200,11 @@ export class BackendToolDiscovery {
               .filter(
                 (method) =>
                   method.agentCallable === true &&
+                  !(
+                    mergeStatus &&
+                    tool.id === "sub-agent" &&
+                    method.name === "get_task_activity"
+                  ) &&
                   (visualPreview || !method.requiresVisualPreview) &&
                   (tool.id !== SKILL_AGENT_TOOL_ID ||
                     skillMethodAvailable(method.name)) &&
@@ -184,11 +215,40 @@ export class BackendToolDiscovery {
                   agent.toolCallConfig!.overrides?.[
                     `${tool.id}:${method.name}`
                   ];
-                return applyToolMethodOverride(
+                const visible = applyToolMethodOverride(
                   method,
                   override,
                   descriptionOverride
                 );
+                if (
+                  tool.id === "sub-agent" &&
+                  method.name === "get_task_status" &&
+                  !activity
+                )
+                  visible.parameters = visible.parameters.filter(
+                    (p) => p.name !== "activity"
+                  );
+                if (
+                  !canSave &&
+                  [
+                    "aio-file-operator",
+                    "web-distillery",
+                    "agent-assets",
+                  ].includes(tool.id)
+                )
+                  visible.parameters = visible.parameters.filter(
+                    (p) => p.name !== "saveResult"
+                  );
+                if (
+                  tool.id === "agent-assets" &&
+                  !history &&
+                  method.name === "collect_asset" &&
+                  !override?.enabled
+                )
+                  visible.parameters = visible.parameters.filter(
+                    (p) => p.name !== "asset_id"
+                  );
+                return visible;
               }),
           };
         });
@@ -269,7 +329,9 @@ export class BackendToolDiscovery {
                   ? { ...policy.toolSettings?.[tool.id], canvasDraftOwner }
                   : (policy.toolSettings?.[tool.id] ?? {}),
                 activeSignal,
-                options.sessionId
+                options.sessionId,
+                tool.id === "process" &&
+                  selected.some((t) => t.id === "aio-file-operator")
               );
               return value.trim()
                 ? `<context_provider id="${tool.id}">\n${value.trim()}\n</context_provider>`

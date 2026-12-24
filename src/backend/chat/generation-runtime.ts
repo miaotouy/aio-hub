@@ -4,6 +4,7 @@ import { resolveToolReplySource } from "../../shared/chat/tool-reply-recovery";
 import { projectStreamingArtifacts } from "./preview-artifacts";
 import { getMessageText } from "../../shared/chat/content";
 import { nativeHistoryRequests, resolveNativeHistoryCall } from "../../shared/chat/native-tool-history";
+import { isLoadRequest } from "./execution/native-directory";
 import { isCompactionRequest } from "./execution/agent-compaction";
 import type { OrchestrateParams } from "./execution/types";
 import { canvasBranchOwner, canDeliverPreviews } from "../visual-previews";
@@ -130,6 +131,7 @@ export class ChatGenerationRuntime {
             "当前消息仍在生成，请等待完成或停止后重试"
           );
         pipeline = await this.pipelines.createScope({
+          sessionId: session.id,
           agent: command.agent,
           themeVariables,
           profileId: command.modelOverride?.profileId,
@@ -180,6 +182,7 @@ export class ChatGenerationRuntime {
           };
           pipeline.macros.setVisualPreview(true);
         }
+        const { getToolDefinitions } = pipeline.macros;
         toolPlan = resolveChatToolPlan({
           profile,
           profiles: pipeline.profiles,
@@ -188,7 +191,7 @@ export class ChatGenerationRuntime {
           compression: pipeline.agent.parameters?.contextCompression,
           vcpWsUrl: pipeline.vcpWsUrl,
           registration: this.backend.vcpRuntime.distributedRegistration,
-          discover: pipeline.macros.getToolDefinitions,
+          discover: () => getToolDefinitions({}, command.mode === "reparse"),
           searchContext: pipeline.macros.searchContext,
         });
         if (toolPlan.delivery.conflict)
@@ -211,12 +214,12 @@ export class ChatGenerationRuntime {
                 function: { name: call.name, arguments: call.arguments },
               };
             });
-            const requests = await toolPlan.native.parseCalls(calls);
+            const requests = await toolPlan.native.parseCalls(calls, true);
             for (const [index, request] of requests.entries()) {
               const previous = history[index];
               if (request.validation?.isValid === false)
                 fail("INVALID_CHAT_GENERATION_TARGET", `${previous.toolName}：${request.validation.reason}`);
-              if (isCompactionRequest(request) ||
+              if (isCompactionRequest(request) || isLoadRequest(request) ||
                   (previous.toolId && previous.toolId !== request.toolId) ||
                   (previous.methodName && previous.methodName !== request.methodName))
                 fail("INVALID_CHAT_GENERATION_TARGET", `${previous.toolName} 无法按当前工具目录重跑`);
@@ -500,7 +503,8 @@ export class ChatGenerationRuntime {
         this.backend.visualPreviews.begin(
           owner.receipt.id,
           branchOwner,
-          display
+          display,
+          canDeliverPreviews(pipeline, owner.snapshot.binding.modelId)
         )
       );
       const execution = this.singleNodes.createScope(owner, { pipeline });

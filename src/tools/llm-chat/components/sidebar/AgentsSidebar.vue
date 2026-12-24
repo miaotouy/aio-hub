@@ -34,38 +34,26 @@ import {
 import { Plus, Refresh, Search, Loading } from "@element-plus/icons-vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import type { ChatAgent, AgentEditData } from "@/shared/agents/types";
+import { textMessageParts } from "@/shared/chat/content";
+import type { ChatAgent } from "@/shared/agents/types";
 import type { AgentPreset } from "@/shared/agents/types";
 import { AgentCategory, AgentCategoryLabels } from "@/shared/agents/types";
 import AgentListItem from "./AgentListItem.vue";
 import AgentTransferMenu from "@/tools/agent-manager/components/management/AgentTransferMenu.vue";
 import { presetEditorData } from "@/tools/agent-manager/services/presetUpdates";
 import { useAgentPresetUpdates } from "@/tools/agent-manager/composables/useAgentPresetUpdates";
-import { useAgentManagementActions } from "@/tools/agent-manager/composables/useAgentManagementActions";
+import ChatAgentActionDialogs from "../ChatAgentActionDialogs.vue";
 
 // 创建模块错误处理器
 const errorHandler = createModuleErrorHandler("llm-chat/AgentsSidebar");
 
 console.log("[AgentsSidebar] Setup started");
 
-const AgentPresetUpdatesDialog = defineAsyncComponent(
-  () =>
-    import("@/tools/agent-manager/components/management/AgentPresetUpdatesDialog.vue")
-);
 const { updates: presetUpdates } = useAgentPresetUpdates();
 const CreateAgentDialog = defineAsyncComponent(
   () =>
     import("@/tools/agent-manager/components/management/CreateAgentDialog.vue")
 );
-const EditAgentDialog = defineAsyncComponent(
-  () =>
-    import("@/tools/agent-manager/components/management/EditAgentDialog.vue")
-);
-const AgentUpgradeDialog = defineAsyncComponent(
-  () =>
-    import("@/tools/agent-manager/components/management/AgentUpgradeDialog.vue")
-);
-
 const agentStore = useAgentStore();
 
 // 使用持久化的UI状态
@@ -184,7 +172,10 @@ const handleRefreshAgents = async () => {
 // 过滤和排序后的智能体列表（非搜索模式）
 const filteredAndSortedAgents = computed(() => {
   const start = performance.now();
-  let agents = [...agentStore.agents];
+  let agents =
+    agentSortBy.value === "lastUsed"
+      ? agentStore.sortedAgents
+      : agentStore.agents;
 
   // 0. 子智能体可见性过滤：仅作为子智能体使用的专项节点不进入主聊天角色列表
   agents = agents.filter(
@@ -221,27 +212,24 @@ const filteredAndSortedAgents = computed(() => {
   }
 
   // 3. 排序
-  agents.sort((a, b) => {
-    switch (agentSortBy.value) {
-      case "lastUsed":
-        const aTime = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
-        const bTime = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
-        return bTime - aTime;
-      case "name":
-        const nameA = a.displayName || a.name;
-        const nameB = b.displayName || b.name;
-        return nameA.localeCompare(nameB, undefined, {
-          sensitivity: "base",
-          numeric: true,
-        });
-      case "createdAt":
-        const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-        const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-        return bCreated - aCreated;
-      default:
-        return 0;
-    }
-  });
+  if (agentSortBy.value !== "lastUsed")
+    agents.sort((a, b) => {
+      switch (agentSortBy.value) {
+        case "name":
+          const nameA = a.displayName || a.name;
+          const nameB = b.displayName || b.name;
+          return nameA.localeCompare(nameB, undefined, {
+            sensitivity: "base",
+            numeric: true,
+          });
+        case "createdAt":
+          const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const bCreated = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return bCreated - aCreated;
+        default:
+          return 0;
+      }
+    });
 
   const end = performance.now();
   console.log(
@@ -327,10 +315,7 @@ const isAgentSelected = (agentId: string) => {
 
 // 对话框状态
 const createDialogVisible = ref(false); // 创建选择对话框
-const editDialogVisible = ref(false); // 编辑/创建对话框
-const editDialogMode = ref<"create" | "edit">("create");
-const editingAgent = ref<ChatAgent | null>(null);
-const editDialogInitialData = ref<any>(null);
+const agentActions = ref<InstanceType<typeof ChatAgentActionDialogs>>();
 
 // 打开创建智能体选择对话框
 const handleOpenCreateDialog = () => {
@@ -371,14 +356,12 @@ async function createWithModel(preset?: AgentPreset) {
   }
   const { profile: defaultProfile, model: defaultModel } = selection;
   if (preset) {
-    openPresetEditor(
+    agentActions.value?.openPresetEditor(
       presetEditorData(preset, defaultProfile.id, defaultModel.id)
     );
     return;
   }
-  editDialogMode.value = "create";
-  editingAgent.value = null;
-  editDialogInitialData.value = {
+  agentActions.value?.openPresetEditor({
     name: "",
     description: "",
     icon: "",
@@ -389,17 +372,15 @@ async function createWithModel(preset?: AgentPreset) {
         id: `preset-system-${Date.now()}`,
         parentId: null,
         childrenIds: [],
-        content: "## 核心定位\n友好且乐于助人的 AI 助手。",
+        content: textMessageParts("## 核心定位\n友好且乐于助人的 AI 助手。"),
         role: "system",
         status: "complete",
         isEnabled: true,
         timestamp: new Date().toISOString(),
       },
     ],
-    maxTokens: DEFAULT_MAX_OUTPUT_TOKENS,
-  };
-
-  editDialogVisible.value = true;
+    parameters: { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS },
+  });
 }
 
 watch(
@@ -414,63 +395,6 @@ watch(
     }
   }
 );
-function openPresetEditor(data: Partial<AgentEditData>) {
-  editDialogMode.value = "create";
-  editingAgent.value = null;
-  editDialogInitialData.value = data;
-  editDialogVisible.value = true;
-}
-
-// 编辑智能体
-const handleEdit = (agent: ChatAgent) => {
-  editDialogMode.value = "edit";
-  editingAgent.value = agent;
-  editDialogInitialData.value = null;
-
-  editDialogVisible.value = true;
-};
-
-// 保存智能体
-// 使用统一的 AgentEditData 类型，确保字段完整传递
-const handleSaveAgent = async (
-  data: AgentEditData,
-  options: { silent?: boolean; agentId?: string } = {}
-) => {
-  if (editDialogMode.value === "edit") {
-    const targetId = options.agentId || editingAgent.value?.id;
-    if (!targetId) return;
-
-    // 更新模式
-    await agentStore.saveAgentFromEditor(data, targetId);
-    if (!options.silent) {
-      customMessage.success("智能体已更新");
-    }
-  } else {
-    // 创建模式
-    const newAgentId = await agentStore.saveAgentFromEditor(
-      data,
-      options.agentId || `agent-${crypto.randomUUID()}`,
-      true
-    );
-    await agentStore.ensurePresetAssetsImported(newAgentId);
-    customMessage.success(`智能体 "${data.name}" 创建成功`);
-
-    // 自动选中新创建的智能体
-    selectAgent(newAgentId);
-  }
-};
-
-const transferMenu = ref<InstanceType<typeof AgentTransferMenu>>();
-const {
-  handleAgentAction,
-  refreshingAgentIds,
-  templateTargetId,
-  upgradeAgent,
-  upgradeDialogVisible,
-} = useAgentManagementActions({
-  edit: handleEdit,
-  exportAgent: (agent) => transferMenu.value?.openExport([agent.id]),
-});
 </script>
 
 <template>
@@ -624,9 +548,13 @@ const {
             :matches="getAgentMatches(displayAgents[virtualItem.index].id)"
             @select="selectAgent"
             :refreshing="
-              refreshingAgentIds.has(displayAgents[virtualItem.index].id)
+              !!agentActions?.refreshingAgentIds.has(
+                displayAgents[virtualItem.index].id
+              )
             "
-            @action="handleAgentAction"
+            @action="
+              (action, agent) => agentActions?.handleAgentAction(action, agent)
+            "
           />
         </div>
       </div>
@@ -638,14 +566,8 @@ const {
         添加智能体
       </el-button>
       <AgentTransferMenu
-        ref="transferMenu"
         :drop-target="sidebarRef"
-        :drop-disabled="
-          createDialogVisible ||
-          editDialogVisible ||
-          upgradeDialogVisible ||
-          templateTargetId !== undefined
-        "
+        :drop-disabled="createDialogVisible || agentActions?.dialogVisible"
       />
     </div>
 
@@ -657,27 +579,7 @@ const {
       @create-from-blank="createWithModel()"
     />
 
-    <!-- 智能体编辑对话框 -->
-    <EditAgentDialog
-      v-if="editDialogVisible"
-      v-model:visible="editDialogVisible"
-      :mode="editDialogMode"
-      :agent="editingAgent"
-      :initial-data="editDialogInitialData"
-      :save-agent="handleSaveAgent"
-    />
-
-    <AgentPresetUpdatesDialog
-      v-if="templateTargetId !== undefined"
-      :target-id="templateTargetId"
-      @close="templateTargetId = undefined"
-      @create="openPresetEditor"
-    />
-    <AgentUpgradeDialog
-      v-if="upgradeDialogVisible && upgradeAgent"
-      v-model:visible="upgradeDialogVisible"
-      :agent="upgradeAgent"
-    />
+    <ChatAgentActionDialogs ref="agentActions" />
   </div>
 </template>
 

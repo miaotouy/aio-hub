@@ -14,9 +14,11 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@/platform/native/core";
+import { writeClipboardText } from "@/platform/modules/clipboard";
 import { createOpenAiHeaders } from "@/llm-apis/adapters/openai/headers";
 import type { LlmProfile } from "@/types/llm-profiles";
-import { generateCommitMessage } from "./useGitCommitterRunner";
+import { copyGitFileContent, generateCommitMessage } from "./useGitCommitterRunner";
+import type { CommitFileDiff, GitDiffSide } from "../types";
 import {
   addRepository,
   defaultModel,
@@ -32,6 +34,9 @@ vi.mock("@/composables/useLlmRequest", () => ({
   useLlmRequest: () => ({ sendRequest }),
 }));
 vi.mock("@/llm-apis/common", () => ({ isAbortError: () => false }));
+vi.mock("@/platform/modules/clipboard", () => ({
+  writeClipboardText: vi.fn(),
+}));
 vi.mock("@/utils/customMessage", () => ({
   customMessage: { warning: vi.fn(), success: vi.fn(), error: vi.fn() },
 }));
@@ -58,6 +63,37 @@ beforeEach(() => {
     original: "const value = 1;",
     modified: "const value = 2;",
     isBinary: false,
+  });
+});
+
+describe("复制文件内容", () => {
+  const original = "删除前的文本\n第二行\n";
+
+  it.each([
+    { name: "已删除的文件复制删除前的文本", exists: false, expected: original },
+    { name: "仍存在的空文件复制空文本", exists: true, expected: "" },
+  ])("$name", async ({ exists, expected }) => {
+    const originalSide: GitDiffSide = {
+      path: "sample.txt",
+      exists: true,
+      previewKind: "text",
+      mimeType: "text/plain",
+      byteSize: new TextEncoder().encode(original).length,
+      snapshotAvailable: false,
+    };
+    const diff: CommitFileDiff = {
+      path: originalSide.path,
+      original,
+      modified: "",
+      originalSide,
+      modifiedSide: { ...originalSide, exists, byteSize: 0 },
+      isBinary: false,
+    };
+    vi.mocked(invoke).mockResolvedValueOnce(diff);
+
+    await copyGitFileContent("C:/work/demo", { path: diff.path, isStaged: false });
+
+    expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith(expected);
   });
 });
 

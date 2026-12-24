@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { reactive, ref } from "vue";
 import { ElMessageBox } from "element-plus";
-import { createAgentPackage, portableAgent } from "@/shared/agents/exchange-policy";
+import {
+  createAgentPackage,
+  portableAgent,
+} from "@/shared/agents/exchange-policy";
 import yaml from "js-yaml";
 import { writeText } from "@/platform/native/clipboard";
 import { invoke } from "@/platform/native/core";
@@ -44,6 +47,7 @@ export function useAgentManagementActions(options: {
     refreshingAgentIds.add(agent.id);
     try {
       const result = await agentStore.refreshAgentFromFile(agent.id);
+      if (result.cancelled) return;
       if (result.agent) {
         customMessage.success(`智能体 "${name}" 已从配置文件刷新`);
       } else if (result.missing) {

@@ -60,7 +60,12 @@ const role: ChatAgent = {
       { id: "笑、眨眼", group: "faces", type: "image" },
       { id: "笑声", group: "faces", type: "audio" },
       { id: "遗失分组", group: "deleted", type: "image" },
-      { id: "新表情", group: "handmade", type: "image" },
+      {
+        id: "新表情",
+        group: "handmade",
+        type: "image",
+        description: "收藏图片的详细说明",
+      },
     ] as const
   ).map((item) => ({ ...item, path: "assets/a.png", filename: "a.png" })),
 };
@@ -87,19 +92,30 @@ it("preserves each list location and emits one real example per expansion includ
   expect(await expand()).toBe(output);
 });
 
-it("distinguishes format and group arguments and lists collection contents only on demand", async () => {
+it("lists collection names by default and keeps descriptions available by group", async () => {
   registerAssetMacros(getMacroRegistry());
   const processor = new MacroProcessor();
   const context = createMacroContext({ agent: role });
   const expand = async (text: string) =>
     (await processor.process(text, context, { silent: true })).output;
+  const compact = await expand("{{assets}}");
+  expect(compact).toContain("[self/handmade · 图片]\n新表情");
+  expect(compact).not.toContain("收藏图片的详细说明");
   const all = await expand("{{assets::::full}}");
   expect(all).toContain("agent-asset://self/default/遗失分组");
   expect(all).toContain("agent-asset://self/full/雨夜.v2");
-  expect(all).toContain("self/handmade");
-  expect(all).not.toContain("新表情");
+  expect(all).toContain(
+    "agent-asset://self/handmade/新表情：收藏图片的详细说明"
+  );
+  const descriptions = await expand("{{assets::::desc}}");
+  expect(descriptions).toContain(
+    "[self/handmade · 图片]\n- 新表情：收藏图片的详细说明"
+  );
   expect(await expand("{{assets::handmade}}")).toContain(
     "agent-asset://self/handmade/新表情"
+  );
+  expect(await expand("{{assets::handmade::desc}}")).toContain(
+    "新表情：收藏图片的详细说明"
   );
   expect(await expand("{{assets::full::desc}}")).toContain("雨夜.v2：夜景");
   const batch = await processor.processBatch(
@@ -108,4 +124,32 @@ it("distinguishes format and group arguments and lists collection contents only 
   );
   expect(batch.outputs.join("\n").match(/agent-asset:\/\//g)).toHaveLength(1);
   expect(batch.outputs[1]).toContain("遗失分组");
+});
+
+it("lists and expands external groups within their grants", async () => {
+  const library: ChatAgent = {
+    ...role,
+    id: "library",
+    shortId: "abc12345",
+    name: "外库",
+    assets: role.assets!.map((asset) => ({ ...asset, id: `外库${asset.id}` })),
+  };
+  const viewer = {
+    ...role,
+    assetLibraries: [{ agentId: library.id, groupIds: ["handmade", "full"] }],
+  };
+  const agents = new Map([viewer, library].map((agent) => [agent.id, agent]));
+  registerAssetMacros(getMacroRegistry(), async (id) => agents.get(id));
+  const processor = new MacroProcessor();
+  const context = createMacroContext({ agent: viewer });
+  const expand = async (text: string) =>
+    (await processor.process(text, context, { silent: true })).output;
+  const compact = await expand("{{assets}}");
+  expect(compact).toContain("[abc12345/full · 图片]\n外库雨夜.v2");
+  expect(compact).toContain("可查询：abc12345/handmade");
+  expect(compact).not.toContain("外库笑声");
+  const descriptions = await expand("{{assets::handmade::desc}}");
+  expect(descriptions).toContain(
+    "[abc12345/handmade · 图片]\n- 外库新表情：收藏图片的详细说明"
+  );
 });

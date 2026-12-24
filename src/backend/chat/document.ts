@@ -1,6 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import {
   normalizeMessageNodeContent,
@@ -231,34 +230,12 @@ export function sessionIndex(session: SessionDocument, revision: number) {
   };
 }
 
-/** Public edits may retain an existing receipt on the same node, never mint or move one. */
-export function retainImageAuthors(
-  node: Pick<ChatMessageNode, "localMedia">,
-  accepted?: ChatMessageNode
-) {
-  if (!Array.isArray(node.localMedia)) return;
-  for (const media of node.localMedia) {
-    if (!media || typeof media !== "object") continue;
-    const original = accepted?.localMedia?.find(
-      (item) =>
-        item.id === media.id &&
-        item.assetPath === media.assetPath &&
-        item.type === media.type &&
-        item.agentImageResult === media.agentImageResult
-    );
-    if (original?.generatedByAgentId)
-      media.generatedByAgentId = original.generatedByAgentId;
-    else delete media.generatedByAgentId;
-  }
-}
-
 /** Accept only the portable summary fields; the ordinary editor never owns these records. */
 export function normalizePortableDocument(
   input: SessionDocument,
   repairLegacy = false
 ): SessionDocument {
   const document = normalizeDocument(input, repairLegacy);
-  visitSessionMessageNodes(document, retainImageAuthors);
   if (input.contextTrajectory === undefined) return document;
   const rows = input.contextTrajectory;
   if (!Array.isArray(rows)) fail("INVALID_SESSION", "会话轨迹格式无效");

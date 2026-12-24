@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatAgent } from "../../../../shared/agents/types";
 const client = vi.hoisted(() => ({
   save: vi.fn(),
+  patch: vi.fn(),
   get: vi.fn(),
   list: vi.fn(),
 }));
@@ -18,6 +19,30 @@ vi.mock("@/utils/errorHandler", () => ({
 const { useAgentStorage } = await import("./useAgentStorage");
 beforeEach(() => {
   vi.resetAllMocks();
+});
+it("sends only the edited settings and keeps the accepted remote fields after a lost reply", async () => {
+  const storage = useAgentStorage();
+  const base = {
+    id: "test",
+    name: "Old",
+    description: "clear",
+    repositoryRevision: 1,
+    parameters: { temperature: 0.2 },
+  } as ChatAgent;
+  const draft = { ...base, description: undefined };
+  const saved = { ...draft, name: "Renamed elsewhere", repositoryRevision: 3 };
+  client.patch
+    .mockRejectedValueOnce(
+      Object.assign(Error("lost"), {
+        code: "RUNTIME_TRANSPORT_FAILED",
+        retryable: true,
+      })
+    )
+    .mockResolvedValueOnce(saved);
+  expect((await storage.persistAgent(draft, base)).saved).toEqual(saved);
+  const command = client.patch.mock.calls[0][0];
+  expect(command.edits).toEqual([{ key: "description", before: "clear" }]);
+  expect(client.patch.mock.calls[1][0]).toEqual(command);
 });
 it("recovers a lost worker reply with the same save before advancing the draft revision", async () => {
   const storage = useAgentStorage();

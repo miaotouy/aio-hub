@@ -8,7 +8,10 @@ import {
   canonicalPath,
   type AgentFileSecurity,
 } from "../../background-runtime/host/file-security";
-import { sessionWorkspaces } from "../../background-runtime/host/tool-work-directory";
+import {
+  getToolWorkDirectory,
+  sessionWorkspaces,
+} from "../../background-runtime/host/tool-work-directory";
 import { absoluteFilePath } from "../../background-runtime/host/application-files";
 import {
   ContextFilePolicyReader,
@@ -25,6 +28,15 @@ export const fileVersion = (info: Awaited<ReturnType<typeof fs.stat>>) =>
   JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]);
 
 const version = fileVersion;
+export function decodeWorkspaceReference(value: string): string {
+  if (!/^workspace:/i.test(value)) return value;
+  try {
+    return decodeURIComponent(value.slice("workspace:".length));
+  } catch {
+    return fail("INVALID_FILE_PATH", "工作区引用的路径编码无效");
+  }
+}
+
 export function targetPath(value: unknown) {
   const filename = absoluteFilePath(value);
   if (filename.length > 4096 || /[\x00-\x1f]/.test(filename))
@@ -61,11 +73,48 @@ export function createFileAccess(
   root: string,
   load: () => Promise<ContextFilePolicy>
 ) {
+  async function resolvePath(
+    value: string,
+    context: ToolCallContext,
+    workspaceOnly = false
+  ) {
+    const absolute = path.isAbsolute(value) || value.startsWith("file:");
+    if (absolute && !workspaceOnly)
+      return { filename: targetPath(value), workspaceBound: false };
+
+    if (!context.chatSessionId)
+      fail(
+        "INVALID_FILE_PATH",
+        workspaceOnly
+          ? "请在当前角色的聊天中复制素材"
+          : "请在会话工作区使用相对路径，或提供绝对路径"
+      );
+    const workspace = await getToolWorkDirectory(root, context.chatSessionId);
+    let filename: string;
+    if (absolute) filename = targetPath(value);
+    else {
+      const relative = decodeWorkspaceReference(value);
+      if (
+        !relative ||
+        relative.length > 4096 ||
+        /[\x00-\x1f]/.test(relative) ||
+        path.win32.isAbsolute(relative) ||
+        /^[a-z][a-z0-9+.-]*:/i.test(relative)
+      )
+        fail("INVALID_FILE_PATH", "请提供有效的工作区相对路径");
+      filename = targetPath(path.resolve(workspace, relative));
+    }
+    if (!withinPath(filename, workspace))
+      fail("INVALID_FILE_PATH", "请使用当前会话工作区内的路径");
+    return { filename, workspaceBound: true };
+  }
+
   async function authorize(
     method: string,
     paths: string[],
     context: ToolCallContext,
-    mode: "read" | "write" = "read"
+    mode: "read" | "write" = "read",
+    workspacePaths: ReadonlySet<string> = new Set()
   ): Promise<FileAccess> {
     const saved = await load();
     const scope = await sessionWorkspaces(root, context.chatSessionId);
@@ -73,30 +122,46 @@ export function createFileAccess(
     const stamp = JSON.stringify(saved),
       security = new FileSecurity(policy);
     const resolved = new Map<string, string>();
+    const current = scope.current;
+    const ensureWorkspace = (filename: string, target: string) => {
+      const workspaceDerived =
+        workspacePaths.size > 0 &&
+        current &&
+        !paths.includes(filename) &&
+        withinPath(filename, current);
+      if (
+        (method === "render_preview" ||
+          workspacePaths.has(filename) ||
+          workspaceDerived) &&
+        (!current || !withinPath(target, current))
+      )
+        fail("INVALID_FILE_PATH", "请使用当前会话工作区内的文件");
+    };
     let approval = false;
     for (const filename of paths) {
       context.signal.throwIfAborted();
       const target = await canonicalPath(filename);
-      // A chat embed is scoped more narrowly than ordinary whitelisted reads.
-      if (
-        method === "render_preview" &&
-        (!scope.current || !withinPath(target, scope.current))
-      )
-        fail("INVALID_FILE_PATH", "请使用当前会话工作区内的文件");
+      ensureWorkspace(filename, target);
       resolved.set(filename, target);
+      if (workspacePaths.has(filename) && !paths.includes(target))
+        resolved.set(target, target);
       approval = (await security.needsApproval(filename)) || approval;
     }
     if (["delete_file", "copy_file", "move_file"].includes(method)) {
-      const source = paths[0],
-        destination = paths[1];
+      // Asset copies authorize their source through the current Agent's reader.
+      const [source, destination] =
+        method === "copy_file" && paths.length === 1
+          ? [undefined, paths[0]]
+          : paths;
       if (
-        await fs.lstat(source).then(
+        source &&
+        (await fs.lstat(source).then(
           () => true,
           (error) => {
             if (missing(error)) return false;
             throw error;
           }
-        )
+        ))
       )
         approval =
           (await security.inspectTree(
@@ -145,6 +210,7 @@ export function createFileAccess(
       for (const filename of check) {
         await access.ensurePath(filename);
         const target = await canonicalPath(filename);
+        ensureWorkspace(filename, target);
         if (resolved.has(filename) && target !== resolved.get(filename))
           fail("FILE_PATH_CHANGED", "文件路径已变化，请重新发起操作");
       }
@@ -153,7 +219,6 @@ export function createFileAccess(
     await guard();
     // Recursive publication checks each missing parent. The private container itself
     // belongs to the app and may never be listed or created by a chat tool.
-    const current = scope.current;
     if (
       mode === "write" &&
       current &&
@@ -175,7 +240,8 @@ export function createFileAccess(
     signal: AbortSignal
   ) {
     await access.guard([filename]);
-    const target = await canonicalPath(filename),
+    const target =
+        access.paths.get(filename) ?? (await canonicalPath(filename)),
       handle = await fs.open(target, "r");
     try {
       const before = await handle.stat();
@@ -206,7 +272,7 @@ export function createFileAccess(
     }
   }
 
-  return { authorize, readBytes };
+  return { resolvePath, authorize, readBytes };
 }
 export interface FileByteReader {
   readFileBytes(

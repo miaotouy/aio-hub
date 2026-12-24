@@ -22,8 +22,6 @@ export interface ToolServiceScope {
 }
 export interface ToolMediaScope {
   readonly referenceMediaAssetIds?: readonly string[];
-  /** Visible generate_image receipts of this invocation's saved agent. */
-  readonly collectibleMediaAssetIds?: readonly string[];
 }
 export interface ToolCallContext extends ToolMediaScope {
   /** Resolved from the saved backend Agent, frozen at task acceptance. */
@@ -107,7 +105,8 @@ export interface ToolService {
   getExtraPromptContext?(
     settings: Readonly<ToolArguments>,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    sharedWorkspace?: boolean
   ): string | Promise<string>;
 }
 export interface ToolServiceFactory {

@@ -1,11 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
-import { isMediaGeneration } from "../../shared/runtime/media-generation";
-import type {
-  ParsedToolRequest,
-  ToolExecutionResult,
-} from "../../shared/tool-calling/types";
 import type { ToolMediaScope } from "../tools/types";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { ProcessableMessage } from "../../shared/chat/context";
@@ -83,84 +78,23 @@ export function agentImageUnavailable(name: string) {
   return `\n[图片 ${name}：本轮没有可供模型查看的图片内容]\n`;
 }
 
-/** Other tools can return arbitrary localMedia, including copies of inspected images. */
-export function resultMedia(
-  result: ToolExecutionResult,
-  request: ParsedToolRequest
-): LocalMediaReference[] {
-  const media = result.localMedia ?? [];
-  if (
-    result.status === "success" &&
-    isMediaGeneration(request.toolId, request.methodName)
-  )
-    return media;
-  return media.map(({ generatedByAgentId: _author, ...item }) => item);
-}
-
-export function generatedImageIds(
-  media: readonly LocalMediaReference[],
-  agentId: string
-) {
-  return media
-    .filter(
-      (item) =>
-        item.generatedByAgentId === agentId &&
-        item.type === "image" &&
-        item.assetPath &&
-        (item.agentImageResult === "receipt" ||
-          item.agentImageResult === "auto")
-    )
-    .map(({ id }) => id);
-}
-
-/** Match each retained reference to its own source, never to the same ID on another branch. */
-export function collectChatMediaScope(
-  messages: readonly ProcessableMessage[],
-  nodes?: Record<string, ChatMessageNode>,
-  agentId?: string
-): Required<ToolMediaScope> {
-  const readable = new Set<string>();
-  const collectible = new Set<string>();
-  const visit = (msg: ProcessableMessage) => {
-    const refs = msg._mediaReferences;
-    if (refs?.length) {
-      for (const { id } of refs) readable.add(id);
-      const node =
-        msg.sourceType === "session_history" && typeof msg.sourceId === "string"
-          ? nodes?.[msg.sourceId]
-          : undefined;
-      if (
-        agentId &&
-        node?.status === "complete" &&
-        node.isEnabled !== false &&
-        (node.role === "tool" || node.role === "assistant") &&
-        node.localMedia
-      ) {
-        const generated = new Set(generatedImageIds(node.localMedia, agentId));
-        for (const ref of refs)
-          if (ref.image && generated.has(ref.id)) collectible.add(ref.id);
-      }
-    }
-    for (const source of msg._mergedSources ?? []) visit(source);
-  };
-  messages.forEach(visit);
-  return {
-    referenceMediaAssetIds: [...readable],
-    collectibleMediaAssetIds: [...collectible],
-  };
-}
-
+/** Readable assets come from the messages retained by the context pipeline. */
 export function collectMediaReferenceIds(
   messages: readonly ProcessableMessage[]
 ) {
-  return collectChatMediaScope(messages).referenceMediaAssetIds;
+  const readable = new Set<string>();
+  const visit = (msg: ProcessableMessage) => {
+    for (const { id } of msg._mediaReferences ?? []) readable.add(id);
+    for (const source of msg._mergedSources ?? []) visit(source);
+  };
+  messages.forEach(visit);
+  return [...readable];
 }
 
 /** Receipts delivered after prompt assembly: serial calls and mixed hosted/local turns. */
 export function extendMediaScope(
   scope: ToolMediaScope,
-  media: readonly LocalMediaReference[],
-  agentId: string
+  media: readonly LocalMediaReference[]
 ): ToolMediaScope {
   if (!media.length) return scope;
   return {
@@ -168,12 +102,6 @@ export function extendMediaScope(
       ...new Set([
         ...(scope.referenceMediaAssetIds ?? []),
         ...media.filter((item) => item.assetPath).map(({ id }) => id),
-      ]),
-    ],
-    collectibleMediaAssetIds: [
-      ...new Set([
-        ...(scope.collectibleMediaAssetIds ?? []),
-        ...generatedImageIds(media, agentId),
       ]),
     ],
   };

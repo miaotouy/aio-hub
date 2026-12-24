@@ -7,7 +7,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
     name: "get_working_directory",
     displayName: "获取工作目录",
     description:
-      "创建或查询工作区。聊天已提供当前路径，查询共享目录选 global。",
+      "创建或查询工作区。选 global 获取公共工作区，可按需跨会话留存或复用文件。用绝对路径读写，留存时记下相对公共根目录的路径。聊天中用 workspace: 回贴当前会话的副本。",
     parameters: [
       {
         name: "scope",

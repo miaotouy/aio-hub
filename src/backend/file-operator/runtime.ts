@@ -710,7 +710,11 @@ export function createFileOperatorTool(
           sessionId && !approval
             ? '回复中可用 <img src="workspace:图.png"> 展示图片，用 <a href="workspace:作品.zip">保存作品</a> 交付文件。'
             : "";
-        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。${sessionId ? "支持相对路径和 workspace: 引用。" : ""}文件跨次启动保留；单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : delivery}`;
+        const guidance = sessionId
+          ? "相对路径和 workspace: 仅指当前会话。文件重启后保留，默认仅在本会话可用。" +
+            "可按需使用公共工作区跨会话留存或复用文件。用 get_working_directory(scope=global) 获取根目录，以绝对路径读写，留存时记下相对根目录的路径。用 workspace: 回贴时引用当前会话的副本。"
+          : "文件跨次启动保留；";
+        return `${sessionId ? "当前会话工作区" : "任务工作目录"}：${workspace}。${guidance}单文件大小上限：${security.maxSize} 字节。${approval ? "访问需审批。" : delivery}`;
       } catch {
         return "";
       }

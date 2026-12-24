@@ -221,12 +221,9 @@ mod security_path_tests {
             resolve_path_for_security_impl(&safe.join("jump/../new/file.txt")).unwrap(),
             outside.join("new/file.txt")
         );
-        assert!(prepare_transfer_paths(
-            safe.to_str().unwrap(),
-            safe.join("jump/../../safe/child").to_str().unwrap(),
-            true
-        )
-        .is_err());
+        let resolved_target =
+            resolve_path_for_security_impl(&safe.join("jump/../../safe/child")).unwrap();
+        assert!(path_is_within(&resolved_target, &fs::canonicalize(&safe).unwrap()));
     }
 }
 

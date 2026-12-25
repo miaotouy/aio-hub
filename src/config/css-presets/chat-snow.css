@@ -1,11 +1,25 @@
 /* 初雪来信 · 月色、雪山与输入框上沿的积雪。 */
 :is(.chat-shell, .chat-workspace, .chat-input) {
   --snow-paper: light-dark(#f5fbff, #15283e);
-  --snow-glass: color-mix(in srgb, var(--snow-paper) 88%, transparent);
+  --snow-card: color-mix(
+    in srgb,
+    var(--snow-paper) calc(100% * var(--card-opacity, 1)),
+    transparent
+  );
+  --snow-glass: var(--snow-card);
+  --snow-input: color-mix(
+    in srgb,
+    var(--snow-paper) calc(100% * var(--overlay-opacity, 1)),
+    transparent
+  );
   --snow-line: light-dark(#7798ba52, #b6deff4a);
   --snow-ink: light-dark(#21567e, #acdfff);
   --snow-rose: light-dark(#9b4c46, #ffb9aa);
-  --chat-nav-bg: color-mix(in srgb, var(--snow-paper) 64%, var(--card-bg));
+  --chat-nav-bg: color-mix(
+    in srgb,
+    var(--snow-paper) calc(100% * var(--sidebar-opacity, 1)),
+    transparent
+  );
   --chat-pane-bg: var(--chat-nav-bg);
   --chat-workspace-border: 0;
   --chat-transcript-fade: 0px;
@@ -17,52 +31,46 @@
   --chat-bottom-space: 18px;
 }
 
+[data-chat-wallpaper="global"] :is(.chat-shell, .chat-workspace, .chat-input),
+.chat-workspace[data-chat-wallpaper="global"],
+.chat-input[data-chat-wallpaper="global"] {
+  --snow-glass: color-mix(in srgb, var(--snow-card) 72%, var(--card-bg));
+  --chat-input-bg: color-mix(
+    in srgb,
+    var(--snow-input) 72%,
+    var(--container-bg)
+  );
+}
+
 /* 只让渐变延伸到聊天区两侧，控件仍按内容边距对齐。 */
 .chat-topbar-background {
   inset-inline: calc(-1 * var(--chat-gutter, 12px));
-  background: linear-gradient(var(--snow-glass), transparent);
+  background: color-mix(
+    in srgb,
+    var(--snow-paper) calc(var(--_topbar-opacity, 0.3) * 100%),
+    transparent
+  );
+  backdrop-filter: blur(var(--_topbar-blur, 0px));
+  mask-image: linear-gradient(black, transparent);
 }
 
 .chat-nav {
   --card-bg: var(--snow-glass);
-  --container-bg: color-mix(in srgb, var(--snow-paper) 64%, transparent);
+  --container-bg: var(--snow-input);
   --input-bg: var(--snow-glass);
   --border-color: var(--snow-line);
   --hover-bg: color-mix(in srgb, var(--snow-ink) 12%, transparent);
 }
 
-.chat-area-background {
-  --snow-sky: light-dark(#a7cbe8, #132640);
-  --snow-horizon: light-dark(#ffe5d8, #856d86);
+/* 使用照片时只加明暗遮罩，天空、月亮和山由壁纸层单独绘制。 */
+:is([data-chat-wallpaper="global"], [data-chat-wallpaper="image"])
+  .chat-area-background {
   background: linear-gradient(
-    168deg,
-    color-mix(in srgb, var(--snow-sky) 94%, transparent) 12%,
-    color-mix(in srgb, var(--snow-horizon) 88%, transparent) 74%
+    165deg,
+    light-dark(#f4fbff44, #0613287a),
+    light-dark(#c2dfef29, #14274455) 62%,
+    light-dark(#def3ff11, #142e511c)
   );
-}
-
-.chat-area-background::before {
-  content: "";
-  position: absolute;
-  right: 8%;
-  top: 13%;
-  width: clamp(62px, 13%, 116px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #fff6dc;
-  box-shadow:
-    0 0 52px 18px #ffe7ca57,
-    0 0 120px 44px #ffdfcf36;
-  opacity: var(--opt-moonlight, 85%);
-}
-
-.chat-area-background::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: url("preset://chat-snow/snow-mountains.svg") center bottom / 100%
-    52% no-repeat;
-  opacity: 0.58;
 }
 
 .chat-transcript-background::before {
@@ -83,7 +91,6 @@
 :is(.chat-message-row, .chat-message-group) {
   --chat-message-bg: var(--snow-glass);
   --chat-message-border-color: var(--snow-line);
-  --chat-message-bg-blur: var(--ui-blur);
   --chat-message-radius: 18px;
 }
 
@@ -98,7 +105,7 @@
 
 .chat-input {
   --chat-input-radius: 18px;
-  --chat-input-bg: color-mix(in srgb, var(--snow-paper) 94%, transparent);
+  --chat-input-bg: var(--snow-input);
   --chat-input-border-color: var(--snow-line);
   --chat-input-focus-color: var(--snow-ink);
   --chat-input-send-bg: light-dark(#367eab, #92d6fc);

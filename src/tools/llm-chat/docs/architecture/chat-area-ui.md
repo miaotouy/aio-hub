@@ -50,7 +50,7 @@
 
 ### 2.5 动态毛玻璃样式
 
-头部 `:style="chatHeaderStyle"` 由 [聊天窗口和外观预览共用的 `useChatTopbarLayout`](../../composables/ui/useChatAreaLayout.ts) 实时生成：以主题 `--card-bg-rgb` 为底色，根据 `settings.uiPreferences.headerBackgroundOpacity` 调用 [`getBlendedBackgroundColor`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再按 `headerBlurIntensity` 设置 `backdrop-filter: blur(...)`。[默认设置](../../../../shared/chat/default-settings.ts)中的不透明度为 `0.3`、模糊强度为 `12px`；组件对缺失值分别回退到 `0.7` 和 `12px`。头部透明度与模糊强度可单独调整。
+头部 `:style="chatHeaderStyle"` 由 [聊天窗口和外观预览共用的 `useChatTopbarLayout`](../../composables/ui/useChatAreaLayout.ts) 实时生成：以主题 `--card-bg-rgb` 为底色，根据 `settings.uiPreferences.headerBackgroundOpacity` 调用 [`getBlendedBackgroundColor`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再按 `headerBlurIntensity` 设置 `backdrop-filter: blur(...)`。[默认设置](../../../../shared/chat/default-settings.ts)中的不透明度为 `0.3`、模糊强度为 `12px`；组件对缺失值分别回退到 `0.7` 和 `12px`。头部透明度与模糊强度可单独调整。内置预设通过 `--_topbar-opacity` 和 `--_topbar-blur` 读取这两个值。「初雪来信」只将 `.chat-topbar-background` 向左右各延伸一个 `--chat-gutter`，按钮仍按内容边距排列。
 
 ### 2.6 主题布局与浮层
 

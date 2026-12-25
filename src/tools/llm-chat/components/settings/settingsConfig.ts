@@ -523,7 +523,7 @@ export const settingsConfig: SettingsSection[] = [
         modelPath: "uiPreferences.chatAppearance",
         hint: "切换后，所有跟随全局的角色都会使用这套预设。",
         keywords:
-          "主题 窗口外框 标题栏 模块导航 背景 图片 图层 装饰 位置 对齐 构图 缩放 偏移 不透明度 渐隐 CSS 初雪来信 夜航电台 海岸手记",
+          "主题 聊天壁纸 全局壁纸 窗口外框 标题栏 模块导航 背景 图片 图层 装饰 位置 对齐 构图 缩放 偏移 不透明度 渐隐 CSS 初雪来信 夜航电台 海岸手记",
       },
       {
         id: "agentAppearance",
@@ -721,7 +721,7 @@ export const settingsConfig: SettingsSection[] = [
         layout: "inline",
         component: "ElSwitch",
         modelPath: "uiPreferences.showWallpaperInDetachedMode",
-        hint: "当聊天窗口悬浮化时，在其内部显示全局壁纸",
+        hint: "分离聊天区或输入框时，在悬浮窗内显示当前聊天壁纸。",
         keywords: "ui wallpaper background detached 分离 悬浮窗 壁纸 背景",
       },
       {

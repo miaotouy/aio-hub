@@ -13,13 +13,21 @@ import {
   ArrowDown,
   Sun,
   Moon,
-  Smartphone,
-  Monitor,
+  PanelLeft,
+  PanelRight,
   Undo2,
   Redo2,
   RotateCcw,
 } from "lucide-vue-next";
-import { shellPalettes, type ShellPalette } from "@/shared/windowShell";
+import {
+  type RailMode,
+  shellPalettes,
+  type ShellPalette,
+} from "@/shared/windowShell";
+import {
+  BUILTIN_WALLPAPER_GROUPS,
+  builtinByUrl,
+} from "@/utils/builtinWallpapers";
 import { useTheme } from "@/composables/useTheme";
 import { open } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
@@ -40,7 +48,7 @@ import {
   type ThemeOption,
 } from "@/shared/chat/appearance";
 import { compileAppearance, defaultProfile, type LayerIR } from "./compile";
-import { builtinProfiles, builtinImages } from "./presets";
+import { builtinProfiles, builtinImages, snowOwlRef } from "./presets";
 import type { AssetOwner } from "./session";
 import AppearancePreview from "./AppearancePreview.vue";
 import LayerInspector from "./LayerInspector.vue";
@@ -56,8 +64,13 @@ const emit = defineEmits<{ assets: [] }>();
 const errorHandler = createModuleErrorHandler("AppearanceEditor");
 const { isDark } = useTheme();
 const dark = ref(isDark.value),
-  narrow = ref(false),
+  windowWidth = ref(1280),
   activity = ref<Activity>("idle");
+const rail = ref<RailMode>("icons");
+const showNav = ref(false);
+const compact = computed(() => windowWidth.value === 600);
+const showPane = ref(false);
+const frameWidth = ref(0);
 const tab = ref<"layers" | "css" | "common">("layers");
 const variant = ref<Condition | "">("");
 const selection = ref("");
@@ -110,10 +123,20 @@ const sourceOptions = computed(() => {
     }));
   for (const [value, image] of Object.entries(builtinImages))
     items.push({ value, label: image.label });
-  const localLayers = [
+  const profiles = [
     ...model.value.profiles,
     ...(props.library?.profiles ?? []),
-  ].flatMap((p) => p.layers);
+  ];
+  for (const p of profiles) {
+    const value = p.wallpaper?.source;
+    if (
+      typeof value === "string" &&
+      value.startsWith("preset://local/") &&
+      !items.some((i) => i.value === value)
+    )
+      items.push({ value, label: p.name + " · 本地壁纸" });
+  }
+  const localLayers = profiles.flatMap((p) => p.layers);
   for (const layer of localLayers) {
     for (const src of [
       layer.source,
@@ -129,6 +152,23 @@ const sourceOptions = computed(() => {
   }
   return items;
 });
+const wallpaperSource = computed(
+  () => profile.value?.wallpaper?.source ?? (props.agent ? "" : "global")
+);
+const wallpaperImages = computed(() =>
+  sourceOptions.value.filter((i) => !Object.hasOwn(builtinImages, i.value))
+);
+const isImageWallpaper = (source: string) =>
+  !["global", "solid", "snow"].includes(source);
+const customWallpaper = computed(() => isImageWallpaper(wallpaperSource.value));
+function setWallpaper(source: string, opacity = ir.value.wallpaper.opacity) {
+  update((p) => {
+    if (!source) delete p.wallpaper;
+    else if (!isImageWallpaper(source) || opacity === undefined)
+      p.wallpaper = { source };
+    else p.wallpaper = { source, opacity };
+  });
+}
 let forkedId: string | undefined;
 watch(
   () => model.value.activeId,
@@ -247,6 +287,16 @@ function addLayer() {
     height: edge ? "58px" : "80%",
     insetY: edge ? "-36px" : "0px",
   };
+  if (slot === "shell.rail.bottom") {
+    Object.assign(layer, {
+      name: src?.label ?? builtinImages[snowOwlRef].label,
+      source: src?.value ?? snowOwlRef,
+      align: "center",
+      width: "100%",
+      height: "100%",
+      extent: 80,
+    });
+  }
   const p = update((doc) => doc.layers.push(layer));
   pick(`${props.agent ? "agent" : "preset"}:${p.id}:${id}`);
 }
@@ -303,11 +353,13 @@ function reorder(by: number) {
 function changeVariant(next: Condition | "") {
   variant.value = next;
   if (next === "light" || next === "dark") dark.value = next === "dark";
-  else if (next === "narrow") narrow.value = true;
+  else if (next === "narrow" && frameWidth.value > 600) windowWidth.value = 600;
+  else if (next === "railCollapsed") rail.value = "icons";
   else if (next && next in activities) activity.value = next as Activity;
   else if (!next) {
     activity.value = "idle";
-    narrow.value = false;
+    if (isRail.value) rail.value = "expanded";
+    if (compact.value) windowWidth.value = 1280;
     dark.value = isDark.value;
   }
 }
@@ -350,12 +402,12 @@ const css = computed({
     else update((p) => (p.css = text));
   },
 });
-async function addImage() {
+async function addImage(wallpaper = false) {
   const key = selectedKey.value,
     editTarget = target.value;
   try {
     const file = await open({
-      title: "选择装饰图片",
+      title: wallpaper ? "选择聊天壁纸" : "选择装饰图片",
       multiple: false,
       filters: [
         {
@@ -378,10 +430,15 @@ async function addImage() {
       subdirectory: "chat-appearance",
       newFilename: filename,
     });
-    if (key === selectedKey.value && editTarget === target.value)
-      adjust(key, { source: `preset://local/${filename}` });
+    if (key !== selectedKey.value || editTarget !== target.value) return;
+    const source = `preset://local/${filename}`;
+    if (wallpaper) setWallpaper(source);
+    else adjust(key, { source });
   } catch (error) {
-    errorHandler.error(error, "导入装饰图片失败");
+    errorHandler.error(
+      error,
+      wallpaper ? "导入聊天壁纸失败" : "导入装饰图片失败"
+    );
   }
 }
 const activeIndex = computed(
@@ -393,11 +450,35 @@ const view = computed(() => ({
   activity: activity.value,
   dark: dark.value,
   detached: variant.value === "detached",
-  width: narrow.value ? 400 : 800,
+  width: frameWidth.value,
+  railCollapsed: rail.value === "icons",
 }));
 const selectedSlot = computed(
   () => chosen.value?.patch?.slot ?? chosen.value?.layer.slot
 );
+const isRail = computed(() => selectedSlot.value === "shell.rail.bottom");
+const states = computed(() =>
+  (Object.keys(conditions) as Condition[]).filter((state) =>
+    isRail.value ? state !== "detached" : state !== "railCollapsed"
+  )
+);
+watch(
+  selectedSlot,
+  (slot) => {
+    if (variant.value && !states.value.includes(variant.value))
+      variant.value = "";
+    if (slot?.startsWith("nav.")) {
+      if (compact.value) windowWidth.value = 900;
+      showNav.value = true;
+    }
+    if (slot?.startsWith("pane.")) showPane.value = true;
+    if (isRail.value) rail.value = "expanded";
+  },
+  { immediate: true }
+);
+watch(rail, (mode) => {
+  if (mode !== "icons" && variant.value === "railCollapsed") variant.value = "";
+});
 </script>
 <template>
   <section class="appearance-editor" :class="{ 'role-editor': !!agent }">
@@ -464,77 +545,150 @@ const selectedSlot = computed(
     <div v-if="model.disabled" class="hint">
       外观已停用。确认信任该来源后再启用，样式可能加载外部图片。
     </div>
-    <div v-if="profile && !model.disabled" class="profile-tools">
-      <input
-        v-if="!builtin"
-        aria-label="外观名称"
-        :value="profile.name"
-        @change="
-          update(
-            (p) =>
-              (p.name =
-                ($event.target as HTMLInputElement).value.trim() || p.name)
-          )
-        "
-      />
-      <span v-else class="hint">内置预设 · 调整参数或图层时自动创建副本</span>
-      <template v-if="agent">
-        <label
-          >基础预设
-          <select
-            aria-label="基础预设"
-            :value="profile.base ?? 'follow'"
-            @change="
-              update(
-                (p) => (p.base = ($event.target as HTMLSelectElement).value)
-              )
-            "
+    <div v-else class="profile-tools profile-settings">
+      <template v-if="profile">
+        <input
+          v-if="!builtin"
+          aria-label="外观名称"
+          :value="profile.name"
+          @change="
+            update(
+              (p) =>
+                (p.name =
+                  ($event.target as HTMLInputElement).value.trim() || p.name)
+            )
+          "
+        />
+        <span v-else class="hint">修改内置预设时自动创建副本</span>
+        <template v-if="agent">
+          <label
+            >基础预设
+            <select
+              aria-label="基础预设"
+              :value="profile.base ?? 'follow'"
+              @change="
+                update(
+                  (p) => (p.base = ($event.target as HTMLSelectElement).value)
+                )
+              "
+            >
+              <option value="follow">
+                跟随全局 ·
+                {{
+                  baseOptions.find((b) => b.id === library?.activeId)?.name ??
+                  "应用默认"
+                }}
+              </option>
+              <option value="none">独立外观</option>
+              <option v-for="p in baseOptions" :key="p.id" :value="p.id">
+                {{ p.name }}
+              </option>
+              <option
+                v-if="
+                  profile.base &&
+                  !['none', 'follow'].includes(profile.base) &&
+                  !ir.base
+                "
+                :value="profile.base"
+              >
+                原预设已移除，请重新指定
+              </option>
+            </select></label
           >
-            <option value="follow">
-              跟随全局 ·
-              {{
-                baseOptions.find((b) => b.id === library?.activeId)?.name ??
-                "应用默认"
-              }}
+        </template>
+        <label class="shell-choice"
+          >窗口外框
+          <span
+            v-if="ir.shell"
+            class="shell-swatch"
+            :class="`shell-${ir.shell}`"
+            :style="{ colorScheme: dark ? 'dark' : 'light' }"
+            aria-hidden="true"
+          />
+          <select
+            aria-label="窗口外框"
+            :value="profile.shell ?? (agent ? '' : 'desktop')"
+            @change="changeShell"
+          >
+            <option v-if="agent" value="">跟随基础预设</option>
+            <option value="desktop">桌面配色</option>
+            <option
+              v-for="(name, key) in shellPalettes"
+              :key="key"
+              :value="key"
+            >
+              {{ name }}
             </option>
-            <option value="none">独立外观</option>
-            <option v-for="p in baseOptions" :key="p.id" :value="p.id">
-              {{ p.name }}
-            </option>
+          </select>
+        </label>
+      </template>
+      <div class="wallpaper-controls">
+        <label
+          >聊天壁纸
+          <select
+            aria-label="聊天壁纸"
+            :value="wallpaperSource"
+            @change="setWallpaper(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-if="agent" value="">跟随基础预设</option>
+            <option value="global">沿用全局壁纸</option>
+            <option value="solid">纯色背景</option>
+            <option value="snow">初雪 · 月下雪山</option>
             <option
               v-if="
-                profile.base &&
-                !['none', 'follow'].includes(profile.base) &&
-                !ir.base
+                wallpaperSource &&
+                customWallpaper &&
+                !builtinByUrl.has(wallpaperSource) &&
+                !wallpaperImages.some((i) => i.value === wallpaperSource)
               "
-              :value="profile.base"
+              :value="wallpaperSource"
             >
-              原预设已移除，请重新指定
+              图片已移除，请重新选择
             </option>
-          </select></label
-        >
-      </template>
-      <label class="shell-choice"
-        >窗口外框
-        <span
-          v-if="ir.shell"
-          class="shell-swatch"
-          :class="`shell-${ir.shell}`"
-          :style="{ colorScheme: dark ? 'dark' : 'light' }"
-          aria-hidden="true"
-        />
-        <select
-          aria-label="窗口外框"
-          :value="profile.shell ?? (agent ? '' : 'desktop')"
-          @change="changeShell"
-        >
-          <option v-if="agent" value="">跟随基础预设</option>
-          <option value="desktop">桌面配色</option>
-          <option v-for="(name, key) in shellPalettes" :key="key" :value="key">
-            {{ name }}
-          </option>
-        </select>
-      </label>
+            <optgroup v-if="wallpaperImages.length" label="我的图片">
+              <option
+                v-for="item in wallpaperImages"
+                :key="item.value"
+                :value="item.value"
+              >
+                {{ item.label }}
+              </option>
+            </optgroup>
+            <optgroup
+              v-for="group in BUILTIN_WALLPAPER_GROUPS"
+              :key="group.id"
+              :label="'内置壁纸 · ' + group.name"
+            >
+              <option
+                v-for="item in group.items"
+                :key="item.id"
+                :value="item.url"
+              >
+                {{ item.name }}
+              </option>
+            </optgroup>
+          </select>
+        </label>
+        <button type="button" @click="agent ? emit('assets') : addImage(true)">
+          <Plus />{{ agent ? "角色素材" : "本地图片" }}
+        </button>
+        <label v-if="customWallpaper && wallpaperSource"
+          >壁纸不透明度
+          <input
+            type="range"
+            min="0"
+            max="100"
+            :value="ir.wallpaper.opacity ?? 80"
+            @input="
+              setWallpaper(
+                wallpaperSource,
+                Number(($event.target as HTMLInputElement).value)
+              )
+            "
+          />
+          <output>{{ ir.wallpaper.opacity ?? 80 }}%</output>
+        </label>
+      </div>
     </div>
     <div v-if="!model.disabled" class="studio">
       <div class="canvas-column">
@@ -544,7 +698,38 @@ const selectedSlot = computed(
               {{ label }}
             </option>
           </select>
+          <select v-model="windowWidth" aria-label="预览窗口宽度">
+            <option v-for="w in [600, 900, 1280, 1600]" :key="w" :value="w">
+              {{ w }} px
+            </option>
+          </select>
+          <select v-model="rail" aria-label="预览模块栏">
+            <option value="expanded">展开栏</option>
+            <option value="icons">图标栏</option>
+            <option value="hidden">无常驻栏</option>
+          </select>
           <span class="spacer" />
+          <button
+            type="button"
+            :title="
+              compact ? '选择 900 px 或更宽的窗口预览会话栏' : '预览会话栏'
+            "
+            :disabled="compact"
+            :aria-pressed="showNav && !compact"
+            :class="{ active: showNav && !compact }"
+            @click="showNav = !showNav"
+          >
+            <PanelLeft />
+          </button>
+          <button
+            type="button"
+            title="预览功能区"
+            :aria-pressed="showPane"
+            :class="{ active: showPane }"
+            @click="showPane = !showPane"
+          >
+            <PanelRight />
+          </button>
           <button
             type="button"
             :title="dark ? '预览浅色' : '预览深色'"
@@ -552,32 +737,42 @@ const selectedSlot = computed(
           >
             <Sun v-if="dark" /><Moon v-else />
           </button>
-          <button
-            type="button"
-            :title="narrow ? '预览宽屏' : '预览窄屏'"
-            @click="narrow = !narrow"
-          >
-            <Monitor v-if="narrow" /><Smartphone v-else />
-          </button>
         </div>
         <AppearancePreview
           :ir="ir"
           :agent="agent"
           :selected="selectedKey"
-          :slot="selectedSlot"
+          :rail="rail"
+          :nav="showNav && !compact"
+          :pane="showPane"
+          @toggle-rail="rail = rail === 'icons' ? 'expanded' : 'icons'"
+          @close-pane="showPane = false"
+          @measure="frameWidth = $event"
           :target="target"
           :variant="variant"
           :dark="dark"
           :activity="activity"
-          :narrow="narrow"
+          :window-width="windowWidth"
           :detached="variant === 'detached'"
           @pick="pick"
           @adjust="adjust"
         />
-        <div class="hint">拖动选中图层调整位置，滚轮缩放。</div>
+        <div v-if="isRail && !ir.allowShell" class="hint">
+          在聊天外观中开启「允许聊天外观延伸到标题栏和模块导航」后显示挂件。
+        </div>
+        <div v-else-if="isRail && rail === 'hidden'" class="hint">
+          选择展开栏或图标栏预览挂件。
+        </div>
+        <div v-else-if="isRail && rail === 'icons' && !variant" class="hint">
+          正在编辑基础构图。要单独调整图标栏，请选择「模块栏折叠」。
+        </div>
+        <div v-else class="hint">拖动选中图层调整位置，滚轮缩放。</div>
         <div class="options" v-for="(group, index) in groups" :key="index">
           <b>{{ group.name }}</b>
-          <label v-for="o in group.options" :key="o.id"
+          <label
+            v-for="o in group.options"
+            :key="o.id"
+            v-show="!o.wallpaper || o.wallpaper === ir.wallpaper.source"
             >{{ o.label }}
             <template v-if="o.type === 'range'"
               ><input
@@ -714,12 +909,8 @@ const selectedSlot = computed(
                 "
               >
                 <option value="">基础构图</option>
-                <option
-                  v-for="(label, state) in conditions"
-                  :key="state"
-                  :value="state"
-                >
-                  {{ label
+                <option v-for="state of states" :key="state" :value="state">
+                  {{ conditions[state]
                   }}{{
                     chosen.layer.variants?.[state] ||
                     chosen.patch?.variants?.[state]
@@ -786,7 +977,9 @@ const selectedSlot = computed(
               editor-type="codemirror"
             />
           </div>
-          <code v-if="chosen">[data-layer="{{ chosen.layer.id }}"]</code>
+          <code v-if="chosen && !isRail"
+            >[data-layer="{{ chosen.layer.id }}"]</code
+          >
           <code v-if="chosen?.layer.source"
             >url("{{ chosen.layer.source }}")</code
           >
@@ -879,11 +1072,37 @@ const selectedSlot = computed(
 .profile-tools {
   margin-bottom: 8px;
 }
+.profile-settings {
+  column-gap: 16px;
+}
+.wallpaper-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wallpaper-controls label {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.wallpaper-controls input[type="range"] {
+  width: 152px;
+}
+.wallpaper-controls select {
+  width: 188px;
+}
+.wallpaper-controls output {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
 .shell-choice {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-inline-start: 8px;
 }
 .shell-swatch {
   width: 26px;
@@ -963,6 +1182,12 @@ const selectedSlot = computed(
   color: var(--text-color-light);
   line-height: 1.6;
 }
+.options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
+}
+.options b {
+  grid-column: 1 / -1;
+}
 .options label {
   display: flex;
   align-items: center;
@@ -970,6 +1195,7 @@ const selectedSlot = computed(
 }
 .options input[type="range"] {
   flex: 1;
+  width: 0;
 }
 .options span {
   min-width: 49px;

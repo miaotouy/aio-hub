@@ -31,7 +31,10 @@ import { useToolsStore } from "../stores/tools";
 import { useAppInitStore } from "../stores/appInitStore";
 import { useRootInit } from "../composables/useRootInit";
 import { useDetachedPreview } from "../composables/useDetachedPreview";
-import { provideWindowShell } from "@/composables/useWindowShell";
+import {
+  provideWindowShell,
+  provideWindowWallpaper,
+} from "@/composables/useWindowShell";
 import { provideTitleBarSlot } from "@/composables/useTitleBarSlot";
 import TitleBar from "../components/TitleBar.vue";
 import DetachPreviewHint from "../components/common/DetachPreviewHint.vue";
@@ -40,6 +43,7 @@ import { createModuleErrorHandler } from "../utils/errorHandler";
 
 provideTitleBarSlot();
 const shellClass = provideWindowShell();
+const wallpaperTarget = provideWindowWallpaper();
 const logger = createModuleLogger("DetachedWindowContainer");
 const errorHandler = createModuleErrorHandler("DetachedWindowContainer");
 
@@ -137,6 +141,11 @@ onMounted(async () => {
       { 'preview-mode': isPreview, 'final-mode': !isPreview },
     ]"
   >
+    <div
+      ref="wallpaperTarget"
+      class="window-wallpaper"
+      aria-hidden="true"
+    ></div>
     <!-- 预览模式提示 -->
     <DetachPreviewHint :visible="isPreview" />
     <GlobalProviders>
@@ -183,6 +192,7 @@ onMounted(async () => {
 }
 
 .tool-content {
+  position: relative;
   flex: 1;
   overflow: auto;
   min-height: 0;

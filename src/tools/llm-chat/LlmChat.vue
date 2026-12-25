@@ -103,9 +103,14 @@ logger.info("LlmChat 窗口类型", {
 
 import { useResizable } from "@/composables/useResizable";
 
+import { useWindowRail } from "@/composables/useWindowShell";
+import { usePageActivity } from "@/composables/usePageActivity";
+import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import { useChatAppearance } from "@/appearance/useChatAppearance";
 const appearance = useChatAppearance();
+const rail = useWindowRail();
+const pageActive = usePageActivity();
 // UI状态持久化
 const {
   isLeftSidebarCollapsed,
@@ -567,6 +572,13 @@ useStateSyncEngine(parametersToSync, {
 
 <template>
   <div class="llm-chat-wrapper chat-root" v-bind="appearance">
+    <ChatWallpaper v-if="pageActive" host="window" />
+    <Teleport v-if="pageActive && rail?.target.value" :to="rail.target.value">
+      <AppearanceSlot
+        name="shell.rail.bottom"
+        :rail-collapsed="rail.collapsed.value"
+      />
+    </Teleport>
     <AppearanceSlot name="root.background" />
     <AppearanceSlot name="root.foreground" />
     <div
@@ -791,6 +803,7 @@ useStateSyncEngine(parametersToSync, {
 </template>
 
 <style scoped>
+.llm-chat-wrapper:not([data-chat-wallpaper="global"]),
 .llm-chat-wrapper:has(> .chat-root-background:not(:empty)) {
   --workspace-surface: transparent;
 }

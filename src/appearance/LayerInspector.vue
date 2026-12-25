@@ -99,7 +99,9 @@ function lengthChanged(e: Event, k: (typeof lengths)[number][0]) {
           emit('patch', { source: ($event.target as HTMLSelectElement).value })
         "
       >
-        <option value="">仅用 CSS</option>
+        <option value="">
+          {{ value.slot === "shell.rail.bottom" ? "无图片" : "仅用 CSS" }}
+        </option>
         <option
           v-if="value.source && !images.some((i) => i.value === value.source)"
           :value="value.source"
@@ -172,7 +174,11 @@ function lengthChanged(e: Event, k: (typeof lengths)[number][0]) {
     </div>
     <template v-for="[key, label, min, max, unit] of parameters" :key="key"
       ><label
-        v-if="key !== 'extent' || value.slot.startsWith('pane.start.')"
+        v-if="
+          key !== 'extent' ||
+          value.slot.startsWith('pane.start.') ||
+          value.slot === 'shell.rail.bottom'
+        "
         class="slider"
         ><span>{{ label }}</span
         ><input

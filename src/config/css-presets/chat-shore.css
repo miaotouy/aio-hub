@@ -1,4 +1,14 @@
-/* 海岸手记 · 整组消息沿用发言人的配色。 */
+/* 海岸手记 · 给逆光照片上的操作栏留一层淡雾，向下渐隐。 */
+:is([data-chat-wallpaper="global"], [data-chat-wallpaper="image"])
+  .chat-area-background {
+  background: linear-gradient(
+    light-dark(#eff5ec70, #112c3159),
+    light-dark(#eff5ec29, #112c312e) 22%,
+    transparent 76%
+  );
+}
+
+/* 整组消息沿用发言人的配色。 */
 .chat-message-row[data-actor-role="assistant"] {
   --shore-ink: light-dark(#24685f, #82dbc8);
 }
@@ -13,7 +23,16 @@
 }
 .chat-message-row:is([data-actor-role="user"], [data-actor-role="assistant"]) {
   --chat-message-avatar-radius: 50%;
-  --chat-message-bg: color-mix(in srgb, var(--shore-ink) 7%, var(--card-bg));
+  --chat-message-bg: color-mix(
+    in srgb,
+    color-mix(
+        in srgb,
+        var(--shore-ink) calc(100% * var(--card-opacity, 1)),
+        transparent
+      )
+      7%,
+    var(--card-bg)
+  );
   --chat-message-border-color: color-mix(
     in srgb,
     var(--shore-ink) 30%,
@@ -97,7 +116,16 @@
 .chat-input {
   --shore-ink: light-dark(#24685f, #82dbc8);
   --chat-input-radius: 18px;
-  --chat-input-bg: color-mix(in srgb, var(--shore-ink) 5%, var(--container-bg));
+  --chat-input-bg: color-mix(
+    in srgb,
+    color-mix(
+        in srgb,
+        var(--shore-ink) calc(100% * var(--overlay-opacity, 1)),
+        transparent
+      )
+      5%,
+    var(--container-bg)
+  );
   --chat-input-border-color: color-mix(
     in srgb,
     var(--shore-ink) 32%,

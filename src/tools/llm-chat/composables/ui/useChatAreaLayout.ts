@@ -36,6 +36,7 @@ export function useChatTopbarLayout(hasAgent: () => boolean) {
     const blur = settings.value.uiPreferences.headerBlurIntensity ?? 12;
 
     return {
+      "--_topbar-opacity": opacity,
       "--_topbar-background": getBlendedBackgroundColor(
         "--card-bg-rgb",
         opacity

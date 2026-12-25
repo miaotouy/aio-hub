@@ -208,3 +208,42 @@ it("falls back to the global style when an imported profile lost its layer list"
     compileAppearance({ activeId: "a", profiles: [] }, presets, book).styles
   ).toEqual([".a{}"]);
 });
+
+it("applies folded artwork last only on the persistent module rail", () => {
+  const { compile } = setup();
+  const item = compile().layers[0];
+  item.patch = {
+    slot: "shell.rail.bottom",
+    variants: {
+      narrow: { source: "portrait", opacity: 60 },
+      railCollapsed: { source: "owl" },
+    },
+  };
+  const icons = { ...wide, width: 64, railCollapsed: true };
+  expect(resolveLayer(item, { ...wide, width: 220 }).source).toBe("portrait");
+  expect(resolveLayer(item, icons)).toMatchObject({
+    source: "owl",
+    opacity: 60,
+  });
+  expect(editablePlacement(item, "railCollapsed").opacity).toBe(100);
+  item.patch.slot = "input.top";
+  expect(resolveLayer(item, icons).source).toBe("portrait");
+});
+
+it("inherits the chosen wallpaper as a unit and keeps a role's desktop choice independent of shell tint", () => {
+  const { library, book } = setup();
+  const image = { source: "/wallpapers/owl.webp", opacity: 35 };
+  const themes = [{ ...presets[0], wallpaper: image }, presets[1]];
+  const role = book.profiles[0];
+  const resolve = () =>
+    compileAppearance({ ...library, allowShell: false }, themes, book);
+  expect(resolve().wallpaper).toEqual(image);
+  role.wallpaper = { source: "global" };
+  expect(resolve().wallpaper).toEqual({ source: "global" });
+  role.wallpaper = { source: "agent-asset://portrait" };
+  expect(resolve().wallpaper).toEqual(role.wallpaper);
+  book.disabled = true;
+  expect(resolve().wallpaper).toEqual(image);
+  library.activeId = "b";
+  expect(resolve().wallpaper.source).toBe("global");
+});

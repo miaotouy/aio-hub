@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
 import { useChatAppearance } from "@/appearance/useChatAppearance";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
@@ -758,10 +759,10 @@ const handleDragStart = (e: MouseEvent) => {
       }}
     </div>
     <!-- 分离模式下的壁纸层 -->
-    <div
+    <ChatWallpaper
       v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
-      class="detached-wallpaper"
-    ></div>
+      host="input"
+    />
 
     <AppearanceSlot name="input.background" />
     <AppearanceSlot name="input.top" />
@@ -1058,23 +1059,6 @@ const handleDragStart = (e: MouseEvent) => {
     --chat-input-bg,
     var(--detached-base-bg, var(--container-bg))
   );
-}
-
-/* 分离模式壁纸层 */
-.detached-wallpaper {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: -1;
-  background-image: var(--wallpaper-url);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  opacity: var(--wallpaper-opacity);
-  pointer-events: none;
-  border-radius: inherit;
 }
 
 .input-extra-content {

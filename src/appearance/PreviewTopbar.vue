@@ -20,7 +20,7 @@ const name = computed(
   () => props.agent?.displayName || props.agent?.name || "白昼"
 );
 const { settings } = useChatSettings();
-const { inTitle, modelInTitle, chatHeaderStyle } = useChatTopbarLayout(
+const { target, inTitle, modelInTitle, chatHeaderStyle } = useChatTopbarLayout(
   () => true
 );
 const prefs = computed(() => settings.value.uiPreferences);
@@ -44,32 +44,35 @@ const prefs = computed(() => settings.value.uiPreferences);
       class="detachable-handle chat-topbar-handle"
     />
     <div class="agent-model-info chat-topbar-identity" inert>
-      <div
-        v-if="!inTitle"
-        class="agent-info clickable chat-topbar-agent"
-        data-location="chat"
-      >
-        <Avatar
-          class="chat-topbar-agent-avatar"
-          :src="resolveAgentAvatarPath(agent) || '❄️'"
-          :alt="name"
-          :size="28"
-          shape="square"
-          :radius="6"
-        />
-        <span class="agent-name chat-topbar-agent-name">{{ name }}</span
-        ><el-icon class="dropdown-icon" :size="12"><ChevronDown /></el-icon>
-      </div>
-      <div
-        v-if="prefs.showModelSelector && !modelInTitle"
-        class="model-info clickable chat-topbar-model"
-        data-location="chat"
-      >
-        <DynamicIcon class="model-icon" src="" alt="示例模型" /><span
-          class="model-name chat-topbar-model-name"
-          >示例模型</span
+      <Teleport :to="target || 'body'" :disabled="!inTitle">
+        <div
+          class="agent-info clickable chat-topbar-agent"
+          :data-location="inTitle ? 'title' : 'chat'"
         >
-      </div>
+          <Avatar
+            class="chat-topbar-agent-avatar"
+            :src="resolveAgentAvatarPath(agent) || '❄️'"
+            :alt="name"
+            :size="28"
+            shape="square"
+            :radius="6"
+          />
+          <span class="agent-name chat-topbar-agent-name">{{ name }}</span
+          ><el-icon class="dropdown-icon" :size="12"><ChevronDown /></el-icon>
+        </div>
+      </Teleport>
+      <Teleport :to="target || 'body'" :disabled="!modelInTitle">
+        <div
+          v-if="prefs.showModelSelector"
+          class="model-info clickable chat-topbar-model"
+          :data-location="modelInTitle ? 'title' : 'chat'"
+        >
+          <DynamicIcon class="model-icon" src="" alt="示例模型" /><span
+            class="model-name chat-topbar-model-name"
+            >示例模型</span
+          >
+        </div>
+      </Teleport>
       <button type="button" class="user-profile-info chat-topbar-profile">
         <UserRoundPlus :size="17" /><span
           class="profile-name chat-topbar-profile-name"

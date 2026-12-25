@@ -6,8 +6,10 @@ import chatSnow from "@/config/css-presets/chat-snow.css?raw";
 import mountains from "./assets/snow-mountains.svg?url";
 import snowbank from "./assets/snowbank.svg?url";
 import snowman from "./assets/snowman.svg?url";
+import snowOwl from "./assets/snow-owl.svg?url";
 import snowHat from "./assets/snow-hat.svg?url";
 
+export const snowOwlRef = "preset://chat-snow/snow-owl.svg";
 const snowmanRef = "preset://chat-snow/snowman.svg";
 const snowHatRef = "preset://chat-snow/snow-hat.svg";
 
@@ -17,17 +19,32 @@ export const builtinImages: Record<string, { label: string; url: string }> = {
     url: mountains,
   },
   "preset://chat-snow/snowbank.svg": { label: "积雪", url: snowbank },
+  [snowOwlRef]: { label: "雪鸮", url: snowOwl },
   [snowmanRef]: { label: "雪人", url: snowman },
   [snowHatRef]: { label: "雪帽", url: snowHat },
 };
 
 export const builtinProfiles: AppearanceProfile[] = [
-  { id: "chat-shore", name: "海岸手记", layers: [], css: chatShore },
-  { id: "chat-radio", name: "夜航电台", layers: [], css: chatRadio },
+  {
+    id: "chat-shore",
+    name: "海岸手记",
+    shell: "shore",
+    layers: [],
+    css: chatShore,
+  },
+  {
+    id: "chat-radio",
+    name: "夜航电台",
+    shell: "radio",
+    wallpaper: { source: "solid" },
+    layers: [],
+    css: chatRadio,
+  },
   {
     id: "chat-snow",
     name: "初雪来信",
     shell: "snow",
+    wallpaper: { source: "snow" },
     css: chatSnow,
     options: [
       {
@@ -50,6 +67,7 @@ export const builtinProfiles: AppearanceProfile[] = [
       },
       {
         id: "moonlight",
+        wallpaper: "snow",
         label: "月光亮度",
         type: "range",
         default: 85,
@@ -59,6 +77,25 @@ export const builtinProfiles: AppearanceProfile[] = [
       },
     ],
     layers: [
+      {
+        id: "snow-owl",
+        name: "雪鸮",
+        source: snowOwlRef,
+        slot: "shell.rail.bottom",
+        align: "center",
+        vertical: "bottom",
+        extent: 60,
+        width: "94px",
+        height: "100%",
+        variants: {
+          railCollapsed: {
+            extent: 90,
+            width: "52px",
+            height: "90%",
+            insetY: "-5%",
+          },
+        },
+      },
       {
         id: "snowman",
         name: "雪人",

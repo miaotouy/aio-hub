@@ -69,8 +69,18 @@
 
 /* 海图底纹与固定在消息上方的双层通讯栏 */
 .chat-shell {
-  --chat-nav-bg: var(--radio-deck);
+  --chat-nav-bg: color-mix(
+    in srgb,
+    var(--radio-deck) calc(100% * var(--sidebar-opacity, 1)),
+    transparent
+  );
   --chat-main-bg: var(--radio-sea);
+}
+/* 海图的网线与底色分开，保留信号纹理，给壁纸让出底层。 */
+.chat-root[data-chat-wallpaper]:not([data-chat-wallpaper="solid"]) .chat-shell,
+.chat-workspace[data-chat-wallpaper]:not([data-chat-wallpaper="solid"]) {
+  --chat-main-bg: transparent;
+  --radio-wash: 32%;
 }
 .chat-workspace {
   --chat-workspace-border: 0;
@@ -90,7 +100,7 @@
       transparent 0 79px,
       var(--chart-line) 79px 80px
     ),
-    color-mix(in srgb, var(--radio-sea) 90%, transparent);
+    color-mix(in srgb, var(--radio-sea) var(--radio-wash, 90%), transparent);
 }
 .chat-workspace .chat-topbar {
   --chat-topbar-display: grid;
@@ -100,7 +110,11 @@
     minmax(0, max-content) auto auto auto;
   --chat-topbar-gap: 0 6px;
   --chat-topbar-position: relative;
-  --chat-topbar-bg: var(--radio-deck);
+  --chat-topbar-bg: color-mix(
+    in srgb,
+    var(--radio-deck) calc(100% * var(--_topbar-opacity, 0.3)),
+    transparent
+  );
   --chat-topbar-mask: none;
   --chat-topbar-padding: 8px 14px;
   --chat-topbar-min-height: 0;
@@ -320,14 +334,22 @@
     var(--channel) 31%,
     transparent
   );
-  --chat-message-bg: color-mix(in srgb, var(--radio-deck) 95%, var(--channel));
+  --radio-message: color-mix(
+    in srgb,
+    var(--radio-deck) var(--radio-weight, 95%),
+    var(--channel)
+  );
+  --chat-message-bg: color-mix(
+    in srgb,
+    var(--radio-message) calc(100% * var(--card-opacity, 1)),
+    transparent
+  );
   --chat-message-padding: 16px;
-  --chat-message-bg-blur: 0px;
   --code-block-bg: var(--radio-sea);
 }
 :is(.chat-message-group, .chat-message-row)[data-actor-role="user"] {
   --channel: var(--radio-beacon);
-  --chat-message-bg: color-mix(in srgb, var(--radio-deck) 93%, var(--channel));
+  --radio-weight: 93%;
 }
 .chat-message-row .chat-message-name {
   color: var(--channel);
@@ -458,7 +480,11 @@
 /* 输入台：左侧编辑，右侧发送，工具与用量独立成行。 */
 .chat-input {
   --chat-input-radius: 3px;
-  --chat-input-bg: var(--radio-deck);
+  --chat-input-bg: color-mix(
+    in srgb,
+    var(--radio-deck) calc(100% * var(--overlay-opacity, 1)),
+    transparent
+  );
   --chat-input-border-color: var(--radio-line);
   --chat-input-focus-color: var(--radio-signal);
   --chat-input-tool-width: 34px;
@@ -483,7 +509,7 @@
   clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
 }
 .chat-input .chat-input-editor {
-  background: var(--radio-sea);
+  background: color-mix(in srgb, var(--radio-sea) 24%, transparent);
 }
 .chat-input .chat-input-status {
   font-family: var(--radio-mono);
@@ -499,7 +525,11 @@
 
 /* 右侧功能区、浮动操作与弹出菜单 */
 .chat-pane {
-  --chat-pane-bg: var(--radio-deck);
+  --chat-pane-bg: color-mix(
+    in srgb,
+    var(--radio-deck) calc(100% * var(--sidebar-opacity, 1)),
+    transparent
+  );
   --chat-pane-toolbar-height: 50px;
   --chat-pane-toolbar-bg: var(--radio-sea);
   --chat-pane-tab-radius: 0;

@@ -18,6 +18,7 @@ import {
 } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { convertFileSrc } from "@/platform/native/core";
 import type { Activity, Placement } from "@/shared/chat/appearance";
+import { builtinByUrl } from "@/utils/builtinWallpapers";
 import { builtinImages } from "./presets";
 import type { AppearanceIR } from "./compile";
 import { resolveCssResources } from "./cssResources";
@@ -34,6 +35,7 @@ export interface AppearanceSession {
   dark?: () => boolean;
   edit?: {
     selected: () => string;
+    measure: (width: number) => void;
     pick: (key: string) => void;
     adjust: (key: string, patch: Partial<Placement>) => void;
     target: () => string;
@@ -41,7 +43,7 @@ export interface AppearanceSession {
   };
 }
 export const sessionKey: InjectionKey<ReturnType<typeof provideAppearance>> =
-  Symbol("chat-appearance");
+  Symbol.for("aiohub.chat-appearance");
 let nextId = 0;
 export function provideAppearance(session: AppearanceSession) {
   const id = `appearance-${++nextId}`;
@@ -69,7 +71,20 @@ export function provideAppearance(session: AppearanceSession) {
     if (!directory.value && !asset.path.startsWith("/agent-presets/")) return;
     return buildAgentAssetUrlSync(asset, agent) ?? undefined;
   }
+  const wallpaper = computed(() => {
+    const { source, opacity } = session.ir.value.wallpaper;
+    if (source === "global" || source === "solid" || source === "snow")
+      return { kind: source } as const;
+    const url = builtinByUrl.get(source)?.url ?? resolve(source);
+    if (!url) return { kind: "global" } as const;
+    return {
+      kind: "image",
+      url,
+      opacity: Math.max(0, Math.min(100, opacity ?? 80)) / 100,
+    } as const;
+  });
   const context = {
+    wallpaper,
     ...session,
     resolve,
     dark: session.dark ?? (() => isDark.value),
@@ -109,6 +124,7 @@ export function provideAppearance(session: AppearanceSession) {
     },
     attrs: computed(() => ({
       "data-appearance": id,
+      "data-chat-wallpaper": wallpaper.value.kind,
       "data-activity": session.activity(),
       style: session.ir.value.variables,
     })),

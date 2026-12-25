@@ -5,3 +5,6 @@ export const shellPalettes = {
   radio: "夜航电台",
 } as const;
 export type ShellPalette = keyof typeof shellPalettes;
+
+export const railWidths = { expanded: 220, icons: 64, hidden: 0 } as const;
+export type RailMode = keyof typeof railWidths;

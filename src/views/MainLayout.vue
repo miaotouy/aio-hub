@@ -22,7 +22,12 @@ import { invoke } from "@/platform/native/core";
 import { ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 import { createModuleLogger } from "@/utils/logger";
-import { provideWindowShell } from "@/composables/useWindowShell";
+import { railWidths } from "@/shared/windowShell";
+import {
+  provideWindowRail,
+  provideWindowShell,
+  provideWindowWallpaper,
+} from "@/composables/useWindowShell";
 import { provideTitleBarSlot } from "@/composables/useTitleBarSlot";
 import TitleBar from "@/components/TitleBar.vue";
 import MainSidebar from "@/components/MainSidebar.vue";
@@ -40,6 +45,7 @@ import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionH
 
 provideTitleBarSlot();
 const shellClass = provideWindowShell();
+const wallpaperTarget = provideWindowWallpaper();
 const logger = createModuleLogger("MainLayout");
 const route = useRoute();
 const router = useRouter();
@@ -50,16 +56,13 @@ const guidedFlowStore = useGuidedFlowStore();
 
 const { appearanceSettings } = useThemeAppearance();
 const isCollapsed = ref(appSettingsStore.settings.sidebarCollapsed);
+provideWindowRail(isCollapsed);
 const hasSidebar = computed(
   () =>
     !appSettingsStore.sidebarMode || appSettingsStore.sidebarMode === "sidebar"
 );
 const shellStyle = computed(() => ({
-  "--shell-sidebar-width": hasSidebar.value
-    ? isCollapsed.value
-      ? "64px"
-      : "220px"
-    : "0px",
+  "--shell-sidebar-width": `${railWidths[!hasSidebar.value ? "hidden" : isCollapsed.value ? "icons" : "expanded"]}px`,
 }));
 
 // 监听 isCollapsed 变化并保存
@@ -200,6 +203,11 @@ onUnmounted(() => {
 
 <template>
   <div class="main-layout-wrapper" :style="shellStyle">
+    <div
+      ref="wallpaperTarget"
+      class="window-wallpaper"
+      aria-hidden="true"
+    ></div>
     <!-- 标题栏和侧栏共用背景，主区域通过蒙版露出左上圆角。 -->
     <div
       class="shell-background"
@@ -342,6 +350,12 @@ onUnmounted(() => {
   box-sizing: border-box;
   /* 开启布局隔离 */
   contain: size layout paint;
+}
+
+.main-layout-wrapper:has(> .window-wallpaper:not(:empty))
+  .workspace-container
+  > .main-content {
+  background-color: transparent;
 }
 
 .loading-container {

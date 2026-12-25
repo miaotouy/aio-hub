@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 export const slots = {
+  "shell.rail.bottom": "模块栏 · 底部",
   "root.background": "工作区 · 背景",
   "root.foreground": "工作区 · 前景",
   "nav.background": "左侧导航 · 背景",
@@ -37,6 +38,7 @@ export const conditions = {
   dark: "深色",
   narrow: "窄屏",
   detached: "悬浮窗",
+  railCollapsed: "模块栏折叠",
 } as const;
 export type Condition = keyof typeof conditions;
 export interface Placement {
@@ -67,7 +69,7 @@ export interface Layer extends LayerPatch {
   name: string;
   slot: SlotId;
 }
-export type ThemeOption = { id: string; label: string } & (
+export type ThemeOption = { id: string; label: string; wallpaper?: string } & (
   | {
       type: "range";
       default: number;
@@ -84,7 +86,14 @@ export interface Overrides {
   layers?: Record<string, LayerPatch>;
   values?: Record<string, string | number | boolean>;
 }
+export interface AppearanceWallpaper {
+  /** global 沿用桌面；snow / solid 为内置布景，图片只保存内置壁纸或现有素材引用。 */
+  source: string;
+  opacity?: number;
+}
 export interface AppearanceProfile {
+  /** 省略时继承基础预设，显式选择 global 可恢复桌面壁纸。 */
+  wallpaper?: AppearanceWallpaper;
   /** 角色省略时继承基础预设，desktop 显式使用桌面配色。 */
   shell?: import("../windowShell").ShellPalette | "desktop";
   id: string;

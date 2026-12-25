@@ -53,3 +53,11 @@
   outline: 2px solid var(--primary-color);
   outline-offset: -3px;
 }
+
+/* 活动页提供的壁纸位于窗口外框和工具下方，桌面壁纸仍由 body 管理。 */
+.window-wallpaper {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  pointer-events: none;
+}

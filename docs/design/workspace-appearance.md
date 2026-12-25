@@ -1,6 +1,6 @@
 # 从 Chat 到桌面工作区：窗口主题与工具界面梳理
 
-2026-12-25 · 第一轮外框配色与导航已落地。下图保留调研时的 Electron 模拟效果，雪鸮挂件、完整窗口预览和跨工具桌面配色为后续提案。实际入口见[聊天外观与立绘](../user-guide/tools/llm-chat/settings/ui-preferences.md#聊天外观与立绘)。
+2026-12-25 · 外框配色、模块栏挂件、完整窗口预览和聊天壁纸已落地。下图保留调研时的 Electron 模拟效果，三套预设的实景对照见 [Chat 主题和全局壁纸怎么搭配](chat-wallpaper-composition.md)。实际入口见[聊天外观与立绘](../user-guide/tools/llm-chat/settings/ui-preferences.md#聊天外观与立绘)。
 
 **先把 64px 图标栏做成值得留下的地方。** 收起聊天导航和右侧功能区后，最左侧仍能一键切工具，底部也正好能放一只小雪鸮。标题栏和图标栏共用一片夜蓝，选中项借月光色提亮。雪山、飘雪和积雪留在聊天区，窗口按钮周围保持清爽。
 
@@ -55,18 +55,18 @@
 桌面亮暗、壁纸、透明度、主题色 → 桌面表面配色 → 各工具按需取用
                                          ↘ 当前窗口外框默认值
 Chat 预设 + 角色方案 → 同一份 Appearance IR → Chat 内部样式和图层
-                                         ↘ 仅活动页提供的外框覆盖与挂件
+                                         ↘ 仅活动页提供的壁纸、外框配色与挂件
 ```
 
 1. [主窗口和独立工具窗分别提供自己的外框](../../src/composables/useWindowShell.ts)。沿用 [WorkspaceRouteCache](../../src/components/WorkspaceRouteCache.vue) 的 `usePageActivity()`，由 [LlmChat](../../src/tools/llm-chat/LlmChat.vue) 这一层发布。切页、停用或卸载时，旧页只撤下自己那份。后台生成、陪聊、编辑预览继续各自工作。
 2. [useChatAppearance](../../src/appearance/useChatAppearance.ts) 已经解析角色、方案和活动状态。[编译器](../../src/appearance/compile.ts)按角色方案 → 基础预设 → 桌面选择 `shell`。「聊天设置 → 聊天外观」的 `allowShell` 为总开关，优先于角色和预设。角色可显式选桌面配色。
 3. 外框只接收[已知配色名](../../src/shared/windowShell.ts)。[颜色与渐变](../../src/styles/window-shell.css)分别在背景、标题栏、模块栏与菜单根生效。保留现有变量作回退。把 `--sidebar-bg` 写到整个布局根会连 JSON 表头、素材筛选栏一起染色；作用域就近放可避免这个问题。
-4. [样式会话](../../src/appearance/session.ts) 继续把作者 CSS 限定在 Chat。`--snow-paper` 等变量现在定义在 `.chat-shell` 内，外框读不到。「初雪来信」显式指定雪夜外框，雪点、月光等参数留给聊天区。窗口级手写 CSS 仍走用户的「样式覆盖」。
-5. 后续装饰优先复用现有图层渲染和 `session.resolve`。可仿照标题栏目标，由 Chat 内的装饰组件 Teleport 到外框提供的空容器，保留 Vue 注入链。目标缺席就跳过绘制。目标上显式绑定所需变量，运行时让点击穿透。分离整个工具时由 [DetachedWindowContainer](../../src/views/DetachedWindowContainer.vue) 提供自己的标题栏；只分离聊天区或输入框时，各自沿用原有定位点。主窗仍显示会话栏时，主窗外观仍归该页。
+4. [样式会话](../../src/appearance/session.ts) 继续把作者 CSS 限定在 Chat。`--snow-paper` 等变量现在定义在 `.chat-shell` 内，外框读不到。「初雪来信」显式指定雪夜外框，雪点留在聊天区，月光由[壁纸组件](../../src/appearance/ChatWallpaper.vue)读取。窗口级手写 CSS 仍走用户的「样式覆盖」。
+5. [主窗模块栏](../../src/components/MainSidebar.vue)提供空容器，活动页把 [AppearanceSlot](../../src/appearance/AppearanceSlot.vue) 通过 Teleport 放到这里，保留 Vue 注入链和 `session.resolve`。定位框显式绑定预设参数，运行时让点击穿透。分离整个工具时由 [DetachedWindowContainer](../../src/views/DetachedWindowContainer.vue) 提供自己的标题栏；只分离聊天区或输入框时，各自沿用原有定位点。主窗仍显示会话栏时，主窗外观仍归该页。
 
 ### 两个问题的复测结果
 
-**标题栏里的角色和模型。** [ChatAreaHeader](../../src/tools/llm-chat/components/ChatAreaHeader.vue) 在启用标题栏操作、已选角色时，按可用宽度 220 / 380px 依次移入角色和模型。实测槽宽约 681px，给角色按钮加一条局部 CSS 探针：在聊天区能读到探针和 `--opt-moonlight: 85%`，移到标题栏后两项都为空。Vue 的 Teleport 保留组件关系，CSS 继承走实际 DOM。现在两个原生按钮移入时从标题栏继承字色、悬停和焦点值，保留 `data-location` 与原有宽度避让。实测雪夜深色模式下角色名和模型名均为 `#c2d9ec`，点击角色可唤出快捷切换。预览的模拟标题栏留到下一轮。
+**标题栏里的角色和模型。** [ChatAreaHeader](../../src/tools/llm-chat/components/ChatAreaHeader.vue) 在启用标题栏操作、已选角色时，按可用宽度 220 / 380px 依次移入角色和模型。实测槽宽约 681px，给角色按钮加一条局部 CSS 探针：在聊天区能读到探针和 `--opt-moonlight: 85%`，移到标题栏后两项都为空。Vue 的 Teleport 保留组件关系，CSS 继承走实际 DOM。现在两个原生按钮移入时从标题栏继承字色、悬停和焦点值，保留 `data-location` 与原有宽度避让。实测雪夜深色模式下角色名和模型名均为 `#c2d9ec`，点击角色可唤出快捷切换。[预览标题栏](../../src/appearance/PreviewWindowShell.vue) 提供独立的目标，示例角色和模型沿用同样的宽度判断。
 
 **下拉导航的长列表。** 隔离窗口打开 24 个工具。260px 抽屉里能滚到末项；下拉从 y=48 开始，高约 1457px，标签区内容与可视高度同为 1344px，滚动距离为 0，末项底边在 y=1505。修复前 `.dropdown-menu-container` 缺少高度约束。现在设最大宽度 240px、最大高度 `min(560px, 100dvh - var(--titlebar-height) - 32px)` 后，标签区可见 448px，滚动 896px，末项底边回到 y=609。实测两个工具时菜单高 224px；24 个工具时能滚至末项并切到 JSON 格式化，返回 Chat 后外框恢复。滚动仍交给 `.menu-tabs-scroll`。抽屉和下拉分别挂到外部容器，配色直接给菜单根。
 
@@ -74,12 +74,12 @@ Chat 预设 + 角色方案 → 同一份 Appearance IR → Chat 内部样式和�
 
 [现有变体](../../src/appearance/compile.ts)按定位框实宽判断 `narrow ≤ 600px`。220px 和 64px 都会命中。窗口再宽也无法靠这个条件区分人形与雪鸮。
 
-- 给 `shell.rail.bottom` 增加一个局部条件 `railCollapsed`，取自真实折叠状态。展开用基础构图，折叠覆盖素材、尺寸和偏移。活动、亮暗等条件照旧，折叠最后覆盖同名属性。收起动画期间只切一次图。图中为了比较占位，两态用了同一张雪鸮。
+- `shell.rail.bottom` 的局部条件 `railCollapsed` 取自真实折叠状态。占位比例按展开 180px、折叠 64px 的上限计算；侧栏优先给导航和底部操作留出 260px，剩下的高度供挂件使用。展开用基础构图，折叠覆盖素材、尺寸和偏移。活动、亮暗等条件照旧，折叠最后覆盖同名属性。收起动画期间只切一次图。图中为了比较占位，两态用了同一张雪鸮。
 - 先确定位置，再对该位置的层求变体。[AppearanceSlot](../../src/appearance/AppearanceSlot.vue) 当前也按这个顺序筛选。抽屉、下拉模式没有常驻栏，雪鸮自然消失。若希望它落在输入框上，作者在 `input.top` 另放一层并指定显示条件，两个位置分开保存构图。跨位置自动搬运留到有明确需求时再做。
-- [外观预览](../../src/appearance/AppearancePreview.vue) 目前以聊天区 400 / 820px 为基准，再加两侧宽度。外框预览应先选**固定窗口宽度**，再从中扣掉外框和会话栏，复用功能区分栏判断。否则一展开侧栏，画布就跟着变宽，预览看不到 840px 附近的真实变化。
-- [编辑器](../../src/appearance/AppearanceEditor.vue) 给检查器的宽度目前是模拟的 400 / 800px。改用所选定位框实测值，和图层共用同一份布局状态。编辑「折叠」时切到图标栏，写回该条件的差量；切换预览布局只看效果。预览里的折叠按钮、标题栏、素材选择均留在画布内。
+- [外观预览](../../src/appearance/AppearancePreview.vue) 可选 600、900、1280 和 1600px **固定窗口宽度**。扣掉模块栏和会话栏后，使用工作区实宽和[共享分栏规则](../../src/tools/llm-chat/types/workspace.ts)。600px 画布收起会话栏。隔离窗口实测 1280px 画布开启会话栏时，图标栏、展开栏、无常驻栏分别得到 935、779 和 999px，与上表一致。
+- [编辑器](../../src/appearance/AppearanceEditor.vue) 与图层共用所选定位框的实测宽度。编辑「模块栏折叠」时切到图标栏，写回该条件的差量；切换预览布局只看效果。预览里的折叠按钮、标题栏、素材选择均留在画布内。
 
-## 第三圈：把 Chat 的整理方法带给其他工具
+## 备选方向：把 Chat 的整理方法带给其他工具
 
 下图模拟**用户把夜蓝选作桌面配色**。从 Chat 切到 JSON 格式化，保留配色，拿掉角色、山景和雪点。用一段观测记录跑完实际格式化，右侧得到 24 行 JSON。
 
@@ -87,7 +87,7 @@ Chat 预设 + 角色方案 → 同一份 Appearance IR → Chat 内部样式和�
 
 [JSON 格式化](../../src/tools/json-formatter/JsonFormatter.vue)已经有三类表面：工具栏用 `--card-bg`，两块表头用 `--sidebar-bg`，[CodeMirror](../../src/components/common/RichCodeEditor.vue) 用 `--input-bg`。局部换色后分别得到 `#1c314b`、`#1a2b42`、`#152338`，编辑器继续管理语法色。这也解释了为什么按变量名全局替换「侧栏背景」会误伤表头。
 
-项目已有[工作区表面与留白](workspace-surface-layout.md)和[容器语义与装饰](semantic-decoration-style-mapping.md)。下一轮优先给现有布局补上稳定的区域名、状态和局部配色入口。保留每个工具已有的滚动、拖动、分栏和业务组件。
+项目已有[工作区表面与留白](workspace-surface-layout.md)和[容器语义与装饰](semantic-decoration-style-mapping.md)。若继续研究跨工具配色，可以给现有布局补上稳定的区域名、状态和局部配色入口。保留每个工具已有的滚动、拖动、分栏和业务组件。
 
 | 样本 | 先标出哪些区域 | 真正值得共用的部分 |
 | --- | --- | --- |
@@ -101,5 +101,5 @@ Chat 预设 + 角色方案 → 同一份 Appearance IR → Chat 内部样式和�
 ## 建议施工顺序
 
 1. **外框与导航（已完成）**：活动页配色、标题栏移入操作、三种导航模式与长列表滚动。
-2. **挂件与实景预览**：先做折叠按钮上方这一处，打通展开、图标、无常驻栏三态和固定窗口预览。再评估是否值得给标题栏增加装饰位置。
-3. **跨工具桌面配色**：用 JSON 格式化和素材管理对照提取公共表面，再用 Git 的多栏、首页与设置验证边界。重复出现的布局逻辑再抽组件。若只是两处颜色相同，停在变量这一层就够了。
+2. **挂件与实景预览（已完成）**：折叠按钮上方的挂件、展开与折叠构图、三种模块栏形态和固定窗口预览。
+3. **[Chat 与全局外观的配合](chat-wallpaper-composition.md)（已完成）**：预设和角色方案可沿用或替换桌面壁纸，三套内置预设跟随全局面板透明度和消息模糊。

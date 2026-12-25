@@ -7,6 +7,7 @@ import {
   watch,
   type InjectionKey,
   type ShallowRef,
+  type Ref,
 } from "vue";
 import type { ShellPalette } from "@/shared/windowShell";
 import { usePageActivity } from "./usePageActivity";
@@ -39,4 +40,27 @@ export function usePageShell(source: ShellSource) {
     },
     { immediate: true }
   );
+}
+
+const railKey: InjectionKey<{
+  target: ShallowRef<HTMLElement | null>;
+  collapsed: Readonly<Ref<boolean>>;
+}> = Symbol("window-rail");
+
+export function provideWindowRail(collapsed: Readonly<Ref<boolean>>) {
+  provide(railKey, { target: shallowRef(null), collapsed });
+}
+export function useWindowRail() {
+  return inject(railKey, null);
+}
+
+const wallpaperKey: InjectionKey<ShallowRef<HTMLElement | null>> =
+  Symbol("window-wallpaper");
+export function provideWindowWallpaper() {
+  const target = shallowRef<HTMLElement | null>(null);
+  provide(wallpaperKey, target);
+  return target;
+}
+export function useWindowWallpaper() {
+  return inject(wallpaperKey, null);
 }

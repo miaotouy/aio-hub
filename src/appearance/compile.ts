@@ -4,6 +4,7 @@ import {
   type Activity,
   type AppearanceBook,
   type AppearanceProfile,
+  type AppearanceWallpaper,
   type Layer,
   type Placement,
   type Condition,
@@ -56,6 +57,8 @@ export interface LayerIR {
 }
 export interface AppearanceIR {
   shell?: ShellPalette;
+  allowShell: boolean;
+  wallpaper: AppearanceWallpaper;
   layers: LayerIR[];
   base?: AppearanceProfile;
   profile?: AppearanceProfile;
@@ -112,14 +115,26 @@ export function compileAppearance(
     book?.disabled ? "" : book?.commonCss,
   ].filter((css): css is string => typeof css === "string" && !!css.trim());
   const palette = profile?.shell ?? base?.shell;
+  const allowShell = library.allowShell !== false;
   const shell =
-    library.allowShell !== false &&
+    allowShell &&
     typeof palette === "string" &&
     palette !== "desktop" &&
     Object.hasOwn(shellPalettes, palette)
       ? palette
       : undefined;
-  return { profile, base, layers, styles, variables, shell };
+  const wallpaper = profile?.wallpaper ??
+    base?.wallpaper ?? { source: "global" };
+  return {
+    profile,
+    base,
+    layers,
+    styles,
+    variables,
+    shell,
+    allowShell,
+    wallpaper,
+  };
 }
 /** 编辑某个变体时，其他条件只改变预览，不参与写回的起始值。 */
 export function editablePlacement(
@@ -140,6 +155,7 @@ export interface ViewContext {
   dark: boolean;
   detached: boolean;
   width: number;
+  railCollapsed?: boolean;
 }
 // 窗口只重新求值自己的变体，源文档与其他窗口保持独立。
 export function resolveLayer(
@@ -161,6 +177,8 @@ export function resolveLayer(
   const active: Condition[] = [view.activity, view.dark ? "dark" : "light"];
   if (view.detached) active.push("detached");
   if (view.width > 0 && view.width <= 600) active.push("narrow");
+  if (result.slot === "shell.rail.bottom" && view.railCollapsed)
+    active.push("railCollapsed");
   for (const name of active) {
     apply(item.layer.variants?.[name], name);
     apply(item.patch?.variants?.[name], name);

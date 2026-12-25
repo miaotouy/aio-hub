@@ -48,7 +48,7 @@ function apply() {
           :value="p.id"
         />
       </el-select>
-      <el-button @click="openEditor">管理预设</el-button>
+      <el-button @click="openEditor">管理预设与壁纸</el-button>
     </div>
     <el-switch
       active-text="允许聊天外观延伸到标题栏和模块导航"
@@ -59,12 +59,12 @@ function apply() {
       :ir="ir"
       activity="idle"
       :dark="isDark"
-      :narrow="width < 520"
+      :window-width="width > 0 && width < 520 ? 600 : 1280"
       :detached="false"
     />
     <BaseDialog
       v-model="editing"
-      title="管理聊天预设"
+      title="管理聊天预设与壁纸"
       width="min(1440px, 96vw)"
       max-width="96vw"
       height="88vh"

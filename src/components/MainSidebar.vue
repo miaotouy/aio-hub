@@ -22,6 +22,7 @@ import { Trash2 } from "lucide-vue-next";
 import { useToolsStore } from "@/stores/tools";
 import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
+import { useWindowRail } from "@/composables/useWindowShell";
 import SidebarMenu from "./SidebarMenu.vue";
 
 // 属性
@@ -32,6 +33,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const railTarget = useWindowRail()?.target;
 
 // 事件
 const emit = defineEmits<{
@@ -97,6 +99,8 @@ const clearOpenedTabs = async () => {
         :is-detached="isDetached"
       />
     </div>
+
+    <div ref="railTarget" style="display: contents"></div>
 
     <!-- 下部分：收起按钮 -->
     <div class="sidebar-bottom">

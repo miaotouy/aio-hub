@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import { useChatAppearance } from "@/appearance/useChatAppearance";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
@@ -142,6 +144,7 @@ interface Emits {
 }
 
 const props = defineProps<Props>();
+const appearance = props.isDetached ? useChatAppearance(true) : undefined;
 const emit = defineEmits<Emits>();
 
 const textareaRef = ref<
@@ -713,6 +716,7 @@ const handleDragStart = (e: MouseEvent) => {
     ref="containerRef"
     data-testid="chat-message-input"
     class="chat-input"
+    v-bind="appearance ?? {}"
     :data-detached="Boolean(isDetached)"
     :data-expanded="isExpanded"
     :data-editor="
@@ -759,6 +763,9 @@ const handleDragStart = (e: MouseEvent) => {
       class="detached-wallpaper"
     ></div>
 
+    <AppearanceSlot name="input.background" />
+    <AppearanceSlot name="input.top" />
+    <AppearanceSlot name="input.foreground" />
     <!-- 调整高度手柄 - 非悬浮模式下在顶部 -->
     <div
       v-if="!isDetached"
@@ -922,6 +929,7 @@ const handleDragStart = (e: MouseEvent) => {
   </div>
 </template>
 
+<style scoped src="./inputLayout.css"></style>
 <style scoped>
 .draft-save-error {
   color: var(--text-secondary);
@@ -937,33 +945,6 @@ const handleDragStart = (e: MouseEvent) => {
 }
 .draft-save-error {
   color: var(--el-color-danger);
-}
-
-.message-input-container {
-  position: relative; /* For resize handle */
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  padding-top: 8px; /* 为拖拽手柄留出空间 */
-  border-radius: var(--chat-input-radius, 24px);
-  border: var(--border-width) solid
-    var(--chat-input-border-color, var(--border-color));
-  background: var(--chat-input-bg, var(--container-bg));
-  isolation: isolate;
-  transition:
-    border-color 0.2s,
-    background-color 0.2s;
-}
-
-/* 输入框和上方浮条分别模糊各自的背景，避免父级滤镜隔断浮条的取样。 */
-.message-input-container::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .tool-prompt-hint {
@@ -1096,59 +1077,11 @@ const handleDragStart = (e: MouseEvent) => {
   border-radius: inherit;
 }
 
-.detachable-handle {
-  grid-area: handle;
-  margin-inline-end: 4px;
-}
-
-.input-content {
-  container: chat-input / inline-size;
-  position: relative;
-  z-index: 1;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
 .input-extra-content {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 8px;
-}
-
-.input-wrapper {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  align-items: center;
-  --input-default-grid: "editor editor editor editor editor" auto
-    "quick quick quick quick quick" auto "handle tools activity status submit"
-    auto / auto minmax(var(--chat-input-tool-width, 32px), 1fr) auto auto auto;
-  --input-compact-grid: "editor editor editor editor" auto
-    "quick quick quick quick" auto "activity activity status status" auto
-    "handle tools tools submit" auto / auto
-    minmax(var(--chat-input-tool-width, 32px), 1fr) auto auto;
-  grid-template: var(--chat-input-grid, var(--input-default-grid));
-}
-
-/* 收窄后优先给更多工具和发送组留位，状态行在内容为空时自动收起。 */
-@container chat-input (max-width: 380px) {
-  .input-wrapper:has(.chat-input-activity:not(:empty)) {
-    --input-default-grid: var(--input-compact-grid);
-  }
-}
-@container chat-input (max-width: 270px) {
-  .input-wrapper {
-    --input-default-grid: var(--input-compact-grid);
-  }
-}
-
-.chat-input-editor {
-  grid-area: editor;
-  min-width: 0;
 }
 
 .message-input-container:focus-within {

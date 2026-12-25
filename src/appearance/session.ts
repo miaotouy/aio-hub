@@ -1,0 +1,118 @@
+// Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+import {
+  computed,
+  onScopeDispose,
+  provide,
+  shallowRef,
+  watchEffect,
+  type ComputedRef,
+  type InjectionKey,
+} from "vue";
+import { useTheme } from "@/composables/useTheme";
+import { resolveAgentAssetRef } from "@/shared/agents/asset-refs";
+import type { ChatAgent } from "@/shared/agents/types";
+import {
+  buildAgentAssetUrlSync,
+  initAgentAssetCache,
+  getCachedAppDataDir,
+} from "@/tools/agent-manager/utils/agentAssetUtils";
+import { convertFileSrc } from "@/platform/native/core";
+import type { Activity, Placement } from "@/shared/chat/appearance";
+import { builtinImages } from "./presets";
+import type { AppearanceIR } from "./compile";
+import { resolveCssResources } from "./cssResources";
+
+export type AssetOwner = Pick<
+  ChatAgent,
+  "id" | "assets" | "assetGroups" | "shortId" | "name" | "displayName" | "icon"
+>;
+export interface AppearanceSession {
+  ir: ComputedRef<AppearanceIR>;
+  agent: () => AssetOwner | undefined;
+  activity: () => Activity;
+  detached: boolean;
+  dark?: () => boolean;
+  edit?: {
+    selected: () => string;
+    pick: (key: string) => void;
+    adjust: (key: string, patch: Partial<Placement>) => void;
+    target: () => string;
+    variant: () => import("@/shared/chat/appearance").Condition | "";
+  };
+}
+export const sessionKey: InjectionKey<ReturnType<typeof provideAppearance>> =
+  Symbol("chat-appearance");
+let nextId = 0;
+export function provideAppearance(session: AppearanceSession) {
+  const id = `appearance-${++nextId}`;
+  const { isDark } = useTheme();
+  const directory = shallowRef(getCachedAppDataDir());
+  if (!directory.value)
+    void initAgentAssetCache()
+      .then(() => (directory.value = getCachedAppDataDir()))
+      .catch(() => {
+        /* 资产缓存已记录错误 */
+      });
+  function resolve(ref: string) {
+    if (!ref || typeof ref !== "string") return;
+    if (Object.hasOwn(builtinImages, ref)) return builtinImages[ref].url;
+    const filename =
+      /^preset:\/\/local\/([\w-]+\.(?:png|jpe?g|avif|webp|gif))$/i.exec(
+        ref
+      )?.[1];
+    if (filename && directory.value)
+      return convertFileSrc(`${directory.value}/chat-appearance/${filename}`);
+    const agent = session.agent();
+    if (!agent || !ref.startsWith("agent-asset://")) return;
+    const asset = resolveAgentAssetRef(ref, agent);
+    if (asset?.type !== "image") return;
+    if (!directory.value && !asset.path.startsWith("/agent-presets/")) return;
+    return buildAgentAssetUrlSync(asset, agent) ?? undefined;
+  }
+  const context = {
+    ...session,
+    resolve,
+    dark: session.dark ?? (() => isDark.value),
+  };
+
+  // 各份源码独立解析。未闭合的大括号只影响本段；应用和其他预览在作用域外。
+  const style = document.createElement("style");
+  style.dataset.appearanceStyle = id;
+  document.head.appendChild(style);
+  onScopeDispose(() => style.remove());
+  // 只在源码或素材地址改变时重建样式表。拖动图层、切换状态时复用解析结果。
+  const sources = computed<string[]>((prev) => {
+    const next = session.ir.value.styles;
+    return prev &&
+      prev.length === next.length &&
+      next.every((css, i) => prev[i] === css)
+      ? prev
+      : next;
+  });
+  watchEffect(() => {
+    const root = `[data-appearance="${id}"]`;
+    const blocks = sources.value.map((css) => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(resolveCssResources(css, resolve));
+      return Array.from(sheet.cssRules, (rule) => rule.cssText).join("\n");
+    });
+    // @scope 内的普通选择器只匹配作用域后代。将边界放在宿主外一层，
+    // 使 .chat-root、分离的 .chat-input 自身也能命中；同级元素和嵌套预览在边界外。
+    style.textContent = blocks.length
+      ? `@scope (:has(> ${root})) to (:scope > :not(${root}), [data-appearance]:not(${root}), .el-overlay) {\n${blocks.join("\n")}\n}`
+      : "";
+  });
+  const result = {
+    ...context,
+    get detached() {
+      return session.detached;
+    },
+    attrs: computed(() => ({
+      "data-appearance": id,
+      "data-activity": session.activity(),
+      style: session.ir.value.variables,
+    })),
+  };
+  provide(sessionKey, result);
+  return result;
+}

@@ -357,6 +357,17 @@ export const agentEditSections: AgentEditSection[] = [
     ],
   },
   {
+    id: "interaction.appearance",
+    label: "聊天外观",
+    items: [
+      {
+        id: "chatAppearance",
+        label: "聊天外观",
+        keywords: "主题 预设 外观 立绘 背景 图层 CSS 装饰",
+      },
+    ],
+  },
+  {
     id: "interaction.visual",
     label: "视觉化输出",
     items: [

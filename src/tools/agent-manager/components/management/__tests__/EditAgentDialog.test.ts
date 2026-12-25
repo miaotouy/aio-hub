@@ -63,6 +63,7 @@ vi.mock("../../agent-editor/AgentEditor.vue", () => ({
       <option value="expanded">展开</option>
       <option value="collapsed">折叠</option>
     </select>
+    <input v-if="modelValue.chatAppearance" data-field="appearance" v-model="modelValue.chatAppearance.commonCss" />
     <input data-field="visualGuideline" v-model="modelValue.visualGuideline" />
   </div>`,
   },
@@ -91,6 +92,10 @@ function agent(id: string, temperature: number): ChatAgent {
     },
     defaultToolCallCollapsed: false,
     visualGuideline: "original guideline",
+    chatAppearance: {
+      activeId: "day",
+      profiles: [{ id: "day", name: "Day", layers: [] }],
+    },
   };
 }
 
@@ -178,6 +183,7 @@ describe("agent configuration draft persistence", () => {
     await wrapper
       .get("[data-field=visualGuideline]")
       .setValue("saved guideline");
+    await wrapper.get("[data-field=appearance]").setValue(".chat-input{}");
     await wrapper.get("[data-testid=agent-editor-close]").trigger("click");
     await flushPromises();
     const saved = mocks.save.mock.calls[0][0] as AgentEditData;
@@ -191,6 +197,10 @@ describe("agent configuration draft persistence", () => {
     expect(saved.toolDisplay).toEqual({ tool: "collapsed" });
     expect(saved.defaultToolCallCollapsed).toBeUndefined();
     expect(saved.visualGuideline).toBe("saved guideline");
+    expect(saved.chatAppearance).toMatchObject({
+      activeId: "day",
+      commonCss: ".chat-input{}",
+    });
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
     await flushPromises();

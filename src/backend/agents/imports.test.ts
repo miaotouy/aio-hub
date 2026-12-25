@@ -257,6 +257,12 @@ it("preserves the selected role's namespace and local grants when applying an im
         config: {
           ...config(),
           shortId: "other001",
+          chatAppearance: {
+            activeId: "own",
+            profiles: [
+              { id: "own", name: "Own", layers: [], css: ".chat-input{}" },
+            ],
+          },
           assetLibraries: [{ agentId: "unapproved-library" }],
           assetNamespace: { agentId: "original-role", shortId: "origin01" },
           description: "agent-asset://origin01/default/happy",
@@ -267,6 +273,11 @@ it("preserves the selected role's namespace and local grants when applying an im
   expect(task.status, JSON.stringify(task)).toBe("completed");
   expect(await agents.get(current.id)).toMatchObject({
     shortId: current.shortId,
+    chatAppearance: {
+      disabled: true,
+      activeId: "own",
+      profiles: [{ css: ".chat-input{}" }],
+    },
     assetLibraries,
     description: `agent-asset://${current.shortId}/default/happy`,
   });

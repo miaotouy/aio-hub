@@ -1,0 +1,109 @@
+/* 初雪来信 · 月色、雪山与输入框上沿的积雪。 */
+:is(.chat-shell, .chat-workspace, .chat-input) {
+  --snow-paper: light-dark(#f5fbff, #15283e);
+  --snow-glass: color-mix(in srgb, var(--snow-paper) 88%, transparent);
+  --snow-line: light-dark(#7798ba52, #b6deff4a);
+  --snow-ink: light-dark(#21567e, #acdfff);
+  --snow-rose: light-dark(#9b4c46, #ffb9aa);
+  --chat-nav-bg: color-mix(in srgb, var(--snow-paper) 64%, var(--card-bg));
+  --chat-pane-bg: var(--chat-nav-bg);
+  --chat-workspace-border: 0;
+  --chat-transcript-fade: 0px;
+  --chat-topbar-bg: linear-gradient(var(--snow-glass), transparent);
+  --chat-topbar-mask: none;
+  --chat-topbar-blur: 0px;
+  --chat-topbar-position: relative;
+  --chat-message-top-space: 14px;
+  --chat-bottom-space: 18px;
+}
+
+.chat-nav {
+  --card-bg: var(--snow-glass);
+  --container-bg: color-mix(in srgb, var(--snow-paper) 64%, transparent);
+  --input-bg: var(--snow-glass);
+  --border-color: var(--snow-line);
+  --hover-bg: color-mix(in srgb, var(--snow-ink) 12%, transparent);
+}
+
+.chat-area-background {
+  --snow-sky: light-dark(#a7cbe8, #132640);
+  --snow-horizon: light-dark(#ffe5d8, #856d86);
+  background: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--snow-sky) 94%, transparent) 12%,
+    color-mix(in srgb, var(--snow-horizon) 88%, transparent) 74%
+  );
+}
+
+.chat-area-background::before {
+  content: "";
+  position: absolute;
+  right: 8%;
+  top: 13%;
+  width: clamp(62px, 13%, 116px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #fff6dc;
+  box-shadow:
+    0 0 52px 18px #ffe7ca57,
+    0 0 120px 44px #ffdfcf36;
+  opacity: var(--opt-moonlight, 85%);
+}
+
+.chat-area-background::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("preset://chat-snow/snow-mountains.svg") center bottom / 100%
+    52% no-repeat;
+  opacity: 0.58;
+}
+
+.chat-transcript-background::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle, #fff 1.5px, transparent 2.5px) 17px 12px / 151px
+      127px,
+    radial-gradient(circle, #ffffffad 1px, transparent 1.8px) 0 0 / 87px 79px,
+    radial-gradient(circle, #ffffff85 2.5px, transparent 4px) 24px 87px / 237px
+      189px,
+    radial-gradient(circle, #ffffff9e 0.8px, transparent 1.6px) 33px 26px / 61px
+      103px;
+  opacity: var(--opt-snowfall, 55%);
+}
+
+:is(.chat-message-row, .chat-message-group) {
+  --chat-message-bg: var(--snow-glass);
+  --chat-message-border-color: var(--snow-line);
+  --chat-message-bg-blur: var(--ui-blur);
+  --chat-message-radius: 18px;
+}
+
+.chat-message-row .chat-message-name,
+.chat-topbar .chat-topbar-agent-name {
+  color: var(--snow-ink);
+}
+
+.chat-message-row[data-actor-role="user"] .chat-message-name {
+  color: var(--snow-rose);
+}
+
+.chat-input {
+  --chat-input-radius: 18px;
+  --chat-input-bg: color-mix(in srgb, var(--snow-paper) 94%, transparent);
+  --chat-input-border-color: var(--snow-line);
+  --chat-input-focus-color: var(--snow-ink);
+  --chat-input-send-bg: light-dark(#367eab, #92d6fc);
+}
+
+.chat-input-top::before {
+  content: "";
+  position: absolute;
+  inset: calc(-0.8 * var(--opt-snow-depth, 16px)) 5px auto;
+  height: var(--opt-snow-depth, 16px);
+  background: url("preset://chat-snow/snowbank.svg") center / 100% 100%
+    no-repeat;
+  filter: drop-shadow(0 2px 2px #27547d38);
+}

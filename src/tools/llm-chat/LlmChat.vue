@@ -103,6 +103,9 @@ logger.info("LlmChat 窗口类型", {
 
 import { useResizable } from "@/composables/useResizable";
 
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import { useChatAppearance } from "@/appearance/useChatAppearance";
+const appearance = useChatAppearance();
 // UI状态持久化
 const {
   isLeftSidebarCollapsed,
@@ -563,7 +566,9 @@ useStateSyncEngine(parametersToSync, {
 </script>
 
 <template>
-  <div class="llm-chat-wrapper chat-root">
+  <div class="llm-chat-wrapper chat-root" v-bind="appearance">
+    <AppearanceSlot name="root.background" />
+    <AppearanceSlot name="root.foreground" />
     <div
       class="llm-chat-container chat-shell"
       :data-nav-collapsed="isLeftSidebarCollapsed"
@@ -786,7 +791,12 @@ useStateSyncEngine(parametersToSync, {
 </template>
 
 <style scoped>
+.llm-chat-wrapper:has(> .chat-root-background:not(:empty)) {
+  --workspace-surface: transparent;
+}
 .llm-chat-wrapper {
+  position: relative;
+  isolation: isolate;
   height: 100%;
   overflow: hidden;
 }
@@ -816,7 +826,6 @@ useStateSyncEngine(parametersToSync, {
 /* 侧边栏 */
 .sidebar {
   height: 100%;
-  background: var(--chat-nav-bg, var(--card-bg));
   position: relative;
   flex-shrink: 0;
   display: flex;
@@ -898,7 +907,7 @@ useStateSyncEngine(parametersToSync, {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--chat-main-bg, var(--bg-color));
+  background: var(--chat-main-bg, var(--workspace-surface, var(--bg-color)));
   min-width: 0;
   position: relative;
 }

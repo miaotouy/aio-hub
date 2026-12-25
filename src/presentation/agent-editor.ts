@@ -18,6 +18,7 @@ export type AgentEditorSectionId =
   | "scene.timeline"
   | "interaction.actions"
   | "interaction.rendering"
+  | "interaction.appearance"
   | "interaction.visual";
 
 export interface AgentEditorLocation {

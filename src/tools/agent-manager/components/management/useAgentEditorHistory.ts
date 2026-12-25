@@ -56,6 +56,7 @@ const labels: Record<string, string> = {
   virtualTimeConfig: "虚拟时间",
   variableConfig: "会话变量",
   regexConfig: "正则规则",
+  chatAppearance: "聊天外观",
   visualGuideline: "视觉指引",
   streamEffect: "流式动效",
   extensionConfig: "扩展设置",

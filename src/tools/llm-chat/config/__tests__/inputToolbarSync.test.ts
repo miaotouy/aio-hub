@@ -54,47 +54,38 @@ describe("input toolbar shared settings", () => {
       expect(second.settings.value.uiPreferences.inputToolbar).toEqual(layout);
     }
   });
-  it("preserves removed state images and composition overrides across a full draft save and a second window", async () => {
+  it("propagates a removed variant and active preset across windows without reviving old images", async () => {
     const { first, second } = fixture();
-    const composition = {
-      x: 0,
-      y: 0,
-      scale: 100,
-      opacity: 100,
-      fade: 0,
-      align: "center",
-      vertical: "bottom",
-    } as const;
     await first.updateSettings({
       uiPreferences: {
-        sidebarPortraits: {
-          agent: {
-            ...composition,
-            order: "bottom",
-            height: 40,
-            images: { idle: "default", reply: "reply" },
-            compositions: { reply: { ...composition, x: 50 } },
-          },
+        chatAppearance: {
+          activeId: "day",
+          profiles: [
+            {
+              id: "day",
+              name: "Day",
+              layers: [
+                {
+                  id: "sky",
+                  name: "Sky",
+                  slot: "area.background",
+                  source: "preset://local/sky.png",
+                  variants: { reply: { source: "preset://local/cloud.png" } },
+                },
+              ],
+            },
+          ],
         },
       },
     });
     await second.loadSettings();
     const draft = structuredClone(toRaw(second.settings.value));
-    const portrait = draft.uiPreferences.sidebarPortraits.agent;
-    delete portrait.images.reply;
-    delete portrait.compositions?.reply;
+    const book = draft.uiPreferences.chatAppearance!;
+    delete book.profiles[0].layers[0].variants?.reply;
+    book.activeId = "chat-snow";
     await second.saveDraft(draft, second.revision.value!);
     await first.refresh();
-    expect(
-      first.settings.value.uiPreferences.sidebarPortraits.agent
-    ).toMatchObject({ images: { idle: "default" }, height: 40 });
-    expect(
-      first.settings.value.uiPreferences.sidebarPortraits.agent.images.reply
-    ).toBeUndefined();
-    expect(
-      first.settings.value.uiPreferences.sidebarPortraits.agent.compositions
-        ?.reply
-    ).toBeUndefined();
+    expect(first.settings.value.uiPreferences.chatAppearance).toEqual(book);
   });
   it("rejects an old form version even after its window has observed another edit", async () => {
     const { first, second } = fixture();

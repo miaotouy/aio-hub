@@ -229,6 +229,9 @@ export class AgentImports {
       readAgentSchemaVersion(config);
       const exchange = readAgentAssetExchange(config);
       clearExchangeMetadata(config);
+      // 外部包的 CSS 能加载远端资源、遮挡控件。保留作者源码，由用户在外观页确认启用。
+      if (config.chatAppearance)
+        config.chatAppearance = { ...config.chatAppearance, disabled: true };
       // 包内条目属于来源角色；确认与目标角色的本地素材相同时再沿用本地身份。
       const oldEntryIds = config.assets?.map((asset) => asset.entryId);
       for (const asset of config.assets ?? []) asset.entryId = randomUUID();

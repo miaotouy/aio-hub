@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import {
   ref,
@@ -52,6 +53,7 @@ import FlowTreeGraph from "./conversation-tree-graph/flow/FlowTreeGraph.vue";
 import ChatSearchPanel from "./search/ChatSearchPanel.vue";
 import ShareScreenshotDialog from "./screenshot/ShareScreenshotDialog.vue";
 // 获取智能体和模型信息
+import { useChatContentWidth } from "../composables/ui/useChatAreaLayout";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../stores/llmChatStore";
@@ -294,17 +296,7 @@ const handleCompleteInput = (
 ) => emit("complete-input", content, options);
 
 // ----- 内容宽度限制样式 -----
-const contentWidthStyle = computed(() => {
-  if (!settings.value.uiPreferences.enableContentWidthLimit) {
-    return {};
-  }
-  const maxWidth = settings.value.uiPreferences.contentMaxWidth ?? 800;
-  return {
-    width: "100%",
-    maxWidth: `var(--chat-content-max-width, ${maxWidth}px)`,
-    alignSelf: "center",
-  };
-});
+const contentWidthStyle = useChatContentWidth();
 
 // ----- MessageNavigator 相关 -----
 // 获取滚动容器引用
@@ -482,6 +474,8 @@ defineExpose({
     <div class="main-content">
       <!-- 对话内容区 -->
       <div class="chat-content" :class="{ 'has-child-session': fullChild }">
+        <AppearanceSlot name="area.background" />
+        <AppearanceSlot name="area.foreground" />
         <ChatAreaHeader
           ref="chatAreaHeaderRef"
           :is-detached="props.isDetached"
@@ -520,6 +514,8 @@ defineExpose({
           @choose="ensureChatEntryReady({ promptForModel: true })"
         />
         <div v-else class="message-list-wrapper chat-transcript">
+          <AppearanceSlot name="transcript.background" />
+          <AppearanceSlot name="transcript.foreground" />
           <!-- 根据 viewMode 动态渲染不同的视图 -->
           <template v-if="viewMode === 'linear'">
             <!-- 消息列表 -->
@@ -655,6 +651,7 @@ defineExpose({
   </div>
 </template>
 
+<style scoped src="./chatAreaLayout.css"></style>
 <style scoped>
 .has-child-session {
   --chat-message-top-space: 24px;
@@ -716,49 +713,6 @@ defineExpose({
 
 .main-content {
   overflow: hidden;
-}
-
-/* 消息列表容器 - 弹性增长，占据所有剩余空间 */
-.message-list-wrapper {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0%; /* 强制 flex-basis 为 0 */
-  min-height: 0;
-  height: 0; /* 确保在 flex 布局中高度被严格限制 */
-  overflow: hidden; /* 防止内容溢出 */
-  /* 布局隔离：防止内部滚动传播到上层容器 */
-  overscroll-behavior: contain;
-  contain: size layout style;
-}
-
-/* 使用伪元素叠加层实现顶部渐隐，避免 mask 与 backdrop-filter 冲突 */
-.message-list-wrapper::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--chat-transcript-fade, 60px);
-  /* 关键：从 var(--card-bg) 开始渐变，它本身就包含了UI透明度 */
-  background: linear-gradient(to bottom, var(--card-bg) 20%, transparent 100%);
-  pointer-events: none; /* 允许鼠标事件穿透 */
-  z-index: 2; /* 确保在消息列表内容之上 */
-}
-
-.chat-content {
-  flex-direction: column;
-  container: chat-content / inline-size;
-  padding: 0 var(--chat-gutter, 12px) var(--chat-bottom-space, 12px);
-  /* overflow: hidden; */ /* 解除限制，让 MessageList 可以滚动 */
-}
-
-/* MessageInput 两侧边距，增强层次感 */
-.chat-message-input {
-  margin-inline: var(--chat-input-inset, 8px);
-  padding-left: 8px;
-  padding-right: 8px;
-  flex-shrink: 0; /* 关键：防止输入框被压缩 */
 }
 
 .conversation-tree-graph-box {

@@ -4,6 +4,31 @@
 
 ---
 
+## 聊天外观与图层
+
+打开聊天顶栏的「聊天设置 → 聊天外观」，选择「初雪来信」，点击「管理预设」。拖动积雪厚度、雪点强度或月光亮度，系统会创建可编辑副本。要直接改内置代码，先点击「复制」，再打开「预设 CSS」。完成后点「应用」，聊天设置会自动保存。
+
+右键聊天顶栏的角色名，选择「编辑聊天外观…」。**方案 CSS** 只用于当前方案，**通用 CSS** 在这个角色的所有已启用方案中生效。三段样式按预设、方案、角色通用的顺序加载。选择器权重也会影响结果。预览沿用你的消息布局、工具栏顺序和用量显示方式。会话、消息和用量是示例数据。可以直接拖动图层调整位置，用滚轮缩放。
+
+例如，把下面的样式放进「方案 CSS」，在输入框上沿铺雪，同时只在角色思考时给消息视口染色：
+
+```css
+[data-slot="input.top"]::before {
+  content: "";
+  position: absolute;
+  inset: -12px 6px auto;
+  height: 16px;
+  background: url("preset://chat-snow/snowbank.svg") center / 100% 100% no-repeat;
+}
+[data-slot="transcript.background"][data-activity="thinking"] {
+  background: linear-gradient(transparent, #829dd32e);
+}
+```
+
+- 用 `[data-slot="area.background"]` 定位对话背景，`[data-slot="pane.start.bottom"]` 定位右侧起始页下方。每个位置可放多层。选中图层后，CSS 编辑器下方会显示对应的 `[data-layer="…"]` 选择器。
+- 角色图片可写成 `url("agent-asset://self/portraits/reading")`，把后两段换成角色已有的分组和图片 ID。导入的外观默认停用，请确认来源后再启用，CSS 可以加载外部图片。
+- 聊天区外的标题栏、弹出菜单和其他应用页面用下方的全局「样式覆盖」调整。已经在全局套用了同一套聊天主题时，可先关闭那份全局样式，避免两份规则叠加。
+
 ## 快速开始
 
 1. 点击标题栏右侧的 ⚙️ 图标进入设置。
@@ -264,9 +289,9 @@ AIO Hub 基于现代 CSS 变量（CSS Variables）构建，你可以通过覆盖
 | 目标 | 选择器与用法 |
 | --- | --- |
 | 工作区 | `.chat-workspace[data-pane="split"]` 选中左右并排的工作区；`overlay` 表示浮层，`closed` 表示收起。用 `--chat-gutter` 调整聊天两侧留白。 |
-| 左侧导航 | `.chat-nav-tab[data-active="true"]` 选中当前标签。`.chat-nav-page[data-page="sessions"]` 和 `[data-page="agents"]` 分别对应会话和智能体，内部可定位 `.chat-nav-toolbar`、`.chat-nav-search` 和 `.chat-nav-list`。 |
+| 左侧导航 | 在 `.chat-nav` 上设置 `--chat-nav-bg` 可更改整栏底色，`nav.background` 用来放背景图层。`.chat-nav-tab[data-active="true"]` 选中当前标签。`.chat-nav-page[data-page="sessions"]` 和 `[data-page="agents"]` 分别对应会话和智能体，内部可定位 `.chat-nav-toolbar`、`.chat-nav-search` 和 `.chat-nav-list`。 |
 | 列表项 | `.chat-nav-item[data-selected="true"]` 选中当前项。会话还可按 `data-depth`、`data-running`、`data-favorite` 区分。标题、统计和操作区分别是 `.chat-nav-title`、`.chat-nav-meta` 和 `.chat-nav-item-actions`。请在列表项内部排版，外层负责滚动定位。 |
-| 右侧功能区 | `.chat-pane-toolbar`、`.chat-pane-tab` 和 `.chat-pane-panel` 对应工具栏、标签和面板。用 `.chat-pane-entry[data-view="tasks"]` 定位后台任务入口，`.chat-pane-portrait` 定位立绘。 |
+| 右侧功能区 | `.chat-pane-toolbar`、`.chat-pane-tab` 和 `.chat-pane-panel` 对应工具栏、标签和面板。用 `.chat-pane-entry[data-view="tasks"]` 定位后台任务入口，`[data-slot="pane.start.bottom"] .chat-layer` 定位起始页下方的立绘。 |
 | 消息导航与搜索 | `.chat-navigator-point` 选中导航点，`.chat-scroll-action[data-action="scroll-to-bottom"]` 选中跳到底部的按钮；`.chat-search-result[data-selected="true"]` 选中当前搜索结果。 |
 | 思考、工具与审批 | `.chat-message-thinking`、`.chat-message-process[data-state="expanded"]`、`.chat-message-tool-args`、`.chat-message-tool-result` 和 `.chat-approval-item` 分别定位思考、展开的过程、参数、结果与审批项。 |
 

@@ -1,6 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { useChatAppearance } from "@/appearance/useChatAppearance";
 import { ref, computed, provide, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
@@ -17,6 +18,7 @@ defineOptions({ inheritAttrs: false });
 const props = withDefaults(defineProps<{ isDetached?: boolean }>(), {
   isDetached: false,
 });
+const appearance = props.isDetached ? useChatAppearance(true) : undefined;
 const logger = createModuleLogger("ChatWorkspace");
 const errorHandler = createModuleErrorHandler("ChatWorkspace");
 const { settings } = useChatSettings();
@@ -147,6 +149,7 @@ const handleDetach = async () => {
   <div
     ref="containerRef"
     class="chat-workspace"
+    v-bind="appearance ?? {}"
     :data-detached="isDetached"
     :data-pane="paneVisible ? (canSplit ? 'split' : 'overlay') : 'closed'"
     :class="{ 'detached-mode': isDetached }"

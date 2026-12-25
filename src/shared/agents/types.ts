@@ -440,6 +440,8 @@ export interface AgentBaseConfig {
    * 用于自定义该智能体回复的 Markdown 样式
    */
   richTextStyleOptions?: RichTextRendererStyleOptions;
+  /** 角色自己的 Chat 外观与当前方案。 */
+  chatAppearance?: import("../chat/appearance").AppearanceBook;
 
   /** 流式文字特效；省略或 inherit 时跟随聊天全局设置。 */
   streamEffect?:

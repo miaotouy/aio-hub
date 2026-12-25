@@ -1200,46 +1200,8 @@ defineExpose({
   </div>
 </template>
 
+<style scoped src="./messageListLayout.css"></style>
 <style scoped>
-.message-list-container.has-navigator .message-list {
-  padding-right: 56px;
-}
-
-.message-list-container {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.message-list {
-  flex: 1 1 0%; /* 强制 flex-basis 为 0，防止内容反向撑开 */
-  height: 0; /* 配合 flex: 1，确保高度完全受父级支配 */
-  overflow-y: auto;
-  /* 阅读历史时由浏览器抵消屏外消息从占位高度到真实高度的变化。
-   * 底部跟随与分支定位期间通过内联样式接管滚动。 */
-  overflow-anchor: auto;
-  /* 彻底阻断滚动链传播，防止滚动溢出到 App 容器 */
-  overscroll-behavior: contain;
-  /* 渲染隔离：size 确保内容高度变化不触发父级重排，layout 和 paint 提升渲染性能 */
-  contain: size layout paint;
-  /* 为末条消息下方的浮层操作栏保留完整空间。 */
-  --message-list-bottom-space: 64px;
-  padding: var(--chat-message-top-space, 120px) 20px
-    var(--message-list-bottom-space) 28px;
-}
-
-.messages-container {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.messages-container.continuous-flow {
-  gap: 0;
-}
-
 /*
  * 整行消息使用 content-visibility 开启虚拟渲染，绘制边界覆盖外置操作栏。
  * 在 Vite 8 / Lightning CSS 环境下，确保这些现代属性不被误删或优化掉

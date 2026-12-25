@@ -98,6 +98,9 @@ const views = {
   "interaction.rendering": sectionView(
     () => import("./sections/OutputDisplaySection.vue")
   ),
+  "interaction.appearance": sectionView(
+    () => import("./sections/ChatAppearanceSection.vue")
+  ),
   "interaction.visual": sectionView(
     () => import("./components/VisualGuidelineEditor.vue")
   ),

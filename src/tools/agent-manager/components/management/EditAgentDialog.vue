@@ -137,6 +137,7 @@ const defaultFormState = {
   parameters: { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS } as LlmParameters,
   streamEffect: "inherit" as NonNullable<ChatAgent["streamEffect"]>,
   toolDisplay: {},
+  chatAppearance: undefined as ChatAgent["chatAppearance"],
   visualGuideline: "",
   llmThinkRules: [] as LlmThinkRule[], // LLM 思考块规则配置
   richTextStyleOptions: {} as RichTextRendererStyleOptions, // 富文本样式配置
@@ -396,6 +397,7 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     )
       ? editorCopy(editForm.toolDisplay)
       : undefined,
+    chatAppearance: editForm.chatAppearance,
     visualGuideline: editForm.visualGuideline || undefined,
     llmThinkRules: editForm.llmThinkRules,
     richTextStyleOptions: editForm.richTextStyleOptions,

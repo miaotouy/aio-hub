@@ -71,6 +71,7 @@ export const agentFields = {
   streamEffect: "preferences",
   toolDisplay: "preferences",
   defaultToolCallCollapsed: "preferences",
+  chatAppearance: "preferences",
   visualGuideline: "preferences",
   variableConfig: "preferences",
   recallConfig: "retrieval",

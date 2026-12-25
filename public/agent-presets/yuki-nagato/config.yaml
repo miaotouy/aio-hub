@@ -86,6 +86,99 @@ assets:
     path: /agent-presets/yuki-nagato/assets/bookmark.webp
     description: 拿着蓝色书签，露出一点笑意。
 
+chatAppearance:
+  activeId: everyday
+  profiles:
+    - id: everyday
+      name: 日常
+      base: follow
+      layers:
+        - id: yuki-reading
+          name: 抱书的长门
+          source: agent-asset://self/portraits/reading
+          slot: pane.start.bottom
+          align: center
+          vertical: bottom
+          extent: 48
+    - id: literature-club
+      name: 文艺部
+      base: none
+      layers:
+        - id: yuki-club-window
+          name: 文艺部的窗边
+          source: agent-asset://self/scenes/club
+          slot: area.background
+          align: center
+          vertical: center
+          fit: cover
+          opacity: 34
+          variants:
+            dark: { opacity: 24 }
+        - id: yuki-club-portrait
+          name: 窗边的长门
+          source: agent-asset://self/portraits/reading
+          slot: area.background
+          align: right
+          vertical: bottom
+          width: clamp(128px, 30%, 360px)
+          height: 72%
+          insetX: -3%
+          insetY: -8%
+          opacity: 76
+          variants:
+            thinking: { source: 'agent-asset://self/stickers/book' }
+            tool: { source: 'agent-asset://self/stickers/insight' }
+            reply: { source: 'agent-asset://self/stickers/nod' }
+            error: { source: 'agent-asset://self/stickers/puzzled' }
+            narrow: { width: '34%', height: '48%', opacity: 38 }
+      css: |-
+        .chat-content {
+          --chat-topbar-position: relative;
+          --chat-topbar-mask: none;
+          --chat-topbar-bg: transparent;
+          --chat-transcript-fade: 0px;
+          --chat-message-top-space: 16px;
+        }
+        .chat-area-background {
+          background: radial-gradient(ellipse at 84% 48%, light-dark(#f3dabe, #654136), transparent 62%);
+        }
+        @container chat-content (min-width: 720px) {
+          .chat-transcript { margin-right: min(25cqi, 320px); }
+        }
+        .chat-transcript-background::before {
+          content: "";
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(
+            90deg,
+            color-mix(in srgb, var(--card-bg) 84%, transparent),
+            transparent 82%
+          );
+        }
+        .chat-layer[data-layer="yuki-club-window"] {
+          filter: saturate(0.75) blur(4px);
+          mask-image: linear-gradient(90deg, black 45%, transparent 75%);
+        }
+        .chat-pane-background {
+          background: linear-gradient(
+            160deg,
+            color-mix(in srgb, light-dark(#b77a43, #a67b58) 14%, transparent),
+            transparent 70%
+          );
+        }
+        :is(.chat-message-row, .chat-message-group) {
+          --chat-message-bg: color-mix(
+            in srgb,
+            light-dark(#fff4e4, #3e2d28) 28%,
+            var(--card-bg)
+          );
+          --chat-message-border-color: light-dark(#a36a3d40, #e5b08845);
+        }
+        .chat-input {
+          --chat-input-border-color: light-dark(#a36a3d55, #e5b08855);
+          --chat-input-focus-color: light-dark(#9a5930, #e8ba8e);
+        }
+
 displayPresetCount: 0
 defaultGreetingId: yuki-nagato-arrival
 greetings:

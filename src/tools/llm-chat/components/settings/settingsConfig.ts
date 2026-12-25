@@ -35,18 +35,22 @@ import {
   Network,
   Zap,
   LayoutTemplate,
+  Layers,
 } from "lucide-vue-next";
 import { RecallIcon, WorldbookIcon } from "@aiohub/tool-icons";
 import type { SettingsSection } from "./settings-types";
 import type { ChatSettings } from "../../../../shared/chat/types/settings";
 import { availableVersions } from "@/tools/rich-text-renderer/stores/store";
-import PortraitSettings from "./PortraitSettings.vue";
+import AppearanceLink from "./AppearanceLink.vue";
 import MessageLayoutControl from "./MessageLayoutControl.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_SETTINGS } from "../../../../shared/chat/default-settings";
 import { useOcrExtensions } from "@/tools/smart-ocr/platform";
 import type { OcrExtension } from "@/shared/ocr/platform";
 
+const ChatAppearanceSettings = defineAsyncComponent(
+  () => import("./ChatAppearanceSettings.vue")
+);
 const RetryStatusCodesEditor = defineAsyncComponent(
   () => import("./RetryStatusCodesEditor.vue")
 );
@@ -506,14 +510,28 @@ export const settingsConfig: SettingsSection[] = [
         hint: "窗口变窄时，选择器会自动回到聊天顶栏。",
         keywords: "窗口 标题栏 智能体 模型 选择器",
       },
+    ],
+  },
+  {
+    title: "聊天外观",
+    icon: Layers,
+    items: [
       {
-        id: "sidebarPortraits",
-        label: "侧栏立绘",
-        component: PortraitSettings,
-        modelPath: "uiPreferences.sidebarPortraits",
-        hint: "为当前角色选择图片。思考、执行工具、回复和请求失败时可单独选图，留空沿用默认立绘。",
+        id: "chatAppearance",
+        label: "全局聊天预设",
+        component: ChatAppearanceSettings,
+        modelPath: "uiPreferences.chatAppearance",
+        hint: "切换后，所有跟随全局的角色都会使用这套预设。",
         keywords:
-          "工作区 侧栏 立绘 角色状态 默认 思考 执行工具 回复 请求失败 图片 操作区 顺序 位置 大小 对齐 构图 高度 缩放 水平偏移 垂直偏移 不透明度 下缘渐隐",
+          "主题 背景 图片 图层 装饰 位置 对齐 构图 缩放 偏移 不透明度 渐隐 CSS 初雪来信 夜航电台 海岸手记",
+      },
+      {
+        id: "agentAppearance",
+        label: "当前角色",
+        component: AppearanceLink,
+        modelPath: "",
+        hint: "为当前角色指定预设、设置立绘或编写专属 CSS。",
+        keywords: "智能体 Agent 侧栏 立绘 角色状态 方案 跟随全局 独立外观",
       },
     ],
   },

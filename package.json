@@ -180,6 +180,7 @@
     "@codemirror/search": "^6.6.0",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
+    "@csstools/css-tokenizer": "^4.0.3",
     "@element-plus/icons-vue": "^2.3.2",
     "@guolao/vue-monaco-editor": "^1.5.5",
     "@iconify-json/lucide": "^1.2.74",

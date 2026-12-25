@@ -1,10 +1,12 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { VueDraggableNext } from "vue-draggable-next";
-import { Home, Plus, X, PanelRightClose, GripVertical } from "lucide-vue-next";
+import ChatPaneToolbar from "./ChatPaneToolbar.vue";
+import { X, GripVertical } from "lucide-vue-next";
 import { useResizable } from "@/composables/useResizable";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
 import {
@@ -151,18 +153,15 @@ function navigateTabs(event: KeyboardEvent, index: number) {
       aria-orientation="vertical"
       @mousedown="startPaneResize"
     />
-    <header class="pane-toolbar chat-pane-toolbar">
-      <button
-        type="button"
-        class="icon-button chat-pane-tool"
-        data-action-id="home"
-        aria-label="功能起始页"
-        :aria-pressed="workspace.activeView.value === 'start'"
-        title="功能起始页"
-        @click="workspace.showStartPage"
-      >
-        <Home :size="16" />
-      </button>
+    <AppearanceSlot name="pane.background" />
+    <AppearanceSlot name="pane.top" />
+    <AppearanceSlot name="pane.bottom" />
+    <AppearanceSlot name="pane.foreground" />
+    <ChatPaneToolbar
+      :at-start="workspace.activeView.value === 'start'"
+      @home="workspace.showStartPage"
+      @collapse="workspace.setExpanded(false)"
+    >
       <div
         class="tabs-scroll chat-pane-tabs-scroll"
         role="tablist"
@@ -217,27 +216,7 @@ function navigateTabs(event: KeyboardEvent, index: number) {
           </div>
         </VueDraggableNext>
       </div>
-      <button
-        type="button"
-        class="icon-button chat-pane-tool"
-        data-action-id="add"
-        aria-label="打开功能"
-        title="打开功能"
-        @click="workspace.showStartPage"
-      >
-        <Plus :size="16" />
-      </button>
-      <button
-        type="button"
-        class="icon-button chat-pane-tool"
-        data-action-id="collapse"
-        aria-label="收起功能区"
-        title="收起功能区"
-        @click="workspace.setExpanded(false)"
-      >
-        <PanelRightClose :size="16" />
-      </button>
-    </header>
+    </ChatPaneToolbar>
     <div ref="body" class="pane-body chat-pane-body">
       <ChatSidePaneStartPage v-show="workspace.activeView.value === 'start'" />
       <template v-for="type in sharedPanelTypes" :key="type">
@@ -317,20 +296,6 @@ function navigateTabs(event: KeyboardEvent, index: number) {
   z-index: 20;
   box-shadow: var(--chat-pane-overlay-shadow, var(--el-box-shadow-light));
 }
-.chat-pane-toolbar {
-  height: var(--chat-pane-toolbar-height, 44px);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--chat-pane-toolbar-gap, 3px);
-  padding: var(--chat-pane-toolbar-padding, 0 6px);
-  background: var(--chat-pane-toolbar-bg, transparent);
-  border-bottom: var(
-    --chat-pane-toolbar-border,
-    var(--border-width) solid var(--border-color)
-  );
-  border-radius: var(--chat-pane-toolbar-radius, 0);
-}
 button {
   font: inherit;
   cursor: pointer;
@@ -341,21 +306,6 @@ button {
 button:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: -2px;
-}
-.chat-pane-tool {
-  width: var(--chat-pane-tool-width, 28px);
-  height: var(--chat-pane-tool-height, 28px);
-  color: var(--chat-pane-tool-color, var(--text-color-light));
-  background: var(--chat-pane-tool-bg, transparent);
-  border-radius: var(--chat-pane-tool-radius, 5px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.chat-pane-tool:where(:hover, [aria-pressed="true"]) {
-  background: var(--chat-pane-tool-active-bg, var(--hover-bg));
-  color: var(--chat-pane-tool-active-color, var(--primary-color));
 }
 .chat-pane-tabs-scroll {
   flex: 1;

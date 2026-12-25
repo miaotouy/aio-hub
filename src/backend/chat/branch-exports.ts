@@ -25,6 +25,7 @@ import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import {
   EXPORT_MESSAGE_ROLES,
+  validExportNodeIds,
   STEP_MODES,
 } from "../../shared/chat/export-roles";
 import { isEntityId } from "../../shared/runtime/entity-id";
@@ -134,8 +135,9 @@ function previewCommand(value: unknown): BranchPreviewCommand {
   const o = value.options;
   if (
     Object.keys(o).some(
-      (k) => !["roles", "range", "stepMode", ...flags].includes(k)
+      (k) => !["roles", "nodeIds", "range", "stepMode", ...flags].includes(k)
     ) ||
+    !validExportNodeIds(o.nodeIds) ||
     (o.stepMode !== undefined &&
       !STEP_MODES.some((mode) => mode === o.stepMode)) ||
     flags.some((k) => o[k] !== undefined && typeof o[k] !== "boolean") ||

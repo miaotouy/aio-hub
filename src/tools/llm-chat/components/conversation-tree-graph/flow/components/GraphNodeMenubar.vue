@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ref, computed, watch } from "vue";
 import {
@@ -75,7 +76,7 @@ interface Emits {
   ): void;
   (e: "create-branch"): void;
   (e: "interaction-active-change", active: boolean): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", picks?: ScreenshotSelection): void;
 }
 
 const props = defineProps<Props>();
@@ -435,7 +436,7 @@ const handleSelectModelAndRegenerate = async () => {
       :session="store.currentSessionDetail"
       :session-index="store.currentSession"
       :message-id="props.messageId"
-      @screenshot="emit('screenshot')"
+      @screenshot="emit('screenshot', $event)"
     />
 
     <!-- 数据编辑对话框 -->

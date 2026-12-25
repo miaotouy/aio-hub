@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import {
   ref,
   shallowRef,
@@ -806,7 +807,7 @@ async function changeBranch(
 }
 
 interface ListEmits {
-  (e: "screenshot", messageId: string): void;
+  (e: "screenshot", messageId: string, picks?: ScreenshotSelection): void;
 }
 const emit = defineEmits<ListEmits>();
 
@@ -889,7 +890,7 @@ function createMessageActions(msg: ChatMessageNode) {
     },
     "reparse-tools": (options: Parameters<typeof handleReparseTools>[1]) =>
       handleReparseTools(msg.id, options),
-    screenshot: () => emit("screenshot", msg.id),
+    screenshot: (picks?: ScreenshotSelection) => emit("screenshot", msg.id, picks),
     "compress-to-here": () => {
       if (
         isSessionReadOnly.value ||

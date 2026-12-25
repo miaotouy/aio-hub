@@ -286,7 +286,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
     if (includePreset) {
       const presets = projectReadingSteps(
         presetMessages.map(materializePresetMessage),
-        options,
+        { ...options, nodeIds: undefined },
         options.signal
       );
       presetMessages = presets.visible;
@@ -651,7 +651,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
       const [start, end] = options.range;
       messagePath = messagePath.slice(start - 1, end);
     }
-    messagePath = filterExportMessages(messagePath, options.roles);
+    const ids = options.nodeIds && new Set(options.nodeIds);
+    messagePath = filterExportMessages(messagePath, options.roles, ids);
 
     interface ExportMessage {
       role: string;
@@ -838,42 +839,11 @@ export function createBranchReader(ports: BranchReadingPorts) {
     nodeId: string,
     options: BranchReadingOptions = {}
   ): string => {
-    const branchNodes: Record<string, ChatMessageNode> = {};
-    let currentId: string | null = nodeId;
-    const sessionNodes = detail.nodes;
-
-    while (currentId !== null && sessionNodes) {
-      const node: ChatMessageNode | undefined = sessionNodes[currentId];
-      if (node) {
-        branchNodes[currentId] = node;
-      }
-      currentId = node ? node.parentId : null;
-    }
-
-    // 处理 Raw 格式的范围过滤
-    let finalNodes = branchNodes;
-    if (options.range) {
-      const [start, end] = options.range;
-      // 将节点按回溯顺序排列（从根到叶子的顺序）
-      const nodeIds: string[] = [];
-      let cid: string | null = nodeId;
-      while (cid && detail.nodes[cid]) {
-        nodeIds.unshift(cid);
-        const node: ChatMessageNode = detail.nodes[cid];
-        cid = node.parentId;
-      }
-
-      // 排除根节点
-      const messageNodeIds = nodeIds.filter((id) => id !== detail.rootNodeId);
-      const slicedIds = new Set(messageNodeIds.slice(start - 1, end));
-
-      finalNodes = {};
-      Object.entries(branchNodes).forEach(([id, node]) => {
-        if (slicedIds.has(id)) {
-          finalNodes[id] = node;
-        }
-      });
-    }
+    let path = getBranchExportPath(detail, nodeId, true);
+    if (options.range)
+      path = path.slice(options.range[0] - 1, options.range[1]);
+    const ids = options.nodeIds && new Set(options.nodeIds);
+    const selected = filterExportMessages(path, options.roles, ids);
 
     const rawBranchData = {
       index: portableSessionPart(index),
@@ -881,8 +851,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
         filterSessionExportReasoning(
           filterSessionExportRoles(
             detail,
-            options.roles,
-            new Set(Object.keys(finalNodes))
+            undefined,
+            new Set(selected.map((node) => node.id))
           ),
           options.includeReasoning
         )

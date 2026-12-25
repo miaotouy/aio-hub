@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { getMessageText } from "../../../../shared/chat/content";
 import { writeClipboardText } from "@/platform";
 
@@ -111,7 +112,7 @@ interface Emits {
     e: "reparse-tools",
     options?: { modelId?: string; profileId?: string }
   ): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", picks?: ScreenshotSelection): void;
   (e: "compress-to-here"): void;
 }
 
@@ -843,7 +844,7 @@ const invoke = (action: ToolbarAction) => {
       :session="scopedSessionDetail"
       :session-index="scopedSessionIndex"
       :message-id="props.message.id"
-      @screenshot="emit('screenshot')"
+      @screenshot="emit('screenshot', $event)"
     />
 
     <!-- 数据编辑对话框 -->

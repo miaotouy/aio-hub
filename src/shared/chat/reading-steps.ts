@@ -22,6 +22,27 @@ function stepKind(node: ChatMessageNode) {
   if (getMessageReasoning(node).trim()) return "reasoning";
 }
 
+function keepStep(
+  step: ReturnType<typeof stepKind>,
+  mode: SessionReadingOptions["stepMode"],
+  includeReasoning = true
+) {
+  return (
+    !step || (mode !== "omit" && (step !== "reasoning" || includeReasoning))
+  );
+}
+
+/** The picker lists individual source rows even when the reader folds them into a group. */
+export function includesReadingStep(
+  node: ChatMessageNode,
+  mode: SessionReadingOptions["stepMode"],
+  includeReasoning = true
+) {
+  if (!mode || mode === "full" || (mode !== "omit" && includeReasoning))
+    return true;
+  return keepStep(stepKind(node), mode, includeReasoning);
+}
+
 /** Consume the original order before role filtering. An excluded interjection still ends a run. */
 export function projectReadingSteps(
   nodes: Iterable<ChatMessageNode>,
@@ -34,6 +55,7 @@ export function projectReadingSteps(
     ? "full"
     : readingStepMode(options.stepMode, text);
   const visible: ChatMessageNode[] = [];
+  const ids = options.nodeIds && new Set(options.nodeIds);
 
   const groups = new Map<ChatMessageNode, ReadingGroup>();
   let members: ChatMessageNode[] = [];
@@ -61,15 +83,14 @@ export function projectReadingSteps(
       flush();
       continue;
     }
-    const selected = !options.roles || options.roles.includes(node.role);
+    const selected =
+      (!ids || ids.has(node.id)) &&
+      (!options.roles || options.roles.includes(node.role));
     const step = mode !== "full" && stepKind(node);
     if (!step) flush();
     if (selected) {
       if (!step) visible.push(node);
-      else if (
-        mode !== "omit" &&
-        (options.includeReasoning !== false || step !== "reasoning")
-      )
+      else if (keepStep(step, mode, options.includeReasoning))
         members.push(node);
     }
     if (treeHidden && node.childrenIds.length !== 1) flush();

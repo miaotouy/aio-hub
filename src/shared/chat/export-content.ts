@@ -34,6 +34,39 @@ export function getBranchExportPath(
   );
 }
 
+/** Match the reading order, including branch boundaries, in the picker and the reader. */
+export function getSessionExportTree(
+  detail: ChatSessionDetail,
+  includeHidden = false
+) {
+  // 收集全树中所有被压缩隐藏的节点 ID
+  const allHiddenNodeIds = new Set<string>();
+  if (!includeHidden)
+    Object.values(detail.nodes).forEach((node) => {
+      if (
+        node.metadata?.isCompressionNode &&
+        node.metadata.compressedNodeIds &&
+        node.isEnabled !== false
+      ) {
+        node.metadata.compressedNodeIds.forEach((id) =>
+          allHiddenNodeIds.add(id)
+        );
+      }
+    });
+
+  function* orderedNodes() {
+    const pending = [detail.rootNodeId];
+    while (pending.length) {
+      const node = detail.nodes[pending.pop()!];
+      if (!node) continue;
+      if (node.id !== detail.rootNodeId) yield node;
+      for (let i = node.childrenIds.length - 1; i >= 0; i--)
+        pending.push(node.childrenIds[i]);
+    }
+  }
+  return { orderedNodes, allHiddenNodeIds };
+}
+
 /** Work on a copy so export preferences never alter saved or undoable messages. */
 export function filterSessionExportReasoning(
   detail: ChatSessionDetail,

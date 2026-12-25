@@ -23,9 +23,9 @@
           >正在生成预览…</span
         >
         <span v-else-if="!error && !content" class="preview-stats" role="status"
-          >没有可导出的正文，请调整筛选条件</span
+          >请先选择要导出的消息</span
         >
-        <span v-else class="preview-stats">{{ previewStats }}</span>
+        <span v-else-if="!error" class="preview-stats">{{ previewStats }}</span>
       </div>
       <div class="header-actions">
         <el-button-group>
@@ -63,7 +63,12 @@
       <span>{{ error }}</span>
       <el-button size="small" @click="emit('retry')">重试</el-button>
     </div>
-    <div class="preview-content" :aria-busy="loading">
+    <div
+      v-if="content || loading"
+      v-show="content"
+      class="preview-content"
+      :aria-busy="loading"
+    >
       <RichTextRenderer
         v-if="format === 'markdown' && viewMode === 'preview'"
         :content="previewMarkdown"
@@ -147,8 +152,10 @@ const previewStats = computed(() => {
         ? "备份 JSON"
         : props.format === "text"
           ? "TXT"
-          : props.format.toUpperCase();
-  return `${lines} 行 · ${chars} 字符 · ${formatLabel} 格式`;
+          : props.format === "json"
+            ? "JSON"
+            : "Markdown";
+  return `${lines} 行 · ${chars} 字符 · ${formatLabel}`;
 });
 
 const handleCopy = () => {

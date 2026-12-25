@@ -18,6 +18,7 @@ import {
 import {
   filterSessionExportRoles,
   EXPORT_MESSAGE_ROLES,
+  validExportNodeIds,
   STEP_MODES,
 } from "../../shared/chat/export-roles";
 import { getEffectiveMessageCount } from "../../shared/chat/session-message-count";
@@ -100,8 +101,9 @@ function command(value: unknown): SessionPreviewCommand {
   ];
   if (
     Object.keys(options).some(
-      (k) => !["roles", "stepMode", ...flags].includes(k)
+      (k) => !["roles", "nodeIds", "stepMode", ...flags].includes(k)
     ) ||
+    !validExportNodeIds(options.nodeIds) ||
     (options.stepMode !== undefined &&
       !STEP_MODES.some((mode) => mode === options.stepMode)) ||
     flags.some(
@@ -166,7 +168,11 @@ export class SessionExports {
     const detail =
       input.format === "raw" || input.format === "json"
         ? filterSessionExportReasoning(
-            filterSessionExportRoles(saved.detail, input.options.roles),
+            filterSessionExportRoles(
+              saved.detail,
+              input.options.roles,
+              input.options.nodeIds && new Set(input.options.nodeIds)
+            ),
             input.options.includeReasoning
           )
         : saved.detail;

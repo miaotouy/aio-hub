@@ -798,13 +798,11 @@ function onBrandQrCodeUrlChange(v: string | number | null | undefined) {
 
 <style scoped>
 .left-panel {
-  width: 320px;
   flex-shrink: 0;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--card-bg);
   overflow: hidden;
-  overflow-y: auto;
 }
 
 /* ===== 配置 ===== */

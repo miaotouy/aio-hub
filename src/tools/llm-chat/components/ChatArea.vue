@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import {
@@ -119,12 +120,15 @@ const treeGraphRef = ref<InstanceType<typeof FlowTreeGraph>>();
 const screenshotDialogVisible = ref(false);
 const screenshotFocusMessageId = ref<string | undefined>(undefined);
 const screenshotMessages = shallowRef<ChatMessageNode[]>([]);
-const handleScreenshot = (messageId: string) => {
+const screenshotSelection = shallowRef<ScreenshotSelection>();
+const handleScreenshot = (messageId: string, picks?: ScreenshotSelection) => {
+  screenshotSelection.value = picks;
   const session = llmChatStore.currentSessionDetail;
   screenshotMessages.value =
-    session && !finalMessages.value.some((message) => message.id === messageId)
+    picks?.messages ??
+    (session && !finalMessages.value.some((message) => message.id === messageId)
       ? getBranchExportPath(session, messageId, true)
-      : finalMessages.value;
+      : finalMessages.value);
   screenshotFocusMessageId.value = messageId;
   screenshotDialogVisible.value = true;
 };
@@ -639,6 +643,7 @@ defineExpose({
       :session-index="llmChatStore.currentSession"
       :session-detail="llmChatStore.currentSessionDetail"
       :initial-focus-message-id="screenshotFocusMessageId"
+      :initial-selection="screenshotSelection"
       :llm-think-rules="stableLlmThinkRules"
       :rich-text-style-options="stableMessageStyleOptions"
       :user-rich-text-style-options="stableUserRichTextStyleOptions"

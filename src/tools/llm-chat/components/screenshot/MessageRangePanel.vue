@@ -1,301 +1,384 @@
-<!--
-  Copyright 2025-2026 miaotouy(Github@miaotouy)
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-      http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
--->
-
+<!-- Copyright 2026 miaotouy(Github@miaotouy) -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
-  <section class="top-panel">
-    <div class="range-row">
-      <div class="range-label">消息范围</div>
-      <el-slider
-        v-model="range"
-        range
-        :min="0"
-        :max="maxRange"
-        :step="1"
-        class="range-slider"
-        :show-tooltip="true"
-      />
-      <div class="range-inputs">
-        <el-input-number
-          v-model="range[0]"
-          :min="0"
-          :max="range[1]"
-          size="small"
-          controls-position="right"
-        />
-        <span class="range-separator">至</span>
-        <el-input-number
-          v-model="range[1]"
-          :min="range[0]"
-          :max="maxRange"
-          size="small"
-          controls-position="right"
-        />
-        <span class="range-total">/ 共 {{ total }} 条</span>
-      </div>
-    </div>
-
-    <div class="filter-row">
-      <el-button size="small" @click="selectAll">全选</el-button>
-      <el-button size="small" @click="clearAll">清空</el-button>
-      <el-button size="small" @click="selectOnlyUser">仅用户</el-button>
-      <el-button size="small" @click="selectOnlyAssistant">仅助手</el-button>
-      <div class="filter-spacer" />
-      <span class="filter-count">
-        已选 <strong>{{ selectedIds.size }}</strong> / {{ total }} 条
-      </span>
-      <el-button
-        size="small"
-        text
-        @click="fineListExpanded = !fineListExpanded"
+  <section class="message-picker" :class="{ compact }">
+    <div class="picker-heading">
+      <strong>{{ pipeline ? "消息角色" : "消息范围" }}</strong>
+      <span v-if="!pipeline" class="count" aria-live="polite"
+        >已选 <b>{{ selected.length }}</b> / {{ candidates.length }} 条</span
       >
-        <el-icon>
-          <component :is="fineListExpanded ? ChevronDown : ChevronRight" />
-        </el-icon>
-        精细列表
-      </el-button>
+      <span v-else class="count">范围由上下文管道决定</span>
+      <button class="action" type="button" @click="selectAll">全选</button>
+      <button
+        v-if="!pipeline"
+        class="action"
+        type="button"
+        @click="picked = new Set()"
+      >
+        清空
+      </button>
     </div>
-
-    <transition name="el-fade-in">
-      <div v-if="fineListExpanded" class="fine-list">
-        <div
-          v-for="msg in messages"
-          :key="msg.id"
-          class="fine-list-item"
-          :class="{ 'is-selected': selectedIds.has(msg.id) }"
-          @click="toggleMessageSelection(msg.id)"
+    <div class="filters" role="group" aria-label="消息角色">
+      <button
+        v-for="role in visibleRoles"
+        :key="role"
+        type="button"
+        class="role"
+        :class="{ unused: !pipeline && !counts[role] }"
+        :aria-pressed="roles.includes(role)"
+        @click="toggleRole(role)"
+      >
+        <Check v-if="roles.includes(role)" :size="13" />
+        {{ labels[role] }}
+        <span v-if="!pipeline">{{ counts[role] }}</span>
+      </button>
+    </div>
+    <template v-if="!pipeline">
+      <div v-if="candidates.length" class="interval">
+        <el-input-number
+          size="small"
+          aria-label="起始消息"
+          :model-value="range[0] || null"
+          :min="1"
+          :max="range[1] || candidates.length"
+          :precision="0"
+          controls-position="right"
+          @change="(v) => v && selection.selectRange([v, range[1] || v])"
+        />
+        <el-slider
+          v-if="candidates.length > 1"
+          :model-value="range[0] ? range : [1, 1]"
+          range
+          :min="1"
+          :max="candidates.length"
+          :class="{ empty: !selected.length }"
+          @change="setRange"
+        />
+        <span v-else class="single">至</span>
+        <el-input-number
+          size="small"
+          aria-label="结束消息"
+          :model-value="range[1] || null"
+          :min="range[0] || 1"
+          :max="candidates.length"
+          :precision="0"
+          controls-position="right"
+          @change="(v) => v && selection.selectRange([range[0] || v, v])"
+        />
+      </div>
+      <div v-else class="empty-state">当前筛选下没有消息</div>
+      <div class="shortcuts">
+        <button
+          class="action"
+          type="button"
+          @click="roles = [...EXPORT_MESSAGE_ROLES]"
         >
-          <el-checkbox
-            :model-value="selectedIds.has(msg.id)"
-            @click.stop="toggleMessageSelection(msg.id)"
-          />
-          <span class="fine-role" :class="`role-${msg.role}`">
-            {{
-              msg.role === "user"
-                ? "用户"
-                : msg.role === "assistant"
-                  ? "助手"
-                  : msg.role === "tool"
-                    ? "工具"
-                    : "系统"
-            }}
-          </span>
-          <el-tooltip
-            :content="getMessageText(msg)"
-            placement="top"
-            :show-after="500"
-          >
-            <span class="fine-summary">{{ getMessageSummary(msg) }}</span>
-          </el-tooltip>
+          全部角色
+        </button>
+        <button
+          v-for="role in quickRoles"
+          :key="role"
+          class="action"
+          type="button"
+          @click="roles = [role]"
+        >
+          仅{{ labels[role] }}
+        </button>
+        <button
+          class="action expand"
+          type="button"
+          :aria-expanded="expanded"
+          @click="expanded = !expanded"
+        >
+          逐条选择<span v-if="skipped">· 跳过 {{ skipped }} 条</span>
+          <ChevronDown :size="14" :class="{ open: expanded }" />
+        </button>
+      </div>
+      <div v-if="expanded" class="details">
+        <el-input
+          v-model="search"
+          clearable
+          size="small"
+          :prefix-icon="Search"
+          placeholder="搜索消息内容"
+        />
+        <div v-if="!matches.length" class="empty-state">没有匹配的消息</div>
+        <div v-else v-bind="containerProps" class="messages">
+          <div v-bind="wrapperProps">
+            <label
+              v-for="{ data } in list"
+              :key="data.message.id"
+              class="message"
+              :class="{ checked: !picked || picked.has(data.message.id) }"
+              :title="summary(data.message).slice(0, 500)"
+            >
+              <input
+                type="checkbox"
+                :checked="!picked || picked.has(data.message.id)"
+                @change="selection.toggle(data.message.id)"
+              />
+              <span class="number">{{ data.number }}</span>
+              <span class="author">{{ labels[data.message.role] }}</span>
+              <span class="excerpt">{{ summary(data.message) }}</span>
+            </label>
+          </div>
         </div>
       </div>
-    </transition>
+    </template>
   </section>
 </template>
 
 <script setup lang="ts">
-import { getMessageText } from "../../../../shared/chat/content";
-import { computed, ref, watch } from "vue";
-import {
-  ElButton,
-  ElCheckbox,
-  ElIcon,
-  ElInputNumber,
-  ElSlider,
-  ElTooltip,
-} from "element-plus";
-import { ChevronDown, ChevronRight } from "lucide-vue-next";
-import type { ChatMessageNode } from "../../../../shared/chat/types/message";
+import { computed, ref, watch, nextTick } from "vue";
+import { useVirtualList } from "@vueuse/core";
+import { ElInput, ElInputNumber, ElSlider } from "element-plus";
+import { Check, ChevronDown, Search } from "lucide-vue-next";
+import { getMessageText, getMessageReasoning } from "@/shared/chat/content";
+import { EXPORT_MESSAGE_ROLES } from "@/shared/chat/export-roles";
+import type { MessageRole } from "@/shared/chat/types/common";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import type { MessageSelection } from "./useMessageSelection";
 
-interface Props {
-  messages: ChatMessageNode[];
-}
-
-const props = defineProps<Props>();
-
-const range = defineModel<[number, number]>("range", { required: true });
-const selectedIds = defineModel<Set<string>>("selectedIds", { required: true });
-
-const fineListExpanded = ref(false);
-
-const total = computed(() => props.messages.length);
-const maxRange = computed(() => Math.max(0, total.value - 1));
-
-// 范围变化时同步 selectedIds (父组件用 :key 重挂载触发初始设置)
-watch(
-  range,
-  ([s, e]) => {
-    selectedIds.value = new Set(
-      props.messages.slice(s, e + 1).map((m) => m.id)
-    );
-  },
-  { immediate: false, deep: true }
+const props = defineProps<{
+  selection: MessageSelection;
+  compact?: boolean;
+  pipeline?: boolean;
+  bodyOnly?: boolean;
+}>();
+const { messages, roles, candidates, selected, picked, range } =
+  props.selection;
+const labels = {
+  user: "用户",
+  assistant: "助手",
+  tool: "工具",
+  system: "系统",
+};
+const quickRoles = ["user", "assistant"] as const;
+const visibleRoles = computed(() =>
+  props.bodyOnly ? quickRoles : EXPORT_MESSAGE_ROLES
 );
-
-function getMessageSummary(msg: ChatMessageNode): string {
-  const text = getMessageText(msg).replace(/\s+/g, " ").trim();
-  return text.length > 60 ? `${text.slice(0, 60)}\u2026` : text;
+const counts = computed(() => {
+  const result = { user: 0, assistant: 0, system: 0, tool: 0 };
+  for (const m of messages.value) result[m.role]++;
+  return result;
+});
+function toggleRole(role: MessageRole) {
+  roles.value = roles.value.includes(role)
+    ? roles.value.filter((r) => r !== role)
+    : [...roles.value, role];
 }
-
-function toggleMessageSelection(id: string) {
-  const next = new Set(selectedIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selectedIds.value = next;
+function selectAll() {
+  if (props.pipeline || !candidates.value.length)
+    roles.value = [...EXPORT_MESSAGE_ROLES];
+  if (!props.pipeline) picked.value = undefined;
 }
-
-function setQuickFilter(predicate: (m: ChatMessageNode) => boolean) {
-  selectedIds.value = new Set(
-    props.messages.filter(predicate).map((m) => m.id)
+function setRange(value: number | number[]) {
+  if (Array.isArray(value)) props.selection.selectRange(value);
+}
+const skipped = computed(() =>
+  selected.value.length
+    ? range.value[1] - range.value[0] + 1 - selected.value.length
+    : 0
+);
+const expanded = ref(false);
+const search = ref("");
+function summary(m: ChatMessageNode) {
+  return (
+    getMessageText(m).trim() ||
+    m.attachments?.map((a) => a.name).join("、") ||
+    (getMessageReasoning(m)
+      ? "思考内容"
+      : m.metadata?.error ||
+        m.metadata?.toolCallsRequested
+          ?.map((call) => call.toolName)
+          .join("、") ||
+        (m.role === "tool" ? "工具结果" : "空消息"))
   );
 }
-
-function selectAll() {
-  selectedIds.value = new Set(props.messages.map((m) => m.id));
-}
-function clearAll() {
-  selectedIds.value = new Set();
-}
-function selectOnlyUser() {
-  setQuickFilter((m) => m.role === "user");
-}
-function selectOnlyAssistant() {
-  setQuickFilter((m) => m.role === "assistant" || m.role === "tool");
-}
+const matches = computed(() => {
+  if (!expanded.value) return [];
+  const term = search.value.trim().toLowerCase();
+  const rows = candidates.value.map((message, index) => ({
+    message,
+    number: index + 1,
+  }));
+  return term
+    ? rows.filter((row) => summary(row.message).toLowerCase().includes(term))
+    : rows;
+});
+const { list, containerProps, wrapperProps, scrollTo } = useVirtualList(
+  matches,
+  { itemHeight: 32, overscan: 6 }
+);
+watch([expanded, candidates, search], async () => {
+  if (!expanded.value) return;
+  await nextTick();
+  scrollTo(search.value ? 0 : Math.max(0, range.value[0] - 2));
+});
 </script>
 
 <style scoped>
-.top-panel {
+.message-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 24px;
   flex-shrink: 0;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
   padding: 12px;
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 8px;
   background: var(--card-bg);
+  font-size: 13px;
+  color: var(--text-color);
 }
-
-.range-row {
+.message-picker.compact {
+  padding: 12px 0;
+  margin-bottom: 12px;
+  background: transparent;
+  border-inline: 0;
+  border-radius: 0;
+}
+.picker-heading,
+.filters,
+.interval,
+.shortcuts,
+.action,
+.role,
+.message {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
-
-.range-label {
-  font-size: 13px;
-  font-weight: 500;
+.picker-heading strong {
+  font-weight: 600;
+}
+.count,
+.number,
+.empty-state {
+  color: var(--text-color-light);
+  font-size: 12px;
+}
+.count {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.count b {
+  color: var(--primary-color);
+}
+button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+}
+.action {
+  font-size: 12px;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 4px;
+}
+.action:hover,
+.role:hover,
+.message:hover {
+  background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+}
+.filters {
+  gap: 6px;
+}
+.role {
+  justify-content: center;
+  flex: 1;
+  gap: 4px;
+  font-size: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  height: 28px;
   white-space: nowrap;
 }
-
-.range-slider {
-  flex: 1;
-  min-width: 200px;
+.role.unused {
+  opacity: 0.6;
 }
-
-.range-inputs {
-  display: flex;
-  align-items: center;
+.shortcuts {
+  flex-wrap: wrap;
   gap: 4px;
 }
-
-.range-separator {
-  color: var(--text-color-secondary);
-  font-size: 12px;
+.role span {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
-
-.range-total {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  margin-left: 4px;
-}
-
-.filter-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
-.filter-spacer {
-  flex: 1;
-}
-
-.filter-count {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-}
-
-.filter-count strong {
+.role[aria-pressed="true"] {
   color: var(--primary-color);
-  font-weight: 600;
-  margin: 0 2px;
+  background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  border-color: color-mix(in srgb, var(--primary-color) 35%, transparent);
 }
-
-.fine-list {
-  max-height: 180px;
-  overflow-y: auto;
-  border-top: 1px solid var(--border-color);
-  margin-top: 8px;
-  padding-top: 8px;
+.interval {
+  gap: 18px;
 }
-
-.fine-list-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+.interval :deep(.el-input-number) {
+  width: 78px;
+  flex-shrink: 0;
+}
+.interval :deep(.el-slider) {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+.empty {
+  opacity: 0.4;
+}
+.single {
+  text-align: center;
+  flex: 1;
+  color: var(--text-color-light);
+}
+.expand {
+  margin-left: auto;
+  color: var(--primary-color);
+}
+.open {
+  transform: rotate(180deg);
+}
+.details {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.messages {
+  max-height: 192px;
+  margin-top: 6px;
+}
+.message {
+  height: 32px;
   border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
-  transition: background 0.15s;
+  padding: 0 6px;
 }
-
-.fine-list-item:hover {
-  background: var(--input-bg);
+.message.checked {
+  background: color-mix(in srgb, var(--primary-color) 6%, transparent);
 }
-
-.fine-list-item.is-selected {
-  background: color-mix(in srgb, var(--primary-color) 8%, transparent);
+.message input {
+  accent-color: var(--primary-color);
+  cursor: pointer;
+  margin: 0;
 }
-
-.fine-role {
+.number {
+  min-width: 2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.author {
+  flex-shrink: 0;
   font-weight: 500;
-  white-space: nowrap;
 }
-
-.fine-role.role-user {
-  color: var(--primary-color);
-}
-
-.fine-role.role-assistant {
-  color: var(--success-color);
-}
-
-.fine-role.role-tool {
-  color: var(--warning-color);
-}
-
-.fine-role.role-system {
-  color: var(--info-color);
-}
-
-.fine-summary {
-  flex: 1;
-  white-space: nowrap;
+.excerpt {
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--text-color-secondary);
+  white-space: nowrap;
+}
+.empty-state {
+  padding-block: 6px;
 }
 </style>

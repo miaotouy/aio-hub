@@ -88,7 +88,7 @@
       @view-detail="handleNodeViewDetail"
       @regenerate="handleNodeRegenerate"
       @create-branch="handleNodeCreateBranch"
-      @screenshot="(memberId) => emit('screenshot', memberId)"
+      @screenshot="(memberId, picks) => emit('screenshot', memberId, picks)"
     />
 
     <!-- 状态信息面板 (HUD) -->
@@ -470,7 +470,7 @@
         :rich-text-style-options="agentConfigForDetail.richTextStyleOptions"
         :initial-position="detailPopupState.initialPosition"
         @close="closeDetailPopup"
-        @screenshot="emit('screenshot', $event)"
+        @screenshot="(memberId, picks) => emit('screenshot', memberId, picks)"
       />
     </Teleport>
 
@@ -606,6 +606,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -679,7 +680,7 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
-  (e: "screenshot", messageId: string): void;
+  (e: "screenshot", messageId: string, picks?: ScreenshotSelection): void;
 }>();
 
 const wrapperRef = ref<HTMLDivElement | null>(null);

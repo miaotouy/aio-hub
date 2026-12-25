@@ -18,8 +18,8 @@
   <BaseDialog
     v-model="localVisible"
     title="导出对话"
-    width="1000px"
-    height="80vh"
+    width="1100px"
+    height="85vh"
     :close-on-backdrop-click="true"
   >
     <template #content>
@@ -27,7 +27,7 @@
         <div class="export-settings">
           <ExportOptionsPanel
             v-model:format="exportFormat"
-            v-model:roles="exportRoles"
+            :selection="selection"
             v-model:body-only="bodyOnly"
             v-model:include-speaker="includeSpeaker"
             v-model:step-mode="stepMode"
@@ -43,12 +43,19 @@
             v-model:convert-html-to-markdown="convertHtmlToMarkdown"
             v-model:use-context-pipeline="useContextPipeline"
             :preset-count="presetCount"
-            v-model:range="exportRange"
-            :max-range="branchMessageCount"
           />
           <!-- 导出信息摘要 -->
-          <div class="export-summary">
-            <div class="summary-item summary-item-full">
+          <div
+            v-if="
+              !pipelineActive &&
+              (participatingAgents.length || participatingModels.length)
+            "
+            class="export-summary"
+          >
+            <div
+              v-if="participatingAgents.length"
+              class="summary-item summary-item-full"
+            >
               <span class="summary-label">参与智能体:</span>
               <div class="summary-value agents-list">
                 <div
@@ -67,9 +74,6 @@
                   />
                   <span class="agent-name">{{ agent.name || "未知" }}</span>
                 </div>
-                <span v-if="participatingAgents.length === 0" class="agent-name"
-                  >未知</span
-                >
               </div>
             </div>
             <div class="summary-item" v-if="participatingModels.length > 0">
@@ -77,19 +81,6 @@
               <span class="summary-value">{{
                 participatingModels.join(", ")
               }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">对话消息:</span>
-              <span class="summary-value"
-                >{{ branchMessageCount }} 条
-                <span v-if="isRangeActive" class="range-hint"
-                  >(已选 {{ exportRange[1] - exportRange[0] + 1 }} 条)</span
-                ></span
-              >
-            </div>
-            <div class="summary-item" v-if="presetCount > 0">
-              <span class="summary-label">预设消息:</span>
-              <span class="summary-value">{{ presetCount }} 条</span>
             </div>
           </div>
         </div>
@@ -105,7 +96,11 @@
     </template>
 
     <template #footer>
-      <el-button @click="handleShareScreenshot">
+      <el-button
+        v-if="!pipelineActive"
+        :disabled="!selection.selected.value.length"
+        @click="handleShareScreenshot"
+      >
         <el-icon style="margin-right: 4px"><Camera /></el-icon>
         生成分享长图
       </el-button>
@@ -115,7 +110,11 @@
         @click="handleExport"
         :loading="exporting"
         :disabled="
-          previewLoading || !!previewError || !previewContent || !session
+          previewLoading ||
+          !!previewError ||
+          !preparedExport ||
+          !previewContent ||
+          !session
         "
       >
         导出
@@ -125,6 +124,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { ref, computed, watch } from "vue";
 import { getAppTimezone } from "@/utils/time";
@@ -140,13 +140,13 @@ import type {
 } from "@/shared/runtime/branch-exports";
 import { getBranchExportPath } from "@/shared/chat/export-content";
 import {
-  EXPORT_MESSAGE_ROLES,
   readingStepMode,
   type StepMode,
 } from "../../../../shared/chat/export-roles";
 import { ElButton, ElIcon } from "element-plus";
 import { Camera } from "lucide-vue-next";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import { useExportSelection } from "./useExportSelection";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
 import ExportPreviewSection from "./ExportPreviewSection.vue";
 import Avatar from "@/components/common/Avatar.vue";
@@ -173,7 +173,7 @@ interface Props {
 interface Emits {
   (e: "update:visible", value: boolean): void;
   (e: "exported"): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", picks: ScreenshotSelection): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -185,7 +185,11 @@ const emit = defineEmits<Emits>();
 /** 转发到父级: 关闭导出弹窗, 让父级打开截图分享弹窗 */
 const handleShareScreenshot = () => {
   localVisible.value = false;
-  emit("screenshot");
+  emit("screenshot", {
+    messages: selection.messages.value,
+    roles: [...selection.roles.value],
+    ids: selection.selected.value.map((m) => m.id),
+  });
 };
 
 const { currentAgentId } = useLlmChatUiState();
@@ -197,8 +201,6 @@ const localVisible = computed({
 
 // 导出格式
 const exportFormat = ref<"markdown" | "text" | "json" | "raw">("markdown");
-
-const exportRoles = ref([...EXPORT_MESSAGE_ROLES]);
 
 // 细粒度的导出选项
 const includePreset = ref(false);
@@ -215,9 +217,6 @@ const includeSpeaker = ref(false);
 const stepMode = ref<StepMode>("fold");
 const convertHtmlToMarkdown = ref(true);
 const useContextPipeline = ref(false);
-
-// 导出范围 [开始, 结束] (1-based)
-const exportRange = ref<[number, number]>([1, 1]);
 
 const exporting = ref(false);
 
@@ -236,6 +235,23 @@ const pathNodes = computed(() => {
   );
 });
 
+const selection = useExportSelection(
+  () => pathNodes.value,
+  exportFormat,
+  bodyOnly,
+  stepMode,
+  includeReasoning
+);
+const pipelineActive = computed(
+  () =>
+    useContextPipeline.value &&
+    exportFormat.value !== "raw" &&
+    !(
+      (exportFormat.value === "text" || exportFormat.value === "markdown") &&
+      bodyOnly.value
+    )
+);
+
 // 获取所有参与的智能体信息
 const participatingAgents = computed(() => {
   const agentsMap = new Map<
@@ -243,7 +259,7 @@ const participatingAgents = computed(() => {
     { id?: string; name: string; icon?: string; avatarSrc: string | null }
   >();
 
-  pathNodes.value.forEach((node) => {
+  selection.selected.value.forEach((node) => {
     if (node.role === "assistant" && node.metadata) {
       const agentName = node.metadata.agentName || "未知助手";
       const agentId = node.metadata.agentId;
@@ -266,31 +282,13 @@ const participatingAgents = computed(() => {
     }
   });
 
-  const result = Array.from(agentsMap.values());
-
-  // 如果路径中没有智能体信息，回退到当前智能体（如果是正在进行的会话导出）
-  if (result.length === 0 && currentAgentId.value) {
-    const current = agentStore.getAgentById(currentAgentId.value);
-    if (current) {
-      const avatarSrc = resolveAgentAvatarPath(current);
-      return [
-        {
-          id: current.id,
-          name: current.name || "未知",
-          icon: current.icon,
-          avatarSrc,
-        },
-      ];
-    }
-  }
-
-  return result;
+  return Array.from(agentsMap.values());
 });
 
 // 获取所有涉及的模型信息
 const participatingModels = computed(() => {
   const models = new Set<string>();
-  pathNodes.value.forEach((node) => {
+  selection.selected.value.forEach((node) => {
     if (node.role === "assistant" && node.metadata) {
       if (node.metadata.modelName) {
         models.add(node.metadata.modelName);
@@ -301,27 +299,6 @@ const participatingModels = computed(() => {
   });
   return Array.from(models);
 });
-
-// 计算分支路径中的消息数量
-const branchMessageCount = computed(() => pathNodes.value.length);
-
-// 是否设置了范围过滤
-const isRangeActive = computed(() => {
-  return (
-    exportRange.value[0] > 1 || exportRange.value[1] < branchMessageCount.value
-  );
-});
-
-// 监听消息总数变化，重置范围
-watch(
-  branchMessageCount,
-  (newCount) => {
-    if (newCount > 0) {
-      exportRange.value = [1, newCount];
-    }
-  },
-  { immediate: true }
-);
 
 const previewContent = ref("");
 const previewLoading = ref(false);
@@ -338,7 +315,8 @@ watch(
     () => props.messageId,
     () => props.sessionIndex,
     exportFormat,
-    exportRoles,
+    selection.roles,
+    selection.nodeIds,
     includePreset,
     mergePresetIntoMessages,
     includeUserProfile,
@@ -352,7 +330,6 @@ watch(
     includeSpeaker,
     stepMode,
     convertHtmlToMarkdown,
-    exportRange,
     useContextPipeline,
     () =>
       agentStore.getAgentById(currentAgentId.value || "")?.repositoryRevision,
@@ -380,6 +357,13 @@ watch(
       return;
     }
 
+    if (
+      !selection.roles.value.length ||
+      (!pipelineActive.value && !selection.selected.value.length)
+    ) {
+      previewLoading.value = false;
+      return;
+    }
     try {
       await storage.flushSession(props.sessionIndex.id);
       if (!current) return;
@@ -399,10 +383,13 @@ watch(
             0,
         },
         nodeId: props.messageId,
-        ...(includePreset.value && currentAgentId.value
+        ...(includePreset.value &&
+        !pipelineActive.value &&
+        exportFormat.value !== "raw" &&
+        currentAgentId.value
           ? { presetAgent: savedReference(currentAgentId.value) }
           : {}),
-        ...(useContextPipeline.value && exportFormat.value !== "raw"
+        ...(pipelineActive.value
           ? {
               contextAgent: savedReference(
                 props.session.nodes[props.messageId]?.metadata?.agentId ||
@@ -415,7 +402,10 @@ watch(
         exportedAt: new Date().toISOString(),
         timezone: getAppTimezone(),
         options: {
-          roles: [...exportRoles.value],
+          roles: [...selection.roles.value],
+          ...(!pipelineActive.value && selection.nodeIds.value
+            ? { nodeIds: selection.nodeIds.value }
+            : {}),
           ...(exportFormat.value === "markdown" || exportFormat.value === "text"
             ? {
                 bodyOnly: bodyOnly.value,
@@ -426,7 +416,10 @@ watch(
                 ),
               }
             : {}),
-          includePreset: includePreset.value,
+          includePreset:
+            includePreset.value &&
+            !pipelineActive.value &&
+            exportFormat.value !== "raw",
           mergePresetIntoMessages: mergePresetIntoMessages.value,
           includeUserProfile: includeUserProfile.value,
           includeAgentInfo: includeAgentInfo.value,
@@ -436,8 +429,7 @@ watch(
           includeErrors: includeErrors.value,
           includeReasoning: includeReasoning.value,
           convertHtmlToMarkdown: convertHtmlToMarkdown.value,
-          range: [...exportRange.value],
-          useContextPipeline: useContextPipeline.value,
+          useContextPipeline: pipelineActive.value,
         },
       };
       const result = await previewBranchExport(command);
@@ -542,12 +534,5 @@ const handleExport = async () => {
 
 .agent-name {
   font-weight: 500;
-}
-
-.range-hint {
-  font-size: 12px;
-  color: var(--el-color-primary);
-  font-weight: normal;
-  margin-left: 4px;
 }
 </style>

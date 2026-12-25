@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { resolveToolDisplay } from "@/shared/chat/tool-display";
 import { useToolDisclosure } from "../../composables/ui/useMessageReadingState";
 import MessageBackdrop from "./MessageBackdrop.vue";
@@ -145,7 +146,7 @@ interface Emits {
       | undefined
   ): void;
   (e: "resize", el: HTMLElement | null): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", picks?: ScreenshotSelection): void;
   (e: "compress-to-here"): void;
 }
 
@@ -1857,7 +1858,7 @@ defineExpose({
             @continue="onContinue"
             @create-branch="emit('create-branch')"
             @analyze-context="emit('analyze-context')"
-            @screenshot="emit('screenshot')"
+            @screenshot="emit('screenshot', $event)"
             @compress-to-here="emit('compress-to-here')"
             @translate="handleTranslate"
             @toggle-translation-visible="onToggleTranslationVisible"

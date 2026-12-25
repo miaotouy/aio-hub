@@ -457,6 +457,48 @@ it("previews dialogue alone without loading presets, attachment text or pipeline
   expect(session.content).toBe("真实用户正文\n\n真实助手正文");
   expect(branch.content).toBe(session.content);
 });
+it("keeps nonadjacent picks in source order through both preview RPCs and reconnects the saved tree", async () => {
+  const doc = document();
+  doc.nodes.assistant.childrenIds = ["last"];
+  doc.nodes.last = {
+    ...doc.nodes.assistant,
+    id: "last",
+    parentId: "assistant",
+    childrenIds: [],
+    content: textMessageParts("最后一条回复"),
+  };
+  doc.activeLeafId = "last";
+  await saveDocument(doc);
+  const picks = { nodeIds: ["last", "user"], includeAttachments: false };
+  for (const format of ["markdown", "text", "json", "raw"] as const) {
+    const session = await preview({
+      ...(await options(format)),
+      options: picks,
+    });
+    const branch = await branchPreview({
+      ...(await branchOptions(format)),
+      nodeId: "last",
+      options: picks,
+    });
+    for (const { content } of [session, branch]) {
+      expect(content).toContain("真实用户正文");
+      expect(content).toContain("最后一条回复");
+      expect(content).not.toContain("真实助手正文");
+      if (format === "raw") {
+        const { nodes } = JSON.parse(content).detail;
+        expect(nodes.last.parentId).toBe("user");
+        expect(nodes.user.childrenIds).toEqual(["last"]);
+      } else if (format !== "json") {
+        expect(content.indexOf("真实用户正文")).toBeLessThan(
+          content.indexOf("最后一条回复")
+        );
+      }
+    }
+  }
+  const full = await preview({ ...(await options("backup")), options: picks });
+  expect(full.content).toContain("真实助手正文");
+});
+
 it("accepts reasoning selection over RPC for session and branch formats and preserves complete backups", async () => {
   const doc = document();
   doc.nodes.assistant.content.unshift({

@@ -36,7 +36,7 @@
         "
         @regenerate="handleRegenerate"
         @create-branch="emit('create-branch', target.id)"
-        @screenshot="emit('screenshot', target.id)"
+        @screenshot="(...args) => emit('screenshot', target!.id, ...args)"
         @interaction-active-change="setInteractionActive"
       />
     </div>
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { computed, onUnmounted, ref, watch, type CSSProperties } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { useVueFlow } from "@vue-flow/core";
@@ -67,7 +68,7 @@ const emit = defineEmits<{
     options?: { modelId?: string; profileId?: string }
   ): void;
   (e: "create-branch", id: string): void;
-  (e: "screenshot", id: string): void;
+  (e: "screenshot", id: string, picks?: ScreenshotSelection): void;
 }>();
 
 const { findNode, viewport } = useVueFlow();

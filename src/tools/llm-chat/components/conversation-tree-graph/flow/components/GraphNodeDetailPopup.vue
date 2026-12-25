@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
 import { computed, ref, watch, nextTick } from "vue";
 import { X } from "lucide-vue-next";
@@ -54,7 +55,7 @@ interface Props {
 
 interface Emits {
   (e: "close"): void;
-  (e: "screenshot", messageId: string): void;
+  (e: "screenshot", messageId: string, picks?: ScreenshotSelection): void;
 }
 
 const props = defineProps<Props>();
@@ -232,8 +233,8 @@ const handleCompressToHere = async () => {
     errors.handle(error, { userMessage: "上下文压缩失败，请重试" });
   }
 };
-const handleScreenshot = () => {
-  if (props.message) emit("screenshot", props.message.id);
+const handleScreenshot = (...args: [picks?: ScreenshotSelection]) => {
+  if (props.message) emit("screenshot", props.message.id, ...args);
 };
 
 // --- 拖拽逻辑 ---

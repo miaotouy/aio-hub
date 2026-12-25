@@ -18,8 +18,8 @@
   <BaseDialog
     v-model="localVisible"
     title="导出会话"
-    width="1000px"
-    height="80vh"
+    width="1100px"
+    height="85vh"
     :close-on-backdrop-click="true"
   >
     <template #content>
@@ -27,7 +27,7 @@
         <div class="export-settings">
           <ExportOptionsPanel
             v-model:format="exportFormat"
-            v-model:roles="exportRoles"
+            :selection="selection"
             v-model:body-only="bodyOnly"
             v-model:include-speaker="includeSpeaker"
             v-model:step-mode="stepMode"
@@ -93,7 +93,11 @@
         @click="handleExport"
         :loading="exporting"
         :disabled="
-          previewLoading || !!previewError || !previewContent || !sessionDetail
+          previewLoading ||
+          !!previewError ||
+          !preparedExport ||
+          !previewContent ||
+          !sessionDetail
         "
       >
         导出
@@ -114,12 +118,12 @@ import type {
 } from "@/shared/runtime/session-exports";
 import { ref, computed, watch } from "vue";
 import {
-  EXPORT_MESSAGE_ROLES,
   readingStepMode,
   type StepMode,
 } from "../../../../shared/chat/export-roles";
 import { ElButton } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import { useExportSelection } from "./useExportSelection";
 import ExportOptionsPanel from "./ExportOptionsPanel.vue";
 import ExportPreviewSection from "./ExportPreviewSection.vue";
 import type {
@@ -130,6 +134,7 @@ import { sanitizeFilename } from "@/utils/fileUtils";
 import { save } from "@/platform/native/dialog";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { getSessionExportTree } from "@/shared/chat/export-content";
 import { getEffectiveMessageCount } from "../../../../shared/chat/session-message-count";
 import { formatDateTime, getAppTimezone } from "@/utils/time";
 
@@ -156,8 +161,6 @@ const exportFormat = ref<"markdown" | "text" | "json" | "backup" | "raw">(
   "markdown"
 );
 
-const exportRoles = ref([...EXPORT_MESSAGE_ROLES]);
-
 // 细粒度的导出选项
 const includeUserProfile = ref(true);
 const includeAgentInfo = ref(true);
@@ -173,6 +176,24 @@ const convertHtmlToMarkdown = ref(true);
 
 const exporting = ref(false);
 const errorHandler = createModuleErrorHandler("LlmChat/ExportSessionDialog");
+
+const selection = useExportSelection(
+  () => {
+    if (!props.sessionDetail) return [];
+    const { orderedNodes, allHiddenNodeIds } = getSessionExportTree(
+      props.sessionDetail,
+      exportFormat.value === "raw" || exportFormat.value === "json"
+    );
+    return Array.from(orderedNodes()).filter(
+      (m) => !allHiddenNodeIds.has(m.id)
+    );
+  },
+  exportFormat,
+  bodyOnly,
+  stepMode,
+  includeReasoning
+);
+watch([localVisible, () => props.sessionIndex?.id], () => selection.reset());
 
 // 格式化日期
 const formatDate = (timestamp?: string) => {
@@ -222,7 +243,8 @@ watch(
     () => props.sessionIndex,
     () => props.sessionDetail,
     exportFormat,
-    exportRoles,
+    selection.roles,
+    selection.nodeIds,
     includeUserProfile,
     includeAgentInfo,
     includeModelInfo,
@@ -236,6 +258,8 @@ watch(
     convertHtmlToMarkdown,
   ],
   async (_value, _previous, onCleanup) => {
+    preparedExport.value = null;
+    previewContent.value = "";
     previewError.value = "";
     previewLoading.value = true;
     let current = true;
@@ -261,7 +285,10 @@ watch(
       return;
     }
 
-    preparedExport.value = null;
+    if (exportFormat.value !== "backup" && !selection.selected.value.length) {
+      previewLoading.value = false;
+      return;
+    }
     try {
       const command: SessionPreviewCommand = {
         session: {
@@ -270,27 +297,34 @@ watch(
         },
         activeLeafId: props.sessionDetail.activeLeafId,
         format: exportFormat.value,
-        options: {
-          roles: [...exportRoles.value],
-          ...(exportFormat.value === "markdown" || exportFormat.value === "text"
-            ? {
-                bodyOnly: bodyOnly.value,
-                includeSpeaker: includeSpeaker.value,
-                stepMode: readingStepMode(
-                  stepMode.value,
-                  exportFormat.value === "text"
-                ),
-              }
-            : {}),
-          includeUserProfile: includeUserProfile.value,
-          includeAgentInfo: includeAgentInfo.value,
-          includeModelInfo: includeModelInfo.value,
-          includeTokenUsage: includeTokenUsage.value,
-          includeAttachments: includeAttachments.value,
-          includeErrors: includeErrors.value,
-          includeReasoning: includeReasoning.value,
-          convertHtmlToMarkdown: convertHtmlToMarkdown.value,
-        },
+        options:
+          exportFormat.value === "backup"
+            ? {}
+            : {
+                roles: [...selection.roles.value],
+                ...(selection.nodeIds.value
+                  ? { nodeIds: selection.nodeIds.value }
+                  : {}),
+                ...(exportFormat.value === "markdown" ||
+                exportFormat.value === "text"
+                  ? {
+                      bodyOnly: bodyOnly.value,
+                      includeSpeaker: includeSpeaker.value,
+                      stepMode: readingStepMode(
+                        stepMode.value,
+                        exportFormat.value === "text"
+                      ),
+                    }
+                  : {}),
+                includeUserProfile: includeUserProfile.value,
+                includeAgentInfo: includeAgentInfo.value,
+                includeModelInfo: includeModelInfo.value,
+                includeTokenUsage: includeTokenUsage.value,
+                includeAttachments: includeAttachments.value,
+                includeErrors: includeErrors.value,
+                includeReasoning: includeReasoning.value,
+                convertHtmlToMarkdown: convertHtmlToMarkdown.value,
+              },
         exportedAt: new Date().toISOString(),
         timezone: getAppTimezone(),
       };

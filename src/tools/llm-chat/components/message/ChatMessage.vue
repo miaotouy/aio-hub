@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 
@@ -112,7 +113,7 @@ interface Emits {
       | NonNullable<NonNullable<ChatMessageNode["metadata"]>["translation"]>
       | undefined
   ): void;
-  (e: "screenshot"): void;
+  (e: "screenshot", picks?: ScreenshotSelection): void;
   (e: "compress-to-here"): void;
 }
 
@@ -453,7 +454,7 @@ defineExpose({
           @continue="onContinue"
           @create-branch="emit('create-branch')"
           @analyze-context="emit('analyze-context')"
-          @screenshot="emit('screenshot')"
+          @screenshot="emit('screenshot', $event)"
           @compress-to-here="emit('compress-to-here')"
           @reparse-tools="(opts: any) => emit('reparse-tools', opts)"
           @translate="handleTranslate"

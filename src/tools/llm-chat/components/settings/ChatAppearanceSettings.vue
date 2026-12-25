@@ -50,6 +50,11 @@ function apply() {
       </el-select>
       <el-button @click="openEditor">管理预设</el-button>
     </div>
+    <el-switch
+      active-text="允许聊天外观延伸到标题栏和模块导航"
+      :model-value="book.allowShell !== false"
+      @change="model = { ...book, allowShell: !!$event }"
+    />
     <AppearancePreview
       :ir="ir"
       activity="idle"

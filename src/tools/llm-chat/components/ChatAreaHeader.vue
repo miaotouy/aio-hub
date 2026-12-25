@@ -207,7 +207,8 @@ defineExpose({ headerRef });
           placement="bottom"
           :show-after="500"
         >
-          <div
+          <button
+            type="button"
             ref="agentInfoRef"
             class="agent-info clickable chat-topbar-agent"
             :data-location="inTitle ? 'title' : 'chat'"
@@ -228,7 +229,7 @@ defineExpose({ headerRef });
             <el-icon class="dropdown-icon" :size="12">
               <ChevronDown />
             </el-icon>
-          </div>
+          </button>
         </el-tooltip>
       </Teleport>
       <ElDropdown
@@ -296,7 +297,8 @@ defineExpose({ headerRef });
           placement="bottom"
           :show-after="300"
         >
-          <div
+          <button
+            type="button"
             :class="[
               'model-info chat-topbar-model',
               'clickable',
@@ -321,7 +323,7 @@ defineExpose({ headerRef });
                   : "未选择模型"
               }}
             </span>
-          </div>
+          </button>
         </el-tooltip>
       </Teleport>
       <el-tooltip
@@ -379,6 +381,12 @@ defineExpose({ headerRef });
 
 <style scoped src="./chatTopbarLayout.css"></style>
 <style scoped>
+:where(button.agent-info, button.model-info) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+}
 .module-slot .agent-info,
 .module-slot .model-info {
   max-width: min(46%, 300px);

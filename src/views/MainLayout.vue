@@ -22,6 +22,7 @@ import { invoke } from "@/platform/native/core";
 import { ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 import { createModuleLogger } from "@/utils/logger";
+import { provideWindowShell } from "@/composables/useWindowShell";
 import { provideTitleBarSlot } from "@/composables/useTitleBarSlot";
 import TitleBar from "@/components/TitleBar.vue";
 import MainSidebar from "@/components/MainSidebar.vue";
@@ -38,6 +39,7 @@ import ComfyPublishDialog from "@/tools/comfyui/ComfyPublishDialog.vue";
 import CompanionSessionHost from "@/tools/sub-agent/components/CompanionSessionHost.vue";
 
 provideTitleBarSlot();
+const shellClass = provideWindowShell();
 const logger = createModuleLogger("MainLayout");
 const route = useRoute();
 const router = useRouter();
@@ -201,14 +203,18 @@ onUnmounted(() => {
     <!-- 标题栏和侧栏共用背景，主区域通过蒙版露出左上圆角。 -->
     <div
       class="shell-background"
-      :class="{
-        'has-glass-effect':
-          appearanceSettings.enableUiEffects && appearanceSettings.enableUiBlur,
-      }"
+      :class="[
+        shellClass,
+        {
+          'has-glass-effect':
+            appearanceSettings.enableUiEffects &&
+            appearanceSettings.enableUiBlur,
+        },
+      ]"
       aria-hidden="true"
     />
     <!-- 自定义标题栏 -->
-    <TitleBar shared-background />
+    <TitleBar :shell-class="shellClass" shared-background />
 
     <!-- Deep Link 确认弹窗 -->
     <LlmDeepLinkConfirmDialog />
@@ -230,6 +236,7 @@ onUnmounted(() => {
       <!-- 侧边栏 -->
       <MainSidebar
         v-if="hasSidebar"
+        :class="shellClass"
         v-model:collapsed="isCollapsed"
         :tools-visible="appSettingsStore.toolsVisible || {}"
         :is-detached="detachedManager.isDetached"
@@ -275,7 +282,7 @@ onUnmounted(() => {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background-color: var(--sidebar-bg);
+  background: var(--shell-background, var(--sidebar-bg));
   mask-image:
     linear-gradient(#000, #000), linear-gradient(#000, #000),
     radial-gradient(

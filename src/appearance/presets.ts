@@ -27,6 +27,7 @@ export const builtinProfiles: AppearanceProfile[] = [
   {
     id: "chat-snow",
     name: "初雪来信",
+    shell: "snow",
     css: chatSnow,
     options: [
       {

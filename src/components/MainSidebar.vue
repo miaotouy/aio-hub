@@ -110,6 +110,7 @@ const clearOpenedTabs = async () => {
         >
           <el-button
             :icon="isCollapsed ? Expand : Fold"
+            :aria-label="isCollapsed ? '展开侧边栏' : '收起侧边栏'"
             circle
             @click="toggleSidebar"
             class="action-btn collapse-btn"
@@ -127,6 +128,7 @@ const clearOpenedTabs = async () => {
           >
             <el-button
               circle
+              aria-label="清空打开的标签页"
               @click="clearOpenedTabs"
               class="action-btn clear-btn"
             >
@@ -197,7 +199,7 @@ const clearOpenedTabs = async () => {
 
 .action-btn:hover {
   background-color: var(--primary-color-light);
-  color: var(--el-color-primary);
+  color: var(--primary-color);
 }
 
 .clear-btn {

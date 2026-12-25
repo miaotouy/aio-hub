@@ -31,6 +31,7 @@ import { useToolsStore } from "../stores/tools";
 import { useAppInitStore } from "../stores/appInitStore";
 import { useRootInit } from "../composables/useRootInit";
 import { useDetachedPreview } from "../composables/useDetachedPreview";
+import { provideWindowShell } from "@/composables/useWindowShell";
 import { provideTitleBarSlot } from "@/composables/useTitleBarSlot";
 import TitleBar from "../components/TitleBar.vue";
 import DetachPreviewHint from "../components/common/DetachPreviewHint.vue";
@@ -38,6 +39,7 @@ import GlobalProviders from "../components/GlobalProviders.vue";
 import { createModuleErrorHandler } from "../utils/errorHandler";
 
 provideTitleBarSlot();
+const shellClass = provideWindowShell();
 const logger = createModuleLogger("DetachedWindowContainer");
 const errorHandler = createModuleErrorHandler("DetachedWindowContainer");
 
@@ -139,7 +141,12 @@ onMounted(async () => {
     <DetachPreviewHint :visible="isPreview" />
     <GlobalProviders>
       <template v-if="appInitStore.isReady">
-        <TitleBar v-if="showTitleBar" :title="toolTitle" :icon="toolIcon" />
+        <TitleBar
+          :shell-class="shellClass"
+          v-if="showTitleBar"
+          :title="toolTitle"
+          :icon="toolIcon"
+        />
 
         <div class="tool-content" :class="{ 'no-titlebar': !showTitleBar }">
           <Suspense v-if="toolComponent">

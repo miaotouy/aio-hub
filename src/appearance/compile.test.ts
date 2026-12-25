@@ -78,6 +78,30 @@ const wide = {
   activity: "idle",
   detached: false,
 } as const;
+it("resolves the frame independently of chat CSS and respects the desktop override", () => {
+  const { library, book } = setup();
+  const themes = [{ ...presets[0], shell: "snow" as const }, presets[1]];
+  const role = book.profiles[0];
+  const resolve = () => compileAppearance(library, themes, book);
+  expect(resolve().shell).toBe("snow");
+  library.activeId = "b";
+  expect(resolve().shell).toBeUndefined();
+  role.base = "a";
+  expect(resolve().shell).toBe("snow");
+  role.shell = "desktop";
+  expect(resolve().shell).toBeUndefined();
+  role.shell = "shore";
+  expect(resolve().shell).toBe("shore");
+  const off = compileAppearance(
+    { ...library, allowShell: false },
+    themes,
+    book
+  );
+  expect(off.shell).toBeUndefined();
+  expect(off.styles).toEqual(resolve().styles);
+  book.disabled = true;
+  expect(resolve().shell).toBeUndefined();
+});
 it("keeps layer and option overrides with their preset, including after switching back", () => {
   const { library, compile } = setup();
   const first = compile();

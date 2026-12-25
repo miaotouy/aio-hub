@@ -10,6 +10,7 @@ import {
   type LayerPatch,
   type ThemeOption,
 } from "@/shared/chat/appearance";
+import { shellPalettes, type ShellPalette } from "@/shared/windowShell";
 import type { SidebarPortraitSettings } from "@/shared/chat/types/settings";
 import { buildAgentAssetRef } from "@/shared/agents/asset-refs";
 import type { ChatAgent } from "@/shared/agents/types";
@@ -54,6 +55,7 @@ export interface LayerIR {
   patch?: LayerPatch;
 }
 export interface AppearanceIR {
+  shell?: ShellPalette;
   layers: LayerIR[];
   base?: AppearanceProfile;
   profile?: AppearanceProfile;
@@ -109,7 +111,15 @@ export function compileAppearance(
     profile?.css,
     book?.disabled ? "" : book?.commonCss,
   ].filter((css): css is string => typeof css === "string" && !!css.trim());
-  return { profile, base, layers, styles, variables };
+  const palette = profile?.shell ?? base?.shell;
+  const shell =
+    library.allowShell !== false &&
+    typeof palette === "string" &&
+    palette !== "desktop" &&
+    Object.hasOwn(shellPalettes, palette)
+      ? palette
+      : undefined;
+  return { profile, base, layers, styles, variables, shell };
 }
 /** 编辑某个变体时，其他条件只改变预览，不参与写回的起始值。 */
 export function editablePlacement(

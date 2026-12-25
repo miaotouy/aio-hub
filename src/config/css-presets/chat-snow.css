@@ -9,12 +9,18 @@
   --chat-pane-bg: var(--chat-nav-bg);
   --chat-workspace-border: 0;
   --chat-transcript-fade: 0px;
-  --chat-topbar-bg: linear-gradient(var(--snow-glass), transparent);
+  --chat-topbar-bg: transparent;
   --chat-topbar-mask: none;
   --chat-topbar-blur: 0px;
   --chat-topbar-position: relative;
   --chat-message-top-space: 14px;
   --chat-bottom-space: 18px;
+}
+
+/* 只让渐变延伸到聊天区两侧，控件仍按内容边距对齐。 */
+.chat-topbar-background {
+  inset-inline: calc(-1 * var(--chat-gutter, 12px));
+  background: linear-gradient(var(--snow-glass), transparent);
 }
 
 .chat-nav {

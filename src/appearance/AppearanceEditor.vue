@@ -19,6 +19,7 @@ import {
   Redo2,
   RotateCcw,
 } from "lucide-vue-next";
+import { shellPalettes, type ShellPalette } from "@/shared/windowShell";
 import { useTheme } from "@/composables/useTheme";
 import { open } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
@@ -182,6 +183,13 @@ function update(fn: (p: AppearanceProfile) => void) {
   fn(p);
   commit(next);
   return p;
+}
+function changeShell(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  update((p) => {
+    if (!value) delete p.shell;
+    else p.shell = value as ShellPalette | "desktop";
+  });
 }
 function select(id: string) {
   commit({ ...model.value, activeId: id });
@@ -506,6 +514,27 @@ const selectedSlot = computed(
           </select></label
         >
       </template>
+      <label class="shell-choice"
+        >窗口外框
+        <span
+          v-if="ir.shell"
+          class="shell-swatch"
+          :class="`shell-${ir.shell}`"
+          :style="{ colorScheme: dark ? 'dark' : 'light' }"
+          aria-hidden="true"
+        />
+        <select
+          aria-label="窗口外框"
+          :value="profile.shell ?? (agent ? '' : 'desktop')"
+          @change="changeShell"
+        >
+          <option v-if="agent" value="">跟随基础预设</option>
+          <option value="desktop">桌面配色</option>
+          <option v-for="(name, key) in shellPalettes" :key="key" :value="key">
+            {{ name }}
+          </option>
+        </select>
+      </label>
     </div>
     <div v-if="!model.disabled" class="studio">
       <div class="canvas-column">
@@ -849,6 +878,24 @@ const selectedSlot = computed(
 }
 .profile-tools {
   margin-bottom: 8px;
+}
+.shell-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 8px;
+}
+.shell-swatch {
+  width: 26px;
+  height: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: linear-gradient(
+    110deg,
+    var(--shell-base) 52%,
+    var(--shell-edge) 53% 78%,
+    var(--primary-color) 79%
+  );
 }
 .profile-select,
 .add-line select {

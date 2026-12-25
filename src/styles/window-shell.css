@@ -1,0 +1,55 @@
+/* Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 */
+/* 仅挂在外框及其菜单上。工作区、对话框和其他窗口继续读取各自的主题。 */
+.shell-snow {
+  --shell-base: light-dark(#deedfa, #101e32);
+  --shell-edge: light-dark(#c2d9ef, #323e59);
+  --sidebar-text: light-dark(#203e5d, #c2d9ec);
+  --primary-color: light-dark(#125981, #ade4ff);
+}
+.shell-shore {
+  --shell-base: light-dark(#eff5ec, #112c31);
+  --shell-edge: light-dark(#c9e3dc, #234740);
+  --sidebar-text: light-dark(#224740, #d2e8dc);
+  --primary-color: light-dark(#24685f, #82dbc8);
+}
+.shell-radio {
+  --shell-base: light-dark(#e2eae8, #0b161d);
+  --shell-edge: light-dark(#d2dfdb, #1b3540);
+  --sidebar-text: light-dark(#132c32, #e3f0ed);
+  --primary-color: light-dark(#00685f, #70edce);
+}
+.shell-palette {
+  /* 只调整颜料的透明度，保留背景模糊和分离窗标题栏的前景。 */
+  --shell-opacity: calc(100% * var(--sidebar-opacity, 1));
+  --shell-background: radial-gradient(
+    ellipse at 0 90%,
+    color-mix(in srgb, var(--shell-edge) var(--shell-opacity), transparent),
+    color-mix(in srgb, var(--shell-base) var(--shell-opacity), transparent) 55%
+  );
+  --shell-hover: color-mix(in srgb, var(--primary-color) 11%, transparent);
+  --shell-selected: color-mix(in srgb, var(--primary-color) 18%, transparent);
+  --shell-floating: color-mix(
+    in srgb,
+    var(--shell-base) 65%,
+    var(--floating-container-bg)
+  );
+  --text-color: var(--sidebar-text);
+  --text-color-light: var(--sidebar-text);
+  --text-color-secondary: var(--sidebar-text);
+  --primary-color-light: var(--shell-hover);
+  --border-color: color-mix(
+    in srgb,
+    var(--sidebar-text) calc(18% * var(--border-opacity, 1)),
+    transparent
+  );
+}
+.shell-palette
+  :is(
+    .control-btn,
+    .action-btn,
+    .el-menu-item,
+    .module-slot > button
+  ):focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -3px;
+}

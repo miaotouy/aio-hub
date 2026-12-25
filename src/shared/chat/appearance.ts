@@ -85,6 +85,8 @@ export interface Overrides {
   values?: Record<string, string | number | boolean>;
 }
 export interface AppearanceProfile {
+  /** 角色省略时继承基础预设，desktop 显式使用桌面配色。 */
+  shell?: import("../windowShell").ShellPalette | "desktop";
   id: string;
   name: string;
   /** Agent: follow 跟随全局，独立方案用 none，指定预设用其 ID。 */
@@ -98,6 +100,8 @@ export interface AppearanceProfile {
 export interface AppearanceBook {
   activeId: string;
   profiles: AppearanceProfile[];
+  /** 聊天设置中的窗口外框总开关。 */
+  allowShell?: boolean;
   commonCss?: string;
   disabled?: boolean;
 }

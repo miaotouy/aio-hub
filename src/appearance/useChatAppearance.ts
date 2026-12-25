@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { computed } from "vue";
+import { usePageShell } from "@/composables/useWindowShell";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
@@ -24,6 +25,8 @@ export function useChatAppearance(detached = false) {
       role ? agentBook(role, prefs.sidebarPortraits?.[role.id]) : undefined
     );
   });
+  // 整个工具（含独立工具窗）拥有外框；单独分离的工作区和输入框只绘制自身。
+  if (!detached) usePageShell(() => ir.value.shell);
   const activity = computed<Activity>(() => {
     const leaf = chat.currentActivePath.at(-1);
     if (leaf?.status === "error") return "error";

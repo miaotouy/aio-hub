@@ -10,8 +10,26 @@ import MessageNavigator from "@/tools/llm-chat/components/message/MessageNavigat
 import { useChatContentWidth } from "@/tools/llm-chat/composables/ui/useChatAreaLayout";
 import MessageRow from "@/tools/llm-chat/components/message/MessageRow.vue";
 import type { AssetOwner } from "./session";
+import { usePreviewAgent } from "./usePreviewAgent";
+import { messageStyle } from "@/tools/llm-chat/utils/messageStyle";
+import { useUserProfileStore } from "@/tools/llm-chat/stores/userProfileStore";
 const props = defineProps<{ agent?: AssetOwner }>();
 const { settings } = useChatSettings();
+const userProfiles = useUserProfileStore();
+const previewAgent = usePreviewAgent(() => props.agent);
+const assistantStyle = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    previewAgent.value?.richTextStyleOptions
+  )
+);
+const userStyle = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    previewAgent.value?.richTextStyleOptions,
+    userProfiles.getEffectiveProfile(previewAgent.value?.userProfileId)
+  )
+);
 const contentWidthStyle = useChatContentWidth();
 const scrollElement = ref<HTMLElement | null>(null);
 const id = `appearance-${useId()}`;
@@ -44,13 +62,14 @@ const messages = computed<ChatMessageNode[]>(() => [
       {
         id: "answer",
         type: "text",
-        text: "刚停。风一吹，松树上又落了一场小雪。",
+        text: "刚停。风一吹，**松树上**又落了一场小雪。\n\n> 天快亮了，沿着脚印就能找到小屋。",
       },
     ],
     metadata: {
-      agentId: props.agent?.id || id,
-      agentDisplayName: props.agent?.displayName || props.agent?.name || "白昼",
-      agentIcon: props.agent?.icon || "❄️",
+      agentId: id,
+      agentDisplayName:
+        previewAgent.value?.displayName || previewAgent.value?.name || "白昼",
+      agentIcon: previewAgent.value?.icon || "❄️",
       modelName: "示例模型",
     },
   },
@@ -100,6 +119,9 @@ const { presentation, characterCounts } = useMessagePresentation(
           v-for="(slot, index) in presentation.slots"
           :key="slot.id"
           :message="slot.message"
+          :rich-text-style-options="
+            slot.message.role === 'user' ? userStyle : assistantStyle
+          "
           :session-index="null"
           :session-detail="null"
           :message-depth="messages.length - index - 1"

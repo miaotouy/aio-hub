@@ -83,7 +83,8 @@
           -->
           <div
             ref="scalerRef"
-            class="preview-canvas-scaler"
+            class="preview-canvas-scaler chat-root"
+            v-bind="appearance"
             :style="scalerStyle"
           >
             <ScreenshotRenderer
@@ -256,7 +257,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { sessionKey } from "@/appearance/session";
 import {
   Camera,
   Copy,
@@ -356,6 +358,8 @@ function getMessageElements(): HTMLElement[] {
 defineExpose({ getMessageElements, rendererRef });
 
 // ----- 自然尺寸追踪 -----
+// 弹窗在聊天 DOM 之外。仅让消息画布继承会话样式，背景仍由截图设置决定。
+const appearance = inject(sessionKey, null)?.attrs;
 const scalerRef = ref<HTMLElement | null>(null);
 const measuredHeight = ref(0);
 let resizeObserver: ResizeObserver | null = null;

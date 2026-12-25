@@ -52,6 +52,10 @@ import { builtinProfiles, builtinImages, snowOwlRef } from "./presets";
 import type { AssetOwner } from "./session";
 import AppearancePreview from "./AppearancePreview.vue";
 import LayerInspector from "./LayerInspector.vue";
+const MarkdownStyleEditor = defineAsyncComponent(
+  () =>
+    import("@/tools/rich-text-renderer/components/style-editor/MarkdownStyleEditor.vue")
+);
 const RichCodeEditor = defineAsyncComponent(
   () => import("@/components/common/RichCodeEditor.vue")
 );
@@ -71,7 +75,7 @@ const showNav = ref(false);
 const compact = computed(() => windowWidth.value === 600);
 const showPane = ref(false);
 const frameWidth = ref(0);
-const tab = ref<"layers" | "css" | "common">("layers");
+const tab = ref<"layers" | "markdown" | "css" | "common">("layers");
 const variant = ref<Condition | "">("");
 const selection = ref("");
 const baseOptions = computed(() => [
@@ -179,7 +183,7 @@ watch(
     }
     selection.value = "";
     variant.value = "";
-    if (!profile.value) tab.value = "layers";
+    if (!profile.value && tab.value !== "markdown") tab.value = "layers";
   },
   { flush: "sync" }
 );
@@ -391,6 +395,23 @@ function optionValue(group: AppearanceProfile, option: ThemeOption) {
   );
 }
 const canEdit = computed(() => !!profile.value && !model.value.disabled);
+const markdownBase = computed(() => (props.agent ? ir.value.base : undefined));
+const markdownStyle = computed({
+  get: () =>
+    markdownBase.value
+      ? (profile.value?.byPreset?.[markdownBase.value.id]?.markdownStyle ?? {})
+      : (profile.value?.markdownStyle ?? {}),
+  set: (
+    value: import("@/shared/rich-text/types").RichTextRendererStyleOptions
+  ) => {
+    const base = markdownBase.value;
+    update((p) => {
+      const owner = base ? ((p.byPreset ??= {})[base.id] ??= {}) : p;
+      if (Object.keys(value).length) owner.markdownStyle = value;
+      else delete owner.markdownStyle;
+    });
+  },
+});
 const css = computed({
   get: () =>
     tab.value === "common"
@@ -596,7 +617,7 @@ watch(rail, (mode) => {
             </select></label
           >
         </template>
-        <label class="shell-choice"
+        <label v-if="tab !== 'markdown'" class="shell-choice"
           >窗口外框
           <span
             v-if="ir.shell"
@@ -622,7 +643,7 @@ watch(rail, (mode) => {
           </select>
         </label>
       </template>
-      <div class="wallpaper-controls">
+      <div v-if="tab !== 'markdown'" class="wallpaper-controls">
         <label
           >聊天壁纸
           <select
@@ -690,8 +711,12 @@ watch(rail, (mode) => {
         </label>
       </div>
     </div>
-    <div v-if="!model.disabled" class="studio">
-      <div class="canvas-column">
+    <div
+      v-if="!model.disabled"
+      class="studio"
+      :class="{ typesetting: tab === 'markdown' }"
+    >
+      <div v-if="tab !== 'markdown'" class="canvas-column">
         <div class="canvas-controls">
           <select v-model="activity" aria-label="预览状态">
             <option v-for="(label, key) in activities" :key="key" :value="key">
@@ -835,6 +860,12 @@ watch(rail, (mode) => {
             图层</button
           ><button
             type="button"
+            :class="{ active: tab === 'markdown' }"
+            @click="tab = 'markdown'"
+          >
+            正文排版</button
+          ><button
+            type="button"
             :class="{ active: tab === 'css' }"
             :disabled="!profile"
             @click="tab = 'css'"
@@ -957,7 +988,7 @@ watch(rail, (mode) => {
             />
           </template>
         </template>
-        <template v-else>
+        <template v-else-if="tab !== 'markdown'">
           <div v-if="builtin" class="hint">
             点击「复制」后编辑这套预设的 CSS。
           </div>
@@ -985,6 +1016,21 @@ watch(rail, (mode) => {
           >
         </template>
       </div>
+      <MarkdownStyleEditor
+        v-if="tab === 'markdown'"
+        v-model="markdownStyle"
+        scope="theme"
+        :ir="ir"
+        :agent="agent"
+        :base-style="markdownBase?.markdownStyle"
+        :caption="
+          markdownBase
+            ? '角色覆盖 · ' + markdownBase.name
+            : (profile?.name ?? '自定义预设')
+        "
+        follow-page-scroll
+        @css="tab = 'css'"
+      />
     </div>
   </section>
 </template>
@@ -1129,6 +1175,14 @@ watch(rail, (mode) => {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 38%);
   gap: 20px;
   align-items: start;
+}
+.studio.typesetting {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.typesetting .tools-column {
+  border: 0;
+  padding: 0;
 }
 .canvas-column,
 .tools-column,

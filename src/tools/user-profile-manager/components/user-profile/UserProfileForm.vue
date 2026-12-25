@@ -163,6 +163,7 @@
       <Suspense>
         <template #default>
           <MarkdownStyleEditor
+            scope="user"
             :model-value="formData.richTextStyleOptions || {}"
             :loading="styleLoading"
             @update:model-value="

@@ -62,6 +62,7 @@ import {
 import { useThrottleFn } from "@vueuse/core";
 import { useStreamStardust } from "./composables/useStreamStardust";
 import type { StreamEffect } from "../../shared/rich-text/stream-effects";
+import { styleVariables } from "./utils/styleUtils";
 import { createAstImageIndex } from "./utils/astImageIndex";
 import {
   enableMessageFileLinks,
@@ -91,7 +92,6 @@ import type {
   StreamSource,
   LlmThinkRule,
   RichTextRendererStyleOptions,
-  MarkdownStyleOption,
   AstNode,
   RichTextContext,
 } from "../../shared/rich-text/types";
@@ -252,56 +252,11 @@ const props = withDefaults(
  * 将样式配置转换为 CSS 变量
  */
 const cssVariables = computed(() => {
-  const vars: Record<string, string> = {};
-  const opts = props.styleOptions;
+  const vars = styleVariables(props.styleOptions);
   const imageMaxWidth = props.imageMaxWidth;
   if (imageMaxWidth && imageMaxWidth > 0 && Number.isFinite(imageMaxWidth)) {
     vars["--rich-text-image-max-width"] = `${imageMaxWidth}px`;
   }
-
-  if (!opts) return vars;
-
-  // 全局总开关：如果关闭则不生成任何 CSS 变量
-  if (opts.globalEnabled === false) return vars;
-
-  // 辅助函数：生成变量名并赋值
-  const addVars = (prefix: string, style?: MarkdownStyleOption) => {
-    if (!style) return;
-    // 子项开关：如果 enabled 为 false，则跳过生成 CSS 变量
-    if (style.enabled === false) return;
-    if (style.color) vars[`--md-${prefix}-color`] = style.color;
-    if (style.backgroundColor)
-      vars[`--md-${prefix}-bg-color`] = style.backgroundColor;
-    if (style.borderColor)
-      vars[`--md-${prefix}-border-color`] = style.borderColor;
-    if (style.fontWeight)
-      vars[`--md-${prefix}-font-weight`] = String(style.fontWeight);
-    if (style.fontStyle) vars[`--md-${prefix}-font-style`] = style.fontStyle;
-    if (style.textDecoration)
-      vars[`--md-${prefix}-text-decoration`] = style.textDecoration;
-    if (style.textShadow) vars[`--md-${prefix}-text-shadow`] = style.textShadow;
-    if (style.boxShadow) vars[`--md-${prefix}-box-shadow`] = style.boxShadow;
-    if (style.borderRadius)
-      vars[`--md-${prefix}-border-radius`] = style.borderRadius;
-  };
-
-  addVars("paragraph", opts.paragraph);
-  addVars("strong", opts.strong);
-  addVars("em", opts.em);
-  addVars("strikethrough", opts.strikethrough);
-  addVars("quote", opts.quote);
-  addVars("blockquote", opts.blockquote);
-  addVars("alert", opts.alert);
-  addVars("inline-code", opts.inlineCode);
-  addVars("link", opts.link);
-
-  // 标题
-  addVars("h1", opts.h1);
-  addVars("h2", opts.h2);
-  addVars("h3", opts.h3);
-  addVars("h4", opts.h4);
-  addVars("h5", opts.h5);
-  addVars("h6", opts.h6);
 
   return vars;
 });
@@ -891,6 +846,7 @@ defineExpose({
 });
 </script>
 
+<style scoped lang="scss" src="./pure-markdown.scss"></style>
 <style scoped>
 .rich-text-renderer {
   /* 生成内容的常见主题别名，限定在渲染器内并随应用主题继承。 */

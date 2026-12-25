@@ -274,7 +274,10 @@ onBeforeUnmount(hideTooltip);
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
-  background-color: var(--code-block-bg, var(--card-bg));
+  background-color: var(
+    --md-code-block-bg-color,
+    var(--code-block-bg, var(--card-bg))
+  );
   backdrop-filter: blur(var(--ui-blur, 10px));
   flex-shrink: 0;
   border-radius: 6px 6px 0 0;

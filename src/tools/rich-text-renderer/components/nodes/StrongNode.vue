@@ -28,6 +28,7 @@ defineProps<{
 
 <style scoped>
 .markdown-strong {
+  font-style: var(--md-strong-font-style, inherit);
   font-weight: var(--md-strong-font-weight, 600);
   color: var(--md-strong-color, inherit);
   background-color: var(--md-strong-bg-color, transparent);

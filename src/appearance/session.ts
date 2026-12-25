@@ -25,7 +25,16 @@ import { resolveCssResources } from "./cssResources";
 
 export type AssetOwner = Pick<
   ChatAgent,
-  "id" | "assets" | "assetGroups" | "shortId" | "name" | "displayName" | "icon"
+  | "id"
+  | "assets"
+  | "assetGroups"
+  | "shortId"
+  | "name"
+  | "displayName"
+  | "icon"
+  | "richTextStyleOptions"
+  | "userProfileId"
+  | "chatAppearance"
 >;
 export interface AppearanceSession {
   ir: ComputedRef<AppearanceIR>;
@@ -96,8 +105,17 @@ export function provideAppearance(session: AppearanceSession) {
   document.head.appendChild(style);
   onScopeDispose(() => style.remove());
   // 只在源码或素材地址改变时重建样式表。拖动图层、切换状态时复用解析结果。
+  const markdownRule = computed(() => {
+    const entries = Object.entries(session.ir.value.markdownVariables);
+    if (!entries.length) return "";
+    const declarations = document.createElement("div").style;
+    for (const [name, value] of entries) declarations.setProperty(name, value);
+    return `:where(.chat-message-content) { ${declarations.cssText} }`;
+  });
   const sources = computed<string[]>((prev) => {
-    const next = session.ir.value.styles;
+    const next = markdownRule.value
+      ? [markdownRule.value, ...session.ir.value.styles]
+      : session.ir.value.styles;
     return prev &&
       prev.length === next.length &&
       next.every((css, i) => prev[i] === css)

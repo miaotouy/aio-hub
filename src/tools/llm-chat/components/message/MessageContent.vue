@@ -1207,6 +1207,8 @@ const messageBoundLlmThinkRules = computed(() => {
 
 // 消息绑定的样式配置
 const messageBoundStyleOptions = computed(() => {
+  // 用户档案的跟随或自定义已由消息列表选定。
+  if (props.message.role === "user") return props.richTextStyleOptions;
   const agentStyle = currentAgent.value?.richTextStyleOptions;
   // 来源智能体存在且有自定义样式 → 合并全局 + 来源智能体
   if (agentStyle) {

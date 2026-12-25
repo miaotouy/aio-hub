@@ -60,7 +60,7 @@ import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../stores/llmChatStore";
 import { useMessageInputStore } from "../stores/messageInputStore";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
-import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
+import { messageStyle } from "@/tools/llm-chat/utils/messageStyle";
 import { isEqual } from "lodash-es";
 import { initAgentAssetCache } from "../utils/agentAssetUtils";
 import { provideChatAreaContext } from "../composables/useChatAreaContext";
@@ -180,25 +180,19 @@ const {
   handleSaveAgent,
 } = chatAreaContext;
 
-// 计算用户消息的样式配置
-const userRichTextStyleOptions = computed(() => {
-  const profile = effectiveUserProfile.value;
-  // 如果用户档案设置为自定义样式，则使用档案中的配置（合并全局样式）
-  if (profile && profile.richTextStyleBehavior === "custom") {
-    const globalStyle = settings.value.uiPreferences.markdownStyle;
-    const userStyle = profile.richTextStyleOptions;
-    return mergeStyleOptions(globalStyle, userStyle);
-  }
-  // 否则返回 undefined，MessageList 会自动回退到智能体样式
-  return undefined;
-});
-
-// 计算最终的消息样式配置（合并全局设置和 Agent 设置）
-const finalMessageStyleOptions = computed(() => {
-  const globalStyle = settings.value.uiPreferences.markdownStyle;
-  const agentStyle = currentAgent.value?.richTextStyleOptions;
-  return mergeStyleOptions(globalStyle, agentStyle);
-});
+const finalMessageStyleOptions = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    currentAgent.value?.richTextStyleOptions
+  )
+);
+const userRichTextStyleOptions = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    currentAgent.value?.richTextStyleOptions,
+    effectiveUserProfile.value
+  )
+);
 
 const { detachedComponents } = useDetachedManager();
 const searchMessages = computed(() => {

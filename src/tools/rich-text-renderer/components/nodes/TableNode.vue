@@ -31,7 +31,9 @@ defineProps<{
 
 <style scoped>
 .markdown-table-wrapper {
-  margin: 12px 0;
+  margin-block: var(--md-table-margin-block, 12px);
+  border-radius: var(--md-table-border-radius, 8px);
+  box-shadow: var(--md-table-box-shadow, none);
   overflow-x: auto;
 }
 
@@ -39,8 +41,10 @@ defineProps<{
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  border-radius: 8px;
-  border: var(--border-width) solid var(--border-color);
+  border-radius: inherit;
+  background-color: var(--md-table-bg-color, transparent);
+  border: var(--border-width) solid
+    var(--md-table-border-color, var(--border-color));
   backdrop-filter: blur(var(--ui-blur));
   overflow: hidden;
 }
@@ -48,11 +52,15 @@ defineProps<{
 .markdown-table :deep(th),
 .markdown-table :deep(td) {
   padding: 8px 12px;
-  border: var(--border-width) solid var(--border-color);
+  border: var(--border-width) solid
+    var(--md-table-border-color, var(--border-color));
 }
 
 .markdown-table :deep(th) {
-  background-color: var(--card-bg);
+  background-color: var(
+    --md-table-header-bg,
+    var(--md-table-bg-color, var(--card-bg))
+  );
   font-weight: 600;
 }
 </style>

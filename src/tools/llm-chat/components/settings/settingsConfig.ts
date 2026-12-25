@@ -523,7 +523,7 @@ export const settingsConfig: SettingsSection[] = [
         modelPath: "uiPreferences.chatAppearance",
         hint: "切换后，所有跟随全局的角色都会使用这套预设。",
         keywords:
-          "主题 聊天壁纸 全局壁纸 窗口外框 标题栏 模块导航 背景 图片 图层 装饰 位置 对齐 构图 缩放 偏移 不透明度 渐隐 CSS 初雪来信 夜航电台 海岸手记",
+          "主题 正文排版 Markdown 聊天壁纸 全局壁纸 窗口外框 标题栏 模块导航 背景 图片 图层 装饰 位置 对齐 构图 缩放 偏移 不透明度 渐隐 CSS 初雪来信 夜航电台 海岸手记",
       },
       {
         id: "agentAppearance",
@@ -2799,8 +2799,8 @@ export const settingsConfig: SettingsSection[] = [
         },
         modelPath: "uiPreferences.markdownStyle",
         defaultValue: {},
-        hint: "为所有消息设置一个基础 Markdown 样式，优先级低于智能体自身的样式设置。",
-        keywords: "ui markdown style css 样式",
+        hint: "切换主题后仍沿用这里的设置。只想调整当前预设时，请到聊天外观中编辑「正文排版」。",
+        keywords: "ui markdown style css 样式 正文排版 标题 字重 引用 代码块 表格",
       },
     ],
   },

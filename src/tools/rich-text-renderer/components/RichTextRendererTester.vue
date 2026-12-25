@@ -354,7 +354,7 @@
       ref="styleEditorPanelRef"
       v-model="isStyleEditorVisible"
       title="Markdown 样式配置"
-      width="600px"
+      width="940px"
       height="600px"
       :initial-x="100"
       :initial-y="100"
@@ -362,6 +362,8 @@
       persistence-key="markdown-style-editor-panel"
     >
       <MarkdownStyleEditor
+        scope="tester"
+        :version="rendererVersion"
         v-model="richTextStyleOptions"
         :loading="isStyleLoading"
       />

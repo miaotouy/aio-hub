@@ -12,6 +12,7 @@ import {
   type ThemeOption,
 } from "@/shared/chat/appearance";
 import { shellPalettes, type ShellPalette } from "@/shared/windowShell";
+import { styleVariables } from "@/tools/rich-text-renderer/utils/styleUtils";
 import type { SidebarPortraitSettings } from "@/shared/chat/types/settings";
 import { buildAgentAssetRef } from "@/shared/agents/asset-refs";
 import type { ChatAgent } from "@/shared/agents/types";
@@ -64,6 +65,7 @@ export interface AppearanceIR {
   profile?: AppearanceProfile;
   styles: string[];
   variables: Record<string, string>;
+  markdownVariables: Record<string, string>;
 }
 export function optionValue(option: ThemeOption, raw: unknown) {
   const value = raw ?? option.default;
@@ -130,6 +132,11 @@ export function compileAppearance(
     base,
     layers,
     styles,
+    markdownVariables: {
+      ...styleVariables(base?.markdownStyle),
+      ...styleVariables(profile?.markdownStyle),
+      ...styleVariables(changes?.markdownStyle),
+    },
     variables,
     shell,
     allowShell,

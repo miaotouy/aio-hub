@@ -375,7 +375,7 @@
   padding-top: 4px;
   font-family: var(--radio-mono);
 }
-.chat-message-content .markdown-blockquote {
+.chat-message-row {
   --md-blockquote-border-color: var(--channel);
   --md-blockquote-bg-color: var(--radio-sea);
   --md-blockquote-color: var(--radio-text);

@@ -1,4 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+import type { RichTextRendererStyleOptions } from "../rich-text/types";
 export const slots = {
   "shell.rail.bottom": "模块栏 · 底部",
   "root.background": "工作区 · 背景",
@@ -83,6 +84,7 @@ export type ThemeOption = { id: string; label: string; wallpaper?: string } & (
   | { type: "select"; default: string; choices: string[] }
 );
 export interface Overrides {
+  markdownStyle?: RichTextRendererStyleOptions;
   layers?: Record<string, LayerPatch>;
   values?: Record<string, string | number | boolean>;
 }
@@ -92,6 +94,7 @@ export interface AppearanceWallpaper {
   opacity?: number;
 }
 export interface AppearanceProfile {
+  markdownStyle?: RichTextRendererStyleOptions;
   /** 省略时继承基础预设，显式选择 global 可恢复桌面壁纸。 */
   wallpaper?: AppearanceWallpaper;
   /** 角色省略时继承基础预设，desktop 显式使用桌面配色。 */

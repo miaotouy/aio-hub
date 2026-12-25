@@ -652,7 +652,7 @@ import { useLlmChatStore } from "../../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { useUserProfileStore } from "../../../stores/userProfileStore";
-import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
+import { messageStyle } from "@/tools/llm-chat/utils/messageStyle";
 import GraphNode from "./components/GraphNode.vue";
 import GraphNodeToolbar from "./components/GraphNodeToolbar.vue";
 import GraphNodeDetailPopup from "./components/GraphNodeDetailPopup.vue";
@@ -1052,15 +1052,12 @@ const agentConfigForDetail = computed(() => {
   const profile = userProfileStore.getEffectiveProfile(
     message?.metadata?.userProfileId || agent?.userProfileId
   );
-  const userStyle =
-    message?.role === "user" && profile?.richTextStyleBehavior === "custom"
-      ? profile.richTextStyleOptions
-      : agent?.richTextStyleOptions;
   return {
     llmThinkRules: agent?.llmThinkRules,
-    richTextStyleOptions: mergeStyleOptions(
+    richTextStyleOptions: messageStyle(
       chatSettings.value.uiPreferences.markdownStyle,
-      userStyle
+      agent?.richTextStyleOptions,
+      message?.role === "user" ? profile : undefined
     ),
   };
 });

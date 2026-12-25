@@ -1,0 +1,75 @@
+// Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+@use "sass:list";
+
+@mixin typography(
+  $key,
+  $color: inherit,
+  $weight: inherit,
+  $style: inherit,
+  $decoration: none
+) {
+  color: var(--md-#{$key}-color, #{$color});
+  font-weight: var(--md-#{$key}-font-weight, #{$weight});
+  font-style: var(--md-#{$key}-font-style, #{$style});
+  text-decoration: var(--md-#{$key}-text-decoration, #{$decoration});
+  text-shadow: var(--md-#{$key}-text-shadow, none);
+}
+@mixin heading($level) {
+  $color: var(--text-color);
+  @if $level == 6 {
+    $color: var(--text-color-light);
+  }
+  @include typography(h#{$level}, $color, 600);
+  margin-block: var(--md-h#{$level}-margin-block, 16px 8px);
+  margin-inline: 0;
+  font-size: var(
+    --md-h#{$level}-font-size,
+    #{list.nth((2em, 1.5em, 1.25em, 1em, 0.875em, 0.85em), $level)}
+  );
+  line-height: 1.25;
+  background-color: var(--md-h#{$level}-bg-color, transparent);
+  font-family: var(--md-h#{$level}-font-family, inherit);
+  border-radius: var(--md-h#{$level}-border-radius, 0);
+  box-shadow: var(--md-h#{$level}-box-shadow, none);
+  @if $level <= 2 {
+    border-bottom: 1px
+      solid
+      var(--md-h#{$level}-border-color, var(--border-color));
+    padding-bottom: 0.3em;
+  } @else {
+    padding: 2px 4px;
+  }
+}
+@mixin quotation {
+  @include typography(blockquote, var(--text-color-light));
+  margin: 0;
+  margin-block: var(--md-blockquote-margin-block, 12px);
+  padding: 8px 16px;
+  border: none;
+  border-left: 3px solid
+    var(
+      --md-blockquote-border-color,
+      color-mix(in srgb, var(--primary-color) 65%, transparent)
+    );
+  background-color: var(--md-blockquote-bg-color, var(--hover-bg));
+  box-shadow: var(--md-blockquote-box-shadow, none);
+  border-radius: var(--md-blockquote-border-radius, 0 4px 4px 0);
+}
+@mixin quoted-paragraph {
+  color: var(
+    --md-blockquote-color,
+    var(--md-paragraph-color, var(--text-color-light))
+  );
+  font-weight: var(
+    --md-blockquote-font-weight,
+    var(--md-paragraph-font-weight, inherit)
+  );
+  font-style: var(
+    --md-blockquote-font-style,
+    var(--md-paragraph-font-style, inherit)
+  );
+  text-shadow: var(
+    --md-blockquote-text-shadow,
+    var(--md-paragraph-text-shadow, none)
+  );
+}

@@ -989,7 +989,7 @@ function rowProps(
     llmThinkRules: props.llmThinkRules,
     richTextStyleOptions:
       message.role === "user"
-        ? props.userRichTextStyleOptions || props.richTextStyleOptions
+        ? props.userRichTextStyleOptions
         : props.richTextStyleOptions,
     bubbleLayout: bubbleLayout.value,
     layout,

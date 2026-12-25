@@ -119,6 +119,7 @@ const outputSettings = computed<SettingItem[]>(() =>
 
       component: markRaw(MarkdownStyleEditor),
       modelPath: "richTextStyleOptions",
+      props: { scope: "agent", agent: editForm },
       hint: "自定义该智能体回复内容的 Markdown 渲染样式（如粗体颜色、发光效果等）。",
 
       collapsible: {

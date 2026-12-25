@@ -130,7 +130,10 @@ import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import HtmlInteractiveViewer from "../HtmlInteractiveViewer.vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type RichTextContext,
+} from "../../../../shared/rich-text/types";
 import { calculatorProxy } from "@/tools/token-calculator/worker/calculator.proxy";
 
 // 导入拆分出的组件
@@ -428,10 +431,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .markdown-code-block {
-  margin: 12px 0;
-  border-radius: 6px;
-  border: var(--border-width) solid var(--border-color);
-  background-color: var(--card-bg);
+  margin-block: var(--md-code-block-margin-block, 12px);
+  border-radius: var(--md-code-block-border-radius, 6px);
+  border: var(--border-width) solid
+    var(--md-code-block-border-color, var(--border-color));
+  background-color: var(--md-code-block-bg-color, var(--card-bg));
+  box-shadow: var(--md-code-block-box-shadow, none);
   overflow: hidden;
   display: flex;
   flex-direction: column;

@@ -78,6 +78,29 @@ const wide = {
   activity: "idle",
   detached: false,
 } as const;
+it("applies only the current preset's Markdown overrides and restores the base when paused", () => {
+  const { library, book } = setup();
+  const themes = presets.map((p) => ({
+    ...p,
+    markdownStyle: {
+      blockquote: { color: "var(--primary-color)", borderRadius: "4px" },
+    },
+  }));
+  const change = book.profiles[0].byPreset!.a;
+  change.markdownStyle = { blockquote: { borderRadius: "18px" } };
+  const resolve = () =>
+    compileAppearance(library, themes, book).markdownVariables;
+  expect(resolve()).toEqual({
+    "--md-blockquote-color": "var(--primary-color)",
+    "--md-blockquote-border-radius": "18px",
+  });
+  library.activeId = "b";
+  expect(resolve()["--md-blockquote-border-radius"]).toBe("4px");
+  library.activeId = "a";
+  expect(resolve()["--md-blockquote-border-radius"]).toBe("18px");
+  change.markdownStyle.globalEnabled = false;
+  expect(resolve()["--md-blockquote-border-radius"]).toBe("4px");
+});
 it("resolves the frame independently of chat CSS and respects the desktop override", () => {
   const { library, book } = setup();
   const themes = [{ ...presets[0], shell: "snow" as const }, presets[1]];

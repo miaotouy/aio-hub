@@ -31,7 +31,12 @@ defineProps<{
 </script>
 
 <style scoped>
+.quote-marker {
+  color: var(--md-quote-marker-color, inherit);
+  font-weight: var(--md-quote-marker-weight, inherit);
+}
 .markdown-quote {
+  font-style: var(--md-quote-font-style, inherit);
   font-weight: var(--md-quote-font-weight, inherit);
   color: var(--md-quote-color, inherit);
   background-color: var(--md-quote-bg-color, transparent);

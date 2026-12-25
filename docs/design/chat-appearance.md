@@ -150,6 +150,8 @@ dy: 0
 
 ### CSS 与可视化编辑的分工
 
+[正文排版](markdown-style-editor.md)沿用同一套外观预设。主题保存 `markdownStyle`，角色基于某个预设的改动保存到对应的 `byPreset`，独立方案直接保存自己的排版。编译得到的变量以 `:where(.chat-message-content)` 规则进入当前工作区，手写 CSS 可以继续细调。
+
 结构化属性由控件读写，可编译为 `--layer-width`、`--layer-opacity` 等变量。手写 CSS 原样保存，可用稳定的 `data-slot`、`data-layer`、状态属性和现有 [Chat 选择器](../user-guide/settings/custom-css.md) 细调。主题还可在源文档的 `options` 中声明专属参数，例如「冬日氛围」同时控制雪点密度和窗边灯光。多个图层可以引用同一个参数，各层自己的构图仍然独立。详见[参数示例](chat-appearance-references.md)。
 
 [样式宿主](../../src/appearance/session.ts) 按基础预设 → 角色方案 → 角色通用 CSS 的顺序，逐段解析后放进当前工作区或预览的 `@scope`。应用「样式覆盖」仍独立加载。选择器权重、作用域接近程度、内联样式和 `!important` 都会影响最终值。外部角色包导入后默认停用其外观，保留源码，用户可在编辑器启用。`@scope` 管理匹配范围，外部图片仍可能产生网络请求。

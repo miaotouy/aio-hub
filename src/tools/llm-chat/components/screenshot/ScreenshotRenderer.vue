@@ -193,7 +193,7 @@ function rowProps(
     llmThinkRules: props.llmThinkRules,
     richTextStyleOptions:
       message.role === "user"
-        ? props.userRichTextStyleOptions || props.richTextStyleOptions
+        ? props.userRichTextStyleOptions
         : props.richTextStyleOptions,
     bubbleLayout: bubbleLayout.value,
     layout,
@@ -455,7 +455,7 @@ defineExpose({
 <template>
   <div
     ref="rootRef"
-    class="screenshot-renderer"
+    class="screenshot-renderer chat-shell"
     :class="[
       'screenshot-mode',
       `mode-${bubbleLayout.mode}`,
@@ -481,6 +481,7 @@ defineExpose({
     />
 
     <MessageGroupBackgrounds
+      class="chat-workspace"
       :groups="presentation.groups"
       :layout="bubbleLayout"
       :show-avatar="showAvatar"

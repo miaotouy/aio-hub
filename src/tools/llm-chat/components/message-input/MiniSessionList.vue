@@ -375,6 +375,10 @@ watch(
   padding: 4px;
 }
 
+.list-container :deep(.session-item) {
+  backdrop-filter: none;
+}
+
 .empty-state {
   display: flex;
   justify-content: center;

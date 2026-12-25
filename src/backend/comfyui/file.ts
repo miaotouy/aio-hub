@@ -146,7 +146,8 @@ export async function resolveFile(
   content: unknown,
   port: number | undefined,
   capture: ComfyPorts["capturePage"],
-  signal: AbortSignal
+  signal: AbortSignal,
+  retainWorkflow = false
 ) {
   if (typeof content !== "string") fail("请选择工作流文件");
   const input = parseWorkflow(content);
@@ -173,7 +174,10 @@ export async function resolveFile(
       );
     graph = await compile(visual, port, capture, signal);
   }
-  return resolveGraph(graph, workflow);
+  return {
+    ...resolveGraph(graph, workflow),
+    ...(retainWorkflow && workflow && { workflow }),
+  };
 }
 
 function resolveGraph(graph: unknown, workflow?: Workflow) {

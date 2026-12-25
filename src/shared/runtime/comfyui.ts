@@ -11,7 +11,34 @@ export type AppInput = {
   max?: number;
   step?: number;
 };
+export type WorkflowSpec = {
+  workflow: string;
+  summary: string;
+  guide?: string;
+  inputs: Record<
+    string,
+    {
+      node: string;
+      widget: string;
+      description?: string;
+      required?: boolean;
+      randomValue?: -1;
+    }
+  >;
+  outputs: string[];
+};
+export type WorkflowFields = {
+  inputs: {
+    node: string;
+    widget: string;
+    label: string;
+    kind?: AppInput["kind"];
+    selected: boolean;
+  }[];
+  outputs: { node: string; label: string; selected: boolean }[];
+};
 export type ComfyApp = {
+  agent?: WorkflowSpec;
   appId: string;
   /** 删除连接后仍保留引用；在 connections 中找不到时请重新选择。 */
   defaultConnectionId: string;
@@ -57,6 +84,7 @@ export type ComfyConnectionInput = { connectionId?: string } & (
 export type ComfyProbe = { ok: boolean; message: string };
 export type ComfyConnectionTest = { api: ComfyProbe; editor?: ComfyProbe };
 export type ComfyRun = {
+  agentId?: string;
   runId: string;
   appName: string;
   created: number; // 毫秒
@@ -100,6 +128,8 @@ export type EditorOutputRequest = Omit<ComfyEditorOutputs, "content"> &
  * runs 返回已取得任务号的记录，最新在前。refetch 仅用于应用运行，沿用原目标。
  */
 export type ComfyMethods = {
+  workflowFields: [{ appId: string }, WorkflowFields];
+  configureWorkflow: [{ appId: string; spec: WorkflowSpec }, ComfyApp];
   connections: [Record<string, never>, ComfyConnection[]];
   saveConnection: [ComfyConnectionInput, ComfyConnection];
   removeConnection: [{ connectionId: string }, boolean];

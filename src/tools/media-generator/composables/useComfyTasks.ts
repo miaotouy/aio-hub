@@ -16,6 +16,9 @@ import type { Asset } from "@/types/asset-management";
 const active = (task: ToolTaskSnapshot) =>
   ["accepted", "running", "waitingApproval"].includes(task.status);
 
+const isSubmission = (method: string) =>
+  method === "run" || method === "run_workflow";
+
 function progressId(task: ToolTaskSnapshot, field: "runId" | "promptId") {
   const data = task.progress?.data;
   return data &&
@@ -50,10 +53,10 @@ function workflowRows(
   }
   const latest = new Map<string, ToolTaskSnapshot>();
   for (const task of receipts) {
-    if (task.method !== "run" && task.method !== "refetch") continue;
+    if (!isSubmission(task.method) && task.method !== "refetch") continue;
     const id =
       progressId(task, "runId") ??
-      (task.method === "run" ? task.id : undefined);
+      (isSubmission(task.method) ? task.id : undefined);
     if (!id) continue;
     const key = aliases.get(id) ?? id;
     const previous = latest.get(key);
@@ -84,7 +87,11 @@ function workflowRows(
     return {
       id: `comfy:${id}`,
       backendTaskId: task?.id,
-      comfy: { run, resultCleared: task?.resultClearedAt !== undefined },
+      comfy: {
+        run,
+        agent: !!run?.agentId || task?.method === "run_workflow",
+        resultCleared: task?.resultClearedAt !== undefined,
+      },
       type: "image",
       status,
       input: { prompt: "", modelId: "", profileId: "", params: {} },
@@ -121,7 +128,11 @@ export const useComfyTasks = createSharedComposable(() => {
       });
       if (disposed) return;
       for (const item of page.tasks) {
-        if (["run", "refetch", "collectEditorOutputs"].includes(item.method))
+        if (
+          isSubmission(item.method) ||
+          item.method === "refetch" ||
+          item.method === "collectEditorOutputs"
+        )
           updates.set(item.id, item);
       }
       before = page.next;
@@ -180,7 +191,7 @@ export const useComfyTasks = createSharedComposable(() => {
 
   const retrying = ref(new Set<string>());
   async function refetch(run: ComfyRun) {
-    if (!("appId" in run) || retrying.value.has(run.runId)) return;
+    if ("editorAssetIds" in run || retrying.value.has(run.runId)) return;
     retrying.value.add(run.runId);
     try {
       await execute("refetch", { runId: run.runId });
@@ -221,8 +232,12 @@ export function useWorkflowResult(current: () => MediaTask) {
       });
       const task = current();
       try {
-        const ids =
+        const result =
           task.resultAssetIds ?? (await tools.read(key)).snapshot.result;
+        const ids =
+          result && typeof result === "object" && !Array.isArray(result)
+            ? result.assetIds
+            : result;
         if (!Array.isArray(ids) || stale) return;
         const files = await Promise.allSettled(
           ids

@@ -27,6 +27,7 @@ import { preflight } from "./preflight";
 export type ComfyPorts = {
   capturePage?: BackendDistilleryLocal["captureLocalPage"];
   assets: AssetManagementPort;
+  onAsset?(asset: Asset): void;
   readImage: MediaAgentPorts["readReferenceImage"];
 };
 type History = Record<string, HistoryEntry>;
@@ -212,7 +213,8 @@ export class ComfyClient {
     values: unknown,
     ports: ComfyPorts,
     context: ToolCallContext,
-    runId?: string
+    runId?: string,
+    beforeTransfer?: () => Promise<void>
   ) {
     const receipt = runId ? { runId } : undefined;
     context.reportProgress("检查工作流输入", undefined, receipt);
@@ -220,6 +222,7 @@ export class ComfyClient {
     await preflight(app, graph, this.target, (type) =>
       this.json(`/object_info/${encodeURIComponent(type)}`)
     );
+    await beforeTransfer?.();
     for (const [i, field] of app.inputs.entries()) {
       if (field.kind !== "image") continue;
       context.reportProgress("上传参考图", undefined, receipt);
@@ -327,6 +330,7 @@ export class ComfyClient {
           },
         },
       })) as Asset;
+      ports.onAsset?.(asset);
       results.push(asset.id);
     }
     return results;

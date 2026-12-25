@@ -15,7 +15,8 @@ type Query =
   | "runs"
   | "previewEditorOutputs"
   | "previewPublish"
-  | "workflow";
+  | "workflow"
+  | "workflowFields";
 
 export function query<M extends Query>(method: M, args: ComfyMethods[M][0]) {
   return tools.query<ComfyMethods[M][1]>("comfyui", method, args);

@@ -185,7 +185,10 @@ import {
 } from "./file-operator/inspect-media";
 import { MediaFileExports } from "./media-generation/file-export";
 import { queryMediaTask } from "./media-generation/task-status";
-import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
+} from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
 import { createRecallTool, type BackendRecallPorts } from "./tools/recall";
 import { ChatContextConfiguration } from "./chat/context-configuration";
@@ -947,6 +950,26 @@ export class BackendServices {
         ...(assets && mediaAgent
           ? [
               createComfyTool(root, {
+                agent: {
+                  images,
+                  imageInfo,
+                  resolveAssetPath: mediaAgent.resolveAssetPath,
+                  policy:
+                    loadPolicy ??
+                    (async () => (await this.fileSettings.read()).config),
+                  async returnImages(id) {
+                    const agent = await agents.get(id);
+                    const override =
+                      agent?.toolCallConfig?.toolSettings?.[
+                        MEDIA_AGENT_TOOL_ID
+                      ]?.[MEDIA_AGENT_IMAGE_RETURN_SETTING];
+                    return (
+                      (override ??
+                        (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID))
+                          .settings[MEDIA_AGENT_IMAGE_RETURN_SETTING]) !== false
+                    );
+                  },
+                },
                 credentialCrypto,
                 assets,
                 readImage: mediaAgent.readReferenceImage,

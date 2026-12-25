@@ -16,11 +16,13 @@ import {
   RefreshCw,
   FolderOpen,
   ImagePlus,
+  FileText,
 } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
 import DropZone from "@/components/common/DropZone.vue";
 import { readWorkflow } from "./readWorkflow";
 import ComfyConnectionDialog from "./ComfyConnectionDialog.vue";
+import ComfyWorkflowDialog from "./ComfyWorkflowDialog.vue";
 import { execute, query, publishedApp } from "./comfyClient";
 import { save } from "@/platform/native/dialog";
 import { writeTextFile } from "@/platform/native/fs";
@@ -58,6 +60,7 @@ const pictures = ref<Record<number, string>>({});
 const picker = ref(false);
 const imageIndex = ref(0);
 const managing = ref(false);
+const editingWorkflow = ref(false);
 const targetId = ref<string>();
 const connection = (id?: string) =>
   connections.value.find((c) => c.connectionId === id);
@@ -127,7 +130,10 @@ async function perform(action: () => Promise<void>) {
   try {
     await action();
   } catch (e) {
-    if (runningAt.value && (e as { code?: string })?.code === "TASK_CANCELLED") {
+    if (
+      runningAt.value &&
+      (e as { code?: string })?.code === "TASK_CANCELLED"
+    ) {
       problem.value = "已停止等待，服务端任务可能仍在运行";
       return;
     }
@@ -166,6 +172,19 @@ onMounted(() =>
     select(library.value[0]);
   })
 );
+function refreshLibrary() {
+  void perform(async () => {
+    library.value = await query("library", {});
+    const selected = library.value.find(
+      (app) => app.appId === active.value?.appId
+    );
+    if (!selected) {
+      select(library.value[0]);
+      return;
+    }
+    updateActive(selected);
+  });
+}
 const { sendToMediaReference } = useWorkflowTransfer({
   library,
   active,
@@ -204,6 +223,26 @@ function added(app: ComfyApp, focus = true) {
   ];
   if (focus) select(library.value[0]);
 }
+function updateActive(app: ComfyApp) {
+  const bindings = (item?: ComfyApp) =>
+    JSON.stringify([
+      item?.inputs,
+      Object.values(item?.agent?.inputs ?? {}).map(({ node, widget }) => [
+        node,
+        widget,
+      ]),
+    ]);
+  const changed = bindings(active.value) !== bindings(app);
+  active.value = app;
+  if (changed) reset();
+}
+function workflowConfigured(app: ComfyApp) {
+  library.value = library.value.map((item) =>
+    item.appId === app.appId ? app : item
+  );
+  if (active.value?.appId === app.appId) updateActive(app);
+  editingWorkflow.value = false;
+}
 function exportWorkflow() {
   const app = active.value;
   if (!app?.hasWorkflow) return;
@@ -218,7 +257,13 @@ function exportWorkflow() {
   });
 }
 function openImport(file?: File | string) {
-  if (pending.value || !target.value || managing.value || recovering.value)
+  if (
+    pending.value ||
+    !target.value ||
+    managing.value ||
+    editingWorkflow.value ||
+    recovering.value
+  )
     return;
   fileDialog.value = true;
   problem.value = "";
@@ -489,6 +534,16 @@ async function stop() {
       <aside class="library">
         <div class="heading">
           我的应用 <span class="muted">{{ library.length }}</span>
+          <div class="spacer" />
+          <el-button
+            text
+            size="small"
+            title="刷新应用"
+            aria-label="刷新应用"
+            :icon="RefreshCw"
+            :disabled="pending"
+            @click="refreshLibrary"
+          />
         </div>
         <div class="scroll list">
           <button
@@ -511,22 +566,26 @@ async function stop() {
           </button>
           <p v-if="!library.length" class="muted">还没有收藏的应用</p>
         </div>
-        <el-button
-          v-if="active?.hasWorkflow"
-          text
-          :icon="Download"
-          :disabled="pending"
-          @click="exportWorkflow"
-          >导出画布</el-button
-        >
-        <el-button
-          v-if="active"
-          text
-          :icon="Trash2"
-          :disabled="pending"
-          @click="remove"
-          >移除收藏</el-button
-        >
+        <div v-if="active" class="library-actions">
+          <el-button
+            text
+            :icon="FileText"
+            :disabled="pending"
+            @click="editingWorkflow = true"
+            >给 Agent 的说明</el-button
+          >
+          <el-button
+            v-if="active.hasWorkflow"
+            text
+            :icon="Download"
+            :disabled="pending"
+            @click="exportWorkflow"
+            >导出画布</el-button
+          >
+          <el-button text :icon="Trash2" :disabled="pending" @click="remove"
+            >移除收藏</el-button
+          >
+        </div>
       </aside>
       <main>
         <div class="heading result-heading">
@@ -606,6 +665,7 @@ async function stop() {
               importing ||
               picker ||
               managing ||
+              editingWorkflow ||
               recovering
             "
           />
@@ -777,6 +837,12 @@ async function stop() {
       :selected="target"
       @saved="saved"
       @removed="connectionRemoved"
+    />
+    <ComfyWorkflowDialog
+      v-if="editingWorkflow && active"
+      :app="active"
+      @close="editingWorkflow = false"
+      @saved="workflowConfigured"
     />
     <BaseDialog
       :model-value="!!review"
@@ -1070,8 +1136,14 @@ main,
   width: clamp(200px, 21%, 265px);
   border-right: 1px solid var(--border-color);
 }
-.library > .el-button {
-  margin: 10px;
+.library-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+}
+.library-actions .el-button + .el-button {
+  margin: 0;
 }
 .params {
   width: clamp(270px, 27%, 380px);
@@ -1243,19 +1315,14 @@ footer {
     width: auto;
     border-right: 0;
     border-bottom: 1px solid var(--border-color);
-    display: grid;
-    grid-template-columns: 1fr auto;
-    grid-template-rows: 38px minmax(0, 1fr);
   }
-  .library .scroll {
-    grid-column: 1/3;
-  }
-  .library > .el-button {
-    grid-area: 1/2;
-    margin: 3px;
+  .library-actions {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 2px 6px;
   }
   .library .heading {
-    height: auto;
+    height: 38px;
   }
   .bar {
     padding: 8px;

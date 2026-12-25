@@ -181,7 +181,8 @@ export class ChatToolCycleRuntime {
             // Serial calls in this batch can use a finished receipt before history is rebuilt.
             if (
               task.status === "completed" &&
-              isMediaGeneration(task.toolId, task.method) &&
+              (isMediaGeneration(task.toolId, task.method) ||
+                (task.toolId === "comfyui" && task.method === "run_workflow")) &&
               task.agent?.id === binding.agentId &&
               task.owner?.generationId === owner.receipt.id
             ) {

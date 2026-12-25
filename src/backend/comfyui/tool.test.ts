@@ -138,6 +138,28 @@ it("lazily migrates colliding history IDs and updates a favorite by source after
   );
 });
 
+it("preserves named fields when refreshing a favorite from the same job", async () => {
+  const [{ connectionId }] = await call("connections", {});
+  const args = { connectionId, promptId: "job", name: "旧名" };
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(url.endsWith("/history/job") ? { job: entry } : saveNode)
+  );
+  const { appId } = await call("capture", args);
+  const spec = {
+    workflow: "命名测试",
+    summary: "设置前缀",
+    inputs: { 前缀: { node: "1", widget: "filename_prefix", required: true } },
+    outputs: ["1"],
+  };
+  await call("configureWorkflow", { appId, spec });
+  const saved = await call("capture", { ...args, name: "新名" });
+  expect(saved).toMatchObject({
+    appId,
+    agent: spec,
+    inputs: [{ kind: "text", initial: "photo" }],
+  });
+});
+
 it("pins an override before submission and recovers the accepted job after an edit, deletion and restart", async () => {
   const [local] = await call("connections", {});
   const other = await call("saveConnection", { kind: "local", port: 8190 });

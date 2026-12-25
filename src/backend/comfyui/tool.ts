@@ -1,8 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isDeepStrictEqual } from "node:util";
+import { workflowMethods, type AgentPorts } from "./agent";
+import { checkName, configure, workflowFields } from "./workflows";
 import type { ComfyApp, ComfyMethods } from "../../shared/runtime/comfyui";
 import { JsonDocumentFile } from "../storage/json-document";
-import type { ToolService } from "../tools/types";
+import type { ToolService, ToolMethod } from "../tools/types";
 import { fail, type Snapshot, type StoredRun } from "./app";
 import { resolveFile, resolvePublication } from "./file";
 import { ComfyClient, type ComfyPorts } from "./client";
@@ -26,6 +29,8 @@ import {
 } from "./library";
 
 const methods = {
+  workflowFields: "读取工作流可选字段",
+  configureWorkflow: "保存工作流说明",
   connections: "读取连接",
   saveConnection: "保存连接",
   removeConnection: "移除连接",
@@ -52,7 +57,10 @@ const runs = (data: Record<string, unknown>) =>
 
 export function createComfyTool(
   root: string,
-  ports: ComfyPorts & { credentialCrypto?: ComfyCredentialCrypto }
+  ports: ComfyPorts & {
+    agent?: AgentPorts;
+    credentialCrypto?: ComfyCredentialCrypto;
+  }
 ): ToolService {
   const library = new JsonDocumentFile({
     root,
@@ -74,14 +82,25 @@ export function createComfyTool(
       next: { runs: [run, ...runs(value)] },
       result: true,
     }));
-  return {
+  const agentMethods = workflowMethods(root, ports, {
+    read: async () => readLibrary((await library.read()).value),
+    edit: (change) =>
+      library.transact((data) => {
+        const next = readLibrary(data);
+        return { next, result: change(next) };
+      }),
+    runs: async () => runs((await history.read()).value),
+    remember,
+  });
+  const service: ToolService = {
     id: "comfyui",
     name: "ComfyUI",
     async dispose() {
       await Promise.all([library.shutdown(), history.shutdown()]);
     },
-    methods: Object.entries(methods).map(([name, displayName]) => ({
+    methods: Object.entries(methods).map<ToolMethod>(([name, displayName]) => ({
       ...([
+        "workflowFields",
         "library",
         "connections",
         "recent",
@@ -95,7 +114,9 @@ export function createComfyTool(
       defaultTimeoutMs:
         name === "run" || name === "refetch" || name === "collectEditorOutputs"
           ? 30 * 60 * 1000
-          : name === "importFile" || name === "publish"
+          : name === "importFile" ||
+              name === "publish" ||
+              name === "configureWorkflow"
             ? 90000
             : 30000,
       metadata: {
@@ -187,6 +208,40 @@ export function createComfyTool(
         }
 
         const data = readLibrary((await library.read()).value);
+        if (name === "workflowFields")
+          return workflowFields(findApp(data, args.appId));
+        if (name === "configureWorkflow") {
+          const app = findApp(data, args.appId);
+          const target = findConnection(data, app.defaultConnectionId);
+          const client = new ComfyClient(
+            target,
+            signal,
+            await apiHeaders(data, target, ports.credentialCrypto, signal)
+          );
+          const configured = await configure(client, app, args.spec);
+          return update((current) => {
+            const original = findApp(current, app.appId);
+            if (
+              !isDeepStrictEqual(original, app) ||
+              !isDeepStrictEqual(
+                findConnection(current, target.connectionId),
+                target
+              )
+            )
+              fail("工作流或运行位置已变更，请刷新后重新编辑");
+            checkName(current, configured.agent.workflow, app.appId);
+            const { agent, inputs, targets, outputs, originalOutputs } =
+              configured;
+            Object.assign(original, {
+              agent,
+              inputs,
+              targets,
+              outputs,
+              originalOutputs,
+            });
+            return summary(original);
+          });
+        }
         if (name === "connections") return data.connections;
         if (name === "library") return data.apps.map(summary);
         if (name === "workflow") {
@@ -397,4 +452,6 @@ export function createComfyTool(
       },
     })),
   };
+  service.methods.push(...agentMethods);
+  return service;
 }

@@ -62,7 +62,11 @@ export type MediaOperation =
   (typeof MEDIA_AGENT_MODELS)[MediaAgentKind]["operation"];
 
 export function requiresExplicitMediaMethod(toolId: string, method: string) {
-  return isChatMediaMethod(toolId, method) || isMediaGeneration(toolId, method);
+  return (
+    toolId === "comfyui" ||
+    isChatMediaMethod(toolId, method) ||
+    isMediaGeneration(toolId, method)
+  );
 }
 
 export interface MediaAssetOutput extends SheetRecord {

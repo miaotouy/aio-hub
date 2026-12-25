@@ -42,7 +42,7 @@ import type {
   ToolParameter,
 } from "../../shared/runtime/tools";
 import type { ChannelTaskChatOptions } from "../../background-runtime/channel-task-protocol";
-import type { MediaFileExports } from "./file-export";
+import type { MediaFileExports, PreparedMediaExport } from "./file-export";
 import { useMediaGenParamRules } from "../../tools/media-generator/composables/useMediaGenParamRules";
 import {
   ToolRuntimeError,
@@ -629,43 +629,14 @@ function buildMethods(
         const { assets, assetIds, timing } = beforeModelRequest
           ? await ports.generate(options, kind, context, beforeModelRequest)
           : await ports.generate(options, kind, context);
-        const returnImages =
-          context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
-        const localMedia: LocalMediaReference[] = [];
-        const measured = new Map<string, ImageInfo>();
-        for (const asset of assets) {
-          if (
-            asset.type !== "image" &&
-            asset.type !== "video" &&
-            asset.type !== "audio"
-          )
-            continue;
-          const path = await ports.resolveAssetPath(asset.path, context.signal);
-          if (asset.type === "image" && ports.imageInfo) {
-            const info = await ports.imageInfo(path, context.signal);
-            if (info) measured.set(asset.id, info);
-          }
-          localMedia.push({
-            id: asset.id,
-            type: asset.type,
-            name: asset.name,
-            mimeType: asset.mimeType,
-            size: asset.size,
-            path,
-            assetPath: asset.path,
-            ...(kind === "image" && asset.type === "image"
-              ? {
-                  agentImageResult: returnImages ? "auto" : "receipt",
-                }
-              : {}),
-          });
-        }
-        const exported = await exportPlan?.save(assets);
-        const paths = new Map(
-          localMedia.map((media) => [media.id, media.path])
-        );
-        const exportPaths = new Map(
-          exported?.files.map((file) => [file.assetId, file.path])
+        const receipt = await mediaReceipt(
+          assets,
+          assetIds,
+          kind,
+          context,
+          ports,
+          context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false,
+          exportPlan
         );
         const requestedSize = options.providerParams?.size ?? options.size;
         return {
@@ -679,31 +650,7 @@ function buildMethods(
           type: kind,
           task_id: context.taskId,
           count: assetIds.length,
-          assets: assets.map((asset) => ({
-            id: asset.id,
-            name: asset.name,
-            type: asset.type,
-            mimeType: asset.mimeType,
-            path: `appdata://${asset.path}`,
-            ...(asset.type === "image"
-              ? {
-                  ...measured.get(asset.id),
-                  ...(asset.metadata?.width && asset.metadata.height
-                    ? {
-                        actual_size: `${asset.metadata.width}x${asset.metadata.height}`,
-                      }
-                    : {}),
-                  display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
-                }
-              : {}),
-            ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
-            ...(exportPaths.has(asset.id)
-              ? { exportPath: exportPaths.get(asset.id)! }
-              : {}),
-          })),
-          ...(exported ? { export: exported } : {}),
-          assetIds,
-          localMedia,
+          ...receipt,
         } as unknown as JsonValue;
       },
     },
@@ -961,4 +908,78 @@ function generationParameters(
     add("make_instrumental", "boolean", "生成纯音乐");
   }
   return result;
+}
+
+export async function mediaReceipt(
+  assets: MediaAssetResult["assets"],
+  assetIds: string[],
+  kind: MediaAgentKind,
+  context: ToolCallContext,
+  ports: Pick<MediaAgentPorts, "resolveAssetPath" | "imageInfo">,
+  returnImages: boolean,
+  exportPlan?: PreparedMediaExport
+) {
+  const localMedia: LocalMediaReference[] = [];
+  const measured = new Map<string, ImageInfo>();
+  for (const asset of assets) {
+    if (
+      asset.type !== "image" &&
+      asset.type !== "video" &&
+      asset.type !== "audio"
+    )
+      continue;
+    const path = await ports.resolveAssetPath(asset.path, context.signal);
+    if (asset.type === "image" && ports.imageInfo) {
+      const info = await ports.imageInfo(path, context.signal);
+      if (info) measured.set(asset.id, info);
+    }
+    localMedia.push({
+      id: asset.id,
+      type: asset.type,
+      name: asset.name,
+      mimeType: asset.mimeType,
+      size: asset.size,
+      path,
+      assetPath: asset.path,
+      ...(kind === "image" && asset.type === "image"
+        ? {
+            agentImageResult: returnImages ? "auto" : "receipt",
+          }
+        : {}),
+    });
+  }
+
+  const exported = await exportPlan?.save(assets);
+  const paths = new Map(localMedia.map((media) => [media.id, media.path]));
+  const exportPaths = new Map(
+    exported?.files.map((file) => [file.assetId, file.path])
+  );
+  return {
+    assets: assets.map((asset) => ({
+      id: asset.id,
+      name: asset.name,
+      type: asset.type,
+      mimeType: asset.mimeType,
+      path: `appdata://${asset.path}`,
+      ...(asset.type === "image"
+        ? {
+            ...measured.get(asset.id),
+            ...(asset.metadata?.width && asset.metadata.height
+              ? {
+                  actual_size: `${asset.metadata.width}x${asset.metadata.height}`,
+                }
+              : {}),
+            display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
+          }
+        : {}),
+      ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
+      ...(exportPaths.has(asset.id)
+        ? { exportPath: exportPaths.get(asset.id)! }
+        : {}),
+    })),
+
+    ...(exported ? { export: exported } : {}),
+    assetIds,
+    localMedia,
+  };
 }

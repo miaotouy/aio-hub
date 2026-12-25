@@ -98,7 +98,7 @@ export interface MediaTask {
   /** 任务唯一ID (通常与关联的 assistant 消息 ID 一致) */
   id: string;
   /** Only the overview projects workflow records; never stored in the workbench pool. */
-  comfy?: { run?: ComfyRun; resultCleared: boolean };
+  comfy?: { run?: ComfyRun; agent?: boolean; resultCleared: boolean };
   /** Backend task to observe or stop, distinct from a workflow run ID. */
   backendTaskId?: string;
   /** Complete generation metadata is available for restoring the composer. */

@@ -40,6 +40,7 @@ export type HistoryEntry = {
   };
 };
 export type Snapshot = ComfyApp & {
+  originalOutputs?: string[];
   sourceApiBaseUrl?: string;
   workflow?: Workflow;
   graph: Graph;
@@ -48,7 +49,8 @@ export type Snapshot = ComfyApp & {
 };
 // Keep only the selected output nodes for recovery, even if the app is later
 // replaced or removed. The run history never needs a graph or user inputs.
-export type StoredRun = ComfyRun & Pick<Snapshot, "outputs">;
+export type StoredRun = ComfyRun &
+  Pick<Snapshot, "outputs"> & { seeds?: Record<string, number> };
 export function fail(message: string): never {
   throw new ToolRuntimeError("COMFYUI", message);
 }

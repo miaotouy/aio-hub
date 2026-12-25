@@ -18,6 +18,8 @@ const groups = new Map([
   ["sub-agent:get_task_activity", "tasks"],
   ["sub-agent:send_task_message", "tasks"],
   ["sub-agent:cancel_task", "tasks"],
+  ["comfyui:list_workflows", "workflows"],
+  ["comfyui:get_workflow_parameters", "workflows"],
   ["media-generator:agent:list_models", "models"],
   ["media-generator:agent:get_model_parameters", "models"],
   ["media-generator:agent:get_task_status", "models"],

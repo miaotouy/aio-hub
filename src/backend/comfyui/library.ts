@@ -6,6 +6,7 @@ import type {
   ComfyConnection,
   ComfyMethods,
 } from "../../shared/runtime/comfyui";
+import { defaultSpec } from "./workflows";
 import { documentHash } from "../storage/json-document";
 import { fail, type Snapshot } from "./app";
 import { connectionFromInput, localConnection } from "./connection";
@@ -57,6 +58,10 @@ export function readLibrary(data: Record<string, unknown>) {
   });
   // An explicitly empty list means the last connection was removed.
   if (data.connections === undefined && !connections.length) localId(8188);
+  const names = new Set(
+    apps.flatMap((app) => (app.agent ? [app.agent.workflow] : []))
+  );
+  for (const app of apps) app.agent ??= defaultSpec(app, names);
   return { ...data, apps, connections, credentials };
 }
 export type Library = ReturnType<typeof readLibrary>;
@@ -113,12 +118,14 @@ export function summary({
   history,
   name,
   inputs,
+  agent,
 }: Snapshot): ComfyApp {
   return {
     appId,
     defaultConnectionId,
     name,
     inputs,
+    ...(agent && { agent }),
     ...(workflow && { hasWorkflow: true }),
     ...(editorConnectionId && { editorConnectionId }),
     ...(history && { history }),
@@ -134,12 +141,27 @@ export function saveApp(library: Library, snapshot: Snapshot) {
         app.history.promptId === history.promptId
     );
   if (previous) {
+    // Only a customized form overrides the fields of a refreshed favorite.
+    if (previous.agent && previous.originalOutputs) {
+      if (!isDeepStrictEqual(previous.graph, snapshot.graph))
+        fail("执行图已变化，请另存为新应用，保留原工作流的字段配置");
+      snapshot.agent = previous.agent;
+      snapshot.targets = previous.targets;
+      snapshot.inputs = previous.inputs;
+      snapshot.outputs = previous.outputs;
+      snapshot.originalOutputs = previous.originalOutputs;
+    }
     snapshot.appId = previous.appId;
     snapshot.defaultConnectionId = previous.defaultConnectionId;
     if (previous.workflow && isDeepStrictEqual(previous.graph, snapshot.graph))
       snapshot.workflow = previous.workflow;
     library.apps.splice(library.apps.indexOf(previous), 1);
   }
+  snapshot.agent ??= defaultSpec(
+    snapshot,
+    new Set(library.apps.map((app) => app.agent?.workflow ?? app.name))
+  );
+  if (previous?.agent) snapshot.agent.workflow = previous.agent.workflow;
   library.apps.unshift(snapshot);
   return summary(snapshot);
 }

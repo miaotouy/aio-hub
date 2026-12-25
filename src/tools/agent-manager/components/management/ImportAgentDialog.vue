@@ -30,6 +30,7 @@ import { TriangleAlert, ShieldAlert } from "lucide-vue-next";
 import AgentPresetDetail from "./AgentPresetDetail.vue";
 import AgentPresetPreview from "./AgentPresetPreview.vue";
 import AgentImportResources from "./AgentImportResources.vue";
+import { buildImportResources } from "./importResources";
 
 const props = defineProps<{
   visible: boolean;
@@ -245,7 +246,6 @@ const entries = computed(() => {
       source,
       checks,
       files,
-      resourceCount: Object.keys(files).length,
       avatar: avatarPreviewUrls.value[id] || "",
       name: agent.displayName || agent.name,
       bundled: result.bundledWorldbooks?.[id],
@@ -277,6 +277,12 @@ const current = computed(
     displayEntries.value.find((entry) => entry.index === selectedIndex.value) ??
     displayEntries.value[0]
 );
+const resources = computed(() => {
+  const entry = current.value;
+  if (!entry) return;
+  const result = buildImportResources(entry.agent, entry.files);
+  return result.sections.length ? result : undefined;
+});
 const batchTargets = computed(() =>
   displayEntries.value.filter((entry) => !entry.inherited)
 );
@@ -426,7 +432,7 @@ const handleCancel = () => {
           :key="current.index"
           :config="current.agent"
           :avatar="current.avatar"
-          :resource-count="current.resourceCount"
+          :resource-count="resources?.rows.length"
         >
           <template #meta>
             <span
@@ -459,7 +465,11 @@ const handleCancel = () => {
             </span>
           </template>
           <template #resources>
-            <AgentImportResources :files="current.files" />
+            <AgentImportResources
+              v-if="resources"
+              :resources="resources"
+              :files="current.files"
+            />
           </template>
           <template #overview>
             <div class="overview">
@@ -499,6 +509,10 @@ const handleCancel = () => {
                     }}。导入后可在「角色资产」中授权，缺失的附件请在预设消息里重选。
                   </p>
                 </div>
+              </div>
+              <div v-if="resources?.summary" class="setting">
+                <strong>角色资产</strong>
+                <span>{{ resources.summary }}</span>
               </div>
               <div class="setting">
                 <strong>使用模型</strong>
@@ -796,7 +810,7 @@ summary {
   margin: 0;
 }
 @media (max-height: 760px) {
-  .workspace :deep(.preview-scroll) {
+  .workspace :deep(.preview-scroll:not(.resource-tab)) {
     overflow: visible;
     flex-shrink: 0;
   }

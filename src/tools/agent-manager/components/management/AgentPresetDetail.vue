@@ -19,7 +19,7 @@ const sections = computed(() => [
   "概览",
   ...(props.config.greetings?.length ? ["开局"] : []),
   "角色指令",
-  ...(props.resourceCount
+  ...(props.resourceCount !== undefined
     ? [{ label: `资源 ${props.resourceCount}`, value: "资源" }]
     : []),
 ]);
@@ -54,7 +54,11 @@ const sections = computed(() => [
         :options="sections"
         aria-label="预览内容"
       />
-      <div :key="section" class="preview-scroll">
+      <div
+        :key="section"
+        class="preview-scroll"
+        :class="{ 'resource-tab': section === '资源' }"
+      >
         <template v-if="section === '概览'">
           <div v-if="config.tags?.length" class="tags">
             <span v-for="tag in config.tags" :key="tag">{{ tag }}</span>
@@ -119,6 +123,9 @@ h3 {
   min-height: 90px;
   overflow: auto;
   scrollbar-color: var(--scrollbar-thumb-color) transparent;
+}
+.resource-tab {
+  container-type: inline-size;
 }
 .tags {
   gap: 6px;

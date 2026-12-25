@@ -330,6 +330,7 @@ export function createAssetResolver({
       let processedCount = 0;
       let errorCount = 0;
       let encodedMediaTotal = 0;
+      let toolMediaBytes = 0;
       let readBytesTotal = 0;
       let mediaPartCount = 0;
       const previewParts = new Map<
@@ -344,7 +345,7 @@ export function createAssetResolver({
         LlmMessageContent["type"][]
       >();
 
-      // Give explicit message attachments first use of the shared inline budget.
+      // Read explicit attachments before optional tool assets use the snapshot cache.
       const attachmentGroups = [false, true].flatMap((toolMedia) =>
         context.messages.flatMap((msg) => {
           const attachments = msg._attachments?.filter(
@@ -389,8 +390,18 @@ export function createAssetResolver({
             });
             continue;
           }
+          // Only tool results are subject to the inline delivery budget.
+          const toolMedia =
+            asset.toolAssetMedia || asset.source.kind === "local-file";
+          let assetBytes = 0;
           const ensureFits = (encodedBytes: number) => {
-            if (exceedsInlineMediaBudget(encodedBytes, encodedMediaTotal)) {
+            if (
+              toolMedia &&
+              exceedsInlineMediaBudget(
+                encodedBytes,
+                toolMediaBytes + assetBytes
+              )
+            ) {
               stage = "大小检查";
               const limit =
                 encodedBytes > MAX_INLINE_MEDIA_PART_BYTES
@@ -403,7 +414,7 @@ export function createAssetResolver({
           };
           const reserve: ReserveInlineMedia = (encodedBytes) => {
             ensureFits(encodedBytes);
-            encodedMediaTotal += encodedBytes;
+            assetBytes += encodedBytes;
           };
           const deferMedia = () => {
             // 统计按元数据估算媒体 Token，保留附件供计算器使用。
@@ -420,7 +431,6 @@ export function createAssetResolver({
             deferredMedia.set(msg, types);
             context.sharedData.set("hasDeferredMedia", true);
           };
-          const previousMediaTotal = encodedMediaTotal;
           let stage = "准备";
           let readBytes: number | undefined;
           const run: RunAttachmentStage = (name, operation) => {
@@ -428,6 +438,8 @@ export function createAssetResolver({
             return runContextOperation(context, operation);
           };
           const appendMedia = (parts: LlmMessageContent[]) => {
+            encodedMediaTotal += assetBytes;
+            if (toolMedia) toolMediaBytes += assetBytes;
             newContentParts.push(...parts);
             // VCP also needs the resolved positions to separate history media
             // from preset attachments in a merged message during generation.
@@ -543,7 +555,6 @@ export function createAssetResolver({
             appendMedia(parts);
           } catch (error) {
             if (error instanceof InlineMediaSizeError && asset.toolAssetMedia) {
-              encodedMediaTotal = previousMediaTotal;
               errorCount++;
               newContentParts.push({
                 type: "text",
@@ -563,7 +574,6 @@ export function createAssetResolver({
             if (error instanceof Error && error.name === "AbortError")
               throw error;
             if (attachmentLimits && error instanceof AttachmentSizeError) {
-              encodedMediaTotal = previousMediaTotal;
               attachmentLimits.set(asset.id, error.message);
               deferMedia();
               continue;
@@ -576,7 +586,6 @@ export function createAssetResolver({
             ) {
               throw new ContextAttachmentError(asset, stage, error, readBytes);
             }
-            encodedMediaTotal = previousMediaTotal;
             if (isAgentImageDelivery(asset)) {
               context.signal?.throwIfAborted();
               newContentParts.push({

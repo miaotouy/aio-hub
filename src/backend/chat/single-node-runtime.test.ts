@@ -3722,6 +3722,47 @@ it.each([
   }
 );
 
+it("sends a 12.7 MiB M4A upload intact in the model request", async () => {
+  const saved = await runtime.configuration!.load();
+  saved.profiles[0].models[0].capabilities = { audio: true };
+  await runtime.configuration!.save(saved.profiles, saved.revision);
+  const bytes = Buffer.alloc(Math.round(12.7 * 1024 ** 2), 0x5a);
+  const audio: Asset = {
+    id: "recording",
+    name: "recording.m4a",
+    type: "audio",
+    mimeType: "audio/mp4",
+    path: "recording.m4a",
+    size: bytes.length,
+    sourceModule: "llm-chat",
+    createdAt: "2026-11-08",
+    origins: [],
+    importStatus: "complete",
+    metadata: { duration: 360 },
+  };
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets", audio.path), bytes);
+  lookup = async (id) => (id === audio.id ? audio : null);
+  const { owner, executor, execute } = await scope();
+  try {
+    owner.session.nodes.user.attachments = [audio];
+    await execute();
+    const body = requests.find((req) =>
+      req.url.includes("/chat/completions")
+    )?.body;
+    if (body?.kind !== "json") throw Error("Expected a chat request");
+    const messages = Object(body.value).messages;
+    const part = messages.at(-1).content.find(
+      (item: { type: string }) => item.type === "input_audio"
+    );
+    expect(part?.input_audio?.data).toBeTypeOf("string");
+    const sent = Buffer.from(part.input_audio.data, "base64");
+    expect(sent.equals(bytes)).toBe(true);
+  } finally {
+    await executor.dispose();
+  }
+});
+
 it("waits for asset-owned production STT and refreshes cached metadata and transcript bytes before sending", async () => {
   const saved = await runtime.configuration!.load();
   const profiles = saved.profiles;

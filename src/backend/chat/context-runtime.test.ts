@@ -274,12 +274,14 @@ it("budgets a long Responses video as a reference and previews it without loadin
   );
 });
 
-it("keeps analyzing text and later media when attachments exceed read and inline limits", async () => {
+it("previews large audio and later media even when another attachment exceeds the read limit", async () => {
   const dir = path.join(root, "assets");
   await fs.mkdir(dir, { recursive: true });
   const large = path.join(dir, "large.png");
   await fs.writeFile(large, "");
   await fs.truncate(large, 65 * 1024 * 1024);
+  const long = Buffer.alloc(10 * 1024 * 1024);
+  await fs.writeFile(path.join(dir, "long.wav"), long);
   await fs.writeFile(path.join(dir, "short.wav"), "sample");
   const audio = {
     id: "short",
@@ -305,7 +307,7 @@ it("keeps analyzing text and later media when attachments exceed read and inline
           id: "long",
           name: "long.wav",
           path: "long.wav",
-          size: 10 * 1024 * 1024,
+          size: long.length,
         },
         audio,
       ],
@@ -313,11 +315,14 @@ it("keeps analyzing text and later media when attachments exceed read and inline
   });
   expect(result.attachmentWarnings).toEqual([
     expect.stringContaining("large.png"),
-    expect.stringContaining("long.wav"),
   ]);
   expect(result.statistics.isEstimated).toBe(true);
   const parts = result.finalMessages.flatMap((msg) =>
     Array.isArray(msg.content) ? msg.content : []
+  );
+  const firstAudio = parts.find((part) => part.type === "audio")?.source;
+  expect(firstAudio?.type === "base64" && firstAudio.data).toHaveLength(
+    Math.ceil(long.length / 3) * 4
   );
   expect(parts).toContainEqual(
     expect.objectContaining({

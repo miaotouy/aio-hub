@@ -86,7 +86,7 @@ function budgetDeclarationText(request?: RequestBudget): string {
     : "";
 }
 
-function assertInlineMedia(contents: (string | LlmMessageContent[])[]) {
+function assertNativeToolMedia(messages: BudgetMessage[]) {
   let total = 0;
   function visit(content: string | LlmMessageContent[]) {
     if (typeof content === "string") return;
@@ -111,12 +111,16 @@ function assertInlineMedia(contents: (string | LlmMessageContent[])[]) {
           : encodedMediaBytes(data.byteLength);
       if (exceedsInlineMediaBudget(bytes, total))
         throw new ContextDependencyError(
-          "本次请求的内联媒体过大。请压缩、剪成片段，或减少附件。"
+          "工具返回的媒体过大。请压缩、剪成片段，或减少附件。"
         );
       total += bytes;
     }
   }
-  contents.forEach(visit);
+  // Appended attachments already passed the resolver's tool media checks.
+  for (const msg of messages) {
+    for (const replay of msg.nativeToolExchange?.messages ?? [])
+      visit(replay.content);
+  }
 }
 
 /** VCP and other late processors can add content after the history selection. */
@@ -126,18 +130,7 @@ export async function assertAssembledChatBudget(
 ) {
   const { request, maxTokens, modelId, options } = budgetConfiguration(context);
   if (!request) return;
-  assertInlineMedia(
-    context.messages.flatMap((msg) =>
-      msg.nativeToolExchange
-        ? [
-            ...msg.nativeToolExchange.messages.map(
-              (message) => message.content
-            ),
-            ...(msg.nativeToolExchange.appendAttachments ? [msg.content] : []),
-          ]
-        : [msg.content]
-    )
-  );
+  assertNativeToolMedia(context.messages);
   const counts = await Promise.all(
     context.messages.map((msg) =>
       calculator.calculateMessageTokens(

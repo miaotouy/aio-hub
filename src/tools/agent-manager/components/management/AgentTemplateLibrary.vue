@@ -1,13 +1,13 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { computed, defineAsyncComponent, ref } from "vue";
 import { FilePlus2, Search } from "lucide-vue-next";
 import Avatar from "@/components/common/Avatar.vue";
 import { useAgentPresets } from "@/composables/useAgentPresets";
 import { AgentCategoryLabels, type AgentPreset } from "@/shared/agents/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { prepareAgentPreset } from "../../services/prepareAgentPreset";
-import AgentPresetPreview from "./AgentPresetPreview.vue";
+import AgentPresetDetail from "./AgentPresetDetail.vue";
 
 const AgentTemplateGreetings = defineAsyncComponent(
   () => import("./AgentTemplateGreetings.vue")
@@ -22,7 +22,6 @@ const errorHandler = createModuleErrorHandler("agent-manager/presets");
 const query = defineModel<string>("query", { default: "" });
 const category = defineModel<string>("category", { default: "" });
 const selectedId = ref("");
-const section = ref("概览");
 const preparing = ref(false);
 defineExpose({ preparing, allCategories });
 const filtered = computed(() => {
@@ -46,17 +45,6 @@ const selected = computed(
   () =>
     filtered.value.find((p) => p.id === selectedId.value) ?? filtered.value[0]
 );
-watch(
-  () => selected.value?.id,
-  () => {
-    section.value = "概览";
-  }
-);
-const sections = computed(() => [
-  "概览",
-  ...(selected.value?.greetings?.length ? ["开局"] : []),
-  "角色指令",
-]);
 const images = computed(
   () => selected.value?.assets?.filter((a) => a.type === "image") ?? []
 );
@@ -137,30 +125,14 @@ async function useTemplate(preset: AgentPreset) {
           </span>
         </button>
       </div>
-      <section
+      <AgentPresetDetail
         :key="selected.id"
-        class="detail"
-        :aria-label="selected.displayName || selected.name"
+        class="template-detail"
+        :config="selected"
+        :avatar="selected.icon || ''"
+        :failed="!selected.presetMessages.length"
       >
-        <header class="identity">
-          <Avatar
-            :src="selected.icon"
-            :alt="selected.name"
-            :size="54"
-            shape="square"
-            :radius="10"
-          />
-          <div class="title">
-            <h3>{{ selected.displayName || selected.name }}</h3>
-            <div class="meta">
-              <span v-if="selected.category">{{
-                AgentCategoryLabels[selected.category]
-              }}</span>
-              <span v-if="selected.agentVersion"
-                >版本 {{ selected.agentVersion }}</span
-              >
-            </div>
-          </div>
+        <template #action>
           <el-button
             v-if="selected.presetMessages.length"
             type="primary"
@@ -168,51 +140,35 @@ async function useTemplate(preset: AgentPreset) {
             @click="useTemplate(selected)"
             >使用此模板</el-button
           >
-        </header>
-        <el-result
-          v-if="!selected.presetMessages.length"
-          icon="warning"
-          title="模板加载失败"
-        >
-          <template #extra
-            ><el-button :loading="isLoading" @click="loadPresets"
-              >重新加载</el-button
-            ></template
-          >
-        </el-result>
-        <template v-else>
-          <el-segmented
-            v-model="section"
-            :options="sections"
-            aria-label="预览内容"
-          />
-          <div :key="section" class="preview-scroll">
-            <template v-if="section === '概览'">
-              <div v-if="selected.tags?.length" class="tags">
-                <span v-for="tag in selected.tags" :key="tag">{{ tag }}</span>
-              </div>
-              <div v-if="images.length" class="gallery">
-                <el-image
-                  v-for="(asset, i) in images"
-                  :key="asset.path"
-                  :src="asset.path"
-                  :alt="asset.description || asset.id"
-                  :title="asset.description || asset.id"
-                  :preview-src-list="imageUrls"
-                  :initial-index="i"
-                  preview-teleported
-                  fit="contain"
-                />
-              </div>
-            </template>
-            <AgentTemplateGreetings
-              v-if="section === '开局'"
-              :preset="selected"
+        </template>
+        <template #error>
+          <el-result icon="warning" title="模板加载失败">
+            <template #extra
+              ><el-button :loading="isLoading" @click="loadPresets"
+                >重新加载</el-button
+              ></template
+            >
+          </el-result>
+        </template>
+        <template #gallery>
+          <div v-if="images.length" class="gallery">
+            <el-image
+              v-for="(asset, i) in images"
+              :key="asset.path"
+              :src="asset.path"
+              :alt="asset.description || asset.id"
+              :title="asset.description || asset.id"
+              :preview-src-list="imageUrls"
+              :initial-index="i"
+              preview-teleported
+              fit="contain"
             />
-            <AgentPresetPreview v-else :config="selected" :section="section" />
           </div>
         </template>
-      </section>
+        <template #greetings>
+          <AgentTemplateGreetings :preset="selected" />
+        </template>
+      </AgentPresetDetail>
     </div>
     <el-empty v-else-if="!isLoading" description="没有匹配的模板">
       <el-button
@@ -237,10 +193,7 @@ async function useTemplate(preset: AgentPreset) {
   gap: 16px;
   color: var(--text-color);
 }
-.library-tools,
-.identity,
-.tags,
-.meta {
+.library-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -265,19 +218,16 @@ async function useTemplate(preset: AgentPreset) {
   flex: 1;
 }
 .catalog,
-.detail {
+.template-detail {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
   border-radius: 12px;
   backdrop-filter: blur(var(--ui-blur));
 }
-.catalog,
-.preview-scroll {
+.catalog {
   overflow: auto;
   scrollbar-gutter: stable;
   scrollbar-color: var(--scrollbar-thumb-color) transparent;
-}
-.catalog {
   padding: 6px;
 }
 .entry {
@@ -316,46 +266,12 @@ async function useTemplate(preset: AgentPreset) {
   font-size: 15px;
   font-weight: 600;
 }
-.entry-copy span,
-.meta {
+.entry-copy span {
   font-size: 13px;
   color: var(--text-color-secondary);
 }
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
+.template-detail {
   padding: 20px;
-  overflow: auto;
-}
-.title {
-  flex: 1;
-  min-width: 110px;
-  overflow-wrap: anywhere;
-}
-h3 {
-  margin: 0 0 5px;
-  font-size: 19px;
-}
-.detail .el-segmented {
-  align-self: flex-start;
-  flex-shrink: 0;
-}
-.preview-scroll {
-  min-height: 80px;
-  padding-right: 8px;
-}
-.tags {
-  gap: 6px;
-  margin-bottom: 12px;
-}
-.tags span {
-  font-size: 12px;
-  color: var(--primary-color);
-  padding: 3px 7px;
-  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
-  border-radius: 5px;
 }
 .gallery {
   display: grid;
@@ -389,7 +305,7 @@ h3 {
   .entry-copy span {
     display: none;
   }
-  .detail {
+  .template-detail {
     padding: 12px;
     gap: 10px;
   }

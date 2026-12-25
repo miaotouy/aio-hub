@@ -53,7 +53,7 @@ const messages = computed(() =>
       <p v-if="!config.greetings?.length" class="caption">暂无独立开局</p>
     </template>
     <template v-else>
-      <p>{{ config.description }}</p>
+      <p v-if="section === '概览'">{{ config.description }}</p>
       <dl>
         <dt>预设消息</dt>
         <dd>{{ config.presetMessages?.length ?? 0 }} 条</dd>

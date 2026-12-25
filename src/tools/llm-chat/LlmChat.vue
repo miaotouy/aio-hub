@@ -58,6 +58,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useChatEntryPreparation } from "./composables/ui/useChatEntryPreparation";
 import type { ModelIdentifier } from "../../shared/chat/llm";
 import { customMessage } from "@/utils/customMessage";
+import { reportSendFailure } from "./services/composerFeedback";
 import { ElMessageBox } from "element-plus";
 import { save } from "@/platform/native/dialog";
 import { saveChatCorruptionDiagnostics } from "@/services/backend-chat-output-client";
@@ -357,6 +358,7 @@ const agentCustomStyles = computed(() => {
 const handleSendMessage = async (payload: {
   sessionId?: string;
   parentId?: string;
+  composer?: import("@/shared/runtime/chat-generation").ChatGenerationCommand["composer"];
   content: string;
   attachments?: any[];
   virtualAttachments?: import("../../shared/chat/types/virtual-attachment").VirtualTextAttachment[];
@@ -376,19 +378,23 @@ const handleSendMessage = async (payload: {
       temporaryModel: payload.temporaryModel,
     });
     if (!ready) return;
+  } catch (error) {
+    reportSendFailure(error);
+    return;
   } finally {
     isPreparingSend.value = false;
   }
   await store.sendMessage(payload.content, {
     sessionId,
     parentId,
+    composer: payload.composer,
     attachments: payload.attachments,
     virtualAttachments: payload.virtualAttachments,
     temporaryModel: payload.temporaryModel,
     thinkingOverride: payload.thinkingOverride,
     knowledgeReference: payload.knowledgeReference,
     disableMacroParsing: payload.disableMacroParsing,
-  });
+  }).catch(reportSendFailure);
 };
 
 // 处理输入补全

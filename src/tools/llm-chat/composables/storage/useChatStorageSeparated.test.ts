@@ -209,6 +209,18 @@ describe("session command adapter", () => {
     );
     expect(state.client.save).not.toHaveBeenCalled();
   });
+  it("does not save a pre-projection tree with the newer revision while preparing a send", async () => {
+    const owner = await storage();
+    const current = (await owner.loadSession("session"))!;
+    const incoming = snapshot();
+    incoming.index.repositoryRevision = incoming.detail.repositoryRevision = 2;
+    incoming.detail.nodes.a.content = textMessageParts("New checkpoint");
+    const applying = owner.applyRuntimeSession(current.index, current.detail, incoming);
+    await owner.persistSession(current.index, current.detail);
+    expect(await applying).toBe(true);
+    expect(getMessageText(current.detail.nodes.a)).toBe("New checkpoint");
+    expect(state.client.save).not.toHaveBeenCalled();
+  });
   it("uses each draft baseline and advances queued writes only after its own receipts", async () => {
     const owner = await storage();
     const first = (await owner.loadSession("session"))!;
@@ -557,21 +569,28 @@ describe("accepted tree projection adapter", () => {
     expect(current.detail.nodes.b).toBeDefined();
     expect(current.detail.repositoryRevision).toBe(1);
   });
-  it("requires reload when an old operation receipt has no matching projection", async () => {
+  it("adopts the latest tree when a checkpoint overtakes the edit receipt", async () => {
     const owner = await storage(),
       current = (await owner.loadSession("session"))!;
     state.client.mutateTree.mockResolvedValueOnce({
       ...accepted(),
       snapshot: null,
     });
-    await expect(
-      owner.mutateTree(current.index, current.detail, {
-        kind: "branch",
-        nodeId: "a",
-      })
-    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
-    expect(current.detail.repositoryRevision).toBe(1);
-    expect(current.detail.nodes.a.content).toEqual(textMessageParts("A"));
+    const latest = accepted().snapshot;
+    latest.index.repositoryRevision = latest.detail.repositoryRevision = 3;
+    latest.index.name = "Updated";
+    state.client.get.mockResolvedValueOnce(latest);
+    await owner.mutateTree(current.index, current.detail, {
+      kind: "edit",
+      nodeId: "a",
+      content: "Accepted edit",
+    });
+    expect(current.detail.repositoryRevision).toBe(3);
+    expect(current.index.name).toBe("Updated");
+    expect(getMessageText(current.detail.nodes.a)).toBe("Accepted edit");
+    await owner.persistSession(current.index, current.detail);
+    expect(state.client.save).not.toHaveBeenCalled();
+    expect(state.client.mutateTree).toHaveBeenCalledOnce();
   });
 });
 

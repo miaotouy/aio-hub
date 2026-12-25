@@ -928,13 +928,6 @@ function createMessageActions(msg: ChatMessageNode) {
         translation,
         scopedSessionId.value
       ),
-    "update-content": (content: string) =>
-      guardedStore.editMessage(
-        msg.id,
-        content,
-        undefined,
-        scopedSessionId.value
-      ),
     "update-role": (role: ChatMessageNode["role"]) =>
       guardedStore.updateNodeData(msg.id, { role }, scopedSessionId.value),
   };

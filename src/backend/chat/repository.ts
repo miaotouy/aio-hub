@@ -712,9 +712,17 @@ export class SessionRepository {
   private expected(
     id: string,
     revision: number | null,
-    create = false,
-    restoreDeleted = false,
-    metadataOnly = false
+    {
+      create = false,
+      restoreDeleted = false,
+      metadataOnly = false,
+      allowNewer = false,
+    }: {
+      create?: boolean;
+      restoreDeleted?: boolean;
+      metadataOnly?: boolean;
+      allowNewer?: boolean;
+    } = {}
   ) {
     identity(id);
     if (revision !== null && (!Number.isSafeInteger(revision) || revision < 1))
@@ -725,11 +733,11 @@ export class SessionRepository {
       return row;
     if (!row || row.document_json === null)
       fail("SESSION_NOT_FOUND", "会话已删除或尚未保存，请重新加载");
-    if (row.revision !== revision)
-      fail(
-        "SESSION_REVISION_CONFLICT",
-        "会话已被其他窗口更新，请保留当前内容并重新加载"
-      );
+    if (
+      row.revision !== revision &&
+      !(allowNewer && revision !== null && Number(row.revision) > revision)
+    )
+      fail("SESSION_REVISION_CONFLICT", "会话内容已变化，本次修改尚未保存");
     return row;
   }
   async list(): Promise<SessionCatalog> {
@@ -884,7 +892,14 @@ export class SessionRepository {
     const assetLibraries =
       agent && (await loadAssetLibraries(agent, (id) => this.assetAuthor(id)));
     const receipt = this.accepted(input, "tree", () => {
-      const row = this.expected(input.id, input.expectedRevision)!;
+      // Explicit body saves are applied to the current node. Undo records its
+      // actual previous contents. Structural and history commands keep their CAS.
+      const local = ["edit", "branchFromEdit", "branch"].includes(
+        mutation.kind
+      );
+      const row = this.expected(input.id, input.expectedRevision, {
+        allowNewer: local,
+      })!;
       const document = documentFromRow(row);
       let targetNodeId: string | undefined;
       try {
@@ -1111,8 +1126,7 @@ export class SessionRepository {
       const previous = this.expected(
         document.id,
         input.expectedRevision,
-        true,
-        importing
+        { create: true, restoreDeleted: importing }
       );
       const accepted =
         !importing && previous?.document_json
@@ -1183,16 +1197,27 @@ export class SessionRepository {
   ) {
     assertArguments(command);
     assertArguments(command.index);
-    const input = structuredClone(command);
+    const input: SessionRepositoryRpc["sessions.updateIndex"]["params"] =
+      structuredClone(command);
     await this.ensureInitialized();
     return this.accepted(input, "index", () => {
-      const previous = this.expected(
-        input.id,
-        input.expectedRevision,
-        false,
-        false,
-        true
-      )!;
+      const fields = input.fields;
+      if (
+        fields !== undefined &&
+        (!Array.isArray(fields) ||
+          !fields.length ||
+          fields.some(
+            (key) => !["name", "isFavorite", "favoriteFolderId"].includes(key)
+          ))
+      )
+        fail("INVALID_SESSION", "会话列表字段无效");
+      const previous = this.expected(input.id, input.expectedRevision, {
+        metadataOnly: true,
+        allowNewer: !!fields,
+      })!;
+      const base = fields
+        ? { previousRevision: Number(previous.revision) }
+        : {};
       if (input.index.id !== input.id)
         fail("INVALID_SESSION_ID", "会话标识不一致");
       if (
@@ -1207,20 +1232,20 @@ export class SessionRepository {
       )
         fail("INVALID_SESSION", "会话索引格式无效");
       const index = JSON.parse(String(previous.index_json));
-      if (
-        fingerprint(sessionMetadata(index)) ===
-        fingerprint(sessionMetadata(input.index))
-      )
+      const before = fingerprint(sessionMetadata(index));
+      for (const key of fields ?? SESSION_METADATA_FIELDS) {
+        if (input.index[key] === undefined) delete index[key];
+        else index[key] = input.index[key];
+      }
+      if (before === fingerprint(sessionMetadata(index)))
         return {
+          ...base,
           id: input.id,
           revision: Number(previous.revision),
           deleted: false,
           contentHash: String(previous.content_hash),
         };
-      for (const key of SESSION_METADATA_FIELDS) {
-        if (input.index[key] === undefined) delete index[key];
-        else index[key] = input.index[key];
-      }
+      if (fields) index.updatedAt = new Date().toISOString();
       // Old rows acquire the body fingerprint once; subsequent metadata edits read only small rows.
       const bodyHash =
         typeof previous.body_hash === "string"
@@ -1241,7 +1266,7 @@ export class SessionRepository {
         revision,
         JSON.parse(String(previous.index_json)).name !== index.name
       );
-      return { id: input.id, revision, deleted: false, contentHash: hash };
+      return { ...base, id: input.id, revision, deleted: false, contentHash: hash };
     });
   }
   async delete(command: SessionCommand) {

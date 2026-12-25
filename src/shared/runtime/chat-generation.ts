@@ -29,6 +29,8 @@ export interface ChatGenerationCommand {
   queueMode?: "combined" | "chained";
   /** Composer sends wait outside the conversation tree. */
   branchQueue?: boolean;
+  /** Reading intent captured before the window starts preparing a send. */
+  composer?: { followTail: boolean; path: string };
   agent: ToolAgentReference;
   delegationDepth?: number;
   modelOverride?: { profileId: string; modelId: string };

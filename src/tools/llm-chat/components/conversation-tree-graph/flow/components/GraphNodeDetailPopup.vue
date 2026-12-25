@@ -83,8 +83,9 @@ const structuredSource = computed(
 );
 
 const chatMessage = ref<InstanceType<typeof ChatMessage> | null>(null);
+const compressionMessage = ref<InstanceType<typeof CompressionMessage> | null>(null);
 const handleClose = () => {
-  if (chatMessage.value?.isSaving) return;
+  if (chatMessage.value?.isSaving || compressionMessage.value?.isSaving) return;
   emit("close");
 };
 
@@ -374,7 +375,7 @@ const chatMessageProps = computed(() => {
         <button
           class="close-btn"
           aria-label="关闭节点详情"
-          :disabled="chatMessage?.isSaving"
+          :disabled="chatMessage?.isSaving || compressionMessage?.isSaving"
           @click="handleClose"
         >
           <X :size="16" />
@@ -389,13 +390,14 @@ const chatMessageProps = computed(() => {
         >
         <template v-if="message?.metadata?.isCompressionNode">
           <CompressionMessage
+            ref="compressionMessage"
             :session-index="sessionIndex"
             :session-detail="sessionDetail"
             :message="message"
             :readonly="readonly"
             @toggle-enabled="handleToggleEnabled"
             @delete="handleDelete"
-            @update-content="(content) => handleEdit(content)"
+            :on-edit="(content, operation) => handleEdit(content, undefined, undefined, undefined, operation)"
             @update-role="handleUpdateRole"
           />
         </template>

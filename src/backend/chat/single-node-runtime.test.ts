@@ -19,6 +19,8 @@ import {
   type ChatCompressionRpc,
 } from "../../shared/runtime/chat-compression";
 import { SessionRepository } from "./repository";
+import { composerPath } from "../../shared/chat/composer-branch";
+import { fingerprint } from "./document";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
 import { pngFixture } from "../../../electron/fixtures/raster-image";
@@ -3885,6 +3887,17 @@ async function generationCommand(
     targetNodeId: "user",
     mode: "reply",
     agent: { id: "agent" },
+    ...(overrides.branchQueue && overrides.targetNodeId
+      ? {
+          composer: {
+            followTail:
+              !saved.detail.nodes[overrides.targetNodeId].childrenIds.length,
+            path: fingerprint(
+              composerPath(saved.detail, overrides.targetNodeId)
+            ),
+          },
+        }
+      : {}),
     ...overrides,
   };
 }
@@ -7166,6 +7179,101 @@ it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   } finally {
     held.release.resolve();
     followUp.release.resolve();
+  }
+});
+it("keeps a delayed composer send behind a tool handoff and the queued input admitted meanwhile", async () => {
+  const next = heldFrames();
+  const held = await heldToolLoop(frames);
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const composer = (text: string) =>
+      generationCommand({
+        mode: "send",
+        branchQueue: true,
+        targetNodeId: parent.assistantNodeId,
+        input: { text },
+      });
+    const first = await generations.submit(await composer("First direction"));
+    await generations.updateQueue({ id: first.id, action: "interject" });
+    const delayed = await composer("Follow the first direction");
+    held.release.resolve();
+    await next.entered.promise;
+    await waitForPartialCheckpoint(first.assistantNodeId);
+
+    const second = await generations.submit(delayed);
+    expect((await generations.read(second.id)).snapshot.blockedBy).toContain(
+      first.id
+    );
+    expect(await generations.submit(delayed)).toEqual(second);
+    next.release.resolve();
+    await completed(second.id);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[second.userNodeId!].parentId).toBe(first.assistantNodeId);
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2].body)).toContain(
+      "Accepted tool evidence"
+    );
+    expect(JSON.stringify(requests[2].body)).toContain("First direction");
+  } finally {
+    held.release.resolve();
+    next.release.resolve();
+  }
+});
+it("follows a finished tool turn only for delayed composer sends", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const delayed = await generationCommand({
+      mode: "send",
+      branchQueue: true,
+      targetNodeId: parent.assistantNodeId,
+      input: { text: "After the tool result" },
+    });
+    held.release.resolve();
+    const finished = await completed(parent.id);
+    // A delayed window may reconnect to a new backend with no in-memory history.
+    await runtime.shutdown();
+    runtime = createRuntime();
+    const { composer: _composer, ...exact } = delayed;
+    await expect(
+      generations.submit({ ...exact, branchQueue: false })
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    const sent = await generations.submit(delayed);
+    await completed(sent.id);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[sent.userNodeId!].parentId).toBe(finished.nodeIds.at(-1));
+    expect(await generations.submit(delayed)).toEqual(sent);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("rejects delayed composer input across a user edit even after a newer generation checkpoint", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const stale = await generationCommand({
+      mode: "send",
+      branchQueue: true,
+      targetNodeId: parent.assistantNodeId,
+      input: { text: "Based on the old question" },
+    });
+    await runtime.backend!.sessions.mutateTree({
+      operationId: crypto.randomUUID(),
+      id: "session",
+      expectedRevision: stale.expectedSessionRevision,
+      mutation: { kind: "edit", nodeId: "user", content: "Edited question" },
+    });
+    held.release.resolve();
+    await completed(parent.id);
+    await expect(generations.submit(stale)).rejects.toMatchObject({
+      code: "SESSION_BRANCH_CHANGED",
+    });
+    expect(requests).toHaveLength(1);
+  } finally {
+    held.release.resolve();
   }
 });
 it("holds composer inputs outside the tree and admits the surviving batch once after a local tool result", async () => {

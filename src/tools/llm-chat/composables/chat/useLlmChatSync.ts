@@ -27,6 +27,7 @@ import {
   type EffectScope,
   onScopeDispose,
 } from "vue";
+import { reportSendFailure } from "../../services/composerFeedback";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
@@ -325,7 +326,7 @@ export function useLlmChatSync() {
           agentId: params.agentId,
           sessionId: params.sessionId,
         };
-        return store.sendMessage(params.content, options);
+        return store.sendMessage(params.content, options).catch(reportSendFailure);
       }
       case "regenerate-from-node":
         return store.regenerateFromNode(params.nodeId || params.messageId, {

@@ -93,12 +93,16 @@ export function createBackendGenerationManager(state: {
   async function syncSession(
     index: ChatSessionIndex,
     detail: ChatSessionDetail,
-    minimum: number,
+    minimum?: number,
     signal?: AbortSignal
   ): Promise<boolean | null> {
     while (true) {
       signal?.throwIfAborted();
-      if (applied.has(detail) && (detail.repositoryRevision ?? 0) >= minimum)
+      if (
+        minimum !== undefined &&
+        applied.has(detail) &&
+        (detail.repositoryRevision ?? 0) >= minimum
+      )
         return true;
       const pending = syncing.get(detail);
       if (pending) {
@@ -110,7 +114,7 @@ export function createBackendGenerationManager(state: {
       const task = (async () => {
         const snapshot = await backendSessionsClient.get(index.id);
         signal?.throwIfAborted();
-        if (!snapshot || snapshot.index.repositoryRevision! < minimum)
+        if (!snapshot || snapshot.index.repositoryRevision! < (minimum ?? 0))
           return null;
         if (
           !(await storage.applyRuntimeSession(index, detail, snapshot, signal))
@@ -301,7 +305,7 @@ export function createBackendGenerationManager(state: {
             warned.add(run.sessionId);
             errors.handle(new Error("当前会话有尚未确认的编辑"), {
               userMessage:
-                "后台回复已更新。当前编辑保留在此窗口，请先保存或导出，再重新打开会话",
+                "后台回复已更新，当前窗口仍有待保存的修改",
               showToUser: true,
             });
           }

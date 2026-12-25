@@ -25,6 +25,7 @@ import { useChatInputManager } from "../../composables/input/useChatInputManager
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { deepEqual } from "@/utils/sync-helpers";
+import { captureComposer } from "../../services/composerFeedback";
 import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
 import { GenerationSubmissionQueue } from "../../services/generationSubmissionQueue";
@@ -40,9 +41,11 @@ export interface SendMessageOptions {
   thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   knowledgeReference?: KnowledgeReference | null;
   parentId?: string;
+  composer?: ChatGenerationCommand["composer"];
   disableMacroParsing?: boolean;
   agentId?: string;
   sessionId?: string;
+  /** 子智能体派发深度，子会话沿用父级深度加一。 */
   delegationDepth?: number;
 }
 export interface GenerationOptions {
@@ -145,7 +148,8 @@ export function createSessionGenerationManager(
     prepare: () => Promise<
       Omit<ChatGenerationCommand, "operationId" | "expectedSessionRevision">
     >,
-    captureDraft = false
+    captureDraft = false,
+    originalLeaf?: string
   ) {
     const receipt = await outbox.submit(
       sessionId,
@@ -153,7 +157,7 @@ export function createSessionGenerationManager(
       async () => {
         const { index, detail } =
           managers.access.resolveSessionContext(sessionId);
-        const readingLeaf = detail.activeLeafId;
+        const readingLeaf = originalLeaf ?? detail.activeLeafId;
         const drafts = input();
         await drafts.ready;
         const draft = drafts.getDraftSnapshot(sessionId);
@@ -224,6 +228,11 @@ export function createSessionGenerationManager(
         );
         const targetNodeId =
           options?.parentId || detail.activeLeafId || detail.rootNodeId;
+        const readingLeaf = options?.composer
+          ? targetNodeId
+          : detail.activeLeafId;
+        const composer =
+          options?.composer ?? captureComposer(detail, targetNodeId);
         const selectedAgent = agent(options?.agentId);
         const sendInput = {
           text: content,
@@ -232,24 +241,40 @@ export function createSessionGenerationManager(
           enableMacroParsing: !options?.disableMacroParsing,
           knowledgeReference: options?.knowledgeReference ?? undefined,
         };
-        await submit(
-          sessionId,
-          { mode: "send", input: sendInput, agent: selectedAgent, options },
-          async () => {
-            return {
-              sessionId,
-              mode: "send",
-              targetNodeId,
-              branchQueue: true,
-              agent: selectedAgent,
-              input: sendInput,
-              modelOverride: options?.temporaryModel ?? undefined,
-              thinkingOverride: options?.thinkingOverride,
-              delegationDepth: options?.delegationDepth,
-            };
-          },
-          true
-        );
+        try {
+          await submit(
+            sessionId,
+            { mode: "send", input: sendInput, agent: selectedAgent, options },
+            async () => {
+              return {
+                sessionId,
+                mode: "send",
+                targetNodeId,
+                branchQueue: true,
+                composer: await composer,
+                agent: selectedAgent,
+                input: sendInput,
+                modelOverride: options?.temporaryModel ?? undefined,
+                thinkingOverride: options?.thinkingOverride,
+                delegationDepth: options?.delegationDepth,
+              };
+            },
+            true,
+            readingLeaf
+          );
+        } catch (error) {
+          const code = (error as { code?: string })?.code;
+          if (
+            code === "SESSION_BRANCH_CHANGED" ||
+            code === "SESSION_NODE_NOT_FOUND" ||
+            code === "SESSION_REVISION_CONFLICT"
+          ) {
+            const index = state.sessionIndexMap.value.get(sessionId);
+            if (index && state.sessionDetailMap.value.get(sessionId) === detail)
+              await managers.observer.syncSession(index, detail);
+          }
+          throw error;
+        }
       }
     );
   }

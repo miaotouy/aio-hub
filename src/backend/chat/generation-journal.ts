@@ -85,6 +85,11 @@ export interface ChatGenerationCheckpoint {
   expectedOutput?: Record<string, GenerationOwnedOutput>;
 }
 export interface ChatGenerationSeed {
+  /** Resolved by the session owner before preparing a delayed composer send. */
+  composerPosition?: Pick<
+    ChatGenerationCommand,
+    "targetNodeId" | "expectedSessionRevision"
+  >;
   subAgentOwner?: { taskId: string; epoch: string | undefined };
   session: SessionDocument;
   assistantNodeId: string;
@@ -413,17 +418,21 @@ export class ChatGenerationJournal {
     seed: ChatGenerationSeed | undefined,
     ownerId: string
   ): Promise<ChatGenerationReceipt> {
-    const command = generationCommand(value);
+    const original = generationCommand(value);
     identity(ownerId);
     const frozen = seed ? clone(seed) : undefined;
     return this.ports.track(async () => {
       await this.ports.ready();
-      return this.ports.accepted(command, "chatGeneration", () => {
+      // Receipt replay always compares the exact command persisted by the window.
+      return this.ports.accepted(original, "chatGeneration", () => {
         if (!frozen)
           fail(
             "CHAT_GENERATION_NOT_PREPARED",
             "生成配置尚未准备完成，请重新发送"
           );
+        const command = frozen.composerPosition
+          ? { ...original, ...frozen.composerPosition }
+          : original;
         if (frozen.subAgentOwner) {
           const row = this.db
             .prepare("SELECT body_json FROM sub_agent_tasks WHERE id=?")

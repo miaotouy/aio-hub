@@ -91,8 +91,12 @@ export interface SessionRepositoryRpc {
   };
   "sessions.save": { params: SessionWriteCommand; result: SessionWriteReceipt };
   "sessions.updateIndex": {
-    params: SessionCommand & { index: ChatSessionIndex };
-    result: SessionWriteReceipt;
+    params: SessionCommand & {
+      index: ChatSessionIndex;
+      /** A sidebar action replaces only the named fields on the current header. */
+      fields?: ("name" | "isFavorite" | "favoriteFolderId")[];
+    };
+    result: SessionWriteReceipt & { previousRevision?: number };
   };
   "sessions.delete": { params: SessionCommand; result: SessionWriteReceipt };
   "sessions.saveFolders": {

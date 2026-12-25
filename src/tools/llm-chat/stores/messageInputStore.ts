@@ -22,6 +22,7 @@ import {
 } from "../../../shared/chat/virtual-attachments";
 import { defineStore } from "pinia";
 import { ref, computed, h } from "vue";
+import { captureComposer } from "../services/composerFeedback";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatInputTokenPreview } from "../composables/input/useChatInputTokenPreview";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -322,7 +323,12 @@ export const useMessageInputStore = defineStore(
         return;
       }
       const sessionId = chatStore.currentSessionId || undefined;
-      const parentId = chatStore.currentSessionDetail?.activeLeafId;
+      const detail = chatStore.currentSessionDetail;
+      const parentId = detail?.activeLeafId;
+      const composer =
+        detail && parentId
+          ? await captureComposer(detail, parentId)
+          : undefined;
       if (isDetached.value && sessionId && !parentId) {
         customMessage.info("正在同步当前分支，请稍后发送");
         return;
@@ -398,6 +404,7 @@ export const useMessageInputStore = defineStore(
         disableMacroParsing,
         sessionId,
         parentId,
+        composer,
       };
 
       if (isDetached.value) {
@@ -412,6 +419,7 @@ export const useMessageInputStore = defineStore(
             disableMacroParsing: payload.disableMacroParsing,
             sessionId: payload.sessionId ?? sessionId,
             parentId: payload.parentId ?? parentId,
+            composer: payload.composer,
           },
         });
         // 主窗口在用户消息保存后同步清理已提交的草稿。

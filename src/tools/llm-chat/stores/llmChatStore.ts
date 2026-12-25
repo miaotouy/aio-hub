@@ -16,7 +16,6 @@ import { getMessageText, textMessageParts } from "../../../shared/chat/content";
 import { createSessionImportProjection } from "./session/importProjection";
 import { listen } from "@/platform/native/events";
 import { SESSION_IMPORTS_CHANGED_EVENT } from "@/shared/runtime/session-transfers";
-import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 /**
  * LLM Chat 状态管理（树形历史结构）
  * 重构后的版本：专注于状态管理，复杂逻辑委托给 composables 和 services
@@ -61,14 +60,12 @@ import type { FavoriteFolder } from "../composables/storage/useChatStorageSepara
 import type { RecoveryState } from "../../../shared/chat/types/persistence";
 import type { PendingInputData } from "../../../shared/chat/context";
 import type { LlmMessageContent } from "@/llm-apis/common";
-import type { Asset } from "@/types/asset-management";
-import type { KnowledgeReference } from "@/shared/knowledge/types";
 import { createModuleLogger } from "@utils/logger";
 import { createSessionAccessManager } from "./session/sessionAccessManager";
 import { createBackendCompressionManager } from "./session/backendCompressionManager";
 import { createSessionRuntimeManager } from "./session/sessionRuntimeManager";
 import { createSessionHistoryManager } from "./session/sessionHistoryManager";
-import { createSessionGenerationManager } from "./session/sessionGenerationManager";
+import { createSessionGenerationManager, type SendMessageOptions } from "./session/sessionGenerationManager";
 import { createSessionLifecycleManager } from "./session/sessionLifecycleManager";
 import { useToolCallingStore } from "./toolCallingStore";
 import { setupApprovalArbiter } from "../composables/chat/setupApprovalArbiter";
@@ -759,19 +756,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
    */
   async function sendMessage(
     content: string,
-    options?: {
-      attachments?: Asset[];
-      virtualAttachments?: VirtualTextAttachment[];
-      temporaryModel?: ModelIdentifier | null;
-      thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
-      knowledgeReference?: KnowledgeReference | null;
-      parentId?: string;
-      disableMacroParsing?: boolean;
-      agentId?: string;
-      sessionId?: string;
-      /** 子智能体派发深度：sub-agent 派发子会话时传 parent depth + 1 */
-      delegationDepth?: number;
-    }
+    options?: SendMessageOptions
   ): Promise<void> {
     requireMainSessionInput(options?.sessionId);
     let targetOptions = options;

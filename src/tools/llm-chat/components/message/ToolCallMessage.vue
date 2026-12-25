@@ -44,7 +44,6 @@ import type {
   ChatSessionDetail,
 } from "../../../../shared/chat/session";
 import type { ButtonVisibility } from "../../types/ui";
-import type { Asset } from "@/types/asset-management";
 import {
   Terminal,
   Image as ImageIcon,
@@ -102,6 +101,7 @@ import ExternalAgentDispatchLink from "@/tools/external-agent-workbench/External
 import { extractTaskId } from "@/shared/tool-calling/task-id-extractor";
 import type { AsyncTaskMetadata } from "@/shared/runtime/async-task";
 import type { CollapseStrategy } from "../screenshot/screenshotTypes";
+import { createMessageEditAttempt } from "../../utils/messageEditAttempt";
 
 interface Props {
   continuous?: boolean;
@@ -124,6 +124,11 @@ interface Props {
   screenshotMode?: boolean;
   /** 阻断任务控制与消息写操作，用于会话只读透视 */
   readonly?: boolean;
+  onEdit?: (content: string, operation: object) => Promise<void> | undefined;
+  onSaveToBranch?: (
+    content: string,
+    operation: object
+  ) => Promise<void> | undefined;
 }
 
 interface Emits {
@@ -132,12 +137,10 @@ interface Emits {
   (e: "switch-sibling", direction: "prev" | "next"): void;
   (e: "switch-branch", nodeId: string): void;
   (e: "toggle-enabled"): void;
-  (e: "edit", newContent: string, attachments?: Asset[]): void;
   (e: "abort"): void;
   (e: "continue", options?: { modelId?: string; profileId?: string }): void;
   (e: "create-branch"): void;
   (e: "analyze-context"): void;
-  (e: "save-to-branch", newContent: string, attachments?: Asset[]): void;
   (e: "cancel-edit"): void;
   (
     e: "update-translation",
@@ -182,6 +185,8 @@ const toolCallingStore = useToolCallingStore();
 
 // 编辑状态（内部管理）
 const isEditing = ref(false);
+const savingEdit = ref<"edit" | "branch">();
+let editAttempt = createMessageEditAttempt();
 
 // ----- 异步任务状态管理 -----
 const taskId = ref<string | null>(null);
@@ -904,8 +909,9 @@ const handleTranslate = async (targetLang?: string) => {
 // ----- 编辑逻辑 -----
 // 开始编辑
 const startEdit = () => {
-  if (isSessionReadOnly.value) return;
+  if (isSessionReadOnly.value || isEditing.value) return;
   editingContent.value = getMessageText(props.message);
+  editAttempt = createMessageEditAttempt();
   manuallyCollapsed.value = false; // 进入编辑模式强制展开
   isEditing.value = true; // 切换到编辑模式
   nextTick(() => {
@@ -917,27 +923,35 @@ const startEdit = () => {
   });
 };
 
-// 保存编辑
-const saveEdit = () => {
-  if (isSessionReadOnly.value) {
+const submitEdit = async (mode: "edit" | "branch") => {
+  if (savingEdit.value || isSessionReadOnly.value || !isEditing.value) return;
+  const save = mode === "edit" ? props.onEdit : props.onSaveToBranch;
+  if (!save) return;
+  const latestText = editorRef.value?.getValue?.();
+  const content =
+    typeof latestText === "string" ? latestText : editingContent.value;
+  if (mode === "edit" && !content.trim()) return;
+  editingContent.value = content;
+  savingEdit.value = mode;
+  try {
+    const job = save(
+      content,
+      editAttempt(mode, props.sessionDetail?.id, props.message.id, content)
+    );
+    if (!job) return;
+    await job;
     isEditing.value = false;
-    return;
+  } catch {
+    // The tree command reports the failure and the draft stays open.
+  } finally {
+    savingEdit.value = undefined;
   }
-  if (editingContent.value.trim()) {
-    emit("edit", editingContent.value, []); // 工具消息暂不支持附件编辑，传空数组对齐接口
-  }
-  isEditing.value = false; // 保存后退出编辑模式
 };
 
 const cancelEdit = () => {
+  if (savingEdit.value) return;
   isEditing.value = false; // 取消编辑
   emit("cancel-edit");
-};
-
-const onSaveToBranch = (newContent: string) => {
-  if (isSessionReadOnly.value) return;
-  emit("save-to-branch", newContent, []);
-  isEditing.value = false; // 保存后退出编辑模式
 };
 
 const handleCopyArgs = (args?: Record<string, any>, nativeArguments?: string) => {
@@ -1272,8 +1286,9 @@ defineExpose({
           height="auto"
           max-height="600px"
           send-key="ctrl+enter"
-          @update:value="editingContent = $event"
-          @submit="saveEdit"
+          :disabled="!!savingEdit || isSessionReadOnly"
+          @update:value="(value) => { if (!savingEdit) editingContent = value; }"
+          @submit="submitEdit('edit')"
         />
         <ChatTextareaEditor
           v-else
@@ -1283,18 +1298,28 @@ defineExpose({
           height="auto"
           max-height="600px"
           send-key="ctrl+enter"
-          @update:value="editingContent = $event"
-          @submit="saveEdit"
+          :disabled="!!savingEdit || isSessionReadOnly"
+          @update:value="(value) => { if (!savingEdit) editingContent = value; }"
+          @submit="submitEdit('edit')"
         />
         <div class="edit-actions">
           <div class="edit-buttons">
-            <el-button @click="saveEdit" type="primary" size="small"
-              >保存 (Ctrl+Enter)</el-button
+            <el-button
+              :disabled="!!savingEdit || isSessionReadOnly"
+              type="primary"
+              size="small"
+              @click="submitEdit('edit')"
             >
-            <el-button @click="onSaveToBranch(editingContent)" size="small"
-              >保存到分支</el-button
+              保存 (Ctrl+Enter)
+            </el-button>
+            <el-button
+              :disabled="!!savingEdit || isSessionReadOnly"
+              size="small"
+              @click="submitEdit('branch')"
             >
-            <el-button @click="cancelEdit" size="small">取消</el-button>
+              保存到分支
+            </el-button>
+            <el-button :disabled="!!savingEdit" @click="cancelEdit" size="small">取消</el-button>
           </div>
         </div>
       </div>

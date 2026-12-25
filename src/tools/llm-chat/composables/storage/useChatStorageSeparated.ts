@@ -151,12 +151,15 @@ async function persistSession(
   importing = false
 ): Promise<void> {
   sessionViews.remember(detail);
-  const snapshot = runtimeDraft(index, detail);
   return enqueue(index.id, async () => {
     const recovered = await flushPending(index.id);
     if (!importing && recovered?.tree?.detail === toRaw(detail)) return;
     if (!importing && deleted.has(index.id))
-      throw new Error("会话已删除，请保留当前内容并重新加载");
+      throw Object.assign(new Error("会话已删除，请选择其他会话"), {
+        code: "SESSION_NOT_FOUND",
+      });
+    // Pair the snapshot and its revision after earlier projections have applied.
+    const snapshot = runtimeDraft(index, detail);
     const expectedRevision = contentBaseline(index, detail);
     const serialized = await contentKey(snapshot);
     if (
@@ -189,7 +192,7 @@ async function persistSession(
 }
 function draftChanged(): never {
   throw Object.assign(
-    new Error("消息内容在操作期间发生变化。请先导出当前内容，再重新打开会话"),
+    new Error("操作期间出现了新的本地修改，请确认当前内容后重试"),
     { code: "SESSION_DRAFT_CHANGED" }
   );
 }
@@ -226,10 +229,15 @@ async function mutateTree(
     const current = await currentKey();
     if (current !== serialized) {
       const ownProjection = treeProjections.get(toRaw(detail));
+      const revision = contentBaseline(index, detail);
+      const localEdit = ["edit", "branch", "branchFromEdit"].includes(
+        intent.kind
+      );
       if (
-        !ownProjection ||
-        ownProjection.revision !== contentBaseline(index, detail) ||
-        ownProjection.hash !== current
+        !(localEdit && baselines.get(index.id + ":" + revision) === current) &&
+        (!ownProjection ||
+          ownProjection.revision !== revision ||
+          ownProjection.hash !== current)
       )
         draftChanged();
       // Consecutive queued Undo/edits may follow this draft's own accepted
@@ -266,16 +274,16 @@ async function mutateTree(
       index.id,
       async () => {
         const result = await client.mutateTree(command);
-        if (!result.snapshot)
-          throw Object.assign(
-            new Error(
-              "操作已保存，会话随后又被更新。请重新打开会话查看最新内容"
-            ),
-            { code: "SESSION_REVISION_CONFLICT" }
-          );
+        // The write is already durable. A later checkpoint can overtake the
+        // receipt; adopt the latest projection without executing the edit twice.
+        const next = result.snapshot ?? (await client.get(index.id));
+        if (!next || next.index.repositoryRevision! < result.receipt.revision)
+          throw Object.assign(new Error("操作已保存，等待同步最新会话"), {
+            code: "SESSION_REVISION_CONFLICT",
+          });
         if ((await currentKey()) !== serialized) draftChanged();
         sessionViews.remember(detail);
-        const next = result.snapshot;
+        const revision = next.index.repositoryRevision!;
         // Retain each object's identity for callers holding the current draft.
         const oldNodes = detail.nodes;
         let readingLeaf = detail.activeLeafId;
@@ -306,10 +314,10 @@ async function mutateTree(
         const acceptedKey = await contentKey(
           runtimeDraft(next.index, next.detail)
         );
-        rememberBaseline(index.id, result.receipt.revision, acceptedKey);
-        lastRead.set(index.id, result.receipt.revision);
+        rememberBaseline(index.id, revision, acceptedKey);
+        lastRead.set(index.id, revision);
         treeProjections.set(toRaw(detail), {
-          revision: result.receipt.revision,
+          revision,
           hash: acceptedKey,
         });
       },
@@ -371,31 +379,90 @@ async function applyRuntimeSession(
     signal?.throwIfAborted();
     // Resolve this window's uncertain command first; an observation never abandons it.
     await flushPending(index.id);
-    const revision = contentBaseline(index, detail);
-    const nextRevision = incoming.index.repositoryRevision!;
-    if (
-      incoming.index.id !== index.id ||
-      incoming.detail.id !== detail.id ||
-      revision === null ||
-      nextRevision < revision
-    )
-      return false;
-    const before = runtimeDraft(index, detail);
-    const original = await contentKey(before);
-    if (baselines.get(index.id + ":" + revision) !== original) return false;
-    // Hashing yields: a user edit made while waiting must remain in this draft.
-    const accepted = await contentKey(
-      runtimeDraft(incoming.index, incoming.detail)
-    );
-    signal?.throwIfAborted();
-    if (!isEqual(before, runtimeDraft(index, detail))) return false;
-    sessionViews.remember(detail);
-    applyRuntimeDetail(detail, copySessionData(incoming.detail), true, true);
-    sessionViews.remember(detail);
-    Object.assign(index, clone(incoming.index));
-    lastRead.set(index.id, nextRevision);
-    rememberBaseline(index.id, nextRevision, accepted);
-    return true;
+    return adoptSnapshot(index, detail, incoming, signal);
+  });
+}
+
+async function adoptSnapshot(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail,
+  incoming: Pick<SessionSnapshot, "index" | "detail">,
+  signal?: AbortSignal
+): Promise<boolean> {
+  const revision = contentBaseline(index, detail);
+  const nextRevision = incoming.index.repositoryRevision!;
+  if (
+    incoming.index.id !== index.id ||
+    incoming.detail.id !== detail.id ||
+    revision === null ||
+    nextRevision < revision
+  )
+    return false;
+  const before = runtimeDraft(index, detail);
+  const original = await contentKey(before);
+  if (baselines.get(index.id + ":" + revision) !== original) return false;
+  // Hashing yields: a user edit made while waiting must remain in this draft.
+  const accepted = await contentKey(
+    runtimeDraft(incoming.index, incoming.detail)
+  );
+  signal?.throwIfAborted();
+  if (!isEqual(before, runtimeDraft(index, detail))) return false;
+  sessionViews.remember(detail);
+  applyRuntimeDetail(detail, copySessionData(incoming.detail), true, true);
+  sessionViews.remember(detail);
+  Object.assign(index, clone(incoming.index));
+  lastRead.set(index.id, nextRevision);
+  rememberBaseline(index.id, nextRevision, accepted);
+  return true;
+}
+
+type SidebarChanges = Partial<
+  Pick<ChatSessionIndex, "name" | "isFavorite" | "favoriteFolderId">
+>;
+
+function patchSessionIndex(
+  index: ChatSessionIndex,
+  detail: ChatSessionDetail | undefined,
+  changes: SidebarChanges
+) {
+  return enqueue(index.id, async () => {
+    await flushPending(index.id);
+    const revision = index.repositoryRevision;
+    if (!revision) throw new Error("请先保存会话");
+    const command = {
+      id: index.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: revision,
+      index: { ...clone(index), ...changes },
+      fields: Object.keys(changes) as (keyof SidebarChanges)[],
+    };
+    await submit(index.id, async () => {
+      const receipt = await client.updateIndex(command);
+      if (detail) {
+        const base = contentBaseline(index, detail);
+        if (receipt.previousRevision !== base) {
+          const latest = await client.get(index.id);
+          if (latest && (await adoptSnapshot(index, detail, latest))) return;
+        } else if (base !== null) {
+          const before = runtimeDraft(index, detail);
+          if (
+            baselines.get(index.id + ":" + base) === (await contentKey(before))
+          ) {
+            rememberBaseline(
+              index.id,
+              receipt.revision,
+              await contentKey({ ...before, ...changes })
+            );
+          }
+          detail.repositoryRevision = receipt.revision;
+        }
+      }
+      Object.assign(index, changes, {
+        updatedAt: new Date().toISOString(),
+        repositoryRevision: receipt.revision,
+      });
+      lastRead.set(index.id, receipt.revision);
+    });
   });
 }
 
@@ -556,6 +623,8 @@ export function useChatStorageSeparated() {
     importSession: (index: ChatSessionIndex, detail: ChatSessionDetail) =>
       persistSession(index, detail, undefined, true),
     saveSessionIndex,
+    patchSessionIndex,
+    saveFolders,
     saveSessions,
     saveSession: (session: SessionDocument) => persistSession(session, session),
     saveIndex: async (index: SessionsIndex) => {

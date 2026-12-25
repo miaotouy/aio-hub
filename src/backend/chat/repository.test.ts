@@ -1,6 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { textMessageParts } from "../../shared/chat/content";
+import { getMessageText, textMessageParts } from "../../shared/chat/content";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -664,6 +664,45 @@ describe("accepted tree commands", () => {
     expectedRevision: revision,
     operationId,
     mutation,
+  });
+  it("applies a delayed body edit to the latest tree and keeps independent sidebar changes through undo", async () => {
+    const owner = repository();
+    await save(owner, populated());
+    const { index } = (await owner.get("session-test"))!;
+    await owner.updateIndex({
+      id: index.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: 1,
+      index: { ...index, name: "Renamed" },
+      fields: ["name"],
+    });
+    await owner.mutateTree(
+      command(1, { kind: "edit", nodeId: "b", content: "Other branch" })
+    );
+    await owner.updateIndex({
+      id: index.id,
+      operationId: crypto.randomUUID(),
+      expectedRevision: 1,
+      index: { ...index, isFavorite: true },
+      fields: ["isFavorite"],
+    });
+    const saved = await owner.mutateTree(
+      command(1, { kind: "edit", nodeId: "a", content: "My edit" })
+    );
+    expect(saved.snapshot!.index).toMatchObject({
+      name: "Renamed",
+      isFavorite: true,
+    });
+    expect(getMessageText(saved.snapshot!.detail.nodes.a)).toBe("My edit");
+    const undo = await owner.mutateTree(
+      command(saved.receipt.revision, { kind: "undo" })
+    );
+    expect(getMessageText(undo.snapshot!.detail.nodes.a)).toBe("Original");
+    expect(getMessageText(undo.snapshot!.detail.nodes.b)).toBe("Other branch");
+    expect(undo.snapshot!.index).toMatchObject({
+      name: "Renamed",
+      isFavorite: true,
+    });
   });
   it("accepts one generated branch identity, replays its receipt after restart, and rejects stale windows", async () => {
     const owner = repository();

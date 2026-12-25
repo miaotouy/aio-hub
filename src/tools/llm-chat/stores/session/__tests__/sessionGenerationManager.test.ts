@@ -518,6 +518,24 @@ it("retries the original uncertain send after the local leaf and revision change
   expect(f.storage.persistSession).toHaveBeenCalledOnce();
   expect(f.detail.activeLeafId).toBe("new-reading-leaf");
 });
+it("retries a preparation conflict with the original branch, draft and operation identity", async () => {
+  const f = fixture();
+  f.client.submit.mockImplementationOnce(async () => {
+    f.detail.activeLeafId = "root";
+    throw Object.assign(new Error("Concurrent checkpoint"), {
+      code: "SESSION_REVISION_CONFLICT",
+    });
+  });
+  await f.manager.sendMessage("question", {
+    temporaryModel: { profileId: "profile", modelId: "temporary" },
+  });
+  expect(f.client.submit).toHaveBeenCalledTimes(2);
+  const [[first], [second]] = f.client.submit.mock.calls;
+  expect(second).toEqual(first);
+  expect(second.targetNodeId).toBe("user");
+  expect(f.detail.activeLeafId).toBe("root");
+  expect(draft.clearSubmittedDraft).toHaveBeenCalledOnce();
+});
 it("preserves a concurrent reading selection and declines to overwrite an unconfirmed edit", async () => {
   const f = fixture(),
     gate = deferred<ChatGenerationReceipt>();

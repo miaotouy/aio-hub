@@ -70,7 +70,7 @@ function nodeIn(session: ChatSessionDetail, id: string): ChatMessageNode {
     typeof id !== "string" ||
     !Object.prototype.hasOwnProperty.call(session.nodes, id)
   )
-    treeFail("消息节点已被删除，请重新加载会话", "SESSION_NODE_NOT_FOUND");
+    treeFail("这条消息已删除，请另选一条消息", "SESSION_NODE_NOT_FOUND");
   return session.nodes[id];
 }
 function nonRoot(session: ChatSessionDetail, id: string): ChatMessageNode {
@@ -342,8 +342,16 @@ export function applyTreeMutation(
   }
   switch (mutation.kind) {
     case "edit":
-      if (node.role !== "user" && node.role !== "assistant")
-        treeFail("请选择用户或助手消息进行正文编辑");
+      if (
+        node.id === session.rootNodeId ||
+        (node.role === "system" && !node.metadata?.isCompressionNode)
+      )
+        treeFail("请选择可编辑的消息");
+      if (["waiting", "queued", "generating"].includes(node.status))
+        treeFail(
+          "这条消息仍在生成，完成或停止后可保存修改",
+          "SESSION_NODE_BUSY",
+        );
       if (
         (typeof mutation.content !== "string" &&
           !isMessageParts(mutation.content)) ||

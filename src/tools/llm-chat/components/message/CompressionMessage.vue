@@ -54,6 +54,7 @@ import type {
 } from "@/shared/rich-text/types";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
+import { createMessageEditAttempt } from "../../utils/messageEditAttempt";
 
 interface Props {
   continuous?: boolean;
@@ -67,12 +68,12 @@ interface Props {
   screenshotMode?: boolean;
   /** 阻断所有消息写操作，用于会话只读透视 */
   readonly?: boolean;
+  onEdit?: (content: string, operation: object) => Promise<void> | undefined;
 }
 
 interface Emits {
   (e: "toggle-enabled"): void;
   (e: "delete"): void;
-  (e: "update-content", content: string): void;
   (e: "update-role", role: MessageRole): void;
   (e: "resize", el: HTMLElement | null): void;
 }
@@ -104,7 +105,11 @@ provide("chatSettings", settings);
 // 编辑状态
 const isExpanded = ref(false);
 const isEditing = ref(false);
+const isSaving = ref(false);
 const editedContent = ref(getMessageText(props.message));
+let originalContent = "";
+let editAttempt = createMessageEditAttempt();
+let submitted = false;
 
 const messageRef = ref<HTMLElement | null>(null);
 
@@ -210,27 +215,43 @@ const formattedTime = computed(() => {
 });
 
 const startEdit = () => {
-  if (isSessionReadOnly.value) return;
+  if (isSessionReadOnly.value || isEditing.value) return;
   isExpanded.value = true;
-  editedContent.value = getMessageText(props.message);
+  originalContent = getMessageText(props.message);
+  editedContent.value = originalContent;
+  editAttempt = createMessageEditAttempt();
+  submitted = false;
   isEditing.value = true;
 };
 
 const cancelEdit = () => {
-  isEditing.value = false;
+  if (!isSaving.value) isEditing.value = false;
 };
 
 const getElement = () => messageRef.value;
 
-const saveEdit = () => {
-  if (isSessionReadOnly.value) {
+const saveEdit = async () => {
+  if (isSaving.value || isSessionReadOnly.value || !props.onEdit) return;
+  const content = editedContent.value;
+  if (!submitted && content === originalContent) {
     isEditing.value = false;
     return;
   }
-  if (editedContent.value !== getMessageText(props.message)) {
-    emit("update-content", editedContent.value);
+  isSaving.value = true;
+  try {
+    const job = props.onEdit(
+      content,
+      editAttempt(props.sessionDetail?.id, props.message.id, content)
+    );
+    if (!job) return;
+    submitted = true;
+    await job;
+    isEditing.value = false;
+  } catch {
+    // The tree command reports the failure and the draft stays open.
+  } finally {
+    isSaving.value = false;
   }
-  isEditing.value = false;
 };
 
 const handleRoleChange = (role: MessageRole) => {
@@ -249,6 +270,7 @@ watch(
 );
 
 defineExpose({
+  isSaving,
   startEdit,
   getElement,
 });
@@ -342,6 +364,7 @@ defineExpose({
             <button
               class="action-btn success"
               title="保存修改"
+              :disabled="isSaving || isSessionReadOnly"
               @click="saveEdit"
             >
               <Check :size="14" />
@@ -349,6 +372,7 @@ defineExpose({
             <button
               class="action-btn danger"
               title="取消编辑"
+              :disabled="isSaving"
               @click="cancelEdit"
             >
               <X :size="14" />
@@ -404,6 +428,7 @@ defineExpose({
       >
         <el-input
           v-if="isEditing"
+          :disabled="isSaving || isSessionReadOnly"
           v-model="editedContent"
           type="textarea"
           :autosize="{ minRows: 1, maxRows: 10 }"

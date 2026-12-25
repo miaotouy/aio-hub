@@ -23,6 +23,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "input",
           "queueMode",
           "branchQueue",
+          "composer",
           "agent",
           "modelOverride",
           "thinkingOverride",
@@ -90,6 +91,14 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
     assertArguments(input.input);
     const draft = input.input;
     if (
+      input.composer !== undefined &&
+      (!input.branchQueue ||
+        typeof input.composer?.followTail !== "boolean" ||
+        typeof input.composer.path !== "string" ||
+        !/^[a-f0-9]{64}$/.test(input.composer.path))
+    )
+      fail("INVALID_CHAT_INPUT", "发送分支信息无效");
+    if (
       input.branchQueue !== undefined &&
       typeof input.branchQueue !== "boolean"
     )
@@ -152,7 +161,8 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
   if (
     input.input !== undefined ||
     input.queueMode !== undefined ||
-    input.branchQueue !== undefined
+    input.branchQueue !== undefined ||
+    input.composer !== undefined
   )
     fail("INVALID_CHAT_INPUT", "该操作使用已保存的消息，请重新发起");
   return structuredClone(input);

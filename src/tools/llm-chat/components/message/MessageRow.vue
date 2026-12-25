@@ -31,6 +31,8 @@ import MessageBackdrop from "./MessageBackdrop.vue";
 import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
 import type { MessageEditHandler } from "../../utils/messageEditAttempt";
 
+type RowEditHandler = MessageEditHandler<string | ChatMessageNode["content"]>;
+
 const props = defineProps<{
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
@@ -53,8 +55,8 @@ const props = defineProps<{
   group: MessagePresentationGroup;
   characterCounts: Map<string, number>;
   actions?: Record<string, (...args: any[]) => unknown> & {
-    edit?: MessageEditHandler;
-    "save-to-branch"?: MessageEditHandler;
+    edit?: RowEditHandler;
+    "save-to-branch"?: RowEditHandler;
   };
   embedded?: boolean;
   toolbarHost?: HTMLElement | null;
@@ -214,7 +216,6 @@ const forwardedActions = computed(() => {
   const compression = new Set([
     "toggle-enabled",
     "delete",
-    "update-content",
     "update-role",
   ]);
   return Object.fromEntries(
@@ -222,11 +223,10 @@ const forwardedActions = computed(() => {
       props.message.metadata?.isCompressionNode
         ? compression.has(name)
         : ![
-            "update-content",
             "update-role",
-            ...(props.message.role === "tool"
-              ? ["reparse-tools"]
-              : ["edit", "save-to-branch"]),
+            "edit",
+            "save-to-branch",
+            ...(props.message.role === "tool" ? ["reparse-tools"] : []),
           ].includes(name)
     )
   );
@@ -353,6 +353,7 @@ const common = computed(() => ({
           <CompressionMessage
             v-else-if="message.metadata?.isCompressionNode"
             v-bind="common"
+            :on-edit="(content, operation) => actions?.edit?.(content, undefined, undefined, undefined, operation)"
             v-on="forwardedActions"
           />
           <ToolCallMessage
@@ -364,6 +365,8 @@ const common = computed(() => ({
             :current-sibling-index="siblingInfo.currentIndex"
             :hide-statistics="grouped"
             :compact-actions="grouped && !presentation.last"
+            :on-edit="(content, operation) => actions?.edit?.(content, undefined, undefined, undefined, operation)"
+            :on-save-to-branch="(content, operation) => actions?.['save-to-branch']?.(content, undefined, undefined, undefined, operation)"
             v-on="forwardedActions"
           />
           <ChatMessage

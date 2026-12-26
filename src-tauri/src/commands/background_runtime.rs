@@ -923,6 +923,7 @@ pub async fn background_runtime_call(
             | "subAgents.getTask"
             | "subAgents.cancelTask"
             | "subAgents.clearTaskResult"
+            | "subAgents.continueConversation"
             | "subAgents.sendMessage"
             | "externalAgents.list"
             | "externalAgents.discover"

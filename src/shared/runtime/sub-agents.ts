@@ -6,6 +6,7 @@ import type {
 } from "../../services/background-tasks/types";
 export interface SubAgentTaskSnapshot extends BackgroundTaskSnapshot {
   generationId?: string;
+  requestPreview?: string;
 }
 /** Remove the task-owned summary and its exact activity copies, preserving receipts and audit identities. */
 export function clearSubAgentSummary(
@@ -30,6 +31,7 @@ export function clearSubAgentSummary(
 }
 export interface SubAgentHistoryQuery {
   limit: number;
+  childSessionId?: string;
   before?: { createdAt: string; taskId: string };
 }
 export interface SubAgentHistoryPage {
@@ -85,6 +87,22 @@ export interface SubAgentRpc {
     params: { taskId: string };
     result: SubAgentTaskSnapshot;
   };
+  "subAgents.continueConversation": {
+    params: {
+      operationId: string;
+      /** Source task selects the parent relationship, never a historical branch. */
+      taskId: string;
+      conversationId: string;
+      childSessionId: string;
+      message: string;
+    };
+    result: {
+      taskId: string;
+      conversationId: string;
+      childSessionId: string;
+      queued: boolean;
+    };
+  };
   "subAgents.sendMessage": {
     params: { operationId: string; taskId: string; message: string };
     result: { taskId: string; appended: boolean; nodeId?: string };
@@ -98,6 +116,7 @@ export const SUB_AGENT_METHODS = [
   "subAgents.getTask",
   "subAgents.cancelTask",
   "subAgents.clearTaskResult",
+  "subAgents.continueConversation",
   "subAgents.sendMessage",
 ] as const satisfies readonly (keyof SubAgentRpc)[];
 export function createSubAgentClient(transport: {
@@ -119,6 +138,9 @@ export function createSubAgentClient(transport: {
       transport.call("subAgents.clearTaskResult", { taskId }),
     cancel: (taskId: string) =>
       transport.call("subAgents.cancelTask", { taskId }),
+    continueConversation: (
+      command: SubAgentRpc["subAgents.continueConversation"]["params"]
+    ) => transport.call("subAgents.continueConversation", command),
     sendMessage: (command: SubAgentRpc["subAgents.sendMessage"]["params"]) =>
       transport.call("subAgents.sendMessage", command),
   };

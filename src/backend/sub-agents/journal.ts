@@ -237,19 +237,26 @@ export class SubAgentJournal {
     await this.ports.ready();
     const rows = this.db
       .prepare(
-        "SELECT json_extract(body_json,'$.snapshot') AS snapshot FROM sub_agent_tasks WHERE json_valid(body_json)" +
+        "SELECT json_extract(body_json,'$.snapshot') AS snapshot, substr(json_extract(body_json,'$.message'),1,41) AS preview FROM sub_agent_tasks WHERE json_valid(body_json)" +
+          (query.childSessionId
+            ? " AND json_extract(body_json,'$.snapshot.childSessionId')=?"
+            : "") +
           (query.before
             ? " AND (json_extract(body_json,'$.snapshot.createdAt'),id)<(?,?)"
             : "") +
           " ORDER BY json_extract(body_json,'$.snapshot.createdAt') DESC,id DESC LIMIT ?"
       )
       .all(
+        ...(query.childSessionId ? [query.childSessionId] : []),
         ...(query.before ? [query.before.createdAt, query.before.taskId] : []),
         query.limit + 1
       );
-    const tasks = rows
-      .slice(0, query.limit)
-      .map((row) => JSON.parse(String(row.snapshot)) as SubAgentTaskSnapshot);
+    const tasks = rows.slice(0, query.limit).map((row) => {
+      const snapshot = JSON.parse(String(row.snapshot)) as SubAgentTaskSnapshot;
+      if (typeof row.preview === "string")
+        snapshot.requestPreview = subAgentSessionTitle(row.preview, "");
+      return snapshot;
+    });
     const last = tasks[tasks.length - 1];
     return {
       tasks,
@@ -361,7 +368,8 @@ export class SubAgentJournal {
   accept(
     record: SubAgentExecutionRecord,
     conversation: SubAgentConversation,
-    child?: SessionDocument
+    child?: SessionDocument,
+    source?: SubAgentExecutionRecord
   ) {
     return this.ports.track(async () => {
       await this.ports.ready();
@@ -389,6 +397,13 @@ export class SubAgentJournal {
         } else {
           this.ports.latest(conversation.sessionId);
           const existing = this.conversationNow(conversation.conversationId);
+          if (
+            source &&
+            (this.stored(source.snapshot.taskId).epoch !== source.epoch ||
+              existing?.agentId !== conversation.agentId ||
+              existing.sessionId !== conversation.sessionId)
+          )
+            fail("SUB_AGENT_RECORD_CHANGED", "子对话已变化，请刷新后重新发送");
           if (existing)
             conversation = { ...existing, lastUsedAt: conversation.lastUsedAt };
         }

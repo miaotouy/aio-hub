@@ -7,7 +7,9 @@ import type { ChatMessageNode } from "@/shared/chat/types/message";
 export function readCompanionResult(
   generation: { nodeIds: readonly string[] } | undefined,
   nodes: Record<string, ChatMessageNode> | undefined
-): { kind: "available"; text: string } | { kind: "missing" | "empty" } {
+):
+  | { kind: "available"; nodeId: string; text: string }
+  | { kind: "missing" | "empty" } {
   if (!generation?.nodeIds.length) return { kind: "missing" };
   for (let i = generation.nodeIds.length - 1; i >= 0; i--) {
     const node = nodes?.[generation.nodeIds[i]];
@@ -15,7 +17,9 @@ export function readCompanionResult(
     if (!node) return { kind: "missing" };
     if (node.role === "assistant") {
       const text = getMessageText(node);
-      return text.trim() ? { kind: "available", text } : { kind: "empty" };
+      return text.trim()
+        ? { kind: "available", text, nodeId: node.id }
+        : { kind: "empty" };
     }
   }
   return { kind: "empty" };

@@ -4,17 +4,97 @@ import {
   MEDIA_GENERATION_METHODS,
   mediaTaskKind,
   MEDIA_AGENT_TOOL_ID,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
+  MEDIA_GENERATE,
   isMediaGeneration,
 } from "../../shared/runtime/media-generation";
 import type { JsonValue, ToolTaskSnapshot } from "../../shared/runtime/tools";
 import type { BackendToolRuntime } from "../tools/runtime";
-import { ToolRuntimeError } from "../tools/types";
+import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
+
+type MediaTaskAccess = Pick<
+  ToolCallContext,
+  "chatSessionId" | "allowAsyncMedia"
+> & {
+  agent?: { id: string };
+  settings?: ToolCallContext["settings"];
+};
+
+function isAsyncMediaTask(task: ToolTaskSnapshot) {
+  return (
+    task.toolId === MEDIA_AGENT_TOOL_ID &&
+    task.method === MEDIA_GENERATE &&
+    task.caller === "agent" &&
+    !!task.owner &&
+    task.requestSummary?.异步 === true
+  );
+}
+
+export function hasMediaReceipt(task: ToolTaskSnapshot) {
+  const data = task.progress?.data;
+  return (
+    isAsyncMediaTask(task) &&
+    !!data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    data.mediaAccepted === true
+  );
+}
+
+/** Project only the local chat waiter's response. The stored task keeps running. */
+export function chatMediaReceipt(task: ToolTaskSnapshot): ToolTaskSnapshot {
+  if (
+    !hasMediaReceipt(task) ||
+    (task.status !== "running" && task.status !== "completed")
+  )
+    return task;
+  return {
+    ...task,
+    status: "completed",
+    result: {
+      accepted: true,
+      task_id: task.id,
+      kind: mediaTaskKind(task.method, task.requestSummary) ?? null,
+      status: task.status,
+      next: "稍后在原会话用 get_task_status 并指定 task_id 取回成品",
+    },
+  };
+}
+
+function requireOwner(context: MediaTaskAccess) {
+  const sessionId = context.chatSessionId;
+  const agentId = context.agent?.id;
+  if (!sessionId || !agentId)
+    throw new ToolRuntimeError("CHAT_REQUIRED", "请在角色聊天中管理生成任务");
+  return { sessionId, agentId };
+}
+
+async function ownedMediaTask(
+  tools: Pick<BackendToolRuntime, "read">,
+  id: string,
+  context: MediaTaskAccess
+) {
+  const { sessionId, agentId } = requireOwner(context);
+  const { snapshot } = await tools.read(id);
+  if (
+    !isMediaGeneration(snapshot.toolId, snapshot.method) ||
+    snapshot.owner?.sessionId !== sessionId ||
+    snapshot.agent?.id !== agentId ||
+    (isAsyncMediaTask(snapshot) && !context.allowAsyncMedia)
+  )
+    throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
+  return snapshot;
+}
 
 function summary(task: ToolTaskSnapshot, includeFiles = false) {
-  const result = task.result;
+  const result =
+    isAsyncMediaTask(task) && task.status !== "completed"
+      ? undefined
+      : task.result;
   return {
     task_id: task.id,
     method: task.method,
+    ...(isAsyncMediaTask(task) && { async: true }),
     kind: mediaTaskKind(task.method, task.requestSummary) ?? null,
     status: task.status,
     ...(task.progress && {
@@ -50,29 +130,64 @@ function summary(task: ToolTaskSnapshot, includeFiles = false) {
 export async function queryMediaTask(
   tools: Pick<BackendToolRuntime, "read" | "history">,
   id: string | undefined,
-  context: { chatSessionId?: string; agent?: { id: string } }
+  context: MediaTaskAccess
 ): Promise<JsonValue> {
-  const session = context.chatSessionId;
-  const agent = context.agent?.id;
-  if (!session || !agent)
-    throw new ToolRuntimeError("CHAT_REQUIRED", "请在角色聊天中查询生成任务");
   if (!id) {
     const { tasks } = await tools.history(
       { toolId: MEDIA_AGENT_TOOL_ID, limit: 20 },
       {
-        sessionId: session,
-        agentId: agent,
+        ...requireOwner(context),
         methods: MEDIA_GENERATION_METHODS,
       }
     );
-    return { tasks: tasks.map((task) => summary(task)) };
+    return {
+      tasks: tasks
+        .filter((task) => context.allowAsyncMedia || !isAsyncMediaTask(task))
+        .map((task) => summary(task)),
+    };
   }
-  const { snapshot } = await tools.read(id);
+  const snapshot = await ownedMediaTask(tools, id, context);
+  const details = summary(snapshot, true);
+  const result = snapshot.result;
+  // Only explicitly deferred, successful calls can deliver new attachments.
+  // Historical and synchronous status reads retain their metadata-only contract.
   if (
-    !isMediaGeneration(snapshot.toolId, snapshot.method) ||
-    snapshot.owner?.sessionId !== session ||
-    snapshot.agent?.id !== agent
+    !hasMediaReceipt(snapshot) ||
+    snapshot.status !== "completed" ||
+    !result ||
+    typeof result !== "object" ||
+    Array.isArray(result) ||
+    result.success !== true ||
+    !Array.isArray(result.localMedia)
   )
+    return details;
+  const allowImages =
+    context.settings?.[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
+  return {
+    ...details,
+    success: true,
+    type: result.type,
+    localMedia: result.localMedia.map((item) =>
+      !allowImages &&
+      item &&
+      typeof item === "object" &&
+      !Array.isArray(item) &&
+      item.agentImageResult === "auto"
+        ? { ...item, agentImageResult: "receipt" }
+        : item
+    ),
+  };
+}
+
+export async function cancelMediaTask(
+  tools: Pick<BackendToolRuntime, "read" | "cancel">,
+  id: string,
+  context: ToolCallContext
+): Promise<JsonValue> {
+  const task = await ownedMediaTask(tools, id, context);
+  if (!hasMediaReceipt(task))
     throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
-  return summary(snapshot, true);
+  context.signal.throwIfAborted();
+  const { status } = await tools.cancel(task.id);
+  return { task_id: task.id, status };
 }

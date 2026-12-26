@@ -3,7 +3,8 @@
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
-import { isMediaGeneration } from "../../shared/runtime/media-generation";
+import { isMediaDelivery } from "../../shared/runtime/media-generation";
+import { hasMediaReceipt } from "../media-generation/task-status";
 import type { LocalMediaReference } from "../../types/local-media";
 import { extendMediaScope } from "./image-references";
 import { executionNodes } from "./execution-nodes";
@@ -178,10 +179,14 @@ export class ChatToolCycleRuntime {
               },
             });
             recordTool(id, task.status);
+            // Once acknowledged, only explicit cancellation or backend shutdown
+            // stops the media task. Preflight and approvals stay turn-owned.
+            if (task.status === "completed" && hasMediaReceipt(task))
+              taskIds.delete(id);
             // Serial calls in this batch can use a finished receipt before history is rebuilt.
             if (
               task.status === "completed" &&
-              (isMediaGeneration(task.toolId, task.method) ||
+              (isMediaDelivery(task.toolId, task.method) ||
                 (task.toolId === "comfyui" && task.method === "run_workflow")) &&
               task.agent?.id === binding.agentId &&
               task.owner?.generationId === owner.receipt.id

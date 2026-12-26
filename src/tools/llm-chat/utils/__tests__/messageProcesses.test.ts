@@ -274,6 +274,20 @@ describe("message process projection", () => {
     ]);
   });
 
+  it("keeps the dispatch card outside both step and turn folding", () => {
+    const nodes = loop();
+    nodes[2].metadata!.toolCall!.resultMetadata = {
+      backgroundTask: { taskId: "task", childSessionId: "child" },
+    };
+    for (const runs of [[], [run(nodes)]]) {
+      const presentation = project(nodes, runs);
+      expect(presentation.slots.find((slot) => slot.id === "t")).toMatchObject({
+        kind: "message",
+        message: nodes[2],
+      });
+    }
+  });
+
   it("keeps an external dispatch receipt visible in a collapsed turn", () => {
     const nodes = loop();
     nodes[2].metadata!.toolCall!.resultMetadata = {

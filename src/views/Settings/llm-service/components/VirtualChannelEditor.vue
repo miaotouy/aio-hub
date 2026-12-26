@@ -2,6 +2,9 @@
 import { computed } from "vue";
 import { resolveChannelCandidates, type LlmOperation } from "@aiohub/llm-core";
 import type { LlmProfile, LlmModelInfo } from "@/types/llm-profiles";
+import { OPERATION_LABELS } from "@/config/llm-routing";
+import VirtualChannelMember from "./VirtualChannelMember.vue";
+
 const props = defineProps<{ profile: LlmProfile; profiles: LlmProfile[] }>();
 const emit = defineEmits<{ "update:profile": [LlmProfile] }>();
 const config = computed(
@@ -130,7 +133,7 @@ function valuesOf(model: LlmModelInfo) {
     JSON.stringify([t.profileId, t.modelId])
   );
 }
-function status(model: LlmModelInfo) {
+function configurationError(model: LlmModelInfo) {
   try {
     resolveChannelCandidates({
       profile: props.profile,
@@ -139,7 +142,7 @@ function status(model: LlmModelInfo) {
       profiles: props.profiles,
       allowDisabledProfile: true,
     });
-    return "主备配置可用";
+    return "";
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -151,15 +154,20 @@ function reorder(index: number, position: number, offset: number) {
   [values[position], values[next]] = [values[next], values[position]];
   updateCandidates(index, values);
 }
-function label(value: string) {
-  const [pid, mid] = JSON.parse(value);
-  const p = props.profiles.find((p) => p.id === pid);
-  return (
-    (p?.name ?? "待重新绑定的渠道") +
-    " / " +
-    (p?.models.find((m) => m.id === mid)?.name ?? mid)
-  );
-}
+const groups = computed(() =>
+  props.profile.models.map((model) => {
+    const operation = operationOf(model);
+    return {
+      model,
+      operation,
+      purpose:
+        operations.find((op) => op.value === operation)?.label ??
+        OPERATION_LABELS[operation],
+      targets: model.virtualBindings?.[operation] ?? [],
+      error: configurationError(model),
+    };
+  })
+);
 </script>
 <template>
   <section class="virtual-editor">
@@ -209,8 +217,8 @@ function label(value: string) {
       添加逻辑模型，再选择主备模型。
     </p>
     <article
-      v-for="(model, index) in profile.models"
-      :key="model.id"
+      v-for="({ model, operation, purpose, targets, error }, index) in groups"
+      :key="JSON.stringify([profile.id, model.id])"
       class="logical-model"
     >
       <div class="model-heading">
@@ -232,7 +240,7 @@ function label(value: string) {
       </div>
       <el-form-item label="用途"
         ><el-select
-          :model-value="operationOf(model)"
+          :model-value="operation"
           @update:model-value="changeOperation(index, $event)"
           ><el-option
             v-for="op in operations"
@@ -254,30 +262,39 @@ function label(value: string) {
             ><el-option
               v-for="m in p.models"
               :key="m.id"
-              :label="m.name || m.id"
+              :label="`${p.name} / ${m.name || m.id}`"
               :value="
                 JSON.stringify([p.id, m.id])
               " /></el-option-group></el-select
       ></el-form-item>
-      <div
-        v-for="(value, position) in valuesOf(model)"
-        :key="value"
-        class="candidate-row"
-      >
-        <span>{{ position + 1 }}. {{ label(value) }}</span
-        ><el-button
-          text
-          :disabled="position === 0"
-          @click="reorder(index, position, -1)"
-          >上移</el-button
-        ><el-button
-          text
-          :disabled="position === valuesOf(model).length - 1"
-          @click="reorder(index, position, 1)"
-          >下移</el-button
+      <div class="probe-heading">
+        <strong
+          >{{ profile.name || "未命名组合" }} / {{ model.name || model.id }} ·
+          {{ purpose }}</strong
         >
+        <span class="hint" :class="{ warning: error }" role="status">{{
+          error || "主备配置可用"
+        }}</span>
       </div>
-      <p class="hint" role="status">{{ status(model) }}</p>
+      <p v-if="targets.length" class="hint">
+        探测只请求所选成员。<template v-if="operation === 'chat'"
+          >工具自检使用模拟数据，最多请求两轮。</template
+        ><template v-else-if="operation === 'transcription'"
+          >将发送约 1.4 秒的合成语音，按渠道计费。</template
+        >
+      </p>
+      <VirtualChannelMember
+        v-for="(target, position) in targets"
+        :key="JSON.stringify([operation, target.profileId, target.modelId])"
+        :profile="profile"
+        :profiles="profiles"
+        :logical-model="model"
+        :target="target"
+        :operation="operation"
+        :position="position"
+        :last="position === targets.length - 1"
+        @move="reorder(index, position, $event)"
+      />
     </article>
   </section>
 </template>
@@ -293,12 +310,10 @@ function label(value: string) {
   gap: 16px;
 }
 .model-heading,
-.candidate-row {
+.probe-heading {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.model-heading {
   justify-content: space-between;
 }
 .logical-model {
@@ -308,9 +323,17 @@ function label(value: string) {
   display: grid;
   gap: 12px;
 }
-.candidate-row span {
-  flex: 1;
+.probe-heading {
+  flex-wrap: wrap;
   overflow-wrap: anywhere;
+  gap: 6px 12px;
+}
+.logical-model,
+.model-heading {
+  min-width: 0;
+}
+.hint.warning {
+  color: var(--el-color-warning);
 }
 .hint {
   color: var(--text-color-secondary);

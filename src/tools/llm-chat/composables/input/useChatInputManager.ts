@@ -36,7 +36,7 @@ import {
  * - 自动同步：内容变化自动同步到其他窗口
  */
 
-import { ref, watch, nextTick, computed, type Ref } from "vue";
+import { ref, watch, nextTick, computed, shallowReactive, type Ref } from "vue";
 import { nanoid } from "nanoid";
 import { listen } from "@/platform/native/events";
 import { fileUriToPath } from "@/utils/fileDropPaths";
@@ -164,7 +164,7 @@ class ChatInputManager {
   public draftClipboard: Ref<ChatInputDraft | null> = ref(null);
   // 当前输入区绑定的会话；UI 仍消费上面的 ref，但 ref 内容来自该会话草稿
   public activeSessionId: Ref<string | null> = ref(null);
-  private draftMap = new Map<string, ChatInputDraft>();
+  private draftMap = shallowReactive(new Map<string, ChatInputDraft>());
   private isSwitchingDraft = false;
   readonly pendingInlineImages = ref(
     new Map<string, InlineImage & { selectedText: string }>()
@@ -757,12 +757,23 @@ class ChatInputManager {
               sessionId: string | null;
               original: VirtualTextAttachment | null;
               updated: VirtualTextAttachment;
+              text?: string;
+              expected?: string;
             }
           ) => {
             await this.ready;
             if (action === "flush-drafts") {
               await this.flushDrafts();
               return;
+            }
+            if (action === "companion-draft" && params.sessionId) {
+              if (
+                typeof params.text === "string" &&
+                (params.expected === undefined ||
+                  this.companionDraft(params.sessionId) === params.expected)
+              )
+                this.setCompanionDraft(params.sessionId, params.text);
+              return this.companionDraft(params.sessionId);
             }
             if (action !== "commit-text") throw new Error("未知的输入操作");
             await this.commitVirtualAttachment(
@@ -960,6 +971,19 @@ class ChatInputManager {
     this.applyDraftToActiveRefs(draft);
     this.saveToStorageImmediate();
     this.pushState(true, undefined, true);
+  }
+
+  /** Companion text shares draft storage, never the active editor's attachment/model state. */
+  public companionDraft(childId: string) {
+    return this.draftMap.get(`companion:${childId}`)?.text ?? "";
+  }
+
+  public setCompanionDraft(childId: string, text: string) {
+    const key = `companion:${childId}`;
+    this.dirtyDraftKeys.add(key);
+    if (text) this.draftMap.set(key, { ...this.createEmptyDraft(), text });
+    else this.draftMap.delete(key);
+    if (this.bus.windowType === "main") this.debouncedSaveToStorage();
   }
 
   public getDraftSnapshot(sessionId?: string | null): ChatInputDraft {
@@ -2585,6 +2609,8 @@ export function useChatInputManager() {
     setActiveSessionId: manager.setActiveSessionId.bind(manager),
     /** 获取指定会话草稿快照 */
     getDraftSnapshot: manager.getDraftSnapshot.bind(manager),
+    companionDraft: manager.companionDraft.bind(manager),
+    setCompanionDraft: manager.setCompanionDraft.bind(manager),
     mergeDraft: manager.mergeDraft.bind(manager),
     /** 转移或复制草稿到另一个会话 */
     moveDraftToSession: manager.moveDraftToSession.bind(manager),

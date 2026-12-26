@@ -359,6 +359,25 @@ describe("useChatInputManager session drafts", () => {
     expect(restored.inputText.value).toBe("尚未发送的输入");
   });
 
+  it("restores independent companion drafts without replacing the parent editor", async () => {
+    const input = useChatInputManager();
+    await input.ready;
+    input.setActiveSessionId("parent");
+    await nextTick();
+    input.setContent("主会话未发");
+    input.setCompanionDraft("left", "补充材料");
+    input.setCompanionDraft("right", "另一个问题");
+    input.setCompanionDraft("right", "");
+    await input.flushDrafts();
+    getInstance<{ destroy(): void }>("ChatInputManager")?.destroy();
+    clearAllInstances();
+    const restored = useChatInputManager();
+    await restored.ready;
+    restored.setActiveSessionId("parent");
+    expect(restored.inputText.value).toBe("主会话未发");
+    expect(restored.companionDraft("left")).toBe("补充材料");
+    expect(restored.companionDraft("right")).toBe("");
+  });
   it("copies a draft with attachments to another session without clearing source", () => {
     const manager = useChatInputManager();
     const asset = createAsset("asset-copy");

@@ -24,6 +24,15 @@ export const MEDIA_AGENT_TOOL_ID = "media-generator:agent";
 export const LEGACY_MEDIA_AGENT_TOOL_ID = "media-generator";
 export const MEDIA_AGENT_KINDS = ["image", "video", "speech", "music"] as const;
 export const MEDIA_GENERATE = "generate";
+export const MEDIA_TASK_STATUS = "get_task_status";
+export const MEDIA_CANCEL = "cancel_task";
+/** Chat can receive a generated attachment on collection as well as generation. */
+export function isMediaDelivery(toolId: string, method: string) {
+  return (
+    isMediaGeneration(toolId, method) ||
+    (toolId === MEDIA_AGENT_TOOL_ID && method === MEDIA_TASK_STATUS)
+  );
+}
 export const LEGACY_GENERATION_METHODS = MEDIA_AGENT_KINDS.map(
   (kind) => `generate_${kind}`
 );
@@ -65,7 +74,8 @@ export function requiresExplicitMediaMethod(toolId: string, method: string) {
   return (
     toolId === "comfyui" ||
     isChatMediaMethod(toolId, method) ||
-    isMediaGeneration(toolId, method)
+    isMediaGeneration(toolId, method) ||
+    (toolId === MEDIA_AGENT_TOOL_ID && method === MEDIA_CANCEL)
   );
 }
 

@@ -3,6 +3,11 @@
 
 import { isAgentId } from "../../shared/agents/identity";
 import {
+  MEDIA_AGENT_TOOL_ID,
+  MEDIA_GENERATE,
+  MEDIA_TASK_STATUS,
+} from "../../shared/runtime/media-generation";
+import {
   isProcessPermissions,
   matchesProcessRule,
   maxProcessRules,
@@ -63,6 +68,7 @@ import {
   type AgentToolAdmission,
   type ToolAgentRepository,
   assertAgentBinding,
+  isAgentMethodEnabled,
   isRuleApproved,
   resolveSavedAgent,
 } from "./agent-policy";
@@ -837,6 +843,8 @@ export class BackendToolRuntime {
           ? {}
           : policy?.toolSettings?.[input.toolId]),
       });
+      // Background generation requires a per-call choice, never a saved override.
+      if (input.toolId === MEDIA_AGENT_TOOL_ID) delete executionSettings.async;
       // Validate the same effective arguments that will be used for approval and invocation.
       let requestArgs = input.args;
       if (caller)
@@ -1058,6 +1066,14 @@ export class BackendToolRuntime {
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
           chatGenerationId: this.current(id).owner?.generationId,
+          ...(command.toolId === MEDIA_AGENT_TOOL_ID &&
+            caller === "agent" &&
+            this.current(id).owner &&
+            policy && {
+              allowAsyncMedia:
+                isAgentMethodEnabled(policy, command.toolId, MEDIA_GENERATE) &&
+                isAgentMethodEnabled(policy, command.toolId, MEDIA_TASK_STATUS),
+            }),
           ...mediaScope,
           ...(admission
             ? {

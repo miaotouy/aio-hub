@@ -426,13 +426,15 @@ graph TD
 
 ### 3.3. Agent 集成
 
-后台 `media-generator:agent` 提供 `list_models`、`get_model_parameters`、`generate` 和 `get_task_status`。图片、视频、语音和音乐共用「生成媒体」的启用和免审批设置。旧角色的四项开关全部开启时，沿用开启状态；部分开启时，合并后的开关默认关闭，提示用户确认。免审批按相同规则单独迁移。已有的统一设置优先。
+后台 `media-generator:agent` 提供 `list_models`、`get_model_parameters`、`generate`、`get_task_status` 和 `cancel_task`。图片、视频、语音和音乐共用「生成媒体」的启用和免审批设置。旧角色的四项开关全部开启时，沿用开启状态；部分开启时，合并后的开关默认关闭，提示用户确认。免审批按相同规则单独迁移。已有的统一设置优先。
 
 用户在「媒体生成中心 → Agent 模型」中为每类媒体添加多个渠道模型。点击「设为默认」将该模型移到首位并保存，其余模型保持原有顺序。首个可用绑定作为默认模型；生成调用可通过 `model` 指定列表中的完整模型标识，省略时沿用默认模型。旧单模型字符串按单项列表读取，新设置保存为模型标识数组。绑定留空或失效时，调用返回对应设置入口。
 
 `list_models` 列出全部已绑定且可用的模型、渠道和生成方法，`model` 是完整的渠道模型标识，`isDefault` 标记默认模型。`get_model_parameters` 接收 `kind`（`image`、`video`、`speech` 或 `music`）和可选的 `model`。回执包含模型信息及 `parameters`，图片模型还带 `transparency`。每项用 `path` 标明 `params` 或 `inputs` 下的位置，并提供类型、默认值、可选值和约束等适用信息。公共字段见 `generate` 的方法声明。自由尺寸的快捷预设以示例返回，宽高和像素限制单独列出。
 
 图片的 OpenAI Images 与 Responses 协议支持扩展字段，后者写入 `tools` 中的 `image_generation` 对象。普通参数先按模型配置整理，显式 `params` 通过 `providerParams` 独立传递，在适配器组包时覆盖同名字段。批量生成的范围随 `params.n` 返回。OpenAI Images 模型未配置批量能力时只接受 `n: 1`，Responses 每次生成一张。生成数量同时用于导出预检。JSON 保留原始类型，编辑请求的 multipart 参数只接收字符串、数字和布尔值。渠道选定后复核实际协议，遇到不兼容的参数会在发送前提示。
+
+`generate` 默认同轮交付。本地角色聊天可显式传入 `async: true`，审批和预检完成后由聊天工具循环返回原工具任务的 `task_id`，共享后台继续执行。原会话同一角色可用 `get_task_status` 取回附件，生成与查询权限均需有效。`cancel_task` 单独授权，取消已受理的异步生成。VCP 节点沿用同步交付。详见[异步生成](./docs/Plan/agent-media-generation.md#本地聊天先回执稍后取回)。
 
 `get_task_status` 省略参数时列出当前角色在本会话中最近 20 个生成任务摘要，包含状态、进度、错误或成品资产 ID；传入生成回执的 `task_id` 可查完整成品路径和导出结果。历史 `generate_*` 回执和新任务均可查询。`queue_ms` 记录等待媒体队列槽位的耗时，`execution_ms` 从取得槽位计到资产入库完成。图片回执按可用信息提供 `requested_size` 和 `assets[].actual_size`，实际像素来自资产入库读出的宽高。
 

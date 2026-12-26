@@ -2,11 +2,19 @@
   Copyright 2025-2026 miaotouy(Github@miaotouy)
   Licensed under the Apache License, Version 2.0.
 -->
+<script lang="ts">
+import { shallowRef } from "vue";
+import type { ToolProbeResult } from "../probe/types";
+
+// Keep a small comparison window across channels, without persisting drafts.
+const toolHistory = shallowRef<ToolProbeResult[]>([]);
+</script>
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronDown, ChevronUp, Play, Search, Square } from "lucide-vue-next";
 import { CircleCheck } from "@element-plus/icons-vue";
 import { resolveProbePlan } from "@aiohub/llm-core";
+import { createChannelProbeService } from "../probe/channel-probe-service";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import type { LlmModelInfo, LlmProfile } from "@/types/llm-profiles";
 import {
@@ -85,9 +93,46 @@ const endpointOptions = computed(() =>
 const selectedEndpoint = computed(() =>
   getProbeEndpointDefinition(endpointType.value)
 );
+const toolController = shallowRef<AbortController>();
+const showHistory = ref(false);
 const isAnyTesting = computed(
-  () => props.batchRunning || Object.values(props.loading).some(Boolean)
+  () =>
+    !!toolController.value ||
+    props.batchRunning ||
+    Object.values(props.loading).some(Boolean)
 );
+const toolModel = computed(() => {
+  if (selectedIds.value.length !== 1) return;
+  const model = models.value.find((item) => item.id === selectedIds.value[0]);
+  if (!model) return;
+  if (endpointType.value === "auto") {
+    if (
+      resolveProbePlan(model).capability === "chat" ||
+      model.routing?.bindings?.chat ||
+      model.capabilities?.preferChat
+    )
+      return model;
+  } else if (selectedEndpoint.value.capability === "chat") return model;
+});
+
+async function testTools() {
+  if (!toolModel.value || isAnyTesting.value) return;
+  const controller = new AbortController();
+  toolController.value = controller;
+  try {
+    const result = await createChannelProbeService().probeTools({
+      profile: props.profile,
+      modelId: toolModel.value.id,
+      endpointType: endpointType.value,
+      signal: controller.signal,
+    });
+    toolHistory.value = [result, ...toolHistory.value].slice(0, 12);
+    showHistory.value = true;
+  } finally {
+    toolController.value = undefined;
+  }
+}
+onBeforeUnmount(() => toolController.value?.abort());
 const allFilteredSelected = computed(
   () =>
     filteredModels.value.length > 0 &&
@@ -416,11 +461,13 @@ function formatDuration(value?: number): string {
           <div class="model-toolbar">
             <div class="toolbar-actions">
               <el-button
-                v-if="batchRunning"
+                v-if="toolController || batchRunning"
                 type="danger"
                 plain
                 :icon="Square"
-                @click="emit('cancel')"
+                @click="
+                  toolController ? toolController.abort() : emit('cancel')
+                "
               >
                 停止检查
               </el-button>
@@ -438,6 +485,12 @@ function formatDuration(value?: number): string {
                   @click="testBatch(selectedIds)"
                 >
                   检查选中 ({{ selectedIds.length }})
+                </el-button>
+                <el-button
+                  :disabled="isAnyTesting || !toolModel"
+                  @click="testTools"
+                >
+                  原生工具自检
                 </el-button>
                 <el-button
                   v-if="applyableSelectedIds.length > 0"
@@ -459,11 +512,63 @@ function formatDuration(value?: number): string {
             />
           </div>
 
+          <div class="tool-check-hint">
+            <span v-if="toolController" role="status"
+              >正在检查 {{ toolModel?.id }} 的原生工具调用与回执…</span
+            >
+            <span v-else
+              >选中一个聊天模型可自检原生工具，最多发送两轮非流式请求，按渠道计费。</span
+            >
+            <el-button
+              v-if="toolHistory.length"
+              link
+              type="primary"
+              :aria-expanded="showHistory"
+              @click="showHistory = !showHistory"
+            >
+              {{
+                showHistory ? "收起对照" : `自检对照 (${toolHistory.length})`
+              }}
+            </el-button>
+          </div>
+          <section
+            v-if="showHistory"
+            class="tool-history"
+            aria-label="原生工具自检对照"
+            aria-live="polite"
+          >
+            <div
+              v-for="(entry, index) in toolHistory"
+              :key="index"
+              class="tool-entry"
+            >
+              <div>
+                <strong>{{ entry.profileName }} · {{ entry.modelId }}</strong>
+                <div>
+                  {{ endpointLabel(entry.endpointType) }} ·
+                  {{ new Date(entry.testedAt).toLocaleString() }}
+                </div>
+              </div>
+              <div>
+                <strong :class="entry.success ? 'passed' : 'finding'">{{
+                  entry.summary
+                }}</strong>
+                <div>
+                  {{ entry.rounds }} 轮 · 原生调用 {{ entry.callCount }} ·
+                  参数通过 {{ entry.validCallCount }} · 回执匹配
+                  {{ entry.matchedCount }}
+                  <span v-if="entry.usage">
+                    · {{ entry.usage.totalTokens }} tokens</span
+                  >
+                </div>
+              </div>
+            </div>
+          </section>
           <el-table
             ref="tableRef"
             :data="filteredModels"
             row-key="id"
-            height="420px"
+            :height="showHistory ? 270 : 390"
             class="model-table"
             :row-class-name="rowClassName"
             @row-click="(row: LlmModelInfo) => toggleModel(row.id)"
@@ -610,7 +715,9 @@ function formatDuration(value?: number): string {
                       circle
                       size="small"
                       :loading="loading[row.id]"
-                      :disabled="batchRunning || loading[row.id]"
+                      :disabled="
+                        !!toolController || batchRunning || loading[row.id]
+                      "
                       aria-label="检查此模型"
                       @click.stop="testSingle(row)"
                     />
@@ -733,6 +840,40 @@ function formatDuration(value?: number): string {
 .model-search {
   width: 260px;
   flex: 0 1 260px;
+}
+
+.tool-check-hint,
+.tool-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-color-secondary);
+  margin-bottom: 8px;
+}
+.tool-history {
+  max-height: 120px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.tool-entry {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  overflow-wrap: anywhere;
+  border-top: var(--border-width) solid var(--border-color);
+  padding-top: 6px;
+}
+.tool-entry strong {
+  color: var(--text-color);
+  font-weight: 500;
+}
+.tool-entry .passed {
+  color: var(--el-color-success);
+}
+.tool-entry .finding {
+  color: var(--el-color-warning);
 }
 
 .model-table {

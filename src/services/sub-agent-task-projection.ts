@@ -67,6 +67,17 @@ export class SubAgentTaskProjection {
       )
       .map((task) => structuredClone(task));
   }
+  /** A companion only needs navigation and queue state, not copies of every result. */
+  childActivity(childSessionId: string) {
+    return [...this.tasks.values()]
+      .filter((task) => task.childSessionId === childSessionId)
+      .map(({ taskId, createdAt, state }) => ({ taskId, createdAt, state }))
+      .sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) ||
+          b.taskId.localeCompare(a.taskId)
+      );
+  }
   getSnapshot(taskId: string) {
     const task = this.tasks.get(taskId);
     return task ? structuredClone(task) : undefined;

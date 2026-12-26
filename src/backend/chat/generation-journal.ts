@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { loadAssetLibraries } from "../../shared/agents/asset-refs";
+import type { MessageOrigin } from "../../services/background-tasks/types";
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import {
@@ -93,7 +94,11 @@ export interface ChatGenerationSeed {
     ChatGenerationCommand,
     "targetNodeId" | "expectedSessionRevision"
   >;
-  subAgentOwner?: { taskId: string; epoch: string | undefined };
+  subAgentOwner?: {
+    taskId: string;
+    epoch: string | undefined;
+    inputOrigin?: MessageOrigin;
+  };
   session: SessionDocument;
   assistantNodeId: string;
   deferredAssistant?: boolean;

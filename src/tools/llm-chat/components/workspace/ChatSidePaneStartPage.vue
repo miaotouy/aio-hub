@@ -8,6 +8,7 @@ import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
 import { chatPanelDefinitions } from "./panelDefinitions";
 import {
+  compareTaskPriority,
   getOriginDisplayName,
   getTaskStatePresentation,
   isActiveTaskState,
@@ -28,6 +29,7 @@ const children = computed(() => {
   const tasks = taskList.value.filter(
     (t) => t.parentSessionId === workspace?.sessionId.value && t.childSessionId
   );
+  tasks.sort(compareTaskPriority);
   return tasks.filter(
     (task, index) =>
       tasks.findIndex(
@@ -103,16 +105,20 @@ const children = computed(() => {
           workspace?.openPanel('companion', {
             childSessionId: task.childSessionId,
             taskId: task.taskId,
-            title: getOriginDisplayName(task.targetAgent),
+            title:
+              task.requestPreview || getOriginDisplayName(task.targetAgent),
           })
         "
       >
         <component :is="chatPanelDefinitions.companion.icon" :size="19" />
         <span
-          ><strong>{{ getOriginDisplayName(task.targetAgent) }}</strong
-          ><small
-            >{{ getTaskStatePresentation(task.state).label }} ·
-            {{ task.lastOperationSummary }}</small
+          ><strong class="task-title">{{
+            task.requestPreview || getOriginDisplayName(task.targetAgent)
+          }}</strong>
+          <small
+            ><template v-if="task.requestPreview"
+              >{{ getOriginDisplayName(task.targetAgent) }} · </template
+            >{{ getTaskStatePresentation(task.state).label }}</small
           ></span
         >
         <ChevronRight :size="16" />
@@ -192,6 +198,11 @@ const children = computed(() => {
 .chat-pane-entry > span {
   flex: 1;
   min-width: 0;
+}
+.task-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 strong {
   display: block;

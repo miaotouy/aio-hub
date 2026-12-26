@@ -16,6 +16,7 @@ import {
 import type { createImageInfoReader } from "../agents/image-inspection";
 import type { ImageInfo } from "../../background-runtime/context/image-inspection";
 import type { AgentImageReader } from "../agents/image-access";
+import type { workspaceImageReader } from "../agents/workspace-image";
 import {
   imageReferenceCapabilities,
   maxReferenceImages,
@@ -50,6 +51,7 @@ import {
 
 export interface MediaAgentPorts {
   agentImages?: AgentImageReader;
+  readWorkspaceImage?: ReturnType<typeof workspaceImageReader>;
   imageInfo?: ReturnType<typeof createImageInfoReader>;
   exports?: Pick<MediaFileExports, "prepare">;
   settings(): Promise<Readonly<ToolArguments>>;
@@ -100,6 +102,7 @@ function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
     typeof id !== "string" ||
     !id.trim() ||
     isAssetReference(id) ||
+    id.startsWith("workspace:") ||
     id.startsWith("agent-asset-entry://")
   )
     throw new ToolRuntimeError(
@@ -111,7 +114,7 @@ function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
   } catch (error) {
     throw referenceError(position, error);
   }
-  return { id, position, agent: false };
+  return { id, position };
 }
 
 function validateReferences(
@@ -179,8 +182,11 @@ async function prepareReferenceImages(
   const sources = value.map((item, index) => {
     const position = referencePosition(field, index);
     if (!mixed) return chatImage(item, position, context);
-    if (typeof item === "string" && isAssetReference(item))
-      return { id: item, position, agent: true };
+    if (
+      typeof item === "string" &&
+      (item.startsWith("workspace:") || isAssetReference(item))
+    )
+      return { id: item, position };
     if (
       item &&
       typeof item === "object" &&
@@ -191,19 +197,41 @@ async function prepareReferenceImages(
       return chatImage(item.asset_id, position, context);
     throw new ToolRuntimeError(
       "INVALID_ARGUMENTS",
-      `${position}：请使用角色素材地址或 {"asset_id":"聊天图片ID"}`
+      `${position}：请使用 workspace:相对路径、角色素材地址或 {"asset_id":"聊天图片ID"}`
     );
   });
   const mask =
-    maskId === undefined ? undefined : chatImage(maskId, maskIdField, context);
+    maskId === undefined
+      ? undefined
+      : maskId.startsWith("workspace:")
+        ? { id: maskId, position: maskIdField }
+        : chatImage(maskId, maskIdField, context);
   const prepared = new Map<string, ReferenceImage>();
-  async function read({ id, position, agent }: (typeof sources)[number]) {
+  async function read({ id, position }: (typeof sources)[number]) {
     context.signal.throwIfAborted();
     const cached = prepared.get(id);
     if (cached) return cached;
     let image: ReferenceImage | null;
     try {
-      if (agent) {
+      if (id.startsWith("workspace:")) {
+        if (!ports.readWorkspaceImage)
+          throw new ToolRuntimeError(
+            "REFERENCE_IMAGE_UNAVAILABLE",
+            "当前环境无法读取工作区图片"
+          );
+        const { bytes, mimeType, ext } = await ports.readWorkspaceImage(
+          id,
+          context
+        );
+        // Workspace files are transient inputs, with no reusable asset ID.
+        image = {
+          type: "image",
+          name: `reference.${ext}`,
+          mimeType,
+          size: bytes.length,
+          b64: `data:${mimeType};base64,${bytes.toString("base64")}`,
+        };
+      } else if (isAssetReference(id)) {
         if (!ports.agentImages)
           throw new ToolRuntimeError(
             "REFERENCE_IMAGE_UNAVAILABLE",
@@ -340,7 +368,7 @@ const generationFields: ToolParameter[] = [
     type: "object",
     required: false,
     description:
-      '仅图片，角色素材直接用 query_assets 返回的 ref。例如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://k7m3x9pa/setting/标准立绘"],"mask_asset_id":"遮罩ID"}',
+      '仅图片。工作区图片可直接用 workspace:相对路径，角色素材用 query_assets 返回的 ref。例如 {"reference_images":["workspace:草稿.png",{"asset_id":"聊天图片ID"}],"mask_asset_id":"workspace:遮罩.png"}',
   },
   {
     name: "params",
@@ -367,14 +395,14 @@ const imageInputs: ToolParameter[] = [
     name: referenceImagesField,
     type: "array",
     required: false,
-    description: `按顺序混用 query_assets 返回的 ref 与 {"asset_id":"聊天图片ID"}，重复项保留。每次最多 ${maxReferenceImages} 张，模型可能有更低的上限。`,
+    description: `按顺序混用当前会话的 "workspace:相对路径"、query_assets 返回的 ref 与 {"asset_id":"聊天图片ID"}，重复项保留。每次最多 ${maxReferenceImages} 张，模型可能有更低的上限。`,
   },
   {
     name: maskIdField,
     type: "string",
     required: false,
     description:
-      "本轮聊天中遮罩图片的 asset_id，原图填入 reference_images。透明区域表示待编辑部分。",
+      "遮罩填 workspace:相对路径或本轮聊天图片 ID，原图放在 reference_images 首位。透明区域表示待编辑部分。",
   },
 ];
 const acceptedImageInputs: ToolParameter[] = [

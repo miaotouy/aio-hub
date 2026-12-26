@@ -78,7 +78,7 @@ delete_asset_group({ group: "draft" });
 
 - 在「文件交互工具」中启用 `inspect_media`。用 `sources` 按顺序混排角色地址、聊天图片 ID 和 `workspace:` 图片；`view` 可选 `auto`、`contrast`、`info`。可直接接收图片的本地工具续轮使用临时视觉输入；其余按配置调用视觉分析，回执保存文字。兼容单项 `ref`、`asset_id`。音视频使用 `asset_id`。
 - 需要交给脚本时，用 `transfer` 的 `copy` 模式把可读的角色图片复制到当前会话工作区。
-- `generate` 选择 `kind: "image"` 后，`inputs.reference_images` 可混排角色地址和 `{"asset_id":"聊天图片ID"}`。角色图按本次用途读取，生成结果继续遵循原来的回图设置。模型调用可能产生费用。
+- `generate` 选择 `kind: "image"` 后，`inputs.reference_images` 可混排 `"workspace:草稿.png"`、角色地址和 `{"asset_id":"聊天图片ID"}`。局部重绘可直接用 `inputs.mask_asset_id: "workspace:遮罩.png"`。角色图按本次用途读取，生成结果继续遵循原来的回图设置。模型调用可能产生费用。
 
 ## 5. 渲染场景
 

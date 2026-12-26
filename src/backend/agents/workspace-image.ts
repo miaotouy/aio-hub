@@ -6,7 +6,7 @@ import { decodeWorkspaceReference } from "../file-operator/file-access";
 import { resolveWorkspaceFile } from "../chat/workspace-file";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 
-/** Only current-session files can become inspection inputs or a private copy. */
+/** Read current-session images for inspection, generation or collection. */
 export function workspaceImageReader(
   root: string,
   policy: () => Promise<AgentFileSecurity>

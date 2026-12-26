@@ -12,7 +12,7 @@
 - **画廊**：模型与 ComfyUI 结果共用总览、收藏、弃用和筛选。清理作用于当前筛选的全部弃用结果，确认框分别统计来源和文件。画廊和侧栏共用 Bun 后台查询。
 - **回放与导出**：消息保留原地址及绑定。Markdown 阅读版逐条写入 `agent-asset-entry://角色ID/条目ID`，预览时再转为窗口可用的地址。该定位符依赖本机角色库；要带走原图，请随角色导出资源。聊天正文和工具仍用 `agent-asset://self/组/名称`。
 - **走查**：隔离 Electron 实例导入四张测试图，保留第 2 张并清理其余三张，再从画廊将保留图收进测试角色，重载后核对分组和条目身份。跨轮查询、同名回放与版本冲突由定向测试覆盖。真实模型生图和收藏已在隔离桌面实例复测。
-- **R3**：角色图片随已启用的工具和模型配置使用。`inspect_media` 用 `sources` 混合查看角色图片、聊天资产和工作区图片，按聊天能力投递图片或视觉分析答案；`generate` 用 `inputs.reference_images` 混排角色图片与聊天附件。发送前复核角色图片仍指向本次读取的条目。
+- **R3**：角色图片随已启用的工具和模型配置使用。`inspect_media` 用 `sources` 混合查看角色图片、聊天资产和工作区图片，按聊天能力投递图片或视觉分析答案。`generate` 用 `inputs.reference_images` 混排这三类图片。发送前复核角色图片仍指向本次读取的条目。
 - **C1**：连接、应用和运行记录各有独立身份。旧应用按端口懒迁移。隔离 Electron 实例连接两台本机模拟服务，验证了默认位置、单次覆盖、改址后重载窗口和按原地址重取。
 - **C2 标准接口**：局域网、自建远程和租用实例可导入执行图、收藏历史、运行及重取。支持 Bearer、X-API-Key 和 Basic。桌面远程运行先确认地址、应用、图片数量与费用风险，后台复核地址并在上传前检查依赖。
 - **单图互传**：画廊「更多操作 → 发送到工作流应用」填入指定图片字段，保留同一应用的其他参数；工作流成品点「用作参考图」回到媒体工作台。两边都由用户手动发起生成。
@@ -72,7 +72,7 @@
 
 ### R3 · 看立绘，按顺序交给图片模型
 
-[查看媒体](../../src/backend/file-operator/inspect-media.ts) 使用 `sources` 数组，兼容单项 `ref` 或 `asset_id`；[生成图片](../../src/backend/media-generation/tool.ts) 在 `inputs` 内使用 `reference_images` 或 `reference_asset_ids`。保留原遮罩参数。复用现有按 ID 缓存读取、按输入顺序组装的做法，重复位置也保留。
+[查看媒体](../../src/backend/file-operator/inspect-media.ts) 使用 `sources` 数组，兼容单项 `ref` 或 `asset_id`。[生成图片](../../src/backend/media-generation/tool.ts) 在 `inputs` 内使用 `reference_images`，旧字段 `reference_asset_ids` 接受聊天图片 ID。`reference_images` 和 `mask_asset_id` 都能直接使用当前会话的 `workspace:相对路径`。同一引用只读一次，按输入顺序组装，重复位置也保留。
 
 ```json
 {"kind":"image","prompt":"保留第一张的人物设定，参考第二张的动作。","inputs":{"reference_images":["agent-asset://self/setting/标准立绘",{"asset_id":"动作参考图ID"}]}}

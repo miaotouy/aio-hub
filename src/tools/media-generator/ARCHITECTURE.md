@@ -440,7 +440,9 @@ graph TD
 
 生成回执的 `assets` 始终包含资产 ID、应用内 `path` 和本机 `localPath`，成功导出的条目另含 `exportPath`；关闭自动回图仍返回这些文件元数据。导出结果单独放在 `export`：生成入库成功而导出失败时，保留 `assetIds`、原文件路径和已经完成的导出文件，并返回具体错误，调用方可补存成品。导出参数仅由后台消费。受信 VCP 回调的转写与图片省略分支也保留文件回执。
 
-工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 按顺序混排 `query_assets` 返回的角色图片地址与 `{"asset_id":"聊天图片ID"}`。局部编辑时把原图放入 `inputs.reference_images`，遮罩填 `inputs.mask_asset_id`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取，生成参数只留可复用的普通附件引用。
+工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 可混排当前会话的 `workspace:相对路径`、`query_assets` 返回的角色图片地址和 `{"asset_id":"聊天图片ID"}`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取。工作区图片沿用看图工具的文件权限和格式检查，直接作为本次请求的附件。生成参数只留可复用的普通附件引用。
+
+局部编辑时把原图放在首位，`inputs.mask_asset_id` 接受工作区路径或本轮聊天图片 ID。例如 `{"reference_images":["workspace:roll/sketch.png"],"mask_asset_id":"workspace:roll/mask.png"}`。
 
 旧调用中的 `inputs.reference_asset_ids` 继续接受聊天图片 ID 字符串数组，与 `inputs.reference_images` 互斥。
 

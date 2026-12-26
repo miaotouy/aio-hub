@@ -82,7 +82,7 @@
 
 ### 4.1 交给模型画一张新图
 
-用 `generate` 的 `inputs.reference_images` 按顺序混排角色图片和聊天图片。旧字段 `reference_asset_ids` 仍可使用，两个字段二选一。
+用 `generate` 的 `inputs.reference_images` 按顺序混排角色图片、当前会话工作区图片和聊天图片。局部重绘时，`inputs.mask_asset_id` 可填 `workspace:遮罩.png` 或聊天图片 ID。旧字段 `reference_asset_ids` 仍可用于聊天图片，两个参考图字段二选一。
 
 ```json
 {
@@ -91,7 +91,7 @@
   "inputs": {
     "reference_images": [
       "agent-asset://self/setting/标准立绘",
-      "agent-asset://a1b2c3d4/精选/雨夜客厅",
+      "workspace:背景/雨夜客厅.webp",
       { "asset_id": "chat-image-03" }
     ]
   }

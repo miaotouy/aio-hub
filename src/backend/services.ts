@@ -1008,6 +1008,7 @@ export class BackendServices {
               createMediaAgentTool({
                 ...mediaAgent,
                 imageInfo,
+                readWorkspaceImage,
                 agentImages: images.read,
                 generate: (options, kind, context, check) =>
                   mediaAgent.generate(

@@ -50,7 +50,7 @@ export function dialogueMessage(
     purpose: "reading",
     includeReasoning: false,
   });
-  const rendered = (resolveAssets?.(content, meta) ?? content).trim();
+  const rendered = (resolveAssets?.(content, meta, node.role) ?? content).trim();
   if (!rendered || !options.includeSpeaker) return rendered;
   const name =
     meta?.origin?.actorDisplayName ||
@@ -65,12 +65,13 @@ export function dialogueMessage(
 
 /** Convert message content before export scaffolding and attachment descriptions are added. */
 export function readingMessageContent(
-  message: Pick<ChatMessageNode, "content" | "metadata">,
+  message: Pick<ChatMessageNode, "content" | "metadata"> &
+    Partial<Pick<ChatMessageNode, "role">>,
   options: SessionReadingOptions,
   resolveAssets?: SessionReadingPorts["resolveAssets"]
 ): string {
   const content = formatReadingContent(message, options);
-  const body = resolveAssets?.(content, message.metadata) ?? content;
+  const body = resolveAssets?.(content, message.metadata, message.role) ?? content;
   const calls = message.metadata?.toolCallsRequested;
   // Text protocol requests already appear in the body. Native requests live in metadata.
   if (

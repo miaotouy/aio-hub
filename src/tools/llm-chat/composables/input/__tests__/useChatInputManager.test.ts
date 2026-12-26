@@ -37,6 +37,7 @@ const attachments = ref<Asset[]>([]);
 const syncStateMock = vi.fn();
 const syncListeners = new Map<string, (payload: any) => void>();
 const addAttachmentsMock = vi.fn();
+let completeImport: (oldId: string, asset: Asset) => void;
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
@@ -76,7 +77,9 @@ vi.mock("../../features/useAttachmentManager", () => ({
     count: computed(() => attachments.value.length),
     isFull: computed(() => false),
     maxCount: 100,
-    onImportComplete: vi.fn(),
+    onImportComplete: (callback: typeof completeImport) => {
+      completeImport = callback;
+    },
     addAttachments: addAttachmentsMock,
     addAsset: (asset: Asset) => {
       attachments.value.push(asset);
@@ -141,6 +144,106 @@ describe("useChatInputManager session drafts", () => {
     manager.clearAllDrafts();
     manager.setActiveSessionId(null);
     await manager.flushDrafts();
+  });
+
+  it("deduplicates repeated inline imports and restores their attachment after undo", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("stickers");
+    await nextTick();
+    manager.setContent("甲，乙。");
+    const image = { path: "sticker.png", src: "sticker.png", name: "偷看" };
+    addAttachmentsMock.mockResolvedValue([]);
+    const insertAt = (at: number) => (placeholder: string) => {
+      const text = manager.inputText.value;
+      manager.setContent(text.slice(0, at) + placeholder + text.slice(at));
+    };
+    const first = manager.insertInlineImage(image, insertAt(1));
+    const second = manager.insertInlineImage(
+      image,
+      insertAt(manager.inputText.value.length - 1)
+    );
+    await Promise.all([first, second]);
+    expect(addAttachmentsMock).toHaveBeenCalledTimes(1);
+    const id = addAttachmentsMock.mock.calls[0][1].inlineImage.id;
+    const fallback = `【file::uploading:${id}】`;
+    expect(manager.getContent()).toBe(`甲${fallback}，乙${fallback}。`);
+
+    const ordinary = createAsset("ordinary");
+    const sticker: Asset = {
+      ...createAsset("real-image"),
+      type: "image",
+      inlineOnly: true,
+    };
+    attachments.value = [ordinary, sticker];
+    completeImport(id, sticker);
+    await nextTick();
+    const marker = "【file::real-image】";
+    expect(manager.getContent()).toBe(`甲${marker}，乙${marker}。`);
+    manager.setContent(`甲，乙${marker}。`);
+    await nextTick();
+    expect(manager.getAttachments()).toEqual([ordinary, sticker]);
+    manager.setContent("甲，乙。");
+    await nextTick();
+    expect(manager.getAttachments()).toEqual([ordinary]);
+    manager.setContent(`甲，乙${marker}。`);
+    await nextTick();
+    expect(manager.getAttachments()).toEqual([ordinary, sticker]);
+  });
+
+  it("restores both selections on a failed shared import and keeps subsequent typing", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("failed-import");
+    await nextTick();
+    manager.setContent("今天很热");
+    const image = { path: "hot.png", src: "hot.png", name: "热" };
+    addAttachmentsMock.mockResolvedValue([
+      { path: image.path, reason: "读取失败" },
+    ]);
+    const first = manager.insertInlineImage(
+      image,
+      (marker) => manager.setContent("今天很热" + marker),
+      "很热"
+    );
+    await manager.insertInlineImage(
+      image,
+      (marker) =>
+        manager.setContent(
+          "今天" + marker + manager.getContent().slice(2) + "！"
+        ),
+      "今天"
+    );
+    expect(await first).toBe("读取失败");
+    expect(manager.getContent()).toBe("今天很热！");
+    expect(manager.isProcessingAttachments.value).toBe(false);
+  });
+
+  it("invalidates an in-flight image selection when the draft switches", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("source-chat");
+    await nextTick();
+    manager.setContent("旧草稿");
+    let finish!: () => void;
+    addAttachmentsMock.mockImplementation(() =>
+      new Promise<void>((resolve) => {
+        finish = () => resolve();
+      }).then(() => [])
+    );
+    const request = manager.insertInlineImage(
+      { path: "sticker.png", src: "sticker.png", name: "偷看" },
+      (marker) => manager.setContent("旧草稿" + marker),
+      "草稿"
+    );
+    expect(manager.isProcessingAttachments.value).toBe(true);
+    const isCurrent = addAttachmentsMock.mock.calls[0][1].inlineImage.isCurrent;
+    manager.setActiveSessionId("target-chat");
+    await nextTick();
+    manager.setContent("新草稿");
+    expect(isCurrent()).toBe(false);
+    finish();
+    await request;
+    expect(manager.getDraftSnapshot("source-chat").text).toBe("旧草稿");
+    expect(manager.getContent()).toBe("新草稿");
+    expect(manager.getAttachments()).toEqual([]);
   });
 
   it("merges a recalled input with same-turn edits and persists it in the original session", async () => {

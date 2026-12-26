@@ -12,7 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { AGENT_ASSET_PROTOCOL } from "@/shared/agents/asset-refs";
+import {
+  correctedRelativeAssetRef,
+  hasAssetReference,
+  isAssetReference,
+} from "@/shared/agents/asset-refs";
+import { isImageLibrary, imageLibraryDirectory } from "@/shared/agents/library";
 import {
   messageAssetPattern,
   resolveMessageAsset,
@@ -62,7 +67,8 @@ export function createMissingImagePlaceholder(
       return entities[char];
     });
   // 文件名优先，避免 alt 中的描述掩盖实际请求的资源。
-  const filename = resolveResourceLabel(url, "");
+  const corrected = correctedRelativeAssetRef(url);
+  const filename = corrected ? `试试 ${corrected}` : resolveResourceLabel(url, "");
   const styles = [
     "min-height: 64px",
     "border-radius: 4px",
@@ -195,7 +201,10 @@ export function buildAgentAssetPath(
   const normalizedBase = _cachedAppDataDir.replace(/\\/g, "/");
 
   const separator = normalizedBase.endsWith("/") ? "" : "/";
-  return `${normalizedBase}${separator}agent-manager/agents/${agentId}/${normalizedAssetPath}`;
+  const directory = isImageLibrary(agentId)
+    ? imageLibraryDirectory(agentId)
+    : getAgentStorageSubdirectory(agentId);
+  return `${normalizedBase}${separator}${directory}/${normalizedAssetPath}`;
 }
 
 /**
@@ -237,7 +246,7 @@ export function resolveAgentAssetUrlSync(
   bindings?: AgentAssetBindings,
   libraries: readonly ChatAgent[] = []
 ): string {
-  if (!assetUrl.startsWith(AGENT_ASSET_PROTOCOL)) return assetUrl;
+  if (!isAssetReference(assetUrl)) return assetUrl;
   const match = resolveMessageAsset(assetUrl, agent, bindings, libraries);
   return (
     (match && buildAgentAssetUrlSync(match.asset, match.owner)) ?? assetUrl
@@ -260,16 +269,10 @@ export function processMessageAssetsSync(
   bindings?: AgentAssetBindings,
   libraries: readonly ChatAgent[] = []
 ): string {
-  const hasAgentAsset = content.includes("agent-asset://");
+  const hasAgentAsset = hasAssetReference(content);
   const hasFileAsset = content.includes("file://");
 
   if (!hasAgentAsset && !hasFileAsset) return content;
-
-  if (hasAgentAsset && !agent) {
-    logger.warn("processMessageAssetsSync: 发现资产链接但缺失 agent 对象", {
-      contentSnippet: content.slice(0, 100),
-    });
-  }
 
   let result = content;
 
@@ -278,7 +281,10 @@ export function processMessageAssetsSync(
 
   // 一次处理 Markdown 图片、HTML 图片和剩余链接，保留缺失资源的来源。
   if (hasAgentAsset) {
-    const mdImagePattern = /!\[(.*?)\]\((agent-asset:\/\/[^)]+)\)/g;
+    const mdImagePattern = new RegExp(
+      `!\\[(.*?)\\]\\((${assetPattern.source})\\)`,
+      "g"
+    );
     // 单个 URL 交给节点判断缺失状态，保留原始来源。
     const replaceAssetUrl = (url: string) =>
       agent ? resolveAgentAssetUrlSync(url, agent, bindings, libraries) : url;
@@ -290,7 +296,7 @@ export function processMessageAssetsSync(
     result = result.replace(imageOrAssetPattern, (match, alt, markdownUrl) => {
       if (markdownUrl !== undefined) {
         const resolved = replaceAssetUrl(markdownUrl);
-        return resolved.startsWith(AGENT_ASSET_PROTOCOL)
+        return isAssetReference(resolved)
           ? createMissingImagePlaceholder(markdownUrl)
           : `![${alt}](${resolved})`;
       }
@@ -304,8 +310,8 @@ export function processMessageAssetsSync(
         return match.replace(assetPattern, replaceAssetUrl);
       const url = image.getAttribute("src") || "";
       if (
-        url.startsWith(AGENT_ASSET_PROTOCOL) &&
-        replaceAssetUrl(url).startsWith(AGENT_ASSET_PROTOCOL)
+        isAssetReference(url) &&
+        isAssetReference(replaceAssetUrl(url))
       ) {
         return createMissingImagePlaceholder(url, image);
       }

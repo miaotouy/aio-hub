@@ -6,6 +6,7 @@ import {
   AgentRepositoryError,
   type AgentRepository,
 } from "./repository";
+import type { ImageLibraries } from "./image-libraries";
 import type { AgentPrivateAssets } from "./private-assets";
 import {
   validateWorldbookContent,
@@ -204,7 +205,9 @@ export class AgentImports {
   constructor(
     private agents: AgentRepository,
     private assets: AgentPrivateAssets,
-    private worldbooks: Pick<WorldbooksRepository, "importMany"> | undefined
+    private worldbooks: Pick<WorldbooksRepository, "importMany"> | undefined,
+    private listLibraryIdentities: ImageLibraries["identities"] = () =>
+      agents.listAssetIdentities()
   ) {}
   private async plan(
     entries: AgentImportEntry[],
@@ -402,9 +405,9 @@ export class AgentImports {
         return target;
       });
       const local = new Map(
-        (await this.agents.listAssetIdentities()).map((agent) => [
-          agent.id,
-          agentAssetIdentity(agent),
+        (await this.listLibraryIdentities()).map((library) => [
+          library.id,
+          agentAssetIdentity(library),
         ])
       );
       const references = plans.map((plan, index) =>

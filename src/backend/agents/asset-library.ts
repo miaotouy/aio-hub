@@ -3,6 +3,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   AGENT_ASSET_PROTOCOL,
+  buildLibraryAssetRef,
+  parseLibraryAssetRef,
+  isAssetReference,
   buildAgentAssetRef,
   canReadAgentAsset,
   effectiveAssetGroup,
@@ -38,7 +41,34 @@ import {
 import type { AgentPrivateAssets } from "./private-assets";
 import { AgentRepositoryError, type AgentRepository } from "./repository";
 
+import {
+  isImageLibrary,
+  PUBLIC_LIBRARY,
+  type LibraryEdit as PictureEdit,
+} from "../../shared/agents/library";
+import type { ImageLibraries } from "./image-libraries";
+const unified = (agent: ChatAgent) =>
+  agent.toolCallConfig?.toolSettings?.[AGENT_ASSET_TOOL]?.allLibraries === true;
+function refFor(viewer: ChatAgent, owner: ChatAgent, asset: AgentAsset) {
+  return unified(viewer)
+    ? buildLibraryAssetRef(
+        asset,
+        owner,
+        owner.id === viewer.id ? "self" : owner.shortId
+      )
+    : buildAgentAssetRef(asset, owner);
+}
+async function writeOwner(ports: Ports, viewer: ChatAgent, code?: JsonValue) {
+  if (code === undefined || code === "self" || code === viewer.shortId)
+    return viewer;
+  if (!unified(viewer)) invalid("请在素材工具设置中确认跨库操作范围");
+  const id = await ports.libraries.find(text(code, "library"));
+  const owner = await ports.libraries.get(id);
+  if (!owner) invalid("目标库已删除");
+  return owner;
+}
 interface Ports {
+  libraries: ImageLibraries;
   agents: AgentRepository;
   assets: AgentPrivateAssets;
   readImage?: MediaAgentPorts["readReferenceImage"];
@@ -81,7 +111,10 @@ async function load(ports: Ports, id: string) {
     throw new ToolRuntimeError("AGENT_NOT_FOUND", "角色已删除，请重新选择角色");
   return agent;
 }
-function libraryIdentity(agent: ChatAgent, namespace = "self") {
+function libraryIdentity(
+  agent: Pick<ChatAgent, "name" | "displayName" | "shortId">,
+  namespace = "self"
+) {
   return {
     namespace,
     name: agent.displayName || agent.name,
@@ -100,7 +133,7 @@ async function queryAssets(
   ports: Ports,
   args: ToolArguments,
   context: ToolCallContext
-) {
+): Promise<JsonValue> {
   const namespace =
     args.library === undefined ? "self" : text(args.library, "library");
   let group = args.group === undefined ? undefined : text(args.group, "group");
@@ -122,14 +155,31 @@ async function queryAssets(
   )
     invalid("offset 需为非负整数，limit 需为 1 至 100 的整数");
   const viewer = await load(ports, caller(context));
-  const libraries = (
-    await loadAssetLibraries(viewer, (id) => ports.agents.get(id))
-  ).filter((owner) => owner.shortId);
+  const expanded = unified(viewer);
+  const all = expanded
+    ? (await ports.libraries.identities()).filter((i) => i.id !== viewer.id)
+    : [];
+  const userId = expanded
+    ? await ports.libraries.resolveUser(
+        context.effectiveUserProfileId === undefined
+          ? viewer.userProfileId
+          : context.effectiveUserProfileId
+      )
+    : null;
+  const libraries = expanded
+    ? []
+    : (await loadAssetLibraries(viewer, (id) => ports.agents.get(id))).filter(
+        (owner) => owner.shortId
+      );
+  const user = all.find((a) => a.id === userId),
+    publicOwner = all.find((a) => a.id === PUBLIC_LIBRARY);
   context.signal.throwIfAborted();
   const ownLibrary = namespace === "self" || namespace === viewer.shortId;
   const candidates = ownLibrary
     ? [viewer]
-    : libraries.filter((owner) => owner.shortId === namespace);
+    : expanded
+      ? [await writeOwner(ports, viewer, namespace)]
+      : libraries.filter((owner) => owner.shortId === namespace);
   if (candidates.length !== 1)
     throw new ToolRuntimeError(
       "ASSET_LIBRARY_UNAVAILABLE",
@@ -137,10 +187,12 @@ async function queryAssets(
     );
   const [agent] = candidates;
   if (ownLibrary && group) group = ownGroupId(agent, group);
-  const groups = new Set(ownLibrary ? agent.assetGroups?.map((g) => g.id) : []);
-  if (ownLibrary) groups.add("default");
+  const groups = new Set(
+    ownLibrary || expanded ? agent.assetGroups?.map((g) => g.id) : []
+  );
+  if (ownLibrary || expanded) groups.add("default");
   const matches = (agent.assets ?? []).filter((asset) => {
-    if (!canReadAgentAsset(viewer, agent, asset)) return false;
+    if (!expanded && !canReadAgentAsset(viewer, agent, asset)) return false;
     const current = effectiveAssetGroup(asset, agent);
     groups.add(current);
     if (group && current !== group) return false;
@@ -152,7 +204,9 @@ async function queryAssets(
   // 筛选落空时也列出自己的分组，便于从显示名找到正确的 ID。
   const showGroups = !group || (ownLibrary && !matches.length);
   const items = matches.slice(offset, offset + limit).map((asset) => ({
-    ref: buildAgentAssetRef(asset, agent, namespace),
+    ref: expanded
+      ? buildLibraryAssetRef(asset, agent, namespace)
+      : buildAgentAssetRef(asset, agent, namespace),
     group: effectiveAssetGroup(asset, agent),
     name: asset.id,
     type: asset.type,
@@ -160,7 +214,7 @@ async function queryAssets(
   }));
   return {
     library: libraryIdentity(agent, namespace),
-    ...(ownLibrary && showGroups
+    ...((ownLibrary || expanded) && showGroups
       ? {
           group_details: (agent.assetGroups ?? []).map(
             ({ id, displayName, description }) => ({
@@ -169,7 +223,15 @@ async function queryAssets(
               ...(description ? { description } : {}),
             })
           ),
-          libraries: libraries.map((owner) =>
+          ...(expanded
+            ? {
+                user_library: user ? libraryIdentity(user, user.shortId) : null,
+                public_library: publicOwner
+                  ? libraryIdentity(publicOwner, publicOwner.shortId)
+                  : null,
+              }
+            : {}),
+          libraries: (expanded ? all : libraries).map((owner) =>
             libraryIdentity(owner, owner.shortId)
           ),
         }
@@ -182,10 +244,15 @@ async function queryAssets(
   };
 }
 
-function checkCollection(agent: ChatAgent, group: string, manual: boolean) {
+function checkCollection(
+  agent: ChatAgent,
+  group: string,
+  manual: boolean,
+  viewer: ChatAgent
+) {
   if (!manual)
     assertAgentBinding(
-      admitAgentSnapshot(agent).policy,
+      admitAgentSnapshot(viewer).policy,
       AGENT_ASSET_TOOL,
       "collect_asset"
     );
@@ -242,11 +309,24 @@ async function createGroup(
     ...(icon ? { icon } : {}),
     ...(details ? { description: details } : {}),
   };
-  let agent = await load(ports, caller(context));
+  const viewer = await load(ports, caller(context));
+  let agent = await writeOwner(ports, viewer, args.library);
+  if (isImageLibrary(agent.id))
+    return (await ports.libraries.edit(
+      agent.id,
+      {
+        action: "createGroup",
+        group: id,
+        name: displayName,
+        icon,
+        description: details,
+      },
+      viewer.displayName || viewer.name
+    )) as unknown as JsonValue;
   for (let attempt = 0; ; attempt++) {
     context.signal.throwIfAborted();
     assertAgentBinding(
-      admitAgentSnapshot(agent).policy,
+      admitAgentSnapshot(viewer).policy,
       AGENT_ASSET_TOOL,
       "create_asset_group"
     );
@@ -270,7 +350,8 @@ async function checkAddition(
   storage: AgentPrivateAssets,
   agent: ChatAgent,
   entry: AgentAsset,
-  signal: AbortSignal
+  signal: AbortSignal,
+  viewer: ChatAgent
 ) {
   const names = new Set<string>();
   for (const asset of agent.assets ?? []) {
@@ -288,7 +369,11 @@ async function checkAddition(
       entry.size
     );
     if (content?.size === entry.size && content?.sha256 === entry.sha256)
-      return buildAgentAssetRef(asset, agent);
+      return {
+        ref: refFor(viewer, agent, asset),
+        name: asset.id,
+        group: effectiveAssetGroup(asset, agent),
+      };
   }
   if (names.has(entry.id)) {
     let suffix = 2,
@@ -347,8 +432,13 @@ async function collect(
   args: ToolArguments,
   context: ToolCallContext,
   manual: boolean
-) {
-  const agentId = manual ? text(args.agentId, "agentId") : caller(context);
+): Promise<JsonValue> {
+  const viewer = manual
+    ? await ports.libraries.get(text(args.agentId, "agentId"))
+    : await load(ports, caller(context));
+  if (!viewer) invalid("目标库已移除");
+  let agent = await writeOwner(ports, viewer, args.library);
+  const agentId = agent.id;
   const sourceField = manual
     ? "assetId"
     : args.source === undefined && args.asset_id !== undefined
@@ -365,7 +455,15 @@ async function collect(
     if (
       Object.keys(args).some(
         (key) =>
-          !["source", "asset_id", "group", "name", "description"].includes(key)
+          ![
+            "source",
+            "asset_id",
+            "group",
+            "name",
+            "description",
+            "library",
+            "allLibraries",
+          ].includes(key)
       )
     )
       invalid("自主收藏只接受 source、asset_id、group、name 和 description");
@@ -379,12 +477,42 @@ async function collect(
       );
     if (!workspace) assertChatMedia([source], context);
   }
-  let agent = await load(ports, agentId);
   const group = manual ? requestedGroup : ownGroupId(agent, requestedGroup);
-  checkCollection(agent, group, manual);
+  const needsGroup =
+    group !== "default" && !agent.assetGroups?.some((g) => g.id === group);
+  if (needsGroup && !manual && unified(viewer)) {
+    const issue = assetGroupIdIssue(group);
+    if (issue) invalid(issue);
+    assertAgentBinding(
+      admitAgentSnapshot(viewer).policy,
+      AGENT_ASSET_TOOL,
+      "create_asset_group"
+    );
+    (agent.assetGroups ??= []).push({ id: group, displayName: group });
+  }
+  checkCollection(agent, group, manual, viewer);
   const { bytes, mimeType, ext } = workspace
     ? await readWorkspaceImage(ports, source, context)
     : await readAssetImage(ports.readImage, source, context.signal);
+  if (isImageLibrary(agentId)) {
+    const result = await ports.libraries.edit(
+      agentId,
+      { action: "add", group, name, description: details },
+      viewer.displayName || viewer.name,
+      bytes,
+      false,
+      needsGroup
+    );
+    if (!("entry" in result) || !result.entry || !result.ref)
+      invalid("图片收藏失败");
+    return {
+      status: result.status,
+      ref: result.ref,
+      library: libraryIdentity(agent, agent.shortId),
+      name: result.entry!.id,
+      group: result.entry!.group ?? "default",
+    };
+  }
   const entry: AgentAsset = {
     id: name,
     group,
@@ -401,13 +529,17 @@ async function collect(
         ports.assets,
         agent,
         entry,
-        context.signal
+        context.signal,
+        viewer
       );
       if (existing)
         return {
           status: "existing",
-          ref: existing,
-          library: libraryIdentity(agent),
+          ...existing,
+          library: libraryIdentity(
+            agent,
+            agent.id === viewer.id ? "self" : agent.shortId
+          ),
         };
       copied ??= await copyAgentAssets(
         ports.assets,
@@ -426,11 +558,21 @@ async function collect(
       if (!latest)
         return {
           status: "created",
-          ref: buildAgentAssetRef(entry, agent),
-          library: libraryIdentity(agent),
+          ref: refFor(viewer, agent, entry),
+          name: entry.id,
+          group,
+          library: libraryIdentity(
+            agent,
+            agent.id === viewer.id ? "self" : agent.shortId
+          ),
         };
       agent = latest;
-      checkCollection(agent, group, manual);
+      checkCollection(
+        agent,
+        group,
+        manual,
+        agent.id === viewer.id ? agent : viewer
+      );
     }
   } catch (error) {
     if (!copied) throw error;
@@ -461,8 +603,12 @@ async function collect(
 function ownAssetLookup(agent: ChatAgent) {
   const byRef = new Map<string, AgentAsset | null>();
   for (const asset of agent.assets ?? []) {
-    const ref = buildAgentAssetRef(asset, agent);
-    byRef.set(ref, byRef.has(ref) ? null : asset);
+    for (const ref of new Set([
+      buildAgentAssetRef(asset, agent),
+      buildLibraryAssetRef(asset, agent),
+      buildLibraryAssetRef(asset, agent, agent.shortId),
+    ]))
+      byRef.set(ref, byRef.has(ref) ? null : asset);
   }
   return (value: JsonValue) => {
     const ref = text(value, "ref");
@@ -484,10 +630,18 @@ async function replacementImage(
   lookup: ReturnType<typeof ownAssetLookup>,
   context: ToolCallContext
 ) {
-  if (source.startsWith(AGENT_ASSET_PROTOCOL)) {
+  if (isAssetReference(source)) {
+    const address = parseLibraryAssetRef(source);
+    if (address) {
+      const viewer = await load(ports, caller(context));
+      agent = await writeOwner(ports, viewer, address.namespace);
+      lookup = ownAssetLookup(agent);
+    }
     const asset = lookup(source);
     if (asset.type !== "image") invalid("请选择图片素材作为替换来源");
-    const image = await ports.assets.readImage(agent.id, asset, context.signal);
+    const image = await (
+      isImageLibrary(agent.id) ? ports.libraries : ports.assets
+    ).readImage(agent.id, asset, context.signal);
     return { ...image, ext: image.extension, origin: asset.collectionSource };
   }
   if (source.startsWith("workspace:"))
@@ -516,7 +670,12 @@ async function updateAsset(
 ): Promise<LibraryEdit> {
   const lookup = ownAssetLookup(agent);
   const current = lookup(args.ref);
-  if (Object.keys(args).length === 1) invalid("请提供要修改的字段");
+  if (
+    !["name", "description", "source", "group"].some(
+      (key) => args[key] !== undefined
+    )
+  )
+    invalid("请提供要修改的字段");
   let next = { ...current };
   if (args.name !== undefined) {
     next.id = assetName(args.name);
@@ -622,7 +781,8 @@ function editGroup(
     }
     return { result: { status: "deleted", group: id, moved } };
   }
-  if (Object.keys(args).length === 1) invalid("请提供要修改的分组字段");
+  if (!["name", "description", "icon"].some((key) => args[key] !== undefined))
+    invalid("请提供要修改的分组字段");
   if (args.name !== undefined) group.displayName = text(args.name, "name");
   if (args.description !== undefined)
     group.description = description(args.description);
@@ -642,7 +802,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
   function editMethod(
     name: string,
     displayName: string,
-    description: string,
+    summary: string,
     parameters: ToolParameter[],
     edit: (
       agent: ChatAgent,
@@ -655,7 +815,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       metadata: {
         name,
         displayName,
-        description,
+        description: summary,
         agentCallable: true,
         parameters,
         returnType: "object",
@@ -664,36 +824,114 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       async invoke(args, context) {
         if (
           Object.keys(args).some(
-            (key) => !parameters.some((p) => p.name === key)
+            (key) =>
+              key !== "allLibraries" && !parameters.some((p) => p.name === key)
           )
         )
-          invalid(
-            `仅支持自己的素材库，参数为 ${parameters.map((p) => p.name).join("、")}`
-          );
-        const agent = await load(ports, caller(context));
+          invalid(`参数为 ${parameters.map((p) => p.name).join("、")}`);
+        const viewer = await load(ports, caller(context));
+        const references = args.refs ?? (args.ref ? [args.ref] : []);
+        if (!Array.isArray(references)) invalid("请选择素材地址");
+        const owners = new Set(
+          references.map(
+            (r) => parseLibraryAssetRef(text(r, "ref"))?.namespace ?? "self"
+          )
+        );
+        if (owners.size > 1) invalid("请按素材库分批提交");
+        const code = args.library ?? [...owners][0];
+        const agent = await writeOwner(ports, viewer, code);
         assertAgentBinding(
-          admitAgentSnapshot(agent).policy,
+          admitAgentSnapshot(viewer).policy,
           AGENT_ASSET_TOOL,
           name
         );
         context.signal.throwIfAborted();
         let change: LibraryEdit | undefined;
-        let recycle;
+        const actor = viewer.displayName || viewer.name;
+        if (isImageLibrary(agent.id)) {
+          const lookup = ownAssetLookup(agent);
+          const entries = references.map(lookup);
+          const action: PictureEdit["action"] =
+            name === "delete_assets"
+              ? "delete"
+              : name === "update_asset"
+                ? "update"
+                : name === "update_asset_group"
+                  ? "updateGroup"
+                  : "deleteGroup";
+          if (
+            (action === "update" && entries.length !== 1) ||
+            (action === "delete" &&
+              (!entries.length ||
+                entries.length > 256 ||
+                (args.ref !== undefined && args.refs !== undefined)))
+          )
+            invalid("请选择素材");
+          const bytes =
+            args.source === undefined
+              ? undefined
+              : (
+                  await replacementImage(
+                    ports,
+                    agent,
+                    text(args.source, "source"),
+                    lookup,
+                    context
+                  )
+                ).bytes;
+          const { entry, ...result } = await ports.libraries.edit(
+            agent.id,
+            {
+              action,
+              entryIds: entries.map((a) => a.entryId!),
+              group:
+                args.group === undefined
+                  ? undefined
+                  : text(args.group, "group"),
+              name: args.name === undefined ? undefined : assetName(args.name),
+              description:
+                args.description === undefined
+                  ? undefined
+                  : description(args.description),
+              icon:
+                args.icon === undefined
+                  ? undefined
+                  : args.icon === ""
+                    ? ""
+                    : groupIcon(args.icon),
+            },
+            actor,
+            bytes,
+            false,
+            false,
+            agent.repositoryRevision
+          );
+          return {
+            ...result,
+            library: libraryIdentity(agent, agent.shortId),
+            ...(entry ? { name: entry.id, group: entry.group } : {}),
+          } as unknown as JsonValue;
+        }
         try {
           change = await edit(agent, args, context);
-          if (change.retired)
-            recycle = await ports.assets.prepareRecycle(
-              agent.id,
-              change.retired,
-              context
-            );
           context.signal.throwIfAborted();
           // 与追加不同，重新按名称执行可能误改同名的新条目。
-          await ports.agents.save({
-            agent,
-            operationId: `asset-edit-${context.taskId}`,
-            expectedRevision: agent.repositoryRevision!,
-          });
+          const receipt = await ports.agents.save(
+            {
+              agent,
+              operationId: `asset-edit-${context.taskId}`,
+              expectedRevision: agent.repositoryRevision!,
+            },
+            undefined,
+            actor
+          );
+          if (receipt.trash) change.result.trash = receipt.trash;
+          if (name === "update_asset" && unified(viewer))
+            change.result.ref = refFor(
+              viewer,
+              agent,
+              ownAssetLookup(agent)(change.result.ref)
+            );
         } catch (error) {
           if (change?.published) {
             try {
@@ -726,31 +964,81 @@ export function createAgentAssetTool(ports: Ports): ToolService {
             "修改失败，请检查素材和角色配置后重试"
           );
         }
-        if (recycle) {
-          const cleaned = await load(ports, agent.id)
-            .then(recycle)
-            .catch(() => false);
-          if (!cleaned)
-            change.result.warning = "素材库已更新，部分旧文件未能移入回收站";
-        }
         return change.result;
       },
     };
   }
   return {
     ...service,
+    name: "资产库",
+    settingsFields: [
+      {
+        name: "allLibraries",
+        type: "boolean",
+        label: "已启用的方法应用于全部素材库",
+        description:
+          "包括本机角色、用户和公共图库。看图和生成可将原图发给模型，删除和换图可在最近删除中恢复。",
+      },
+    ],
     methods: [
       ...service.methods,
+      ...ports.libraries.methods(ports.assets),
+      {
+        completionBound: true,
+        metadata: {
+          name: "restore_assets",
+          displayName: "恢复已删除素材",
+          description:
+            "按删除或换图回执的批次恢复，传 item_ids 只恢复指定项，省略时恢复剩余整批。",
+          agentCallable: true,
+          parameters: [
+            field("batch_id", "删除回执中的批次", true),
+            field("item_ids", "本次要恢复的条目", false, "string[]"),
+          ],
+          returnType: "object",
+        },
+        summarizeRequest: () => null,
+        async invoke(args, context) {
+          const viewer = await load(ports, caller(context));
+          assertAgentBinding(
+            admitAgentSnapshot(viewer).policy,
+            AGENT_ASSET_TOOL,
+            "restore_assets"
+          );
+          const batch = (
+            await ports.libraries.batches(
+              unified(viewer) ? undefined : viewer.id
+            )
+          ).find((b) => b.id === args.batch_id);
+          if (!batch) invalid("批次已处理或已清理，请查看最近删除");
+          if (
+            args.item_ids !== undefined &&
+            (!Array.isArray(args.item_ids) ||
+              !args.item_ids.length ||
+              args.item_ids.some(
+                (i) =>
+                  typeof i !== "string" ||
+                  !batch.items.some((item) => item.id === i)
+              ))
+          )
+            invalid("请从同一批次选择待恢复项");
+          return ports.libraries.process(
+            batch,
+            { itemIds: args.item_ids as string[] | undefined },
+            context.taskId
+          );
+        },
+      },
       {
         kind: "query",
         metadata: {
           name: "query_assets",
-          displayName: "查询角色素材",
+          displayName: "查询素材",
           agentCallable: true,
           description:
-            "查自己的全部分组时直接调用 query_assets({})。groups 列出分组 ID，group_details 提供自有分组的名称和用途，libraries 列出可读外库短码。素材可直接使用 ref。翻页请将 next_offset 传给 offset。",
+            "query_assets({}) 查自身，groups 列出分组。开启全部素材库后，user_library 为本轮用户，public_library 为公共图库，libraries 列出可用短码。素材可直接使用 ref。翻页请将 next_offset 传给 offset。",
           parameters: [
-            field("library", "默认 self，也可填写角色素材库短码"),
+            field("library", "默认 self，也可填写素材库短码"),
             field(
               "group",
               "仅筛选某组时填分组 ID，未分组用 default。列出所有分组时省略此参数"
@@ -769,11 +1057,12 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "create_asset_group",
-          displayName: "创建角色素材分组",
+          displayName: "创建素材分组",
           agentCallable: true,
           description:
-            "在自己的素材库建组，随后用返回的 group 收藏图片。已有同 ID 的分组会直接返回。",
+            "在指定素材库建组，随后用返回的 group 收藏图片。已有同 ID 的分组会直接返回。",
           parameters: [
+            field("library", "目标库短码，默认自身"),
             field(
               "group",
               "分组 ID，可用中英文、数字、短横线、下划线，最长 80 字，保留 all 和 default",
@@ -792,16 +1081,17 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "collect_asset",
-          displayName: "收藏图片到角色库",
+          displayName: "收藏图片到素材库",
           agentCallable: true,
           description:
-            "将当前对话可读的图片或工作区图片存入自己的素材库。相同内容返回已有 ref，同名异图请改名。",
+            "将当前对话可读的图片或工作区图片存入目标素材库。相同内容返回已有 ref，同名异图请改名。",
           parameters: [
+            field("library", "目标库短码，默认自身"),
             field("source", "当前对话可读的图片资产 ID，或 workspace:相对路径"),
             field("asset_id", "旧版参数，可代替 source 传入聊天图片资产 ID"),
             field(
               "group",
-              "自己的分组 ID，省略时存入未分组（default）。可先用 create_asset_group 建组"
+              "分组 ID，默认未分组（default）。开启全部素材库与建组后可自动创建"
             ),
             field("name", "素材名称，角色内唯一", true),
             field("description", "内容或适用场景"),
@@ -828,10 +1118,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       },
       editMethod(
         "update_asset",
-        "编辑角色素材",
-        "修改自己的素材。只传 ref 和 source 可换图并保留原地址；改名或移动后请使用返回的新 ref。省略的字段保留原值。",
+        "编辑素材",
+        "修改指定素材。只传 ref 和 source 可换图并保留原地址；改名或移动后请使用返回的新 ref。省略的字段保留原值。",
         [
-          field("ref", "query_assets 返回的自有素材完整地址", true),
+          field("ref", "query_assets 返回的素材完整地址", true),
           field("name", "新名称，角色内唯一"),
           field("description", "新描述，空字符串清除"),
           field("group", "目标分组 ID，未分组用 default"),
@@ -844,8 +1134,8 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       ),
       editMethod(
         "delete_assets",
-        "删除角色素材",
-        "删除自己素材库中的指定条目。请从 query_assets 复制完整地址，单个用 ref，批量用 refs。任一地址无效则整批保留。删除关联的跟随型预设附件需用户确认。",
+        "删除素材",
+        "移除指定条目并保留 30 天。请从 query_assets 复制完整地址，单个用 ref，批量用 refs。任一地址无效则整批保留。删除关联的跟随型预设附件需用户确认。",
         [
           field("ref", "单个素材完整地址"),
           field("refs", "1 至 256 个素材完整地址", false, "string[]"),
@@ -855,8 +1145,9 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       editMethod(
         "update_asset_group",
         "编辑素材分组",
-        "修改自己分组的显示信息，保留分组 ID 和素材地址。",
+        "修改指定分组的显示信息，保留分组 ID 和素材地址。",
         [
+          field("library", "目标库短码，默认自身"),
           field("group", "现有分组 ID", true),
           field("name", "新显示名称"),
           field("icon", "新图标（emoji），空字符串清除"),
@@ -867,8 +1158,11 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       editMethod(
         "delete_asset_group",
         "删除素材分组",
-        "删除自己的分组，组内素材移至未分组（default），保留所有素材。",
-        [field("group", "要删除的分组 ID", true)],
+        "删除指定分组，组内素材移至未分组（default），保留所有素材。",
+        [
+          field("library", "目标库短码，默认自身"),
+          field("group", "要删除的分组 ID", true),
+        ],
         (agent, args) => editGroup(agent, args, true)
       ),
       {

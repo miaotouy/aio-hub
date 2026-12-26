@@ -2,10 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import { v5 as uuidv5 } from "uuid";
 import type { PresetAttachmentRef } from "../chat/types/message";
+import { isAgentShortId } from "./exchange-format";
 import type { AgentAsset, ChatAgent } from "./types";
 
 export const AGENT_ASSET_PROTOCOL = "agent-asset://";
+export const LIBRARY_ASSET_PROTOCOL = "aio-asset:/";
+const NATIVE_PREVIEW_PREFIX = "aio-asset://localhost/";
 const ENTRY_NAMESPACE = "6d31b8cf-21fa-422a-a11b-a9f679ced4cc";
+
+export function isAssetReference(value: string): boolean {
+  return (
+    value.startsWith(AGENT_ASSET_PROTOCOL) ||
+    (value.startsWith(LIBRARY_ASSET_PROTOCOL) &&
+      !value.startsWith(NATIVE_PREVIEW_PREFIX))
+  );
+}
+
+export function hasAssetReference(text: string): boolean {
+  return (
+    text.includes(AGENT_ASSET_PROTOCOL) || text.includes(LIBRARY_ASSET_PROTOCOL)
+  );
+}
 
 type Library = Pick<ChatAgent, "assets" | "assetGroups" | "shortId">;
 export type AssetViewer = Library & Pick<ChatAgent, "id" | "assetLibraries">;
@@ -68,6 +85,59 @@ export function buildAgentAssetRef(
   return `${AGENT_ASSET_PROTOCOL}${namespace}/${encodeAssetSegment(effectiveAssetGroup(asset, agent))}/${encodeAssetSegment(asset.id)}`;
 }
 
+export function buildLibraryAssetRef(
+  asset: Handle,
+  agent: Library,
+  namespace = "self"
+): string {
+  const library = namespace === "self" ? "" : `/${namespace}/`;
+  return `${LIBRARY_ASSET_PROTOCOL}${library}${encodeAssetSegment(effectiveAssetGroup(asset, agent))}/${encodeAssetSegment(asset.id)}`;
+}
+
+export function parseLibraryAssetRef(
+  ref: string
+): { namespace: string; group: string; handle: string } | undefined {
+  if (!ref.startsWith(LIBRARY_ASSET_PROTOCOL)) return;
+  const path = ref.slice(LIBRARY_ASSET_PROTOCOL.length);
+  const parts = path.split("/");
+  let namespace = "self";
+  if (parts[0] === "") {
+    parts.shift();
+    const shortId = parts.shift();
+    if (!isAgentShortId(shortId)) return;
+    namespace = shortId;
+  }
+  if (
+    parts.length !== 2 ||
+    parts.some((part) => !part || /[?#\\\s]/u.test(part))
+  )
+    return;
+  try {
+    const [group, handle] = parts.map(decodeURIComponent);
+    return { namespace, group, handle };
+  } catch {
+    return;
+  }
+}
+
+export function correctedRelativeAssetRef(ref: string): string | undefined {
+  if (!isAssetReference(ref) || !ref.startsWith("aio-asset://")) return;
+  const path = ref.slice("aio-asset://".length);
+  if (isAgentShortId(path.split("/")[0])) return;
+  const corrected = LIBRARY_ASSET_PROTOCOL + path;
+  if (parseLibraryAssetRef(corrected)) return corrected;
+}
+
+export function findLibraryAsset(
+  agent: Library,
+  { group, handle }: { group: string; handle: string }
+): AgentAsset | undefined {
+  return agent.assets?.find(
+    (asset) =>
+      asset.id === handle && effectiveAssetGroup(asset, agent) === group
+  );
+}
+
 const mediaSuffix =
   /\.(?:png|apng|jpe?g|gif|webp|avif|bmp|tiff?|svg|ico|heic|heif|mp3|wav|flac|ogg|oga|m4a|aac|opus|wma|mp4|m4v|webm|mov|mkv|avi|ogv|wmv|flv)$/i;
 
@@ -77,6 +147,15 @@ export function resolveAgentAssetRef(
   agent: Library,
   mode: "address" | "message" = "address"
 ): AgentAsset | undefined {
+  if (ref.startsWith(LIBRARY_ASSET_PROTOCOL)) {
+    const address = parseLibraryAssetRef(ref);
+    if (
+      address &&
+      (address.namespace === "self" || address.namespace === agent.shortId)
+    )
+      return findLibraryAsset(agent, address);
+    return;
+  }
   if (!ref.startsWith(AGENT_ASSET_PROTOCOL) || !agent.assets?.length) return;
   const parts = ref.slice(AGENT_ASSET_PROTOCOL.length).split("/");
   if (parts.length > 3 || parts.some((part) => !part)) return;
@@ -133,11 +212,30 @@ export function canReadAgentAsset(
 
 export async function loadAssetLibraries(
   viewer: ChatAgent,
-  getAgent: (id: string) => Promise<ChatAgent | null | undefined>
+  getAgent: (id: string) => Promise<ChatAgent | null | undefined>,
+  references?: readonly string[]
 ): Promise<ChatAgent[]> {
+  const codes =
+    references &&
+    new Set(
+      references
+        .map(
+          (ref) =>
+            parseLibraryAssetRef(ref)?.namespace ??
+            /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1]
+        )
+        .filter((code) => code && code !== "self" && code !== viewer.shortId)
+    );
+  if (codes && !codes.size) return [];
   const ids = new Set(
     viewer.assetLibraries
-      ?.filter((grant) => grant.groupIds?.length !== 0)
+      ?.filter(
+        (grant) =>
+          grant.groupIds?.length !== 0 &&
+          (!codes ||
+            !("shortId" in grant) ||
+            codes.has(grant.shortId as string))
+      )
       .map((grant) => grant.agentId)
   );
   ids.delete(viewer.id);
@@ -147,13 +245,33 @@ export async function loadAssetLibraries(
   );
 }
 
-/** 只有三段式短码地址可以切换归属。旧地址及 self 只查当前角色。 */
+/** 短码地址可以切换归属。早期旧地址及自身地址只查当前库。 */
 export function resolveOwnedAssetRef<T extends AssetViewer>(
   ref: string,
   viewer: T,
   libraries: readonly T[],
   mode: "address" | "message" = "address"
 ): OwnedAsset<T> | undefined {
+  if (ref.startsWith(LIBRARY_ASSET_PROTOCOL)) {
+    const address = parseLibraryAssetRef(ref);
+    if (!address) return;
+    let owner = viewer;
+    if (address.namespace !== "self") {
+      const candidates = new Map(
+        [...libraries, viewer]
+          .filter((library) => library.shortId === address.namespace)
+          .map((library) => [library.id, library])
+      );
+      if (candidates.size !== 1) return;
+      const candidate = candidates.values().next().value;
+      if (!candidate) return;
+      owner = candidate;
+    }
+    const asset = findLibraryAsset(owner, address);
+    if (asset && canReadAgentAsset(viewer, owner, asset))
+      return { owner, asset };
+    return;
+  }
   const namespace = /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
   let owner = viewer;
   if (namespace && namespace !== "self" && namespace !== viewer.shortId) {

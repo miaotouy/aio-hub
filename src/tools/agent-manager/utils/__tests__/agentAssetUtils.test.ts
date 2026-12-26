@@ -266,4 +266,27 @@ describe("message image asset fallback", () => {
     expect(image.getAttribute("width")).toBe("72");
     expect(output).toContain(`![喝茶](${image.getAttribute("src")})`);
   });
+
+  it("renders User library references in HTML and Markdown from the profile directory", () => {
+    const profile = {
+      ...agent,
+      id: "profile:original",
+      assets: [
+        {
+          id: "茶",
+          filename: "tea.png",
+          path: "tea.png",
+          type: "image",
+        } satisfies AgentAsset,
+      ],
+    };
+    const ref = "aio-asset:/default/茶";
+    const output = processMessageAssetsSync(
+      `<img src="${ref}"> ![喝茶](${ref})`,
+      profile
+    );
+    expect(output.match(/llm-chat\/materials\/profile-original\/tea.png/g)).toHaveLength(2);
+    expect(processMessageAssetsSync("![喝茶](aio-asset://default/茶)", profile))
+      .toContain(`试试 ${ref}`);
+  });
 });

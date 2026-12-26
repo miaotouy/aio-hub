@@ -46,7 +46,10 @@ import type {
 import { assertArguments, assertJson } from "../tools/types";
 import { fail, identity, normalizeDocument, fingerprint } from "./document";
 import { resetTreeHistory } from "../../shared/chat/history";
-import { bindMessageAssets } from "../../shared/agents/asset-bindings";
+import {
+  bindMessageAssets,
+  messageAssetPattern,
+} from "../../shared/agents/asset-bindings";
 import type { ChatAgent } from "../../shared/agents/types";
 export interface GenerationJournalPorts {
   getAgent?(id: string): Promise<ChatAgent | null>;
@@ -539,8 +542,10 @@ export class ChatGenerationJournal {
             : command.mode === "reply"
               ? assistant.parentId !== expectedParent ||
                 !!current.document.nodes[assistant.id]
-              : (command.mode === "continue" && assistant.id !== command.targetNodeId) ||
-                  (command.mode === "reparse" && command.nativeReparseRequestIds?.length)
+              : (command.mode === "continue" &&
+                    assistant.id !== command.targetNodeId) ||
+                  (command.mode === "reparse" &&
+                    command.nativeReparseRequestIds?.length)
                 ? !!current.document.nodes[assistant.id] ||
                   assistant.parentId !==
                     current.document.nodes[command.targetNodeId].parentId ||
@@ -1078,18 +1083,19 @@ export class ChatGenerationJournal {
           command.ownerId
         );
         const draft = command.session;
-        const hasRefs = (node: Pick<ChatMessageNode, "content">) =>
-          getMessageText(node).includes("agent-asset://");
-        if (
-          projection.some(({ parts }) => hasRefs({ content: parts })) ||
-          (command.nodeIds ?? run.nodeIds).some(
-            (id) => draft.nodes[id] && hasRefs(draft.nodes[id])
-          )
-        )
+        const refs = [
+          ...projection.map(({ parts }) => getMessageText({ content: parts })),
+          ...(command.nodeIds ?? run.nodeIds).map((id) =>
+            draft.nodes[id] ? getMessageText(draft.nodes[id]) : ""
+          ),
+        ].flatMap((text) => text.match(messageAssetPattern) ?? []);
+        if (refs.length)
           author = await this.ports.getAgent(run.binding.agentId);
         if (author?.assetLibraries?.length)
-          libraries = await loadAssetLibraries(author, (id) =>
-            this.ports.getAgent!(id)
+          libraries = await loadAssetLibraries(
+            author,
+            (id) => this.ports.getAgent!(id),
+            refs
           );
       }
       return this.ports.atomic(() => {

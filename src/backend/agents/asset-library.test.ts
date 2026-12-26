@@ -8,6 +8,10 @@ import {
   resolveAgentAssetRef,
   resolveOwnedAssetRef,
 } from "../../shared/agents/asset-refs";
+import {
+  imageLibraryDirectory,
+  PUBLIC_LIBRARY,
+} from "../../shared/agents/library";
 import type { ChatAgent } from "../../shared/agents/types";
 import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
@@ -133,6 +137,205 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+it("restores one of two items after receipt eviction and a restart", async () => {
+  await run("collect_asset", request);
+  await run("collect_asset", { source: "other", name: "另一张" });
+  const assets = (await owner.agents.get(target.id))!.assets!;
+  const removed = await run("delete_assets", {
+    refs: [originalRef, "agent-asset://self/default/另一张"],
+  });
+  expect(removed).toMatchObject({ result: { trash: { count: 2 } } });
+  const [batch] = await owner.agents.trashBatches(target.id);
+  for (let i = 0; i < 65; i++) await edit({ description: "描述" + i });
+  await owner.shutdown();
+  owner = new BackendServices({
+    root,
+    agentAssetPorts: { trashItem: trash, inspectMedia: vi.fn() },
+  });
+  await client.list();
+  const [one] = batch.items;
+  expect(
+    await run("restore_assets", { batch_id: batch.id, item_ids: [one.id] })
+  ).toMatchObject({ result: { count: 1, remaining: 1 } });
+  expect((await owner.agents.get(target.id))!.assets).toEqual([assets[0]]);
+  expect(await run("restore_assets", { batch_id: batch.id })).toMatchObject({
+    result: { count: 1, remaining: 0 },
+  });
+  expect((await owner.agents.get(target.id))!.assets).toEqual(assets);
+}, 30000);
+it("collects two winter outfits into the speaking role and user, then restores the original library", async () => {
+  const saved = (await owner.agents.get(target.id))!;
+  await edit({
+    toolCallConfig: {
+      ...saved.toolCallConfig!,
+      toolSettings: { "agent-assets": { allLibraries: true } },
+    },
+  });
+  const { createDefaultUserProfileConfig } =
+    await import("../../shared/user-profiles/types");
+  await owner.userProfiles.save({
+    profile: {
+      ...createDefaultUserProfileConfig(),
+      id: "p1",
+      name: "小米",
+      createdAt: new Date().toISOString(),
+    },
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await edit({ userProfileId: "p1" });
+  const query = await run("query_assets", {});
+  const library = (query.result as { user_library: { shortId: string } })
+    .user_library.shortId;
+  const dress = { group: "冬装", name: "常服" };
+  const ref = "aio-asset://" + library + "/冬装/常服";
+  expect(
+    await run("collect_asset", { ...dress, source: "second" })
+  ).toMatchObject({
+    result: { status: "created", ref: "aio-asset:/冬装/常服" },
+  });
+  expect(
+    await run("collect_asset", { ...dress, source: "other", library })
+  ).toMatchObject({ result: { status: "created", ref } });
+  expect(
+    await run("collect_asset", { ...dress, source: "other", library })
+  ).toMatchObject({ result: { status: "existing", ref } });
+  const [old] = (await owner.imageLibraries.get("profile:p1"))!.assets!;
+  expect(await run("delete_assets", { ref })).toMatchObject({
+    result: { trash: { count: 1 } },
+  });
+  expect((await owner.imageLibraries.get("profile:p1"))!.assets).toEqual([]);
+  const [batch] = await owner.imageLibraries.batches("profile:p1");
+  await edit({ userProfileId: undefined });
+  expect(await run("restore_assets", { batch_id: batch.id })).toMatchObject({
+    result: { count: 1 },
+  });
+  expect((await owner.imageLibraries.get("profile:p1"))!.assets).toEqual([old]);
+  expect((await owner.agents.get(target.id))!.assets![0].size).toEqual(
+    pixel.length
+  );
+});
+it("numbers colliding avatar uploads after deduplication while preserving ordinary name conflicts", async () => {
+  const library = owner.imageLibraries;
+  const add = (bytes: Buffer, renameOnConflict = true) =>
+    library.edit(
+      "public:",
+      { action: "add", group: "头像", name: "avatar.png", renameOnConflict },
+      "我",
+      bytes,
+      false,
+      true
+    );
+  const other = Buffer.concat([pixel, Buffer.from([1])]);
+  expect((await add(pixel)).entry?.id).toBe("avatar.png");
+  await expect(add(other, false)).rejects.toThrow("avatar.png");
+  const second = await add(other);
+  expect(second.entry?.id).toBe("avatar (2).png");
+  expect(await add(other)).toMatchObject({
+    status: "existing",
+    ref: second.ref,
+  });
+});
+
+it("keeps a legacy portrait bound through a replacement and restores it without undoing a later rename", async () => {
+  const { createDefaultUserProfileConfig } =
+    await import("../../shared/user-profiles/types");
+  const group = "profile:legacy";
+  const dir = path.join(root, "llm-chat", "materials", "profile-legacy");
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, "旧立绘.png"), pixel);
+  await owner.userProfiles.save({
+    profile: {
+      ...createDefaultUserProfileConfig(),
+      id: "legacy",
+      name: "旧档案",
+      portraitAsset: "旧立绘.png",
+      createdAt: new Date().toISOString(),
+    },
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+  });
+  const library = owner.imageLibraries;
+  const catalog = await client.query<ChatAgent>(
+    AGENT_ASSET_TOOL,
+    "image_library",
+    { id: group }
+  );
+  const [original] = catalog.assets!;
+  expect(original.legacyFilename).toBe("旧立绘.png");
+  expect(await client.query(AGENT_ASSET_TOOL, "library_list", {})).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: group }),
+      expect.objectContaining({ id: target.id }),
+    ])
+  );
+  const entryIds = [original.entryId!];
+  await library.edit(
+    group,
+    { action: "update", entryIds },
+    "我",
+    Buffer.concat([pixel, Buffer.from([1])])
+  );
+  const [replacement] = (await library.get(group))!.assets!;
+  expect(replacement.legacyFilename).toBe("旧立绘.png");
+  expect(replacement.path).not.toEqual(original.path);
+  await expect(
+    library.edit(group, { action: "delete", entryIds }, "我")
+  ).rejects.toThrow("默认立绘");
+  await library.edit(
+    group,
+    { action: "update", entryIds, name: "冬装", description: "保留描述" },
+    "我"
+  );
+  const [batch] = await library.batches(group);
+  expect(await library.process(batch, {}, crypto.randomUUID())).toMatchObject({
+    count: 1,
+  });
+  expect((await library.get(group))!.assets).toMatchObject([
+    {
+      entryId: original.entryId,
+      path: original.path,
+      id: "冬装",
+      description: "保留描述",
+    },
+  ]);
+  const [undo] = await library.batches(group);
+  await library.process(undo, {}, crypto.randomUUID(), true);
+  expect(await fs.readdir(dir)).toEqual(["旧立绘.png"]);
+});
+it("can edit a newly discovered image using the catalog revision returned with it", async () => {
+  const library = owner.imageLibraries;
+  const dir = path.join(root, imageLibraryDirectory(PUBLIC_LIBRARY));
+  await fs.mkdir(dir, { recursive: true });
+  await library.edit(
+    PUBLIC_LIBRARY,
+    { action: "createGroup", group: "emotes" },
+    "我"
+  );
+  await fs.writeFile(path.join(dir, "new.png"), pixel);
+  const catalog = await client.query<ChatAgent>(
+    AGENT_ASSET_TOOL,
+    "image_library",
+    { id: PUBLIC_LIBRARY }
+  );
+  const [image] = catalog.assets!;
+  expect(image.filename).toBe("new.png");
+  await expect(
+    library.edit(
+      PUBLIC_LIBRARY,
+      { action: "move", entryIds: [image.entryId!], group: "emotes" },
+      "我",
+      undefined,
+      false,
+      false,
+      catalog.repositoryRevision
+    )
+  ).resolves.toMatchObject({ status: "updated" });
+  expect((await library.get(PUBLIC_LIBRARY))?.assets).toMatchObject([
+    { entryId: image.entryId, group: "emotes" },
+  ]);
+});
+
 it("requires a readable source, an existing group and the narrow method", async () => {
   await expect(
     client.submitAgent({
@@ -196,7 +399,7 @@ it("creates a group, discovers it while empty and collects into it without overw
     result: { items: [{ ref }] },
   });
   const saved = (await owner.agents.get(target.id))!;
-  expect(saved.assetGroups?.filter((g) => g.id === group)).toEqual([
+  expect(saved.assetGroups?.filter((g) => g.id === group)).toMatchObject([
     {
       id: group,
       displayName: details.name,
@@ -220,7 +423,7 @@ it("keeps simultaneous edits when creating a group and uses the asset manager's 
   expect(await run("create_asset_group", { group: "stickers" })).toMatchObject({
     result: { status: "created" },
   });
-  expect((await owner.agents.get(target.id))!.assetGroups).toEqual([
+  expect((await owner.agents.get(target.id))!.assetGroups).toMatchObject([
     { id: "other", displayName: "其他" },
     { id: "stickers", displayName: "stickers" },
   ]);
@@ -548,8 +751,31 @@ it("replaces the bytes behind a ref and its historical binding, then lets the so
   expect(await fs.readFile(privateFile(updated.path))).toEqual(
     Buffer.concat([pixel, Buffer.from([1])])
   );
-  expect(trash).toHaveBeenCalledWith(privateFile(old.path));
-  expect(trash).toHaveBeenCalledWith(privateFile(thumbnailPath));
+  const before = (await owner.agents.trashBatches(target.id)).find(
+    (b) => b.items[0].kind === "replace"
+  )!;
+  await run("update_asset", {
+    ref: originalRef,
+    description: "后来补充的描述",
+    group: "portrait",
+  });
+  expect(await run("restore_assets", { batch_id: before.id })).toMatchObject({
+    result: { count: 1 },
+  });
+  const restored = (await owner.agents.get(target.id))!.assets![0];
+  expect(restored).toMatchObject({
+    entryId: old.entryId,
+    path: old.path,
+    thumbnailPath,
+    description: "后来补充的描述",
+    group: "portrait",
+  });
+  expect(await fs.readFile(privateFile(restored.path))).toEqual(pixel);
+  expect(
+    (await owner.agents.trashBatches(target.id)).some(
+      (b) => b.items[0].asset?.path === updated.path
+    )
+  ).toBe(true);
 });
 
 it("edits metadata, moves a handle and removes the group without dropping the entry", async () => {
@@ -574,7 +800,7 @@ it("edits metadata, moves a handle and removes the group without dropping the en
     })
   ).toMatchObject({ result: { ref } });
   const moved = (await owner.agents.get(target.id))!;
-  expect(moved.assetGroups).toContainEqual({
+  expect(moved.assetGroups?.find((g) => g.id === group)).toMatchObject({
     id: group,
     displayName: "人物",
     description: "定稿",
@@ -651,6 +877,11 @@ it("rejects fuzzy or shared targets for the entire batch and recycles only unref
   });
   expect((await owner.agents.get(target.id))!.assets).toEqual([]);
   expect((await owner.agents.get(shared.id))!.assets).toEqual(shared.assets);
+  const [batch] = await owner.agents.trashBatches(target.id);
+  expect(await fs.readFile(privateFile(temp.path))).toEqual(
+    Buffer.concat([pixel, Buffer.from([1])])
+  );
+  await owner.imageLibraries.process(batch, {}, crypto.randomUUID(), true);
   expect(trash.mock.calls).toEqual([[privateFile(temp.path)]]);
   expect(await fs.readFile(privateFile(avatar.path))).toEqual(pixel);
 });
@@ -685,8 +916,15 @@ it("checks replacement media access and keeps the original after a conflicting s
     })
   ).toMatchObject({
     status: "completed",
-    result: { ref: originalRef, warning: expect.any(String) },
+    result: { ref: originalRef, trash: { count: 1 } },
   });
+  const [failed] = await owner.agents.trashBatches(target.id);
+  expect(
+    await owner.imageLibraries.process(failed, {}, crypto.randomUUID(), true)
+  ).toMatchObject({ count: 0, remaining: 1 });
+  expect(
+    await owner.imageLibraries.process(failed, {}, crypto.randomUUID(), true)
+  ).toMatchObject({ count: 1, remaining: 0 });
   expect((await owner.agents.get(target.id))!.assets![0]).toMatchObject({
     entryId: old.entryId,
     size: pixel.length + 1,
@@ -730,4 +968,9 @@ it("keeps relative preset attachments in sync and asks before removing them, lea
     await run("delete_assets", { ref }, { onApproval: async () => "approve" })
   ).toMatchObject({ result: { count: 1 } });
   expect(await attachments()).toEqual([fixed]);
+  const [batch] = await owner.agents.trashBatches(target.id);
+  expect(await run("restore_assets", { batch_id: batch.id })).toMatchObject({
+    result: { count: 1, errors: [] },
+  });
+  expect(await attachments()).toEqual([{ assetId: name }, fixed]);
 });

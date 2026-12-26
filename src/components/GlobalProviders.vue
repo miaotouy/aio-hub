@@ -26,6 +26,7 @@ import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useGenerationInfoViewer } from "@/tools/media-generator/composables/useGenerationInfoViewer";
 import SyncServiceProvider from "@/components/SyncServiceProvider.vue";
 import { useNotificationStore } from "@/stores/notification";
+import { trashView } from "@/services/imageLibrary";
 import TopMessageHost from "@/components/common/TopMessageHost.vue";
 
 const notifications = useNotificationStore();
@@ -39,6 +40,9 @@ const NotificationCenter = defineAsyncComponent(
 const StickerSheetDialog = defineAsyncComponent(
   () =>
     import("@/tools/media-generator/components/sticker-sheet/StickerSheetDialog.vue")
+);
+const LibraryTrashDialog = defineAsyncComponent(
+  () => import("@/components/common/LibraryTrashDialog.vue")
 );
 const GalleryMarks = defineAsyncComponent(
   () => import("@/tools/media-generator/components/GalleryMarks.vue")
@@ -98,6 +102,11 @@ onMounted(() => {
     v-if="sheetSource"
     v-bind="sheetSource"
     @close="sheetSource = undefined"
+  />
+  <LibraryTrashDialog
+    v-if="trashView"
+    v-bind="trashView"
+    @close="trashView = undefined"
   />
   <!-- 全局图片查看器 -->
   <ImageViewer

@@ -91,14 +91,15 @@
       <!-- 右侧：档案编辑 -->
       <ProfileEditor
         v-if="selectedProfile"
-        :title="selectedProfile.name"
+        :title="selectedProfile.displayName || selectedProfile.name"
         :show-save="false"
         @delete="handleDelete"
       >
         <template #extra-actions>
           <el-button
             size="small"
-            :disabled="!!activeConflict"
+            :disabled="!!activeConflict || !editForm.name.trim()"
+            :loading="activeEditor?.busy.value"
             @click="handleSaveDraft"
             >保存</el-button
           >
@@ -117,24 +118,15 @@
             打开目录
           </el-button>
         </template>
-        <template #header-actions>
-          <Avatar
-            v-if="editForm.icon"
-            :src="getAvatarSrc(editForm) || ''"
-            :alt="editForm.name"
-            :size="32"
-            class="profile-editor-icon"
-          />
-        </template>
-
-        <div :inert="!!activeConflict && activeEditor?.busy.value">
+        <div
+          class="profile-form-host"
+          :inert="!!activeConflict && activeEditor?.busy.value"
+        >
           <UserProfileForm
             :model-value="editForm"
             @update:model-value="updateDraft"
             :profile-id="editForm.id"
-            :show-upload="true"
-            :show-clear="true"
-            :show-metadata="true"
+            :save-state="saveState"
           />
         </div>
       </ProfileEditor>
@@ -159,13 +151,16 @@ import {
   ref,
   h,
   shallowReactive,
+  shallowRef,
   computed,
   watch,
   onMounted,
   onBeforeUnmount,
 } from "vue";
-import { listMaterials } from "@/services/imageLibrary";
-import { deleteToTrash } from "@/platform/modules/fs";
+import {
+  listMaterials,
+  recycleDeletedProfileImages,
+} from "@/services/imageLibrary";
 import { ElMessageBox } from "element-plus";
 import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
@@ -244,10 +239,12 @@ async function resolveConflict(action: "keep" | "reload" | "retry") {
     customMessage.warning("请填写称呼后再保存");
     return;
   }
-  if (await editor.perform(action))
+  if (await editor.perform(action)) {
+    saveFailures.delete(editor.draft.id);
     customMessage.success(
       action === "reload" ? "已加载最新档案" : "档案已保存"
     );
+  }
 }
 let selecting = false;
 function getEditorDraft(id: string): UserProfile | undefined {
@@ -294,12 +291,22 @@ const handleAddClick = () => {
 };
 
 // 保存完成后更新投影；编辑中的对象继续携带自己的版本。
-let pendingDraft: UserProfile | null = null;
+const pendingDraft = shallowRef<UserProfile | null>(null);
+const saveFailures = shallowReactive(new Set<string>());
+const saveState = computed(() => {
+  if (activeConflict.value) return "待处理保存冲突";
+  if (activeEditor.value?.busy.value) return "保存中…";
+  if (!editForm.value.name.trim()) return "请填写聊天称呼";
+  if (pendingDraft.value === editForm.value) return "等待保存…";
+  return saveFailures.has(editForm.value.id) ? "保存失败" : "已保存";
+});
 async function saveCurrentProfile(draft: UserProfile) {
   if (!draft.name.trim()) return false;
   const editor = editorDrafts.get(draft.id);
   if (!editor || editor.draft !== draft || editor.conflict.value) return false;
   const saved = await editor.perform("save");
+  if (saved) saveFailures.delete(draft.id);
+  else saveFailures.add(draft.id);
   if (!saved && editor.conflict.value && selectedProfileId.value !== draft.id)
     customMessage.warning(`「${draft.name}」有保存冲突，请切回该档案处理`);
   return saved;
@@ -309,8 +316,8 @@ async function flushAutosave() {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
-  const draft = pendingDraft;
-  pendingDraft = null;
+  const draft = pendingDraft.value;
+  pendingDraft.value = null;
   return draft ? await saveCurrentProfile(draft) : true;
 }
 watch(
@@ -327,7 +334,7 @@ watch(
     )
       return;
     if (saveTimer) clearTimeout(saveTimer);
-    pendingDraft = editForm.value;
+    pendingDraft.value = editForm.value;
     saveTimer = setTimeout(() => {
       void flushAutosave();
     }, 1000);
@@ -338,8 +345,8 @@ onBeforeUnmount(() => {
   void flushAutosave();
 });
 const handleSaveDraft = () => {
-  if (pendingDraft === editForm.value) {
-    pendingDraft = null;
+  if (pendingDraft.value === editForm.value) {
+    pendingDraft.value = null;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -360,7 +367,7 @@ const handleRefreshFile = async () => {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    pendingDraft = null;
+    pendingDraft.value = null;
     await userProfileStore.loadProfiles(true);
     const accepted = userProfileStore.getProfileById(id);
     if (!accepted) throw new Error("用户档案已删除，请重新选择");
@@ -369,6 +376,7 @@ const handleRefreshFile = async () => {
       selecting = true;
       const editor = createProfileEditor(profile);
       editorDrafts.set(profile.id, editor);
+      saveFailures.delete(profile.id);
       if (selectedProfileId.value === profile.id) editForm.value = editor.draft;
       selecting = false;
     }
@@ -406,7 +414,7 @@ const handleDelete = async () => {
                       e.target as HTMLInputElement
                     ).checked),
                 }),
-                ` 同时将该档案的 ${images.length} 张图片移至回收站`,
+                ` 同时将该档案的 ${images.length} 张图片移至最近删除`,
               ])
             : null,
       ]),
@@ -427,24 +435,16 @@ const handleDelete = async () => {
       return;
     await userProfileStore.deleteProfile(deletingId);
     editorDrafts.delete(deletingId);
+    saveFailures.delete(deletingId);
     selectedProfileId.value = userProfileStore.profiles[0]?.id || null;
     if (selectedProfileId.value) {
       selectProfile(selectedProfileId.value);
     }
     if (removeImages.value && images) {
-      let failed = 0;
-      for (const image of images) {
-        try {
-          await deleteToTrash(image.path);
-        } catch (error) {
-          failed++;
-          errorHandler.handle(error, { showToUser: false });
-        }
-      }
-      if (failed) {
-        customMessage.warning(
-          `档案已删除，${failed} 张图片未能移至回收站，请检查应用数据目录中的用户资产。`
-        );
+      try {
+        await recycleDeletedProfileImages(deletingId, images);
+      } catch (error) {
+        errorHandler.error(error, "档案已删除，图片回收失败，请检查用户资产");
         return;
       }
     }
@@ -463,8 +463,8 @@ const handleToggle = async (profile: { id: string }) => {
     selecting = true;
     draft.enabled = draft.enabled === false;
     selecting = false;
-    if (pendingDraft === draft) {
-      pendingDraft = null;
+    if (pendingDraft.value === draft) {
+      pendingDraft.value = null;
       if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
@@ -535,7 +535,11 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.profile-form-host {
+  height: 100%;
+}
 .user-profile-settings-page {
+  container-type: inline-size;
   height: 100%;
   box-sizing: border-box;
   display: flex;
@@ -609,11 +613,6 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-.profile-editor-icon {
-  border-radius: 4px;
-  margin-right: 12px;
-}
-
 .empty-state {
   background: var(--card-bg);
   display: flex;
@@ -637,11 +636,59 @@ onMounted(async () => {
   border-right: var(--border-width) solid var(--border-color);
 }
 
+.settings-layout :deep(.editor-title) {
+  min-width: 0;
+}
+.settings-layout :deep(.editor-title h3) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.settings-layout :deep(.editor-header .header-actions) {
+  flex-shrink: 0;
+}
 .settings-layout :deep(.sidebar-header),
 .settings-layout :deep(.sidebar-content),
 .settings-layout :deep(.editor-header),
 .settings-layout :deep(.editor-body) {
   background: var(--card-bg);
   backdrop-filter: blur(var(--ui-blur));
+}
+@container (max-width: 820px) {
+  .settings-layout {
+    grid-template-columns: clamp(122px, 25%, 220px) minmax(0, 1fr);
+  }
+  .settings-layout :deep(.sidebar-header) {
+    gap: 6px;
+    padding: 10px 8px;
+  }
+  .settings-layout :deep(.sidebar-content) {
+    padding: 4px;
+  }
+  .settings-layout :deep(.sidebar-item) {
+    padding: 8px;
+    gap: 6px;
+  }
+  .settings-layout :deep(.editor-header) {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+  }
+  .settings-layout :deep(.editor-header .header-actions) {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .settings-layout :deep(.editor-header .el-button) {
+    margin-left: 0;
+  }
+  .settings-layout :deep(.editor-body) {
+    padding: 12px;
+  }
+}
+@container (max-width: 600px) {
+  .profile-icon,
+  .profile-meta {
+    display: none;
+  }
 }
 </style>

@@ -86,6 +86,7 @@ const undoStack: HistoryEntry[] = [];
 const redoStack: HistoryEntry[] = [];
 let isUndoRedoing = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let replacementCursor: { start: number; end: number } | undefined;
 
 function getCursorPos(): { start: number; end: number } {
   const el = textareaEl.value;
@@ -502,16 +503,49 @@ defineExpose({
       el.focus();
     });
   },
-  replaceRange: (text: string, from: number, to: number) => {
+  replaceRange: (
+    text: string,
+    from: number,
+    to: number,
+    recordHistory = true
+  ) => {
     const el = textareaEl.value;
     if (!el) return;
     flushDebouncedCommit();
+    const replaced = localValue.value.slice(from, to);
     const before = localValue.value.slice(0, from);
     const after = localValue.value.slice(to);
+    const mapCursor = (pos: number, start: number, end: number) =>
+      pos <= start
+        ? pos
+        : pos >= end
+          ? pos + text.length - (end - start)
+          : start + text.length;
+    const cursor = replacementCursor ?? getCursorPos();
+    replacementCursor = {
+      start: mapCursor(cursor.start, from, to),
+      end: mapCursor(cursor.end, from, to),
+    };
+    if (!recordHistory && replaced) {
+      for (const entry of [...undoStack, ...redoStack]) {
+        let start = entry.value.indexOf(replaced);
+        while (start >= 0) {
+          const end = start + replaced.length;
+          entry.value =
+            entry.value.slice(0, start) + text + entry.value.slice(end);
+          entry.cursorStart = mapCursor(entry.cursorStart, start, end);
+          entry.cursorEnd = mapCursor(entry.cursorEnd, start, end);
+          start = entry.value.indexOf(replaced, start + text.length);
+        }
+      }
+    }
     localValue.value = before + text + after;
-    // 不移动光标（静默替换）
-    // 程序化变更立即入栈，nextTick 后读取实际光标位
     nextTick(() => {
+      if (replacementCursor) {
+        el.setSelectionRange(replacementCursor.start, replacementCursor.end);
+        replacementCursor = undefined;
+      }
+      if (!recordHistory) return;
       const { start, end } = getCursorPos();
       pushToUndoStack({
         value: localValue.value,

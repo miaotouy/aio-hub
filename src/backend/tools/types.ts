@@ -21,6 +21,7 @@ export interface ToolServiceScope {
   defer(dispose: () => void | Promise<void>): void;
 }
 export interface ToolMediaScope {
+  readonly effectiveUserProfileId?: string | null;
   readonly referenceMediaAssetIds?: readonly string[];
 }
 export interface ToolCallContext extends ToolMediaScope {

@@ -87,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, shallowRef, watch } from "vue";
 import { ElButton, ElButtonGroup, ElTooltip } from "element-plus";
 import { Copy, Book, Code } from "lucide-vue-next";
 import { useClipboard } from "@vueuse/core";
@@ -95,11 +95,17 @@ import { customMessage } from "@/utils/customMessage";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useLibraryCatalogCache } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { isImageLibrary } from "@/shared/agents/library";
+import type { ChatAgent } from "@/shared/agents/types";
 import {
   buildAgentAssetUrlSync,
   processMessageAssetsSync,
 } from "../../utils/agentAssetUtils";
-import { resolveExportedAssets } from "@/shared/agents/asset-bindings";
+import {
+  exportedAssetOwnerIds,
+  resolveExportedAssets,
+} from "@/shared/agents/asset-bindings";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 
@@ -112,11 +118,34 @@ interface Props {
 
 const props = defineProps<Props>();
 const agents = useAgentStore();
+const catalogs = useLibraryCatalogCache();
+const imageLibraries = shallowRef(new Map<string, ChatAgent>());
+const exportedImageLibraries = computed(() =>
+  props.format === "markdown"
+    ? [...exportedAssetOwnerIds(props.content)].filter(isImageLibrary)
+    : []
+);
+watch(
+  [exportedImageLibraries, catalogs.revision],
+  async ([ids], _, onCleanup) => {
+    let active = true;
+    onCleanup(() => { active = false; });
+    const libraries = await Promise.all(ids.map((id) => catalogs.catalog(id)));
+    if (active) {
+      imageLibraries.value = new Map(
+        libraries.flatMap((library) => library ? [[library.id, library] as const] : [])
+      );
+    }
+  },
+  { immediate: true }
+);
 // Only the renderer receives local URLs. Source view, clipboard and saved bytes stay identical.
 const previewMarkdown = computed(() =>
   processMessageAssetsSync(
     resolveExportedAssets(props.content, (id, entryId) => {
-      const agent = agents.getAgentById(id);
+      const agent = isImageLibrary(id)
+        ? imageLibraries.value.get(id)
+        : agents.getAgentById(id);
       const asset = agent?.assets?.find((item) => item.entryId === entryId);
       return agent && asset ? buildAgentAssetUrlSync(asset, agent) : null;
     })

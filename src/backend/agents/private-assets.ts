@@ -122,7 +122,8 @@ export class AgentPrivateAssets {
     private root: string,
     private ports:
       Pick<AssetStoragePorts, "trashItem" | "inspectMedia"> | undefined,
-    private journals: FileReplacementJournals
+    private journals: FileReplacementJournals,
+    private heldFiles?: (id: string) => Promise<Set<string>>
   ) {}
   private base(id: unknown) {
     return "agent-manager/agents/" + agentId(id);
@@ -985,9 +986,14 @@ export class AgentPrivateAssets {
           );
         }
         const result: AgentAssetRemoval = { removed: [], failed: [] };
+        const held = await this.heldFiles?.(id);
         try {
           for (const relative of paths) {
             context.signal.throwIfAborted();
+            if (held?.has(relative)) {
+              result.removed.push(relative);
+              continue;
+            }
             const item = frozen.get(relative);
             try {
               if (item) {

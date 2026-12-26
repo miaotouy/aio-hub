@@ -19,7 +19,7 @@ import type { ToolCallContext, ToolService } from "../tools/types";
 import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { backendFileOperatorMethods } from "../../shared/tools/file-operator-methods";
-import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
 import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
@@ -203,7 +203,7 @@ export function createFileOperatorTool(
       fail("INVALID_ARGUMENTS", "请先打开聊天会话");
     const source =
       method === "transfer" ? text(args.sourcePath, "源路径") : undefined;
-    const asset = source?.startsWith(AGENT_ASSET_PROTOCOL) ? source : undefined;
+    const asset = source && isAssetReference(source) ? source : undefined;
     if (asset && args.mode !== "copy")
       fail("INVALID_ARGUMENTS", "角色图片素材请选择 copy 模式");
     const requested: Awaited<ReturnType<typeof resolvePath>>[] = [];

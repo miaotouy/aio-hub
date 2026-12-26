@@ -25,12 +25,18 @@ import {
   Collection,
   MoreFilled,
 } from "@element-plus/icons-vue";
+import {openLibraryTrash} from "@/services/imageLibrary";
 import { GripVertical } from "lucide-vue-next";
 import { VueDraggableNext } from "vue-draggable-next";
 import Avatar from "@/components/common/Avatar.vue";
+import { ref } from "vue";
+import type { ProfileStickerPack } from "@/shared/user-profiles/types";
+import PinStickerGroup from "@/tools/llm-chat/components/materials/PinStickerGroup.vue";
+import StickerPackDialog from "@/tools/llm-chat/components/materials/StickerPackDialog.vue";
 import type { AssetGroup } from "../../../../shared/agents/types";
 
 interface Props {
+  agentId: string;
   selectedGroup: string;
   sortedGroups: AssetGroup[];
   groupCounts: Record<string, number>;
@@ -38,6 +44,8 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const stickerCover = ref<{ profileId: string; pack: ProfileStickerPack }>();
+const ungrouped = { uid: "default", id: "default", displayName: "未分组" };
 
 const emit = defineEmits<{
   (e: "update:selectedGroup", value: string): void;
@@ -99,6 +107,26 @@ const selectGroup = (group: string) => {
         <el-icon><Collection /></el-icon>
         <span class="name">未分组</span>
         <span class="count">{{ groupCounts.default }}</span>
+        <el-dropdown :persistent="false" trigger="click" @click.stop>
+          <el-button
+            :icon="MoreFilled"
+            circle
+            size="small"
+            class="group-menu-btn"
+            aria-label="未分组操作"
+            @click.stop
+          />
+          <template #dropdown>
+            <el-dropdown-menu>
+              <PinStickerGroup
+                :library-id="agentId"
+                :group="ungrouped"
+                in-menu
+                @open-cover="stickerCover = $event"
+              />
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
       <div class="divider" v-if="sortedGroups.length > 0"></div>
@@ -178,6 +206,12 @@ const selectGroup = (group: string) => {
                 <el-dropdown-item command="copyMacro" :icon="CopyDocument"
                   >复制分组宏</el-dropdown-item
                 >
+                <PinStickerGroup
+                  :library-id="agentId"
+                  :group="group"
+                  in-menu
+                  @open-cover="stickerCover = $event"
+                />
                 <el-dropdown-item command="delete" :icon="Delete" divided
                   >删除分组</el-dropdown-item
                 >
@@ -187,7 +221,14 @@ const selectGroup = (group: string) => {
         </div>
       </VueDraggableNext>
     </div>
+    <el-button v-if="agentId" text @click="openLibraryTrash(agentId)">最近删除</el-button>
   </div>
+  <StickerPackDialog
+    v-if="stickerCover"
+    v-bind="stickerCover"
+    mode="cover"
+    @close="stickerCover = undefined"
+  />
 </template>
 
 <style scoped>

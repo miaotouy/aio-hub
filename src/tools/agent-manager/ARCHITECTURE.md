@@ -180,10 +180,11 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 
 - **目录映射**：窗口通过 `getAgentStorageSubdirectory(agentId, sub?)` 构造展示及兼容导入所需的相对子目录；普通资源访问提交 Agent 标识和相对路径，由后台 `AgentPrivateAssets` 校验并解析 `agent-manager/agents/{id}`。
 - **角色身份**：`AgentRepository` 在本机分配唯一的 8 位 `shortId`，创建和复制时分配、存量角色初始化时补齐，改名、升级保留原码。配置备份恢复后，下一次仓储访问重建身份索引。角色包用 `assetNamespace` 和 `assetDependencies` 记录来源。批量导入先预留新角色的短码，再处理包内引用；缺少的外部来源显示为待绑定。
-- **`agent-asset://{self 或短 ID}/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
-- **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息历史与固定预设附件按素材所属的 `agentId + entryId` 回放。重传同名素材后，旧绑定仍显示缺失，可在预设里重选。跟随项与旧版 `assetId` 按当前角色的 Handle 查找。复制时仅跟随项改用副本；整包迁移时按包内身份表重映射固定项。
-- **查询、建组与收藏**：[角色库服务](../../backend/agents/asset-library.ts)沿用「智能体私有资产」的工具开关和调用审批。`query_assets` 默认列出自己的分组 ID、名称和用途，以及可读外库短码。`create_asset_group` 在当前角色库建组，同 ID 返回已有组。`collect_asset` 读取当前会话可用的聊天图片或工作区图片，按内容查重后将私有副本追加到指定的自有分组，省略 `group` 时归入 `default`。用户从聊天或画廊收图时自行选择角色和分组。`{{assets}}` 按可读范围列名，`{{assets::组ID::full}}` 还列出完整地址和描述。外库由 `assetLibraries` 授权，`query_assets` 通过 `library` 短码查询。
-- **角色自主整理**：`update_asset` 和 `delete_assets` 只按自有库的完整地址定位条目。换图先写入独立副本，保留条目身份；改名和移除与编辑器共用相对预设附件联动，移除关联附件前请求用户确认。`update_asset_group` 保留分组 ID，`delete_asset_group` 把组内素材移至 `default`。这四种操作按读取时的角色版本保存，冲突时提示重新查询，避免误改后来创建的同名条目。保存后复核文件版本和剩余引用，回收闲置的旧图和缩略图。详见[工具调用示例](../llm-chat/docs/architecture/agent-assets.md)。
+- **地址**。新地址 `aio-asset:/组/名称` 由发言者或当前编辑的库解析，`aio-asset://短码/组/名称` 显式指定库。[共享解析器](../../shared/agents/asset-refs.ts) 先拆段再解码。旧 `agent-asset://` 地址保留历史匹配规则。
+- **条目身份**。每项有独立 `entryId`，改名、换组、换图时保留。消息优先找原条目，移除后可在原库按原地址显示新图。固定附件只找原条目，跟随型附件按当前角色的素材名查找。
+- **查询、建组与收藏**。[资产库服务](../../backend/agents/asset-library.ts) 沿用工具方法开关和调用审批。新角色默认开启 `allLibraries`，存量角色确认后可按短码选择角色、用户和公共库。原 `assetLibraries` 沿用于旧模式。新模式的 `assetListLibraries` 单独控制素材宏中列出的外部角色分组。聊天表情固定项随用户档案保存。
+- **角色自主整理**。`update_asset` 和 `delete_assets` 按完整地址定位条目。换图先写独立副本，改名联动跟随型预设附件。删除组时将组员移到未分组。详见[工具调用示例](../llm-chat/docs/architecture/agent-assets.md)。
+- **最近删除**。角色仓储里 `trash` 与 `document`、`operations` 并列。普通保存、操作回执裁剪和删除角色保留已有批次。保存时按最终差异保留原件，30 天后由后台核对文件版本和剩余引用，再把闲置文件移交系统回收站。恢复换图时只还原图片及媒体信息，当前图片另记一批。
 - **角色图片**：查看、转写和生图沿用各自的工具开关与模型绑定。后台在素材所属角色的私有目录读取原图，模型请求前复核条目身份和路径。消息预览会将引用的图片渲染进截图。旧版 `assetImageAccess` 渠道列表随角色正常保存清理。
 - **按用途取图**：[后台读取器](../../backend/agents/image-access.ts)接受 `self` 和获准的角色短码，按当前有效分组核对读取范围。读取私有文件后，本次工具调用保留条目身份、路径与用途。每次发送前重新核对条目和实际渠道，包括虚拟渠道的成员及回退目标。
 - **预设投递**：[解析器](../../shared/chat/pipeline/preset-attachments.ts)根据角色快照解析附件，私有来源携带所属角色、条目和路径。后台在读取文件前复核最新条目与分组权限；读取过私有附件的上下文在后续压缩时重新组装。

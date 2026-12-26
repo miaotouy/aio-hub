@@ -8,20 +8,27 @@ import { resolvePresetAsset } from "@/shared/agents/asset-refs";
 
 const draft = inject<ChatAgent>("agent-edit-form")!;
 const store = useAgentStore();
+const expanded = computed(
+  () =>
+    draft.toolCallConfig?.toolSettings?.["agent-assets"]?.allLibraries === true
+);
+const field = computed(() =>
+  expanded.value ? "assetListLibraries" : "assetLibraries"
+);
 const sources = computed(() =>
   store.agents.filter((item) => item.id !== draft.id)
 );
 const name = (item: ChatAgent) =>
   [item.displayName || item.name, item.shortId].filter(Boolean).join(" · ");
 const grants = computed(() =>
-  (draft.assetLibraries ?? []).map((grant) => ({
+  (draft[field.value] ?? []).map((grant) => ({
     grant,
     owner: store.getAgentById(grant.agentId),
   }))
 );
 const available = computed(() =>
   sources.value.filter(
-    (item) => !draft.assetLibraries?.some((g) => g.agentId === item.id)
+    (item) => !draft[field.value]?.some((g) => g.agentId === item.id)
   )
 );
 const pending = computed(() =>
@@ -65,18 +72,23 @@ const unresolvedAddresses = computed(() => {
 });
 function add(agentId: string) {
   if (!available.value.some((item) => item.id === agentId)) return;
-  (draft.assetLibraries ??= []).push({ agentId, groupIds: [] });
+  (draft[field.value] ??= []).push({ agentId, groupIds: [] });
 }
 function remove(agentId: string) {
-  draft.assetLibraries = draft.assetLibraries?.filter(
+  draft[field.value] = draft[field.value]?.filter(
     (grant) => grant.agentId !== agentId
   );
 }
 </script>
 <template>
   <div data-setting-id="assetLibraries" class="library-settings">
-    <div class="library-title">引用其他角色的素材</div>
-    <div class="library-hint">
+    <div class="library-title">
+      {{ expanded ? "常用角色素材清单" : "引用其他角色的素材" }}
+    </div>
+    <div v-if="expanded" class="library-hint">
+      素材宏会列出勾选的分组。其他素材可由角色按需查询。
+    </div>
+    <div v-else class="library-hint">
       选择允许本角色读取的分组。预设附件和工具调用可以把这些素材发给模型。
     </div>
     <el-select
@@ -115,8 +127,8 @@ function remove(agentId: string) {
         v-model="grant.groupIds"
         multiple
         filterable
-        placeholder="选择允许读取的分组"
-        :aria-label="`${name(owner)} 的授权分组`"
+        placeholder="选择分组"
+        :aria-label="`${name(owner)} 的素材分组`"
       >
         <el-option label="未分组" value="default" />
         <el-option

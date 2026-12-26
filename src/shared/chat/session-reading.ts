@@ -47,7 +47,8 @@ export interface ExportProfile {
 export interface SessionReadingPorts {
   resolveAssets?: (
     text: string,
-    metadata: ChatMessageNode["metadata"]
+    metadata: ChatMessageNode["metadata"],
+    role?: ChatMessageNode["role"]
   ) => string;
   formatDateTime(value: string | Date, pattern: string): string;
   getProfileById(id: string): ExportProfile | undefined;

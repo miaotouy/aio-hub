@@ -28,6 +28,7 @@ const emit = defineEmits<{
       :aria-expanded="action.kind === 'panel' ? action.expanded : undefined"
       :data-action-id="action.id"
       :data-testid="action.testId"
+      @mousedown="action.id === 'stickers' && $event.preventDefault()"
       @click="emit('execute', action, $event.currentTarget as HTMLElement)"
     >
       <LoaderCircle v-if="action.busy" :size="16" class="spinner" />

@@ -30,6 +30,7 @@ import { agentResourceReferences } from "../../shared/agents/resource-references
 import { isAgentId } from "../../shared/agents/identity";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { STWorldbook } from "../../shared/worldbook/types";
+import type { ImageLibraries } from "./image-libraries";
 import type { AgentRepository } from "./repository";
 import {
   publishGeneratedFile,
@@ -166,7 +167,12 @@ export class AgentExports {
       signal: AbortSignal
     ) => Promise<STWorldbook[]>,
     private runtimeRoot: string,
-    private suppliedImages?: Pick<NodeContextImages, "encodeImage" | "shutdown">
+    private suppliedImages?: Pick<
+      NodeContextImages,
+      "encodeImage" | "shutdown"
+    >,
+    private listLibraryIdentities: ImageLibraries["identities"] = async () =>
+      (await agents.listAssetIdentities?.()) ?? []
   ) {
     this.images = suppliedImages ?? new NodeContextImages(runtimeRoot);
   }
@@ -338,9 +344,9 @@ export class AgentExports {
       wbIds.map((id, index) => [id, `book-${index + 1}`])
     );
     const libraries = new Map(
-      ((await this.agents.listAssetIdentities?.()) ?? []).map((agent) => [
-        agent.id,
-        agent,
+      (await this.listLibraryIdentities()).map((library) => [
+        library.id,
+        library,
       ])
     );
     for (const agent of snapshots) libraries.set(agent.id, agent);

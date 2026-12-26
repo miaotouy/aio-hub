@@ -978,7 +978,7 @@ onUnmounted(() => {
           "
           @click="collecting = true"
         >
-          收进角色库
+          收进素材库
         </el-dropdown-item>
         <el-dropdown-item
           v-if="isDocument || isVideo || isAudio"

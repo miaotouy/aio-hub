@@ -44,6 +44,7 @@ import type { ChatAgent } from "../../shared/agents/types";
 import {
   bindMessageAssets,
   messageAssetPattern,
+  messageAssetOwnerId,
 } from "../../shared/agents/asset-bindings";
 import { getMessageText } from "../../shared/chat/message-parts";
 import { applyTreeMutation } from "../../shared/chat/treeMutations";
@@ -877,20 +878,28 @@ export class SessionRepository {
     if (
       this.getAgent &&
       updated &&
-      (typeof updated === "string"
-        ? updated
-        : JSON.stringify(updated)
-      ).includes("agent-asset://") &&
+      /(?:agent-asset:\/\/|aio-asset:\/)/.test(
+        typeof updated === "string" ? updated : JSON.stringify(updated)
+      ) &&
       "nodeId" in mutation
     ) {
       const row = this.row(input.id);
-      const author =
-        row?.document_json &&
-        documentFromRow(row).nodes[mutation.nodeId]?.metadata?.agentId;
+      const source = row?.document_json
+        ? documentFromRow(row).nodes[mutation.nodeId]
+        : undefined;
+      const author = messageAssetOwnerId(source?.metadata, source?.role);
       if (author) agent = await this.assetAuthor(author);
     }
     const assetLibraries =
-      agent && (await loadAssetLibraries(agent, (id) => this.assetAuthor(id)));
+      agent &&
+      (await loadAssetLibraries(
+        agent,
+        (id) => this.assetAuthor(id),
+        (typeof updated === "string"
+          ? updated
+          : (JSON.stringify(updated) ?? "")
+        ).match(messageAssetPattern) ?? []
+      ));
     const receipt = this.accepted(input, "tree", () => {
       // Explicit body saves are applied to the current node. Undo records its
       // actual previous contents. Structural and history commands keep their CAS.
@@ -1107,39 +1116,48 @@ export class SessionRepository {
     const libraries = new Map<string, ChatAgent | null>();
     const external = new Map<string, ChatAgent[]>();
     if (!importing && this.getAgent) {
+      const needed = new Map<string, Set<string>>();
       for (const node of Object.values(document.nodes)) {
-        const id = node.metadata?.agentId;
-        if (!id || libraries.has(id) || node.status !== "complete") continue;
-        const refs = getMessageText(node).match(messageAssetPattern);
-        if (refs?.some((ref) => !node.metadata?.assetBindings?.[ref])) {
-          const author = await this.assetAuthor(id);
-          libraries.set(id, author);
-          if (author?.assetLibraries?.length)
-            external.set(
-              id,
-              await loadAssetLibraries(author, (key) => this.assetAuthor(key))
-            );
+        const id = messageAssetOwnerId(node.metadata, node.role);
+        if (!id || node.status !== "complete") continue;
+        for (const ref of getMessageText(node).match(messageAssetPattern) ??
+          []) {
+          if (node.metadata?.assetBindings?.[ref]) continue;
+          if (!needed.has(id)) needed.set(id, new Set());
+          needed.get(id)!.add(ref);
         }
+      }
+      for (const [id, refs] of needed) {
+        const author = await this.assetAuthor(id);
+        libraries.set(id, author);
+        if (author?.assetLibraries?.length)
+          external.set(
+            id,
+            await loadAssetLibraries(author, (key) => this.assetAuthor(key), [
+              ...refs,
+            ])
+          );
       }
     }
     return this.accepted(input, importing ? "importSession" : "save", () => {
-      const previous = this.expected(
-        document.id,
-        input.expectedRevision,
-        { create: true, restoreDeleted: importing }
-      );
+      const previous = this.expected(document.id, input.expectedRevision, {
+        create: true,
+        restoreDeleted: importing,
+      });
       const accepted =
         !importing && previous?.document_json
           ? (JSON.parse(String(previous.document_json)) as SessionDocument)
           : undefined;
       if (!importing && this.getAgent) {
         for (const node of Object.values(document.nodes)) {
-          if (node.status !== "complete" || !node.metadata?.agentId) continue;
+          const ownerId = messageAssetOwnerId(node.metadata, node.role);
+          if (node.status !== "complete" || !node.metadata || !ownerId)
+            continue;
           const old = accepted?.nodes[node.id];
           if (
             !old?.metadata?.assetBindings &&
             !node.metadata.assetBindings &&
-            !libraries.has(node.metadata.agentId)
+            !libraries.has(ownerId)
           )
             continue;
           if (
@@ -1152,9 +1170,9 @@ export class SessionRepository {
           }
           bindMessageAssets(
             node,
-            libraries.get(node.metadata.agentId),
+            libraries.get(ownerId),
             old?.status === "complete" ? old : undefined,
-            external.get(node.metadata.agentId)
+            external.get(ownerId)
           );
         }
       }
@@ -1266,7 +1284,13 @@ export class SessionRepository {
         revision,
         JSON.parse(String(previous.index_json)).name !== index.name
       );
-      return { ...base, id: input.id, revision, deleted: false, contentHash: hash };
+      return {
+        ...base,
+        id: input.id,
+        revision,
+        deleted: false,
+        contentHash: hash,
+      };
     });
   }
   async delete(command: SessionCommand) {

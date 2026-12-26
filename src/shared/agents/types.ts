@@ -53,6 +53,8 @@ export interface AssetOptions {
  * 分组信息可用于 UI 展示和宏注入时的上下文说明。
  */
 export interface AssetGroup {
+  /** Stable across renames, distinct for a newly created group. */
+  uid?: string;
   /** 分组标识符，如 "emojis", "bgm", "scenes" */
   id: string;
   /** 分组显示名称，如 "表情包", "背景音乐" */
@@ -77,6 +79,8 @@ export interface AgentAsset {
   path: string;
   /** 原始文件名 */
   filename: string;
+  /** 旧档案按文件名选择立绘，换图后仍指向同一条目。 */
+  legacyFilename?: string;
   /** 资产类型 */
   type: AssetType;
   /** 资产描述 */
@@ -328,6 +332,7 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
 export function createNewAgentToolConfig(): ToolCallConfig {
   return {
     ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    toolSettings: { "agent-assets": { allLibraries: true } },
     formatMode: "auto",
     autoInjectIfMacroMissing: true,
   };
@@ -574,6 +579,8 @@ export interface ChatAgent extends AgentBaseConfig {
   shortId?: string;
   /** 允许此角色读取的本机素材库。省略 groupIds 表示全库，空数组表示未选组。 */
   assetLibraries?: { agentId: string; groupIds?: string[] }[];
+  /** 开启跨库工具后，单独选择列入素材宏的分组。 */
+  assetListLibraries?: { agentId: string; groupIds?: string[] }[];
   /** Local reminder baseline, independent of the editable author version. */
   presetOrigin?: {
     id: string;

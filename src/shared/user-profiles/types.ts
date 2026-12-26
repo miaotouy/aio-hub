@@ -14,6 +14,26 @@
 
 import type { RichTextRendererStyleOptions } from "@/shared/rich-text/types";
 
+export interface ProfileAvatarCrop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ProfileAvatarSource {
+  library: string;
+  entryId: string;
+  crop: ProfileAvatarCrop;
+}
+
+export interface ProfileStickerPack {
+  libraryId: string;
+  groupUid: string;
+  coverEntryId?: string;
+  name: string;
+}
+
 /**
  * 用户档案 (User Profile)
  * 描述用户角色的身份、形象与偏好
@@ -43,12 +63,15 @@ export interface UserProfile {
 
   /** 当前档案的默认立绘，引用用户资产中的图片文件名。 */
   portraitAsset?: string;
+  portraitEntryId?: string;
 
   /**
    * 历史头像列表（相对文件名）
    * 用于在头像选择器中快速显示，由系统自动维护
    */
   avatarHistory?: string[];
+  avatarSources?: Record<string, ProfileAvatarSource>;
+  stickerPacks?: ProfileStickerPack[];
 
   /**
    * 档案内容（描述性文本）

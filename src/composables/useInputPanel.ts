@@ -20,6 +20,7 @@ export interface InputPanelDefinition {
   component: Component;
   props?: Record<string, unknown>;
   scroll?: "host" | "content" | "layout";
+  focusOnOpen?: boolean;
   /** Preferred content height limit in CSS pixels, capped by the input workspace budget. */
   maxHeight?: number;
 }

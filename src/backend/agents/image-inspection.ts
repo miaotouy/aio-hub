@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import os from "node:os";
 import fs from "node:fs/promises";
 import { inspectImages } from "../../background-runtime/context/image-inspection";
@@ -54,7 +55,7 @@ async function readSource(
   source: string,
   context: ToolCallContext
 ) {
-  if (source.startsWith("agent-asset://"))
+  if (isAssetReference(source))
     return ports.images.readPreview(source, context);
   if (source.startsWith("workspace:"))
     return ports.readWorkspaceImage(source, context);

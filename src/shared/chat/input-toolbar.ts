@@ -8,6 +8,7 @@ import { INPUT_TOOLBAR_LAYOUT_VERSION } from "./types/input-toolbar";
 
 export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
   "attachment",
+  "stickers",
   "text-attachment",
   "temporary-model",
   "knowledge",
@@ -54,6 +55,7 @@ export function createCompactToolbarLayout(): InputToolbarLayout {
     ...defaultStatusLayout(),
     pinnedActionIds: [
       "attachment",
+      "stickers",
       "temporary-model",
       "knowledge",
       "search",
@@ -83,6 +85,7 @@ export function createLegacyToolbarLayout(): InputToolbarLayout {
       "streaming",
       "macro",
       "attachment",
+      "stickers",
       "knowledge",
       "sessions",
       "temporary-model",
@@ -122,8 +125,13 @@ const V3_DEFAULT_STATUS_IDS = [
 ];
 
 function upgradePinnedActions(ids: string[], sourceVersion: number): string[] {
-  if (sourceVersion >= 2) return ids;
-  return [...new Set([...ids, ...V2_PINNED_ACTIONS])];
+  const upgraded =
+    sourceVersion < 2 ? [...new Set([...ids, ...V2_PINNED_ACTIONS])] : ids;
+  const attachment = upgraded.indexOf("attachment");
+  if (sourceVersion < 5 && attachment >= 0 && !upgraded.includes("stickers")) {
+    upgraded.splice(attachment + 1, 0, "stickers");
+  }
+  return upgraded;
 }
 
 export function normalizeInputToolbarLayout(

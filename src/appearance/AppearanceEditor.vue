@@ -32,7 +32,12 @@ import { useTheme } from "@/composables/useTheme";
 import { open } from "@/platform/native/dialog";
 import { invoke } from "@/platform/native/core";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { buildAgentAssetRef } from "@/shared/agents/asset-refs";
+import { useLibraryCatalogCache } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { PUBLIC_LIBRARY } from "@/shared/agents/library";
+import {
+  buildAgentAssetRef,
+  buildLibraryAssetRef,
+} from "@/shared/agents/asset-refs";
 import {
   slots,
   conditions,
@@ -41,6 +46,7 @@ import {
   type Condition,
   type AppearanceBook,
   type AppearanceProfile,
+  type AppearanceWallpaper,
   type LayerPatch,
   type Layer,
   type Placement,
@@ -112,6 +118,67 @@ const target = computed(() =>
 );
 const selectedOverride = computed(() => props.agent && chosen.value?.inherited);
 const layers = computed(() => [...ir.value.layers].reverse());
+const catalogs = useLibraryCatalogCache();
+const selectedLibrary = ref("");
+const libraryOptions = ref<Awaited<ReturnType<typeof catalogs.owners>>>([]);
+const externalImages = ref<
+  {
+    value: string;
+    label: string;
+    binding?: AppearanceWallpaper["binding"];
+  }[]
+>([]);
+watch(
+  [
+    selectedLibrary,
+    catalogs.revision,
+    () => props.agent?.id,
+    () => profile.value?.wallpaper?.binding?.agentId,
+    () =>
+      JSON.stringify(model.value)
+        .match(/aio-asset:\/\/[a-z0-9]{8}\//g)
+        ?.join(","),
+  ],
+  async ([selected, , , boundOwner, refs], _, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    const owners = (await catalogs.owners()).filter(
+      (o) => o.id !== props.agent?.id
+    );
+    if (!current) return;
+    libraryOptions.value = owners;
+    const data = await Promise.all(
+      owners
+        .filter(
+          (o) =>
+            o.id === selected ||
+            o.id === boundOwner ||
+            (!selected && !props.agent && o.id === PUBLIC_LIBRARY) ||
+            (o.shortId && refs?.includes("//" + o.shortId + "/"))
+        )
+        .map((o) => catalogs.catalog(o.id))
+    );
+    if (!current) return;
+    externalImages.value = data.flatMap((lib) =>
+      lib?.shortId
+        ? (lib.assets ?? [])
+            .filter((a) => a.type === "image")
+            .map((a) => ({
+              value: buildLibraryAssetRef(a, lib, lib.shortId),
+              binding: a.entryId
+                ? { agentId: lib.id, entryId: a.entryId }
+                : undefined,
+              label: [lib.displayName || lib.name, a.group, a.id]
+                .filter(Boolean)
+                .join(" / "),
+            }))
+        : []
+    );
+  },
+  { immediate: true }
+);
 const sourceOptions = computed(() => {
   const agent = props.agent;
   const items = (agent?.assets ?? [])
@@ -125,6 +192,7 @@ const sourceOptions = computed(() => {
         .filter(Boolean)
         .join(" / "),
     }));
+  items.push(...externalImages.value);
   for (const [value, image] of Object.entries(builtinImages))
     items.push({ value, label: image.label });
   const profiles = [
@@ -156,21 +224,44 @@ const sourceOptions = computed(() => {
   }
   return items;
 });
-const wallpaperSource = computed(
-  () => profile.value?.wallpaper?.source ?? (props.agent ? "" : "global")
-);
+const wallpaperSource = computed(() => {
+  const wallpaper = profile.value?.wallpaper;
+  const binding = wallpaper?.binding;
+  if (!binding) return wallpaper?.source ?? (props.agent ? "" : "global");
+  return (
+    externalImages.value.find(
+      (image) =>
+        image.binding?.agentId === binding.agentId &&
+        image.binding.entryId === binding.entryId
+    )?.value ?? "missing"
+  );
+});
 const wallpaperImages = computed(() =>
   sourceOptions.value.filter((i) => !Object.hasOwn(builtinImages, i.value))
 );
 const isImageWallpaper = (source: string) =>
   !["global", "solid", "snow"].includes(source);
 const customWallpaper = computed(() => isImageWallpaper(wallpaperSource.value));
-function setWallpaper(source: string, opacity = ir.value.wallpaper.opacity) {
+function setWallpaper(source: string) {
+  const opacity = ir.value.wallpaper.opacity;
+  const binding = externalImages.value.find(
+    (item) => item.value === source
+  )?.binding;
   update((p) => {
     if (!source) delete p.wallpaper;
-    else if (!isImageWallpaper(source) || opacity === undefined)
-      p.wallpaper = { source };
-    else p.wallpaper = { source, opacity };
+    else
+      p.wallpaper = {
+        source,
+        ...(binding ? { binding: { ...binding } } : {}),
+        ...(isImageWallpaper(source) && opacity !== undefined
+          ? { opacity }
+          : {}),
+      };
+  });
+}
+function setWallpaperOpacity(opacity: number) {
+  update((p) => {
+    if (p.wallpaper) p.wallpaper.opacity = opacity;
   });
 }
 let forkedId: string | undefined;
@@ -644,6 +735,21 @@ watch(rail, (mode) => {
         </label>
       </template>
       <div v-if="tab !== 'markdown'" class="wallpaper-controls">
+        <label v-if="libraryOptions.length"
+          >素材来源
+          <select v-model="selectedLibrary" aria-label="素材来源">
+            <option value="">{{ agent ? "当前角色" : "公共图库" }}</option>
+            <option
+              v-for="owner in libraryOptions.filter(
+                (o) => agent || o.id !== PUBLIC_LIBRARY
+              )"
+              :key="owner.id"
+              :value="owner.id"
+            >
+              {{ owner.displayName || owner.name }} · {{ owner.shortId }}
+            </option>
+          </select>
+        </label>
         <label
           >聊天壁纸
           <select
@@ -701,8 +807,7 @@ watch(rail, (mode) => {
             max="100"
             :value="ir.wallpaper.opacity ?? 80"
             @input="
-              setWallpaper(
-                wallpaperSource,
+              setWallpaperOpacity(
                 Number(($event.target as HTMLInputElement).value)
               )
             "

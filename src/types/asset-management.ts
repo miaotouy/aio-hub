@@ -157,6 +157,8 @@ export interface Asset {
    * 从而确保输入框中的占位符能够被准确追踪和替换。
    */
   uploadingId?: string;
+  /** Attached automatically for a reference in the chat draft. */
+  inlineOnly?: boolean;
 
   /**
    * 文件的通用类型，用于 UI 快速判断如何展示

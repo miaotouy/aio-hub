@@ -719,6 +719,7 @@ export class BackendToolRuntime {
     const referenceScope =
       owner && mediaScope
         ? {
+            effectiveUserProfileId: mediaScope.effectiveUserProfileId,
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
           }
         : undefined;
@@ -846,9 +847,16 @@ export class BackendToolRuntime {
           executionSettings,
           caller === "vcp" ? "distributed" : "protocol"
         ).args;
-      const companion = companionMethod(input.toolId, input.method, requestArgs);
+      const companion = companionMethod(
+        input.toolId,
+        input.method,
+        requestArgs
+      );
       if (companion && boundary)
-        throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "分布式调用请分别使用已分享的方法");
+        throw new ToolRuntimeError(
+          "METHOD_NOT_ALLOWED",
+          "分布式调用请分别使用已分享的方法"
+        );
       if (companion && policy)
         assertAgentBinding(policy, companion[0], companion[1]);
       const selectedSummary = await this.registry.summarizeRequest(
@@ -1086,11 +1094,16 @@ export class BackendToolRuntime {
                 ) => {
                   await boundary?.authorize();
                   if (!policy) return;
-                  const companion = companionMethod(command.toolId, command.method, args);
+                  const companion = companionMethod(
+                    command.toolId,
+                    command.method,
+                    args
+                  );
                   if (
                     method.approval === "always" ||
                     (isRuleApproved(policy, command.toolId, command.method) &&
-                      (!companion || isRuleApproved(policy, companion[0], companion[1])))
+                      (!companion ||
+                        isRuleApproved(policy, companion[0], companion[1])))
                   )
                     return;
                   const tool = this.registry

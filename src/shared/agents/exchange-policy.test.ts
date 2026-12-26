@@ -6,6 +6,7 @@ import {
   createAgentPackage,
   createLegacyAgentPackage,
   portableAgent,
+  rewriteAgentAssetReferences,
 } from "./exchange-policy";
 import { migrateAgentSchema } from "./agent-schema";
 import { importModuleConfig } from "./module-contributions";
@@ -144,4 +145,31 @@ it("round-trips display choices through current and legacy packages", () => {
         : { tool: collapsed ? "collapsed" : "expanded" }
     );
   }
+});
+
+it("remaps short-code library refs in packages and keeps relative paths intact", () => {
+  const external = "aio-asset://m7k3p9xa/冬装/常服";
+  const relative = "aio-asset:/冬装/常服";
+  const profile = { id: "profile:portrait", shortId: "m7k3p9xa", name: "User" };
+  const source = {
+    id: "agent-a",
+    name: "A",
+    modelId: "m",
+    profileId: "p",
+    createdAt: "",
+    description: `<img src="${external}"> ![常服](${relative})`,
+  } satisfies ChatAgent;
+  const contents = portableAgent(source, [profile]);
+  expect(contents.assetDependencies).toEqual([
+    { agentId: profile.id, shortId: profile.shortId, name: profile.name },
+  ]);
+  expect(() => assertAgentExchange(createAgentPackage(contents))).not.toThrow();
+  rewriteAgentAssetReferences(
+    contents,
+    () => "k7m3x9pa",
+    (binding) => binding
+  );
+  expect(contents.description).toBe(
+    `<img src="aio-asset://k7m3x9pa/冬装/常服"> ![常服](${relative})`
+  );
 });

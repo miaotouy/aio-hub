@@ -9,7 +9,12 @@ import {
   type InjectionKey,
 } from "vue";
 import { useTheme } from "@/composables/useTheme";
-import { resolveAgentAssetRef } from "@/shared/agents/asset-refs";
+import { useLibraryCatalogCache } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import {
+  resolveAgentAssetRef,
+  isAssetReference,
+  parseLibraryAssetRef,
+} from "@/shared/agents/asset-refs";
 import type { ChatAgent } from "@/shared/agents/types";
 import {
   buildAgentAssetUrlSync,
@@ -17,7 +22,11 @@ import {
   getCachedAppDataDir,
 } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { convertFileSrc } from "@/platform/native/core";
-import type { Activity, Placement } from "@/shared/chat/appearance";
+import type {
+  Activity,
+  AppearanceWallpaper,
+  Placement,
+} from "@/shared/chat/appearance";
 import { builtinByUrl } from "@/utils/builtinWallpapers";
 import { builtinImages } from "./presets";
 import type { AppearanceIR } from "./compile";
@@ -64,7 +73,31 @@ export function provideAppearance(session: AppearanceSession) {
       .catch(() => {
         /* 资产缓存已记录错误 */
       });
-  function resolve(ref: string) {
+  const catalogs = useLibraryCatalogCache();
+  const external = shallowRef(new Map<string, ChatAgent | null>());
+  const requested = new Set<string>();
+  watchEffect(() => {
+    void catalogs.revision.value;
+    requested.clear();
+    external.value = new Map();
+  });
+  function externalOwner(code: string, id?: string) {
+    const key = id ? "id:" + id : code;
+    const owner = external.value.get(key);
+    if (owner !== undefined || requested.has(key)) return owner;
+    requested.add(key);
+    const version = catalogs.revision.value;
+    void catalogs.owners().then(async (owners) => {
+      const found = owners.filter((o) =>
+        id ? o.id === id : o.shortId === code
+      );
+      const result =
+        found.length === 1 ? await catalogs.catalog(found[0].id) : null;
+      if (catalogs.revision.value === version)
+        external.value = new Map(external.value).set(key, result);
+    });
+  }
+  function resolve(ref: string, binding?: AppearanceWallpaper["binding"]) {
     if (!ref || typeof ref !== "string") return;
     if (Object.hasOwn(builtinImages, ref)) return builtinImages[ref].url;
     const filename =
@@ -73,18 +106,27 @@ export function provideAppearance(session: AppearanceSession) {
       )?.[1];
     if (filename && directory.value)
       return convertFileSrc(`${directory.value}/chat-appearance/${filename}`);
-    const agent = session.agent();
-    if (!agent || !ref.startsWith("agent-asset://")) return;
-    const asset = resolveAgentAssetRef(ref, agent);
+    if (!isAssetReference(ref)) return;
+    const code = parseLibraryAssetRef(ref)?.namespace;
+    const local = session.agent();
+    const agent = binding
+      ? externalOwner("", binding.agentId)
+      : code && code !== "self" && code !== local?.shortId
+        ? externalOwner(code)
+        : local;
+    if (!agent) return;
+    const asset = binding
+      ? agent.assets?.find((entry) => entry.entryId === binding.entryId)
+      : resolveAgentAssetRef(ref, agent);
     if (asset?.type !== "image") return;
     if (!directory.value && !asset.path.startsWith("/agent-presets/")) return;
     return buildAgentAssetUrlSync(asset, agent) ?? undefined;
   }
   const wallpaper = computed(() => {
-    const { source, opacity } = session.ir.value.wallpaper;
+    const { source, opacity, binding } = session.ir.value.wallpaper;
     if (source === "global" || source === "solid" || source === "snow")
       return { kind: source } as const;
-    const url = builtinByUrl.get(source)?.url ?? resolve(source);
+    const url = builtinByUrl.get(source)?.url ?? resolve(source, binding);
     if (!url) return { kind: "global" } as const;
     return {
       kind: "image",

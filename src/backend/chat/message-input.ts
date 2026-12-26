@@ -1,5 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  bindMessageAssets,
+  messageAssetPattern,
+} from "../../shared/agents/asset-bindings";
+import { loadAssetLibraries } from "../../shared/agents/asset-refs";
+import { profileLibrary } from "../../shared/agents/library";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatMessageInput } from "../../shared/runtime/chat-generation";
 import type { ChatPipelineScope } from "./pipeline-runtime";
@@ -67,6 +73,18 @@ export async function prepareMessageInput(
         }
       : {},
   });
+  const refs = profile && content.match(messageAssetPattern);
+  if (profile && refs) {
+    const viewer = await pipeline.getAssetOwner(profileLibrary(profile.id));
+    if (viewer) {
+      const external = await loadAssetLibraries(
+        viewer,
+        pipeline.getAssetOwner,
+        refs
+      );
+      bindMessageAssets(user, viewer, undefined, external);
+    }
+  }
   if (attachments.length) user.attachments = attachments;
   if (input.virtualAttachments?.length)
     user.virtualAttachments = structuredClone(input.virtualAttachments);

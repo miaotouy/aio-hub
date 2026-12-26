@@ -432,6 +432,7 @@ export async function executeSingleNode(
   throwIfCancelled();
   const messages = pipelineContext.messages;
   const mediaScope = {
+    effectiveUserProfileId: effectiveUserProfile?.id ?? null,
     referenceMediaAssetIds: collectMediaReferenceIds(messages),
   };
 
@@ -568,16 +569,18 @@ export async function executeSingleNode(
     const marker = "[[VCPToolUse=Forbidden]]";
     const first = messagesForRequest[0];
     if (first?.role === "system") {
-      first.content = typeof first.content === "string"
-        ? first.content + marker
-        : [...first.content, { type: "text", text: marker }];
+      first.content =
+        typeof first.content === "string"
+          ? first.content + marker
+          : [...first.content, { type: "text", text: marker }];
     } else messagesForRequest.unshift({ role: "system", content: marker });
   }
   const maxRetries = ports.getSettings().requestSettings.maxRetries;
   const retryBudget = params.retryBudget ?? { limit: maxRetries, used: 0 };
-  const replyObserver = params.splitVcpResponses && !params.replyOnly
-    ? new ToolReplyObserver()
-    : undefined;
+  const replyObserver =
+    params.splitVcpResponses && !params.replyOnly
+      ? new ToolReplyObserver()
+      : undefined;
   const retryInterval = ports.getSettings().requestSettings.retryInterval;
   const retryMode = ports.getSettings().requestSettings.retryMode;
 
@@ -588,8 +591,12 @@ export async function executeSingleNode(
   const { isStreaming, splitVcpResponses: splitEnabled } =
     ports.getSettings().uiPreferences;
   const splitVcpResponses =
-    params.splitVcpResponses && !params.replyOnly && splitEnabled && isStreaming;
-  const observeVcp = params.splitVcpResponses && !params.replyOnly && isStreaming;
+    params.splitVcpResponses &&
+    !params.replyOnly &&
+    splitEnabled &&
+    isStreaming;
+  const observeVcp =
+    params.splitVcpResponses && !params.replyOnly && isStreaming;
   const assembled = pipelineContext.sharedData.get("assembledInputUsage");
   const meter =
     assembled && ports.reportContextUsage
@@ -604,7 +611,8 @@ export async function executeSingleNode(
   }
   const segmenter = splitVcpResponses ? new VcpStreamSegmenter() : undefined;
   const hosted =
-    !params.replyOnly && params.toolDelivery?.hostedVcpCalls &&
+    !params.replyOnly &&
+    params.toolDelivery?.hostedVcpCalls &&
     ports.getSettings().uiPreferences.isStreaming
       ? new HostedVcpObserver()
       : undefined;

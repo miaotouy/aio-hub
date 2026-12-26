@@ -1,6 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onScopeDispose } from "vue";
 import { Grid2X2, ImagePlus, RefreshCw, Search, ZoomIn } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
 import { showOpenDialog } from "@/platform/modules/dialog";
@@ -18,7 +18,11 @@ import {
   imageFilters,
   importMaterials,
   listMaterials,
-  removeMaterial,
+  removeMaterials,
+  openLibraryTrash,
+  listenImageLibraryChanges,
+  processTrash,
+  ownerId,
   type Library,
   type Material,
 } from "@/services/imageLibrary";
@@ -110,7 +114,10 @@ const shown = computed(() => {
   }
   const term = query.value.trim().toLowerCase();
   return items.value.filter((image) =>
-    (image.name + " " + (image.group ?? "")).toLowerCase().includes(term)
+    [image.handle || image.name, image.group, image.description]
+      .join(" ")
+      .toLowerCase()
+      .includes(term)
   );
 });
 watch([query, selectedOnly], () => grid.value?.scrollTo(0, 0));
@@ -122,6 +129,31 @@ watch(
 );
 watch(sheetSource, (source) => {
   if (!source) void refresh();
+});
+const removed = ref<{ id: string; library: string }>();
+async function undoRemoval() {
+  const batch = removed.value;
+  if (!batch || busy.value) return;
+  busy.value = true;
+  try {
+    const result = await processTrash(batch);
+    if (result.remaining) openLibraryTrash(batch.library, batch.id);
+    if (result.errors.length) customMessage.warning(result.errors[0].reason);
+    removed.value = undefined;
+    await refresh();
+  } catch (error) {
+    errors.error(error, "请在最近删除中查看素材状态");
+  } finally {
+    busy.value = false;
+  }
+}
+const changes = listenImageLibraryChanges(() => {
+  if (!busy.value) void refresh();
+}).catch((error) => errors.handle(error, { showToUser: false }));
+onScopeDispose(() => {
+  void changes.then((stop) => {
+    if (typeof stop === "function") stop();
+  });
 });
 let revision = 0;
 async function refresh() {
@@ -239,7 +271,12 @@ async function manage(action: "add" | "remove" | "attach") {
         "移除素材",
         { lockScroll: false, type: "warning" }
       );
-      for (const path of paths) await removeMaterial(target, path);
+      const result = await removeMaterials(
+        target,
+        items.value.filter((image) => paths.includes(image.path))
+      );
+      if (result?.trash)
+        removed.value = { id: result.trash.batch_id, library: ownerId(target) };
     }
     await refresh();
   } catch (error) {
@@ -370,7 +407,7 @@ async function manage(action: "add" | "remove" | "attach") {
                   >{{ sourceNames[selection.get(image.path)!.source] }} / </span
                 ><span v-else-if="image.group" class="group"
                   >{{ image.group }} / </span
-                >{{ image.name }}
+                >{{ image.handle || image.name }}
               </span>
             </label>
             <button
@@ -392,6 +429,21 @@ async function manage(action: "add" | "remove" | "attach") {
     </template>
     <template #footer>
       <div class="selection">
+        <el-button
+          v-if="owner"
+          link
+          :disabled="busy"
+          @click="openLibraryTrash(ownerId(owner))"
+          >最近删除</el-button
+        >
+        <el-button
+          v-if="owner && removed?.library === ownerId(owner)"
+          link
+          type="primary"
+          :disabled="busy"
+          @click="undoRemoval"
+          >撤销移除</el-button
+        >
         <span v-if="managedProfile && !selected.length" class="asset-hint">
           选中一张图片可设为默认立绘。导入和移除图片即时生效。
         </span>

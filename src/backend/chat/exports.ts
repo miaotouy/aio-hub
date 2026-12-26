@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
-import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
+import {
+  createExportAssetResolver,
+  messageAssetOwnerId,
+} from "../../shared/agents/asset-bindings";
+import { hasAssetReference } from "../../shared/agents/asset-refs";
 import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import {
@@ -219,13 +223,13 @@ export class SessionExports {
       context.signal.throwIfAborted();
       const authors = new Map<string, ChatAgent | null>();
       for (const node of Object.values(saved.detail.nodes)) {
-        const id = node.metadata?.agentId;
+        const id = messageAssetOwnerId(node.metadata, node.role);
         if (
           !this.getAgent ||
           !id ||
           authors.has(id) ||
           (!node.metadata?.assetBindings &&
-            !node.content.some((p) => p.text.includes("agent-asset://")))
+            !node.content.some((part) => hasAssetReference(part.text)))
         )
           continue;
         context.signal.throwIfAborted();

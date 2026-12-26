@@ -1,9 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import {
-  imageParamError,
-  resolveModelExecution,
-} from "@aiohub/llm-core";
+import { imageParamError, resolveModelExecution } from "@aiohub/llm-core";
 import { imageParamProtocol } from "../../llm-apis/adapters/openai/image-params";
 import {
   DEFAULT_MEDIA_TIMEOUT,
@@ -11,7 +8,7 @@ import {
 } from "../../llm-apis/types";
 import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
-import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import {
   imageBackgroundRule,
   imageTransparency,
@@ -102,7 +99,7 @@ function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
   if (
     typeof id !== "string" ||
     !id.trim() ||
-    id.startsWith(AGENT_ASSET_PROTOCOL) ||
+    isAssetReference(id) ||
     id.startsWith("agent-asset-entry://")
   )
     throw new ToolRuntimeError(
@@ -182,11 +179,7 @@ async function prepareReferenceImages(
   const sources = value.map((item, index) => {
     const position = referencePosition(field, index);
     if (!mixed) return chatImage(item, position, context);
-    if (
-      typeof item === "string" &&
-      item.startsWith(AGENT_ASSET_PROTOCOL) &&
-      item.length > AGENT_ASSET_PROTOCOL.length
-    )
+    if (typeof item === "string" && isAssetReference(item))
       return { id: item, position, agent: true };
     if (
       item &&
@@ -509,7 +502,8 @@ function buildMethods(
       metadata: {
         name: "get_model_parameters",
         displayName: "查询模型参数",
-        description: "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
+        description:
+          "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
         agentCallable: true,
         parameters: selectionFields,
         returnType: "object",
@@ -582,7 +576,9 @@ function buildMethods(
         );
         for (const field of [...acceptedImageInputs, ...parameters]) {
           if (args[field.name] !== undefined) {
-            const group = acceptedImageInputs.includes(field) ? "inputs" : "params";
+            const group = acceptedImageInputs.includes(field)
+              ? "inputs"
+              : "params";
             throw new ToolRuntimeError(
               "INVALID_ARGUMENTS",
               `请把 ${field.name} 放入 ${group}.${field.name}`

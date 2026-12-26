@@ -4,6 +4,7 @@ export type InputToolbarActionId =
   | "streaming"
   | "macro"
   | "attachment"
+  | "stickers"
   | "text-attachment"
   | "knowledge"
   | "sessions"
@@ -35,12 +36,13 @@ export type InputToolbarStatusId =
 
 /**
  * 布局版本。
+ * v5：在附件后加入表情入口。
  * v4：默认将输入 Token 放在上下文 Token 左侧，旧版默认布局随之更新。
  * v3：旧布局补入思考强度快捷控件。
  * v2：聊天搜索与 Agent 参数从聊天区头部迁入输入框工具栏，
  * 升级时把这两个入口补进旧版已保存的固定动作列表。
  */
-export const INPUT_TOOLBAR_LAYOUT_VERSION = 4;
+export const INPUT_TOOLBAR_LAYOUT_VERSION = 5;
 
 /** Layout preferences for input actions, statuses and quick actions. */
 export interface InputToolbarLayout {

@@ -99,6 +99,7 @@
 </template>
 
 <script setup lang="ts">
+import { isAssetReference } from "@/shared/agents/asset-refs";
 import {
   computed,
   inject,
@@ -517,7 +518,7 @@ const missingImageHtml = computed(() => {
   if (
     props.tagName.toLowerCase() !== "img" ||
     typeof attrs.src !== "string" ||
-    !attrs.src.startsWith("agent-asset://")
+    !isAssetReference(attrs.src)
   ) {
     return "";
   }

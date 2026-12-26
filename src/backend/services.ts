@@ -25,6 +25,8 @@ import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
 import { enableQueryFiles } from "./tools/query-files";
+import { ImageLibraries } from "./agents/image-libraries";
+import { isImageLibrary } from "../shared/agents/library";
 import { createAgentAssetTool } from "./agents/asset-library";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -285,6 +287,7 @@ export class BackendServices {
   readonly chatTools: ChatToolCycleRuntime;
   readonly visualPreviews: VisualPreviews;
   private canvasFiles?: CanvasFiles;
+  readonly imageLibraries: ImageLibraries;
   readonly userProfiles: UserProfileRepository;
   readonly quickActions: QuickActionRepository;
   readonly agents: AgentRepository;
@@ -451,7 +454,7 @@ export class BackendServices {
       async () => (await this.fileSettings.read()).config
     ));
     const sessions = (this.sessions = new SessionRepository(root, (id) =>
-      this.agents.get(id)
+      this.imageLibraries.viewer(id)
     ));
     const quickActions = (this.quickActions = new QuickActionRepository(
       root,
@@ -464,6 +467,13 @@ export class BackendServices {
     const agents = (this.agents = new AgentRepository(
       root,
       publishAgentsChanged
+    ));
+    const libraries = (this.imageLibraries = new ImageLibraries(
+      root,
+      agents,
+      this.userProfiles,
+      publishUserProfilesChanged,
+      agentAssetPorts ? (file) => agentAssetPorts.trashItem(file) : undefined
     ));
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
@@ -716,15 +726,21 @@ export class BackendServices {
       const privateAssets = new AgentPrivateAssets(
         root,
         agentAssetPorts,
-        replacementJournals
+        replacementJournals,
+        (id) => agents.heldFiles(id)
       );
       await startupTiming.measure("agentAssetStaging", () =>
         privateAssets.initializeInputs()
       );
-      const images = createAgentImageAccess(
-        (id) => agents.get(id),
-        privateAssets
-      );
+      libraries.start();
+      const images = createAgentImageAccess((id) => libraries.viewer(id), {
+        readImage: (id, entry, signal) =>
+          (isImageLibrary(id) ? libraries : privateAssets).readImage(
+            id,
+            entry,
+            signal
+          ),
+      });
       const readWorkspaceImage = workspaceImageReader(
         root,
         loadPolicy ?? (async () => (await this.fileSettings.read()).config)
@@ -807,7 +823,12 @@ export class BackendServices {
       repositoryArchives.registerFileScope((action) =>
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
-      const imports = new AgentImports(agents, privateAssets, importWorldbooks);
+      const imports = new AgentImports(
+        agents,
+        privateAssets,
+        importWorldbooks,
+        () => libraries.identities()
+      );
       const chatOutputs = new ChatOutputFiles(root, sessions);
       await startupTiming.measure("chatOutputStaging", () =>
         chatOutputs.initializeInputs()
@@ -815,7 +836,7 @@ export class BackendServices {
       const processExecution = new ProcessExecutionService();
       const definitions = [
         new BranchExports(root, sessions, {
-          getAgent: (id) => this.agents.get(id),
+          getAgent: (id) => libraries.viewer(id),
           getUser: (id) => this.userProfiles.get(id),
           profiles: readExportProfiles,
           preview: (command, signal) => {
@@ -836,7 +857,7 @@ export class BackendServices {
           },
         }).tool(),
         new SessionExports(root, sessions, readExportProfiles, (id) =>
-          this.agents.get(id)
+          libraries.viewer(id)
         ).tool(),
         chatOutputs.tool(),
         new SessionTransfers(
@@ -883,6 +904,7 @@ export class BackendServices {
         assetDescriptions.tool(),
         enableQueryFiles(
           createAgentAssetTool({
+            libraries,
             readWorkspaceImage,
             agents,
             assets: privateAssets,
@@ -932,7 +954,9 @@ export class BackendServices {
             (async () => {
               throw Error("世界书服务暂未就绪，请稍后重试");
             }),
-          nativeRuntimeRoot ?? root
+          nativeRuntimeRoot ?? root,
+          undefined,
+          () => libraries.identities()
         ).tool(),
         createProcessTool(root, replacementJournals, processExecution),
         enableQueryFiles(createDistilleryTool(distilleryExecution), registry),
@@ -2119,6 +2143,7 @@ export class BackendServices {
       () => this.fileReplacements?.close(),
       () => this.sessions.close(),
       () => this.quickActions.close(),
+      () => this.imageLibraries.close(),
       () => this.userProfiles.close(),
       () => this.fileSettings.close(),
       () => this.vcpSettings.shutdown(),

@@ -33,6 +33,7 @@ export const agentFields = {
   id: "local",
   shortId: "local",
   assetLibraries: "local",
+  assetListLibraries: "local",
   repositoryRevision: "local",
   presetOrigin: "local",
   createdAt: "local",
@@ -123,7 +124,7 @@ export function rewriteAgentAssetReferences(
 ) {
   const address = (ref: string, binding?: AssetBinding) =>
     ref.replace(
-      /^(agent-asset:\/\/)([^/]+)(\/[^/]+\/[^/]+)$/,
+      /^(agent-asset:\/\/|aio-asset:\/\/)([^/]+)(\/[^/]+\/[^/]+)$/,
       (_, protocol, owner, tail) => {
         const decoded = parseQualifiedAssetNamespace(owner)
           ? owner

@@ -24,7 +24,17 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import IconPresetSelector from "@/components/common/IconPresetSelector.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import { PRESET_ICONS } from "@/config/preset-icons";
-import { Star, Upload, RotateCcw, Clock, X, Copy } from "lucide-vue-next";
+import DropZone from "@/components/common/DropZone.vue";
+import {
+  ChevronDown,
+  TextCursorInput,
+  Star,
+  Upload,
+  RotateCcw,
+  Clock,
+  X,
+  Copy,
+} from "lucide-vue-next";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { LOBE_ICONS_MAP, LOCAL_ICONS_MAP } from "@/config/preset-icons";
 import { acquireBlobUrl } from "@/utils/avatarImageCache";
@@ -55,6 +65,10 @@ function isLikelyFilename(icon: string): boolean {
 
 interface Props {
   modelValue: string;
+  /** 将头像与输入控件并排，适用于档案标题等紧凑布局。 */
+  compact?: boolean;
+  /** 大头像与下拉菜单；额外来源由 menu 插槽提供。 */
+  menu?: boolean;
   /** 用于上传专属头像，必须提供才能使用上传功能 */
   entityId?: string;
   /** 历史头像列表（由父组件传入，数据驱动） */
@@ -114,11 +128,19 @@ const { width: containerWidth } = useElementSize(containerRef);
 const { width: controlsContainerWidth } = useElementSize(controlsContainerRef);
 
 // 控制整体布局 (横向/纵向)
-const isCompact = computed(() => containerWidth.value < 500);
-const avatarSize = computed(() => (isCompact.value ? 100 : 128));
+const shouldStackPreview = computed(
+  () => !props.compact && containerWidth.value < 500
+);
+const avatarSize = computed(() => {
+  if (props.menu) return 160;
+  if (props.compact) return 40;
+  return shouldStackPreview.value ? 100 : 128;
+});
 
 // 单独控制按钮组是否换行
-const shouldWrapButtons = computed(() => controlsContainerWidth.value < 560);
+const shouldWrapButtons = computed(
+  () => controlsContainerWidth.value < (props.compact ? 205 : 560)
+);
 
 // 复用按钮组模板
 const [DefineActionButtons, ReuseActionButtons] = createReusableTemplate();
@@ -128,6 +150,8 @@ const showPresetIconDialog = ref(false);
 
 // 历史头像对话框
 const showHistoryDialog = ref(false);
+const pathVisible = ref(false);
+const avatarExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"];
 
 // 图像上传中状态
 const isUploadingImage = ref(false);
@@ -273,18 +297,20 @@ function selectUploadedAvatar(filename: string) {
 }
 
 // 上传自定义图像
-const uploadCustomImage = async () => {
+const uploadCustomImage = async (path?: string) => {
   const draft = props.fileDraft;
   try {
-    const selectedPath = await showOpenDialog({
-      multiple: false,
-      filters: [
-        {
-          name: "图像文件",
-          extensions: ["png", "jpg", "jpeg", "gif", "svg", "webp", "ico"],
-        },
-      ],
-    });
+    const selectedPath =
+      path ??
+      (await showOpenDialog({
+        multiple: false,
+        filters: [
+          {
+            name: "图像文件",
+            extensions: avatarExtensions,
+          },
+        ],
+      }));
 
     if (
       !selectedPath ||
@@ -517,7 +543,11 @@ const handleIconClick = async () => {
     <div
       class="avatar-selector-layout"
       ref="containerRef"
-      :class="{ 'is-compact': isCompact }"
+      :class="{
+        'is-stacked': menu || shouldStackPreview,
+        'avatar-menu': menu,
+        'is-dense': compact,
+      }"
     >
       <div class="avatar-preview-container">
         <el-tooltip
@@ -530,15 +560,82 @@ const handleIconClick = async () => {
             :src="resolvedAvatarSrc"
             :alt="nameForFallback"
             :size="avatarSize"
-            shape="square"
+            :shape="menu ? 'circle' : 'square'"
             :radius="8"
             :border="false"
             :class="{ 'clickable-avatar': isImagePath }"
             @click="handleIconClick"
           />
         </el-tooltip>
+        <DropZone
+          v-if="menu && entityId && storageSubdirectory"
+          overlay
+          hide-content
+          file-only
+          show-overlay-on-drag
+          drag-overlay-text="更换头像"
+          :accept="avatarExtensions"
+          :disabled="isUploadingImage || isPastingImage"
+          @drop="(paths: string[]) => paths[0] && uploadCustomImage(paths[0])"
+        />
       </div>
-      <div class="icon-controls-container" ref="controlsContainerRef">
+      <div v-if="menu" class="avatar-actions">
+        <el-dropdown
+          trigger="click"
+          :disabled="isUploadingImage || isPastingImage"
+        >
+          <el-button size="small" :loading="isUploadingImage || isPastingImage"
+            >更换头像<ChevronDown :size="14"
+          /></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <slot name="menu" />
+              <template v-if="entityId && storageSubdirectory">
+                <el-dropdown-item :icon="Upload" @click="uploadCustomImage()"
+                  >上传本地图片</el-dropdown-item
+                >
+                <el-dropdown-item :icon="Copy" @click="pasteImageFromClipboard"
+                  >从剪贴板粘贴</el-dropdown-item
+                >
+              </template>
+              <el-dropdown-item :icon="Star" @click="openPresetIconSelector"
+                >选择预设图标</el-dropdown-item
+              >
+              <el-dropdown-item
+                :icon="TextCursorInput"
+                @click="pathVisible = !pathVisible"
+                >Emoji / 图片路径</el-dropdown-item
+              >
+              <el-dropdown-item divided :icon="RotateCcw" @click="clearIcon"
+                >重置为默认头像</el-dropdown-item
+              >
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button
+          v-if="entityId && storageSubdirectory"
+          size="small"
+          text
+          :icon="Clock"
+          aria-label="历史头像"
+          @click="openHistoryDialog"
+          >历史</el-button
+        >
+        <el-input
+          v-if="pathVisible"
+          aria-label="头像图标或路径"
+          :model-value="modelValue"
+          placeholder="Emoji 或图片路径"
+          @update:model-value="emitIconChange"
+          @keydown.enter.prevent="pathVisible = false"
+        />
+      </div>
+      <div
+        v-else
+        class="icon-controls-container"
+        ref="controlsContainerRef"
+        :class="{ 'wrap-actions': shouldWrapButtons }"
+      >
         <!-- 定义按钮组模板 -->
         <DefineActionButtons>
           <el-button-group
@@ -549,7 +646,10 @@ const handleIconClick = async () => {
               placement="top"
               :show-after="300"
             >
-              <el-button @click="openPresetIconSelector">
+              <el-button
+                aria-label="选择预设图标"
+                @click="openPresetIconSelector"
+              >
                 <el-icon><Star /></el-icon>
               </el-button>
             </el-tooltip>
@@ -562,7 +662,11 @@ const handleIconClick = async () => {
               placement="top"
               :show-after="300"
             >
-              <el-button @click="uploadCustomImage" :loading="isUploadingImage">
+              <el-button
+                aria-label="上传头像"
+                @click="uploadCustomImage()"
+                :loading="isUploadingImage"
+              >
                 <el-icon><Upload /></el-icon>
               </el-button>
             </el-tooltip>
@@ -575,6 +679,7 @@ const handleIconClick = async () => {
               :show-after="300"
             >
               <el-button
+                aria-label="从剪贴板粘贴图片"
                 @click="pasteImageFromClipboard"
                 :loading="isPastingImage"
               >
@@ -589,13 +694,13 @@ const handleIconClick = async () => {
               placement="top"
               :show-after="300"
             >
-              <el-button @click="openHistoryDialog">
+              <el-button aria-label="历史头像" @click="openHistoryDialog">
                 <el-icon><Clock /></el-icon>
               </el-button>
             </el-tooltip>
 
             <el-tooltip content="重置为默认" placement="top" :show-after="300">
-              <el-button @click="clearIcon">
+              <el-button aria-label="重置为默认头像" @click="clearIcon">
                 <el-icon><RotateCcw /></el-icon>
               </el-button>
             </el-tooltip>
@@ -605,21 +710,27 @@ const handleIconClick = async () => {
         <el-input
           :model-value="modelValue"
           @update:model-value="(val: string) => emitIconChange(val)"
-          placeholder="输入 Emoji / 路径 / 上传头像"
+          :placeholder="
+            compact ? 'Emoji 或路径' : '输入 Emoji / 路径 / 上传头像'
+          "
+          aria-label="头像图标或路径"
           class="icon-input"
         >
           <!-- 宽屏模式：显示在 Input 内部 -->
-          <template #append v-if="!shouldWrapButtons">
+          <template #append v-if="!compact && !shouldWrapButtons">
             <ReuseActionButtons />
           </template>
         </el-input>
 
         <!-- 紧凑模式：显示在 Input 下方 -->
-        <div v-if="shouldWrapButtons" class="compact-actions-wrapper">
+        <div
+          v-if="compact || shouldWrapButtons"
+          class="compact-actions-wrapper"
+        >
           <ReuseActionButtons />
         </div>
 
-        <div class="form-hint">
+        <div v-if="!compact" class="form-hint">
           支持 Emoji、预设图标、本地路径引用{{
             entityId && storageSubdirectory ? "、上传或粘贴图片" : ""
           }}。
@@ -720,12 +831,40 @@ const handleIconClick = async () => {
   align-items: flex-start;
 }
 
-.avatar-selector-layout.is-compact {
+.avatar-selector-layout.is-stacked {
   flex-direction: column;
   align-items: center;
 }
 
-.avatar-selector-layout.is-compact .icon-controls-container {
+.avatar-menu {
+  gap: 12px;
+}
+.avatar-menu .avatar-preview-container :deep(.avatar-container) {
+  max-width: var(--profile-avatar-size, 160px);
+  max-height: var(--profile-avatar-size, 160px);
+}
+.avatar-menu .avatar-preview-container {
+  position: relative;
+  display: flex;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--primary-color) 9%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--text-color) 12%, transparent);
+}
+.avatar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.avatar-menu :deep(.avatar-fallback),
+.avatar-menu :deep(.avatar-emoji) {
+  font-size: calc(var(--profile-avatar-size, 160px) * 0.45) !important;
+}
+.avatar-actions .el-button {
+  min-height: 28px;
+}
+.avatar-selector-layout.is-stacked .icon-controls-container {
   width: 100%;
 }
 
@@ -753,6 +892,33 @@ const handleIconClick = async () => {
   flex: 1;
   display: flex;
   flex-direction: column;
+}
+
+.avatar-selector-layout.is-dense {
+  align-items: center;
+  gap: 8px;
+}
+
+.is-dense .icon-controls-container {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.is-dense .icon-controls-container.wrap-actions {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.is-dense .compact-actions-wrapper {
+  margin-top: 0;
+}
+
+.is-dense .compact-actions-wrapper :deep(.el-button) {
+  width: 26px;
+  min-width: 0;
+  padding: 0;
 }
 
 .icon-input {

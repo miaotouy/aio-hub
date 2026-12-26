@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { EditorView } from "@codemirror/view";
-import { redo, undo } from "@codemirror/commands";
+import {
+  cursorCharRight,
+  deleteCharBackward,
+  redo,
+  undo,
+} from "@codemirror/commands";
 import ChatCodeMirrorEditor from "../ChatCodeMirrorEditor.vue";
 
 vi.mock("@/composables/useTheme", () => ({
@@ -39,6 +44,85 @@ let wrapper: ReturnType<typeof mount<typeof ChatCodeMirrorEditor>>;
 afterEach(() => wrapper?.unmount());
 
 describe("chat editor text insertion", () => {
+  it.each(["", "天气"])(
+    "undoes a resolved sticker in place of '%s' in one step",
+    (original) => {
+      const pending = "【file::uploading:preview】";
+      const image = "【file::image】";
+      const value = `今天${original}真好`;
+      wrapper = mount(ChatCodeMirrorEditor, {
+        props: {
+          value: "",
+          placeholderImages: new Map([
+            [
+              "preview",
+              {
+                name: "图片",
+                src: "preview.png",
+                status: "pending" as const,
+                selectedText: original,
+              },
+            ],
+          ]),
+        },
+      });
+      const editor = wrapper.vm;
+      const view = EditorView.findFromDOM(
+        wrapper.get(".cm-editor").element as HTMLElement
+      )!;
+      editor.insertText(value);
+      const end = 2 + original.length;
+      editor.setSelectionRange(2, end);
+      editor.insertText(pending, end, end, true);
+      expect(wrapper.findAll(".cm-chat-image-placeholder")).toHaveLength(1);
+      editor.replaceRange(
+        image,
+        2,
+        end + pending.length,
+        false,
+        original.length
+      );
+      expect(editor.getValue()).toBe(`今天${image}真好`);
+      expect(editor.getSelectionRange().start).toBe(2 + image.length);
+      expect(undo(view)).toBe(true);
+      expect(editor.getValue()).toBe(value);
+      expect(redo(view)).toBe(true);
+      expect(editor.getValue()).toBe(`今天${image}真好`);
+      expect(undo(view)).toBe(true);
+      expect(undo(view)).toBe(true);
+      expect(editor.getValue()).toBe("");
+    }
+  );
+
+  it("moves across an image and removes only the occurrence before the caret", () => {
+    const marker = "【file::test-image】";
+    const body = `甲${marker}，乙${marker}。 \u0060${marker}\u0060 [链接](${marker}) <i title="${marker}">字</i> file://${marker}`;
+    wrapper = mount(ChatCodeMirrorEditor, {
+      props: {
+        value: body,
+        placeholderImages: new Map([
+          ["test-image", { name: "表情", src: "image.png" }],
+        ]),
+      },
+    });
+    const editor = wrapper.vm;
+    const view = EditorView.findFromDOM(
+      wrapper.get(".cm-editor").element as HTMLElement
+    )!;
+    expect(wrapper.findAll(".cm-chat-image-placeholder")).toHaveLength(2);
+    expect(editor.getValue()).toBe(body);
+    editor.setSelectionRange(1, 1);
+    expect(cursorCharRight(view)).toBe(true);
+    expect(editor.getSelectionRange()).toEqual({
+      start: 1 + marker.length,
+      end: 1 + marker.length,
+    });
+    expect(deleteCharBackward(view)).toBe(true);
+    expect(editor.getValue()).toBe(body.replace(marker, ""));
+    expect(undo(view)).toBe(true);
+    expect(editor.getValue()).toBe(body);
+  });
+
   it("keeps the displayed draft while disabled, then allows editing again", async () => {
     wrapper = mount(ChatCodeMirrorEditor, { props: { value: "draft" } });
     const editor = wrapper.vm;

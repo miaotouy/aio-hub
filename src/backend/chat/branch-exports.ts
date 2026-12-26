@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
+import {
+  createExportAssetResolver,
+  messageAssetOwnerId,
+} from "../../shared/agents/asset-bindings";
+import { hasAssetReference } from "../../shared/agents/asset-refs";
 import { ChatContextError } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { randomUUID } from "node:crypto";
@@ -262,19 +266,19 @@ export class BranchExports {
         [
           ...new Set(
             (input.format === "markdown" || input.format === "text"
-              ? path.filter(
-                  (node) =>
-                    (!input.options.useContextPipeline &&
-                      input.options.includeAgentInfo !== false) ||
-                    node.content.some((p) =>
-                      p.text.includes("agent-asset://")
-                    ) ||
-                    node.metadata?.assetBindings
-                )
+              ? path.flatMap((node) => [
+                  ...(!input.options.useContextPipeline &&
+                  input.options.includeAgentInfo !== false
+                    ? [node.metadata?.agentId]
+                    : []),
+                  ...(node.content.some((part) =>
+                    hasAssetReference(part.text)
+                  ) || node.metadata?.assetBindings
+                    ? [messageAssetOwnerId(node.metadata, node.role)]
+                    : []),
+                ])
               : []
-            )
-              .map((n) => n.metadata?.agentId)
-              .filter((id): id is string => !!id)
+            ).filter((id): id is string => !!id)
           ),
         ].map((id) => this.ports.getAgent(id))
       ),

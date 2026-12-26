@@ -34,7 +34,7 @@ import {
 } from "vue";
 import { TriangleAlert, X } from "lucide-vue-next";
 import { useElementSize, useWindowSize } from "@vueuse/core";
-import { invoke } from "@/platform/native/core";
+import { convertFileSrc, invoke } from "@/platform/native/core";
 import { isNativeRuntime } from "@/platform/core/env";
 import { hasQqRichClipboard } from "@/platform/native/clipboard";
 import { getCurrentWindow, currentMonitor } from "@/platform/native/window";
@@ -63,6 +63,12 @@ import CharacterCardIntake from "./CharacterCardIntake.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
 import BranchQueueDock from "./BranchQueueDock.vue";
 import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
+import { assetManagerEngine } from "@/composables/useAssetManager";
+import {
+  useMaterialOwners,
+  type ChatMaterial,
+} from "../materials/chatMaterials";
+import type { PlaceholderImage } from "./imagePlaceholderWidgets";
 
 // Composables
 import { useMessageInputResize } from "../../composables/input/useMessageInputResize";
@@ -208,6 +214,104 @@ let inputUnmounted = false;
 // 使用全局输入管理器
 const inputManager = useChatInputManager();
 const inputText = inputManager.inputText;
+const { profile: materialProfile } = useMaterialOwners();
+let stickerSelection: { start: number; end: number } | undefined;
+watch(
+  () => activePanel.value?.id,
+  () => {
+    stickerSelection = undefined;
+  },
+  { flush: "sync" }
+);
+const assetBasePath = ref("");
+const imageAttachments = computed(() =>
+  inputManager.attachments.value.filter((asset) => asset.type === "image")
+);
+watch(
+  () => imageAttachments.value.some((asset) => !asset.originalPath),
+  async (needsBasePath) => {
+    if (!needsBasePath || assetBasePath.value) return;
+    try {
+      assetBasePath.value = await assetManagerEngine.getAssetBasePath();
+    } catch (error) {
+      errorHandler.handle(error, { showToUser: false });
+    }
+  },
+  { immediate: true }
+);
+const placeholderImages = computed(() => {
+  const images = new Map<string, PlaceholderImage>();
+  for (const asset of imageAttachments.value) {
+    const status: PlaceholderImage["status"] =
+      asset.importStatus === "error"
+        ? "error"
+        : asset.importStatus === "pending" || asset.importStatus === "importing"
+          ? "pending"
+          : undefined;
+    const src = asset.originalPath
+      ? asset.originalPath.startsWith("blob:")
+        ? asset.originalPath
+        : convertFileSrc(asset.originalPath)
+      : assetBasePath.value
+        ? assetManagerEngine.convertToAssetProtocol(
+            asset.thumbnailPath || asset.path,
+            assetBasePath.value
+          )
+        : "";
+    const previewSrc =
+      asset.thumbnailPath && assetBasePath.value
+        ? assetManagerEngine.convertToAssetProtocol(
+            asset.path,
+            assetBasePath.value
+          )
+        : src;
+    const image = { name: asset.name, src, previewSrc, status };
+    images.set(asset.id, image);
+    if (asset.uploadingId) images.set(asset.uploadingId, image);
+  }
+  for (const [id, image] of inputManager.pendingInlineImages.value)
+    images.set(id, { ...image, status: "pending" });
+  return images;
+});
+
+function saveStickerSelection() {
+  stickerSelection = textareaRef.value?.getSelectionRange();
+}
+function dismissStickers() {
+  stickerSelection = undefined;
+  panel.close();
+}
+function closeStickers() {
+  dismissStickers();
+  textareaRef.value?.focus();
+}
+function handleStickerEscape(event: KeyboardEvent) {
+  if (event.isComposing || activePanel.value?.id !== "stickers") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeStickers();
+}
+async function selectSticker(image: ChatMaterial) {
+  const editor = textareaRef.value;
+  if (!editor || props.disabled) return "当前无法插入表情";
+  const selection = stickerSelection ?? editor.getSelectionRange();
+  stickerSelection = undefined;
+  return inputManager.insertInlineImage(
+    image,
+    (text, pending) => {
+      // 预览标记先放在选区末尾，导入成功后再替换原文。
+      editor.insertText(
+        text,
+        pending ? selection.end : selection.start,
+        selection.end,
+        pending
+      );
+      inputText.value = editor.getValue();
+      editor.focus();
+    },
+    editor.getValue().slice(selection.start, selection.end)
+  );
+}
 const hasExtraContent = computed(
   () =>
     !!inputManager.knowledgeReference.value ||
@@ -300,6 +404,20 @@ const {
 });
 
 const { currentAgentId } = useLlmChatUiState();
+watch(
+  [
+    currentAgentId,
+    () => materialProfile.value?.id,
+    () => chatStore.currentSessionId,
+    inputManager.activeSessionId,
+  ],
+  () => {
+    stickerSelection = undefined;
+    inputManager.cancelInlineImageImports();
+    if (activePanel.value?.id === "stickers") panel.close();
+  },
+  { flush: "sync" }
+);
 const toolPromptDismissed = ref(false);
 watch([currentAgentId, () => chatStore.currentSessionId], () => {
   toolPromptDismissed.value = false;
@@ -541,6 +659,7 @@ const updateDetachedWindowSize = async (
 };
 onBeforeUnmount(() => {
   inputUnmounted = true;
+  inputManager.cancelInlineImageImports();
   panel.close();
 });
 // 监听菜单状态变化
@@ -728,6 +847,7 @@ const handleDragStart = (e: MouseEvent) => {
       { 'detached-mode': isDetached, 'dragging-over': isDraggingOver },
     ]"
     @mousedown="handleBackgroundDrag"
+    @keydown.esc.capture="handleStickerEscape"
     @paste.capture="handleQqImagePaste"
   >
     <div v-if="showToolPromptHint" class="tool-prompt-hint" role="status">
@@ -787,7 +907,9 @@ const handleDragStart = (e: MouseEvent) => {
         :panel="activePanel"
         :content-id="panel.contentId"
         :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
-        @close="panel.close(true)"
+        @close="
+          activePanel?.id === 'stickers' ? closeStickers() : panel.close(true)
+        "
       >
         <component
           :is="activePanel.component"
@@ -861,12 +983,18 @@ const handleDragStart = (e: MouseEvent) => {
           class="chat-input-editor"
           ref="textareaRef"
           v-model:value="inputText"
+          v-bind="
+            settings.uiPreferences.useNativeTextarea
+              ? {}
+              : { placeholderImages }
+          "
           :disabled="disabled"
           :placeholder="placeholderText"
           :height="editorHeight"
           :max-height="editorMaxHeight"
           :send-key="settings.shortcuts.send"
           :is-detached="props.isDetached"
+          @click="activePanel?.id === 'stickers' && dismissStickers()"
           @submit="inputStore.handleSend()"
           @paste="inputStore.handlePaste"
         />
@@ -903,6 +1031,9 @@ const handleDragStart = (e: MouseEvent) => {
           :translation-enabled="settings.translation.enabled"
           :is-compressing="inputStore.isCompressing"
           :is-input-height-locked="isCustomHeightLocked"
+          :select-sticker="selectSticker"
+          :save-sticker-selection="saveStickerSelection"
+          :close-stickers="closeStickers"
           @new-text-attachment="textAttachmentsRef?.openNew()"
           @toggle-streaming="toggleStreaming"
           @toggle-expand="toggleExpand"

@@ -1,13 +1,24 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from "vitest";
-import { resolveMessageAsset } from "./asset-bindings";
+import {
+  bindMessageAssets,
+  exportMessageAssets,
+  exportedAssetOwnerIds,
+  resolveExportedAssets,
+  resolveMessageAsset,
+} from "./asset-bindings";
+import type { ChatMessageNode } from "../chat/types/message";
+import { textMessageParts } from "../chat/message-parts";
 import type { AgentAsset } from "./types";
 import {
   type AssetViewer,
   buildAgentAssetRef,
+  buildLibraryAssetRef,
   ensureAgentAssetEntryIds,
+  parseLibraryAssetRef,
   resolveAgentAssetRef,
+  resolveOwnedAssetRef,
 } from "./asset-refs";
 
 function image(id: string, group = "scenes"): AgentAsset {
@@ -30,6 +41,111 @@ it("round-trips literal slashes, percent escapes and Markdown boundaries in a re
   const ref = buildAgentAssetRef(asset, agent);
   expect(ref).toBe("agent-asset://self/a%2Fb/雨夜.v2%2F1%20%28%252F%29%23");
   expect(resolveAgentAssetRef(ref, agent)).toBe(asset);
+});
+
+it("round-trips relative and short-code paths and matches only the original group and handle", () => {
+  const asset = image("雨夜.v2/1 (%2F)#", "a/b");
+  const owner = {
+    id: "profile:a",
+    shortId: "m7k3p9xa",
+    assetGroups,
+    assets: [asset],
+  };
+  const ref = buildLibraryAssetRef(asset, owner);
+  expect(ref).toBe("aio-asset:/a%2Fb/雨夜.v2%2F1%20%28%252F%29%23");
+  expect(parseLibraryAssetRef(new URL(ref).href)).toEqual({
+    namespace: "self",
+    group: "a/b",
+    handle: asset.id,
+  });
+  expect(resolveOwnedAssetRef(ref, owner, [])).toEqual({ owner, asset });
+  expect(
+    resolveOwnedAssetRef("aio-asset:/a%2Fb/portrait.webp", owner, [], "message")
+  ).toBeUndefined();
+  expect(
+    resolveOwnedAssetRef("aio-asset://a%2Fb/雨夜", owner, [])
+  ).toBeUndefined();
+
+  const viewer: AssetViewer = {
+    id: "agent-a",
+    assetLibraries: [{ agentId: owner.id, groupIds: ["a/b"] }],
+  };
+  const external = buildLibraryAssetRef(asset, owner, owner.shortId);
+  expect(resolveOwnedAssetRef(external, viewer, [owner])).toEqual({
+    owner,
+    asset,
+  });
+  expect(
+    resolveOwnedAssetRef<AssetViewer>(external, { id: viewer.id }, [owner])
+  ).toBeUndefined();
+  expect(
+    resolveOwnedAssetRef(external, viewer, [owner, { ...owner, id: "public:" }])
+  ).toBeUndefined();
+});
+
+it.each(["agent-asset://self/scenes/歪头", "aio-asset:/scenes/歪头"])(
+  "keeps a user-role greeting bound to the authoring agent after a rename (%s)",
+  (ref) => {
+    const content = `![歪头](${ref})`;
+    const node: ChatMessageNode = {
+      id: "greeting",
+      parentId: null,
+      childrenIds: [],
+      role: "user",
+      status: "complete",
+      timestamp: "",
+      content: textMessageParts(content),
+      metadata: { isGreeting: true, agentId: "author", userProfileId: "other" },
+    };
+    const asset = { ...image("歪头"), entryId: "original" };
+    const agent = { id: "author", assetGroups, assets: [asset] };
+    bindMessageAssets(node, agent);
+    asset.id = "侧头";
+    expect(
+      exportMessageAssets(
+        content,
+        node.metadata,
+        (id) => (id === agent.id ? agent : undefined),
+        node.role
+      )
+    ).toBe("![歪头](agent-asset-entry://author/original)");
+  }
+);
+
+it("binds and exports User images using the profile captured on the message", () => {
+  const ref = "aio-asset:/scenes/歪头";
+  const content = `![歪头](${ref})`;
+  const node = {
+    id: "msg",
+    parentId: null,
+    childrenIds: [],
+    role: "user",
+    status: "complete",
+    timestamp: "",
+    content: textMessageParts(content),
+    metadata: { agentId: "agent-a", userProfileId: "original" },
+  } satisfies ChatMessageNode;
+  const asset = { ...image("歪头"), entryId: "entry-original" };
+  const profile = { id: "profile:original", assetGroups, assets: [asset] };
+  bindMessageAssets(node, profile);
+  expect(node).toHaveProperty(["metadata", "assetBindings", ref], {
+    agentId: "profile:original",
+    entryId: "entry-original",
+  });
+  asset.id = "侧头";
+  const exported = exportMessageAssets(
+    content,
+    node.metadata,
+    (id) => (id === profile.id ? profile : undefined),
+    node.role
+  );
+  expect(exported).toBe(
+    "![歪头](agent-asset-entry://profile%3Aoriginal/entry-original)"
+  );
+  expect([...exportedAssetOwnerIds(exported)]).toEqual(["profile:original"]);
+  expect(resolveExportedAssets(exported, (id, entry) => `${id}/${entry}`)).toBe(
+    "![歪头](profile:original/entry-original)"
+  );
 });
 
 it("keeps self refs strict and prefers a complete handle before a known suffix", () => {

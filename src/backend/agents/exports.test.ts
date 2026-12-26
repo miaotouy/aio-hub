@@ -13,6 +13,14 @@ import {
   AGENT_EXPORT_TOOL,
   type AgentExportCommand,
 } from "../../shared/runtime/agent-exports";
+import { AGENT_ASSET_INPUT_DIRECTORY } from "../../shared/runtime/agent-assets";
+import {
+  AGENT_IMPORT_TOOL,
+  type AgentImportResult,
+} from "../../shared/runtime/agent-imports";
+import { PUBLIC_LIBRARY, profileLibrary } from "../../shared/agents/library";
+import { qualifiedAssetNamespace } from "../../shared/agents/exchange-format";
+import { createDefaultUserProfileConfig } from "../../shared/user-profiles/types";
 import {
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -658,6 +666,79 @@ it("exports source identity and human-readable referenced libraries without perm
   });
   expect(exported.greetings[0].content).toBe(body);
   expect(exported).not.toHaveProperty("assetLibraries");
+});
+
+it("keeps references to local image libraries when importing an exported card", async () => {
+  const { userProfiles, imageLibraries, agents } = runtime.backend!;
+  const profile = {
+    ...createDefaultUserProfileConfig(),
+    id: "library-owner",
+    name: "Owner",
+    createdAt: new Date().toISOString(),
+  };
+  const { revision } = await userProfiles.save({
+    profile,
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  const personalId = profileLibrary(profile.id);
+  const libraries = await imageLibraries.identities();
+  const personal = libraries.find(({ id }) => id === personalId)!;
+  const shared = libraries.find(({ id }) => id === PUBLIC_LIBRARY)!;
+  const reference = (code: string) => `aio-asset://${code}/default/happy`;
+  const text = `![mine](${reference(personal.shortId!)}) ![shared](${reference(shared.shortId!)})`;
+  const agent = await save({ ...fixture(), description: text });
+  const exported = await run(command([agent]));
+  expect(exported.status, JSON.stringify(exported)).toBe("completed");
+  const [configEntry] = (await config(await bundle(), "Agent.agent.json"))
+    .agents;
+  expect(configEntry.assetDependencies).toEqual([
+    { agentId: personalId, shortId: personal.shortId, name: profile.name },
+    { agentId: PUBLIC_LIBRARY, shortId: shared.shortId, name: shared.name },
+  ]);
+
+  const importCard = async () => {
+    const input = `${AGENT_ASSET_INPUT_DIRECTORY}/${crypto.randomUUID()}.bin`;
+    await put(input, Buffer.alloc(0));
+    const tools = client();
+    const accepted = await tools.submit({
+      operationId: crypto.randomUUID(),
+      toolId: AGENT_IMPORT_TOOL,
+      method: "import",
+      args: {
+        source: { kind: "path", path: path.join(root, input) },
+        entries: [
+          {
+            mode: "create",
+            name: "Imported",
+            profileId: agent.profileId,
+            modelId: agent.modelId,
+            config: configEntry,
+            files: [],
+            worldbooks: [],
+          },
+        ],
+      },
+    });
+    const task = await tools.waitForTask(accepted.id);
+    expect(task.status, JSON.stringify(task)).toBe("completed");
+    const result = task.result as unknown as AgentImportResult;
+    return agents.get(result.saved[0].id);
+  };
+  expect((await importCard())?.description).toBe(text);
+
+  await userProfiles.delete({
+    id: profile.id,
+    expectedRevision: revision,
+    operationId: crypto.randomUUID(),
+  });
+  const qualified = qualifiedAssetNamespace({
+    agentId: personalId,
+    shortId: personal.shortId,
+  });
+  expect((await importCard())?.description).toBe(
+    text.replace(reference(personal.shortId!), reference(qualified))
+  );
 });
 
 it("exports the knowledge macro without local grants or unshared worldbooks", async () => {

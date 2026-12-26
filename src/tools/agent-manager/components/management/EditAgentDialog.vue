@@ -152,6 +152,7 @@ const defaultFormState = {
   assets: [] as import("../../../../shared/agents/types").AgentAsset[],
   assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
   shortId: undefined as string | undefined,
+  assetListLibraries: [] as NonNullable<ChatAgent["assetListLibraries"]>,
   assetLibraries: [] as NonNullable<ChatAgent["assetLibraries"]>,
   virtualTimeConfig: null as {
     virtualBaseTime: string;
@@ -319,6 +320,7 @@ const loadFormData = async () => {
   if (props.mode === "create") {
     editForm.shortId = undefined;
     editForm.assetLibraries = [];
+    editForm.assetListLibraries = [];
     editForm.parameters.imageCompression ??= {
       ...DEFAULT_AGENT_IMAGE_COMPRESSION,
     };
@@ -412,6 +414,7 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     assetGroups: editForm.assetGroups,
     shortId: editForm.shortId,
     assetLibraries: editForm.assetLibraries,
+    assetListLibraries: editForm.assetListLibraries,
     toolCallConfig: editForm.toolCallConfig,
     subAgentConfig: editForm.subAgentConfig,
     recallConfig: editForm.recallConfig,

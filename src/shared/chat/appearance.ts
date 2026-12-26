@@ -91,6 +91,8 @@ export interface Overrides {
 export interface AppearanceWallpaper {
   /** global 沿用桌面；snow / solid 为内置布景，图片只保存内置壁纸或现有素材引用。 */
   source: string;
+  /** 跨库选图按条目跟随改名、移组与换图。旧设置仍可按 source 读取。 */
+  binding?: { agentId: string; entryId: string };
   opacity?: number;
 }
 export interface AppearanceProfile {

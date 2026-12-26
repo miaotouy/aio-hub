@@ -4,7 +4,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentFileSecurity } from "../../background-runtime/host/file-security";
-import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import {
+  AGENT_ASSET_PROTOCOL,
+  isAssetReference,
+} from "../../shared/agents/asset-refs";
 import type {
   JsonValue,
   ToolArguments,
@@ -300,7 +303,7 @@ export function workflowMethods(
           keys[i] +
             " 是聊天图片，请直接填 assetIds 中的 ID，去掉 agent-asset:// 前缀"
         );
-      if (ref.startsWith(AGENT_ASSET_PROTOCOL))
+      if (isAssetReference(ref))
         images.set(ref, await services.images.read(ref, context, keys[i]));
       else {
         assertChatMedia([ref], context);

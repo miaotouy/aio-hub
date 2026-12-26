@@ -1,5 +1,16 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import {
+  captureTrash,
+  groupIdentities,
+  recoverBatch,
+  trashPaths,
+} from "./asset-trash";
+import {
+  batchReceipt,
+  type TrashBatch,
+  type RestoreSelection,
+} from "../../shared/agents/library";
 import { validateAgentModuleConfig } from "../../shared/agents/module-contributions";
 import {
   mergeAgentConfig,
@@ -75,6 +86,7 @@ interface RecordFile {
   /** Assigned forward references can outlive a partially completed import. */
   importShortIds?: string[];
   projection: JsonProjection;
+  trash?: TrashBatch[];
   operations: Record<
     string,
     { fingerprint: string; receipt: AgentWriteReceipt }
@@ -191,6 +203,7 @@ export class AgentRepository {
     string,
     ReturnType<typeof setTimeout>
   >();
+  private readonly trashOwners = new Set<string>();
   private readonly observed = new Map<string, number>();
   private issues: AgentRepositoryIssue[] = [];
   private readonly pendingMigrations = new Map<
@@ -344,7 +357,72 @@ export class AgentRepository {
     await this.initialize();
     return this.transaction(async () => [...this.shortIds.identities.values()]);
   }
+  async reserveLibraryCodes(requested: Map<string, string | undefined>) {
+    await this.initialize();
+    return this.transaction(async () => {
+      for (const [id, code] of requested) {
+        if (code) continue;
+        const next = allocateShortId(this.shortIds);
+        this.shortIds.used.add(next);
+        requested.set(id, next);
+      }
+    });
+  }
+  async trashBatches(id?: string) {
+    await this.initialize();
+    return this.transaction(async () => {
+      const result: TrashBatch[] = [];
+      for (const key of id ? [id] : this.trashOwners) {
+        if (this.trashOwners.has(key))
+          result.push(...((await this.readRecord(key))?.trash ?? []));
+      }
+      return result;
+    });
+  }
+  async heldFiles(id: string) {
+    return new Set(
+      (await this.trashBatches(id)).flatMap((b) => b.items.flatMap(trashPaths))
+    );
+  }
+  async processBatch(
+    id: string,
+    batchId: string,
+    selection: RestoreSelection,
+    operationId: string,
+    purge?: (file: string) => Promise<void>
+  ) {
+    await this.initialize();
+    return this.transaction(async () => {
+      const record = await this.readRecord(id);
+      const batch = record?.trash?.find((b) => b.id === batchId);
+      if (!record || !batch) throw Error("这批素材已处理，请刷新");
+      const doc = this.snapshot(record);
+      if (!doc && !purge) throw Error("原库已移除，请另存素材");
+      const result = await recoverBatch(
+        this.root,
+        doc ?? { id, name: batch.name },
+        batch,
+        selection,
+        purge,
+        record.trash
+      );
+      if (result.count) {
+        record.trash = record.trash!.filter((b) => b.items.length);
+        if (purge) await this.commit(record);
+        else
+          await this.writeDocument(
+            document(doc, id),
+            record,
+            operationId,
+            hash(operationId)
+          );
+      }
+      return result;
+    });
+  }
   private indexShortIds(record: RecordFile) {
+    if (record.trash?.length) this.trashOwners.add(record.id);
+    else this.trashOwners.delete(record.id);
     this.observed.set(record.id, record.revision);
     const index = this.shortIds;
     const agent = record.document;
@@ -423,6 +501,7 @@ export class AgentRepository {
     else delete agent.shortId;
     // 只归一化快照，读取旧角色时保持原版本与外部文件不变。
     ensureAgentAssetEntryIds(agent);
+    groupIdentities(agent);
     migrateDistilleryAgentConfig(agent.toolCallConfig);
     migrateSkillAgentConfig(agent.toolCallConfig);
     return { ...agent, repositoryRevision: record.revision };
@@ -705,6 +784,20 @@ export class AgentRepository {
         const owners = new Map<string, string>();
         const index = this.shortIds;
         index.used.clear();
+        this.trashOwners.clear();
+        try {
+          const catalog = await this.optional(
+            "llm-chat/materials/libraries.json"
+          );
+          if (catalog)
+            for (const library of Object.values(
+              JSON.parse(catalog) as Record<string, { shortId: string }>
+            ))
+              if (isAgentShortId(library.shortId))
+                index.used.add(library.shortId);
+        } catch (error) {
+          this.logger.warn("读取图库短码失败", { error });
+        }
         index.identities.clear();
         for (const id of candidates.keys()) {
           try {
@@ -1009,7 +1102,8 @@ export class AgentRepository {
   }
   async save(
     command: AgentWriteCommand,
-    importReferences?: ReadonlySet<string>
+    importReferences?: ReadonlySet<string>,
+    actor?: string
   ): Promise<AgentWriteReceipt> {
     this.operation(command, true);
     identity(command.agent?.id);
@@ -1037,7 +1131,8 @@ export class AgentRepository {
         record,
         command.operationId,
         fingerprint,
-        importReferences
+        importReferences,
+        actor
       );
       return saved.operations[command.operationId].receipt;
     });
@@ -1047,7 +1142,8 @@ export class AgentRepository {
     record: RecordFile | null,
     operationId: string,
     fingerprint: string,
-    importReferences?: ReadonlySet<string>
+    importReferences?: ReadonlySet<string>,
+    actor?: string
   ): Promise<RecordFile> {
     const before = record ? await this.materialize(record) : null;
     if (
@@ -1079,12 +1175,22 @@ export class AgentRepository {
     for (const asset of agent.assets ?? [])
       asset.entryId ||= crypto.randomUUID();
     ensureAgentAssetEntryIds(agent);
+    const previous = record ? this.snapshot(record) : null;
+    groupIdentities(agent, previous ?? undefined);
+    const batch =
+      previous && !importReferences
+        ? await captureTrash(this.root, previous, agent, actor)
+        : undefined;
+    if (batch) Object.assign(receipt, { trash: batchReceipt(batch) });
     const removed = pruneRetiredAgentBindings(agent);
     const next: RecordFile = {
       schema: 1,
       id: agent.id,
       revision: receipt.revision,
       document: agent,
+      ...(batch || record?.trash?.length
+        ? { trash: [...(record?.trash ?? []), ...(batch ? [batch] : [])] }
+        : {}),
       ...(importShortIds.size ? { importShortIds: [...importShortIds] } : {}),
       projection: await pendingProjection(
         this.projectionPath(agent.id),
@@ -1126,6 +1232,7 @@ export class AgentRepository {
         id: agent.id,
         revision: (record?.revision ?? 0) + 1,
         document: agent,
+        ...(record?.trash ? { trash: record.trash } : {}),
         ...(record?.importShortIds?.length
           ? { importShortIds: record.importShortIds }
           : {}),

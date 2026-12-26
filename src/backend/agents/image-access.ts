@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  parseLibraryAssetRef,
   loadAssetLibraries,
   resolveOwnedAssetRef,
 } from "../../shared/agents/asset-refs";
@@ -55,10 +56,12 @@ export function createAgentImageAccess(
     position?: string
   ) {
     const viewer = await current(context);
-    const namespace = /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
+    const namespace =
+      parseLibraryAssetRef(ref)?.namespace ??
+      /^agent-asset:\/\/([^/]+)\/[^/]+\/[^/]+$/.exec(ref)?.[1];
     const libraries =
       namespace && namespace !== "self" && namespace !== viewer.shortId
-        ? await loadAssetLibraries(viewer, getAgent)
+        ? await loadAssetLibraries(viewer, getAgent, [ref])
         : [];
     const owned = namespace && resolveOwnedAssetRef(ref, viewer, libraries);
     if (!owned || !owned.asset.entryId || owned.asset.type !== "image")
@@ -116,7 +119,13 @@ export function createAgentImageAccess(
     if (!items?.length) return;
     const viewer = await current(context);
     const libraries = items.some((item) => item.ownerId !== viewer.id)
-      ? await loadAssetLibraries(viewer, getAgent)
+      ? (
+          await Promise.all(
+            [...new Set(items.map((item) => item.ownerId))]
+              .filter((id) => id !== viewer.id)
+              .map(getAgent)
+          )
+        ).filter((v): v is ChatAgent => !!v)
       : [];
     context.signal.throwIfAborted();
     for (const item of items) {

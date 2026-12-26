@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
-import { nextTick, reactive, ref } from "vue";
+import { h, nextTick, reactive, ref, type VNode } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
 import { getMessageText, textMessageParts } from "@/shared/chat/content";
@@ -87,8 +87,23 @@ vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
   default: {
     inheritAttrs: false,
     name: "TestProse",
-    props: ["content", "streamSource"],
-    template: '<div class="test-prose">{{ content }}<slot name="after-content" /></div>',
+    props: ["content", "streamSource", "renderFilePlaceholder"],
+    render(this: {
+      content: string;
+      renderFilePlaceholder?: (assetId: string) => VNode | null;
+      $slots: { "after-content"?: () => VNode[] };
+    }) {
+      const content = this.content ?? "";
+      const parts: (string | VNode)[] = [];
+      let offset = 0;
+      for (const match of content.matchAll(/【file::([^】]+)】/g)) {
+        parts.push(content.slice(offset, match.index), this.renderFilePlaceholder?.(match[1]) ?? match[0]);
+        offset = match.index + match[0].length;
+      }
+      return h("div", { class: "test-prose" }, [
+        ...parts, content.slice(offset), ...(this.$slots["after-content"]?.() ?? []),
+      ]);
+    },
   },
 }));
 vi.mock("@/tools/rich-text-renderer/components/nodes/VcpToolNode.vue", () => ({
@@ -153,6 +168,47 @@ async function editMessage(
   await wrapper.get("textarea").setValue("edited draft");
   return wrapper;
 }
+
+it("shows a repeated image inline and keeps every other attachment card", async () => {
+  fileInteraction.state = {
+    isDraggingOver: ref(false),
+    isPasting: ref(false),
+    isProcessing: ref(false),
+  };
+  const picture: Asset = {
+    id: "picture",
+    type: "image",
+    name: "偷看",
+    mimeType: "image/png",
+    path: "https://example.test/picture.png",
+    size: 10,
+    sourceModule: "llm-chat",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    origins: [],
+  };
+  const other = { ...picture, id: "another-picture" };
+  wrapper = mount(MessageContent, {
+    props: {
+      message: {
+        id: "inline-images",
+        parentId: "parent",
+        childrenIds: [],
+        role: "user",
+        status: "complete",
+        content: textMessageParts("甲【file::picture】，乙【file::picture】。"),
+        attachments: [picture, other],
+      },
+      sessionIndex: null,
+      sessionDetail: null,
+    },
+    global: { plugins: [ElementPlus] },
+  });
+  const inline = wrapper.findAll(".message-inline-image img");
+  expect(inline).toHaveLength(2);
+  for (const image of inline) await image.trigger("load");
+  const cards = wrapper.findAllComponents(AttachmentCard);
+  expect(cards.map((card) => card.props("asset").id)).toEqual([other.id]);
+});
 
 it("edits a call without inserting an empty body or coercing typed arguments", async () => {
   fileInteraction.state = {

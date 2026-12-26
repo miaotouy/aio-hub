@@ -29,7 +29,13 @@ import {
   tooltips,
   placeholder as cmPlaceholder,
 } from "@codemirror/view";
-import { EditorState, Compartment, Prec, StateEffect } from "@codemirror/state";
+import {
+  EditorState,
+  Compartment,
+  Prec,
+  StateEffect,
+  Transaction,
+} from "@codemirror/state";
 import { useTheme } from "@/composables/useTheme";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import { markdown } from "@codemirror/lang-markdown";
@@ -70,6 +76,10 @@ import type {
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { createModuleLogger } from "@/utils/logger";
+import {
+  imagePlaceholderWidgets,
+  type PlaceholderImage,
+} from "./imagePlaceholderWidgets";
 
 const externalChange = StateEffect.define<{
   undo: () => void;
@@ -87,6 +97,7 @@ interface Props {
   maxHeight?: string | number;
   sendKey?: "ctrl+enter" | "enter";
   isDetached?: boolean;
+  placeholderImages?: ReadonlyMap<string, PlaceholderImage>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -124,6 +135,9 @@ const editability = (disabled: boolean) => [
   EditorState.readOnly.of(disabled),
 ];
 const themeConf = new Compartment();
+const imageWidgets = imagePlaceholderWidgets(
+  props.placeholderImages ?? new Map()
+);
 const placeholderConf = new Compartment();
 const { isDark } = useTheme();
 
@@ -441,6 +455,7 @@ onMounted(() => {
       search({ top: true }),
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
       markdown(),
+      imageWidgets.extensions,
       autocompletion({
         override: [macroCompletionSource, slashCommandCompletionSource],
         icons: false, // 暂时关闭图标以保持简洁
@@ -578,6 +593,14 @@ watch(
 
 // 监听禁用状态
 watch(
+  () => props.placeholderImages,
+  (images) =>
+    view.value?.dispatch({
+      effects: imageWidgets.setImages.of(images ?? new Map()),
+    })
+);
+
+watch(
   () => props.disabled,
   (disabled) => {
     if (view.value && !isDestroyed) {
@@ -630,7 +653,7 @@ defineExpose({
     const { from, to } = view.value.state.selection.main;
     return { start: from, end: to };
   },
-  insertText: (text: string, from?: number, to?: number) => {
+  insertText: (text: string, from?: number, to?: number, pending?: boolean) => {
     if (!view.value) return;
     const docLength = view.value.state.doc.length;
     const range = view.value.state.selection.main;
@@ -650,6 +673,12 @@ defineExpose({
     view.value.dispatch({
       changes: { from: insertFrom, to: insertTo, insert },
       selection: { anchor: insertFrom + insert.length },
+      annotations:
+        pending === undefined
+          ? undefined
+          : pending
+            ? Transaction.addToHistory.of(false)
+            : isolateHistory.of("full"),
       scrollIntoView: true,
     });
 
@@ -662,7 +691,13 @@ defineExpose({
    * CodeMirror 会自动 map 光标（如果光标在替换区域之后会正确偏移）。
    * 用于上传完成后占位符 ID 替换等不应打断用户输入的场景。
    */
-  replaceRange: (text: string, from: number, to: number) => {
+  replaceRange: (
+    text: string,
+    from: number,
+    to: number,
+    recordHistory = true,
+    selectedLength?: number
+  ) => {
     if (!view.value) return;
     const docLength = view.value.state.doc.length;
 
@@ -675,10 +710,30 @@ defineExpose({
     if (replaceTo < replaceFrom) replaceTo = replaceFrom;
     if (replaceTo > docLength) replaceTo = docLength;
 
-    view.value.dispatch({
-      changes: { from: replaceFrom, to: replaceTo, insert: text },
-      // 不设置 selection，CodeMirror 会自动 map 当前光标位置
-    });
+    const changes = { from: replaceFrom, to: replaceTo, insert: text };
+    if (selectedLength !== undefined) {
+      // 先移除临时预览，再将选区替换为图片。两步一起显示，只有后者进入历史。
+      const { state } = view.value;
+      const restore = state.update({
+        changes: { from: replaceFrom + selectedLength, to: replaceTo },
+        selection:
+          state.selection.main.empty && state.selection.main.head === replaceTo
+            ? { anchor: replaceFrom, head: replaceFrom + selectedLength }
+            : undefined,
+        annotations: Transaction.addToHistory.of(false),
+      });
+      const commit = restore.state.update({
+        changes: { ...changes, to: replaceFrom + selectedLength },
+        selection: state.selection.map(state.changes(changes)),
+        annotations: isolateHistory.of("full"),
+      });
+      view.value.update([restore, commit]);
+    } else {
+      view.value.dispatch({
+        changes,
+        annotations: Transaction.addToHistory.of(recordHistory),
+      });
+    }
 
     // 立即同步到外部，防止竞态
     const newDoc = view.value.state.doc.toString();
@@ -713,6 +768,52 @@ const handleContainerMouseDown = (e: MouseEvent) => {
 </template>
 
 <style>
+.cm-chat-image-placeholder {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  min-width: 18px;
+  margin-inline: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.cm-chat-image-placeholder img {
+  display: block;
+  height: 24px;
+  max-width: 36px;
+  object-fit: contain;
+}
+
+.cm-chat-image-indicator {
+  position: absolute;
+  inset: auto 0 0;
+  text-align: center;
+  line-height: 1;
+  background: var(--card-bg);
+  color: var(--text-color);
+}
+
+.cm-chat-image-placeholder[data-status="error"] .cm-chat-image-indicator {
+  color: var(--error-color);
+}
+
+.cm-chat-image-tooltip {
+  display: grid;
+  gap: 4px;
+  max-width: 200px;
+  padding: 6px;
+  color: var(--text-color);
+  background: var(--container-bg);
+  overflow-wrap: anywhere;
+}
+
+.cm-chat-image-tooltip img {
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+}
+
 /* 全局样式，用于处理挂载到 body 的补全弹窗 */
 .cm-tooltip.cm-tooltip-autocomplete {
   background-color: var(--container-bg) !important;

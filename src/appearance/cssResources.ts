@@ -1,6 +1,6 @@
 import { tokenize, TokenType, type CSSToken } from "@csstools/css-tokenizer";
 
-const LOGICAL_URL = /^(?:agent-asset|preset):\/\//i;
+const LOGICAL_URL = /^(?:(?:agent-asset|preset):\/\/|aio-asset:\/)/i;
 const BLANK_IMAGE =
   "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%221%22%20height%3D%221%22%2F%3E";
 

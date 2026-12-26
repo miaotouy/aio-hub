@@ -20,6 +20,7 @@
 
 | 专项 | 当前下一步 |
 | --- | --- |
+| [用户档案重整与统一资产库](./user-profiles-and-asset-libraries.md) | 桌面首版已接入表情面板、用户资产、最近删除和跨库工具。跨端及存量角色迁移进度见正文。 |
 | [12 月 3 日用户反馈](./desktop-user-feedback-20261203.md) | 9 项已处理。旧渠道兼容、New API 工具续答和压缩失败原因通过定向回归；透明主题、复制菜单及配置入口完成桌面走查，安装器升级页已实包查看。原始渠道与 VCP 日记召回的实网条件见逐项记录。 |
 | [批量文件翻译](../../src/tools/translator/docs/Plan/batch-files-translation-design.md) | 1A、1B 已交付 TXT、Markdown 和 SRT / WebVTT 批量翻译。下一阶段按需增加 JSON / YAML 字符串值与 CSV / TSV 指定列翻译。 |
 | [分词器资产](../../src/tools/token-calculator/docs/Plan/分词器资产注册表方案.md) | 实施远端下载、校验、缓存、版本与失败恢复。 |

@@ -152,7 +152,7 @@ function onImageError(index: number) {
               v-if="entry.assetId"
               @click="collectingId = entry.assetId ?? ''"
             >
-              收进角色库
+              收进素材库
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>

@@ -1,7 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import {
+  canReadAgentAsset,
+  findLibraryAsset,
+  hasAssetReference,
   loadAssetLibraries,
+  parseLibraryAssetRef,
   resolveAssetBinding,
   resolveOwnedAssetRef,
   type AssetViewer,
@@ -16,7 +20,26 @@ export type AgentAssetBindings = Record<
 >;
 
 /** Use the literal address as the key: encoded slashes belong to the handle. */
-export const messageAssetPattern = /agent-asset:\/\/[^"'\s<>`)\]]+/g;
+export const messageAssetPattern =
+  /(?:agent-asset:\/\/|aio-asset:\/(?!\/localhost\/))[^"'\s<>`)\]]+/g;
+
+export function messageAssetOwnerId(
+  metadata:
+    | Pick<
+        NonNullable<ChatMessageNode["metadata"]>,
+        "agentId" | "userProfileId" | "origin" | "isGreeting"
+      >
+    | undefined,
+  role?: ChatMessageNode["role"]
+): string | undefined {
+  if (metadata?.origin?.kind === "agent" && metadata.origin.actorId)
+    return metadata.origin.actorId;
+  // A greeting can speak as the user, but its template belongs to the agent.
+  if (metadata?.agentId && (role !== "user" || metadata.isGreeting))
+    return metadata.agentId;
+  if ((role === undefined || role === "user") && metadata?.userProfileId)
+    return `profile:${metadata.userProfileId}`;
+}
 
 export function resolveMessageAsset<T extends AssetViewer>(
   ref: string,
@@ -28,6 +51,17 @@ export function resolveMessageAsset<T extends AssetViewer>(
   if (binding) {
     const original = resolveAssetBinding(binding, agent, libraries);
     if (original) return original;
+    const address = parseLibraryAssetRef(ref);
+    if (address) {
+      const owner =
+        binding.agentId === agent.id
+          ? agent
+          : libraries.find((library) => library.id === binding.agentId);
+      const asset = owner && findLibraryAsset(owner, address);
+      if (owner && asset && canReadAgentAsset(agent, owner, asset))
+        return { owner, asset };
+      return;
+    }
   }
   // 覆盖导入会重建条目 ID。沿用正文地址查找，但短码改绑后不能串到另一个角色。
   const match = resolveOwnedAssetRef(ref, agent, libraries, "message");
@@ -47,10 +81,11 @@ export function bindMessageAssets(
   const prior = previous
     ? new Set(getMessageText(previous).match(messageAssetPattern))
     : undefined;
+  const ownerId = messageAssetOwnerId(node.metadata, node.role);
   const next: AgentAssetBindings = {};
   for (const ref of refs) {
     if (existing?.[ref]) next[ref] = existing[ref];
-    else if (agent && !prior?.has(ref) && agent.id === node.metadata?.agentId) {
+    else if (agent && !prior?.has(ref) && agent.id === ownerId) {
       // 三段地址的模糊结果仅用于显示，避免把猜中的近似名称永久写进历史。
       const match = resolveOwnedAssetRef(ref, agent, libraries);
       if (match?.asset.entryId)
@@ -83,18 +118,29 @@ export async function createExportAssetResolver(
       );
       for (const owner of libraries) owners.set(owner.id, owner);
     }
-  return (text: string, metadata: ChatMessageNode["metadata"]) =>
-    exportMessageAssets(text, metadata, (id) => owners.get(id) ?? undefined);
+  return (
+    text: string,
+    metadata: ChatMessageNode["metadata"],
+    role?: ChatMessageNode["role"]
+  ) =>
+    exportMessageAssets(
+      text,
+      metadata,
+      (id) => owners.get(id) ?? undefined,
+      role
+    );
 }
 
 /** Reading exports have no current speaker. Qualify every resolved reference before concatenation. */
 export function exportMessageAssets(
   text: string,
   metadata: ChatMessageNode["metadata"],
-  getAgent: (id: string) => AssetViewer | undefined
+  getAgent: (id: string) => AssetViewer | undefined,
+  role?: ChatMessageNode["role"]
 ) {
-  if (!text.includes("agent-asset://")) return text;
-  const agent = metadata?.agentId ? getAgent(metadata.agentId) : undefined;
+  if (!hasAssetReference(text)) return text;
+  const ownerId = messageAssetOwnerId(metadata, role);
+  const agent = ownerId ? getAgent(ownerId) : undefined;
   if (!agent) return text;
   const libraries = agent.assetLibraries
     ?.map((grant) => getAgent(grant.agentId))
@@ -111,22 +157,34 @@ export function exportMessageAssets(
   });
 }
 
+const exportedAssetPattern = /agent-asset-entry:\/\/([\w.%-]+)\/([\w.%-]+)/g;
+
+export function exportedAssetOwnerIds(text: string): Set<string> {
+  const ids = new Set<string>();
+  for (const [, owner, entry] of text.matchAll(exportedAssetPattern)) {
+    try {
+      decodeURIComponent(entry);
+      ids.add(decodeURIComponent(owner));
+    } catch {
+      // Ignore malformed locators in the preview.
+    }
+  }
+  return ids;
+}
+
 /** The export-only locator is never a model input or an authorization to read bytes. */
 export function resolveExportedAssets(
   text: string,
   preview: (agentId: string, entryId: string) => string | null
 ) {
-  return text.replace(
-    /agent-asset-entry:\/\/([\w.%-]+)\/([\w.%-]+)/g,
-    (_, author, entry) => {
-      try {
-        return (
-          preview(decodeURIComponent(author), decodeURIComponent(entry)) ??
-          "agent-asset://missing"
-        );
-      } catch {
-        return "agent-asset://missing";
-      }
+  return text.replace(exportedAssetPattern, (_, author, entry) => {
+    try {
+      return (
+        preview(decodeURIComponent(author), decodeURIComponent(entry)) ??
+        "agent-asset://missing"
+      );
+    } catch {
+      return "agent-asset://missing";
     }
-  );
+  });
 }

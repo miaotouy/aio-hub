@@ -2,6 +2,7 @@
 import type { Component } from "vue";
 import {
   Paperclip,
+  Smile,
   FilePlus2,
   AtSign,
   BookOpenCheck,
@@ -47,6 +48,14 @@ export interface ToolbarAction extends ToolbarActionDefinition {
 }
 export const INPUT_TOOLBAR_ACTIONS: ToolbarActionDefinition[] = [
   { id: "attachment", label: "添加附件", icon: Paperclip, group: "聊天与资料" },
+  {
+    id: "stickers",
+    label: "表情",
+    icon: Smile,
+    group: "聊天与资料",
+    kind: "panel",
+    testId: "chat-stickers-button",
+  },
   {
     id: "text-attachment",
     label: "新建文本附件",
@@ -220,6 +229,7 @@ export function resolveInputToolbarActions(
     };
     switch (action.id) {
       case "text-attachment":
+      case "stickers":
         action.disabled = state.disabled;
         break;
       case "knowledge":
@@ -255,9 +265,7 @@ export function resolveInputToolbarActions(
           : state.toolCallingEnabled
             ? "已启用"
             : undefined;
-        action.tooltip = state.isVcpChannel
-          ? "VCP 渠道工具设置"
-          : action.label;
+        action.tooltip = state.isVcpChannel ? "VCP 渠道工具设置" : action.label;
         break;
       case "complete":
         action.disabled = completingDisabled;

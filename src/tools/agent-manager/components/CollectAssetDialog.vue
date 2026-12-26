@@ -5,6 +5,9 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { collectAgentAsset } from "../services/agentPrivateAssetClient";
+import { listLibraryOwners, getLibraryCatalog } from "@/services/imageLibrary";
+import { isImageLibrary } from "@/shared/agents/library";
+import type { ChatAgent } from "@/shared/agents/types";
 import { useAgentStore } from "../stores/agentStore";
 
 const visible = defineModel<boolean>({ required: true });
@@ -17,7 +20,23 @@ const name = ref("");
 const description = ref("");
 const loading = ref(false);
 const saving = ref(false);
-const agent = computed(() => store.getAgentById(agentId.value));
+const more = ref<Awaited<ReturnType<typeof listLibraryOwners>>>([]);
+const catalog = ref<ChatAgent | null>();
+const agent = computed(() =>
+  isImageLibrary(agentId.value)
+    ? catalog.value
+    : store.getAgentById(agentId.value)
+);
+watch(agentId, async (id) => {
+  catalog.value = null;
+  if (!isImageLibrary(id)) return;
+  try {
+    const data = await getLibraryCatalog(id);
+    if (id === agentId.value) catalog.value = data;
+  } catch (e) {
+    errors.error(e, "读取图库失败");
+  }
+});
 const groups = computed(() =>
   [...(agent.value?.assetGroups ?? [])].sort(
     (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999)
@@ -49,9 +68,15 @@ watch(
     group.value = "default";
     name.value = "";
     description.value = "";
-    if (!store.agents.length) {
-      loading.value = true;
-      await store.loadAgents(true);
+    loading.value = true;
+    try {
+      if (!store.agents.length) await store.loadAgents(true);
+      more.value = (await listLibraryOwners()).filter((i) =>
+        isImageLibrary(i.id)
+      );
+    } catch (e) {
+      errors.error(e, "读取素材库失败");
+    } finally {
       loading.value = false;
     }
   },
@@ -70,7 +95,7 @@ async function save() {
       description: description.value.trim() || undefined,
     });
     customMessage.success(
-      result.status === "existing" ? "角色库中已有这张图片" : "已收进角色库"
+      result.status === "existing" ? "库中已有这张图片" : "已收进素材库"
     );
     visible.value = false;
     // 与其他窗口的角色更新走同一合并路径，保留本地尚未保存的修改。
@@ -89,25 +114,29 @@ async function save() {
 <template>
   <BaseDialog
     v-model="visible"
-    title="收进角色库"
+    title="收进素材库"
     width="440px"
     :loading="loading"
     :before-close="() => !saving"
   >
     <el-form label-width="72px" :disabled="saving" @submit.prevent="save">
-      <el-form-item label="角色" required>
+      <el-form-item label="素材库" required>
         <el-select
           v-model="agentId"
           filterable
-          placeholder="选择角色"
+          placeholder="选择角色、用户或公共图库"
           @change="group = 'default'"
         >
           <el-option
-            v-for="item in store.sortedAgents"
+            v-for="item in [...more, ...store.sortedAgents]"
             :key="item.id"
             :value="item.id"
             :label="
-              [item.displayName || item.name, item.shortId]
+              [
+                item.id.startsWith('profile:') ? '用户' : '',
+                item.displayName || item.name,
+                item.shortId,
+              ]
                 .filter(Boolean)
                 .join(' · ')
             "

@@ -40,6 +40,7 @@ const props = withDefaults(
     regexMacros?: RegexMacroValues;
     /** 距离最新消息的深度，0 表示最新。 */
     messageDepth?: number;
+    resolveLibraryImage?: (source: string) => Promise<Blob | null>;
   }>(),
   {
     messageDepth: 0,
@@ -368,6 +369,7 @@ const formatBytes = (value: number) => {
         <RichTextRenderer
           :content="displayedReasoningContent"
           :resolve-media-item="resolveMessageMediaItem"
+          :resolve-library-image="resolveLibraryImage"
         />
       </div>
     </div>
@@ -388,6 +390,7 @@ const formatBytes = (value: number) => {
         :content="displayedContent"
         :is-streaming="message.status === 'generating'"
         :resolve-media-item="resolveMessageMediaItem"
+        :resolve-library-image="resolveLibraryImage"
       />
     </div>
 

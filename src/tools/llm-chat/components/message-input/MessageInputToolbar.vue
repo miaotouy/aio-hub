@@ -40,6 +40,8 @@ import {
 } from "@/shared/chat/context-usage-display";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
+import StickerInputPanel from "./StickerInputPanel.vue";
+import type { ChatMaterial } from "../materials/chatMaterials";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -98,6 +100,9 @@ interface Props {
   isInputHeightLocked?: boolean;
   searchOpen?: boolean;
   searchAvailable?: boolean;
+  selectSticker: (image: ChatMaterial) => Promise<string | undefined>;
+  saveStickerSelection: () => void;
+  closeStickers: () => void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -321,6 +326,33 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
   const current = actions.value.find((item) => item.id === action.id);
   if (!current || !current.visible || current.disabled) return;
   moreMenuRef.value?.close();
+  if (action.id === "stickers") {
+    if (panel.activePanel.value?.id === "stickers") {
+      if (panel.collapsed.value) panel.collapsed.value = false;
+      else props.closeStickers();
+      return;
+    }
+    if (!anchor || document.activeElement === anchor) props.closeStickers();
+    panel.open({
+      id: "stickers",
+      title: action.label,
+      icon: action.icon,
+      component: StickerInputPanel,
+      focusOnOpen: false,
+      scroll: "layout",
+      maxHeight: 300,
+      props: {
+        selectImage: props.selectSticker,
+        saveSelection: props.saveStickerSelection,
+        returnToEditor: props.closeStickers,
+        openMaterials: () => {
+          panel.close();
+          libraryOpen.value = true;
+        },
+      },
+    });
+    return;
+  }
   const component = panelComponents[action.id];
   if (component) {
     panel.toggle(

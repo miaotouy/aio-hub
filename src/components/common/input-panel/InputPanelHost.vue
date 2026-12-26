@@ -25,6 +25,7 @@ watch(
         collapseButtonRef.value?.focus({ preventScroll: true });
       return;
     }
+    if (props.panel.focusOnOpen === false) return;
     const focused = document.activeElement;
     const panel = props.panel;
     await nextTick();

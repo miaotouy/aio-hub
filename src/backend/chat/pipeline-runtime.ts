@@ -300,6 +300,7 @@ export class ChatPipelineRuntime {
           profile,
           agent: macros.agent,
           userProfile: macros.userProfile,
+          getAssetOwner: (id: string) => this.backend.imageLibraries.viewer(id),
           macros,
           rememberCompressionContext: (
             ...args: Parameters<CompressionContextCache["remember"]>

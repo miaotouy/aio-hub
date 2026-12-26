@@ -20,6 +20,7 @@ describe("input toolbar user layout", () => {
   it("uses compact defaults for fresh configs and preserves existing layouts during upgrade", () => {
     expect(createCompactToolbarLayout().pinnedActionIds).toEqual([
       "attachment",
+      "stickers",
       "temporary-model",
       "knowledge",
       "search",
@@ -35,7 +36,7 @@ describe("input toolbar user layout", () => {
     expect(empty.pinnedActionIds).toEqual(["search", "agent-parameters"]);
     const changed = createCompactToolbarLayout();
     changed.pinnedActionIds.push("macro");
-    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(5);
+    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(6);
   });
 
   // v2 仅补一次新入口；用户之后显式移除不得被再次加回。
@@ -46,6 +47,7 @@ describe("input toolbar user layout", () => {
     });
     expect(legacy.pinnedActionIds).toEqual([
       "attachment",
+      "stickers",
       "search",
       "agent-parameters",
     ]);
@@ -53,8 +55,14 @@ describe("input toolbar user layout", () => {
       version: 2,
       pinnedActionIds: ["attachment"],
     });
-    expect(current.pinnedActionIds).toEqual(["attachment"]);
-    expect(current.version).toBe(4);
+    expect(current.pinnedActionIds).toEqual(["attachment", "stickers"]);
+    expect(current.version).toBe(5);
+    expect(
+      normalizeInputToolbarLayout({
+        version: 5,
+        pinnedActionIds: ["macro", "attachment"],
+      }).pinnedActionIds
+    ).toEqual(["macro", "attachment"]);
     const already = normalizeInputToolbarLayout({
       version: 1,
       pinnedActionIds: ["search", "agent-parameters"],
@@ -130,6 +138,7 @@ describe("input toolbar user layout", () => {
     expect(layout.pinnedActionIds).toEqual([
       "macro",
       "attachment",
+      "stickers",
       "search",
       "agent-parameters",
     ]);

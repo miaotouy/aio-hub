@@ -89,6 +89,9 @@ import { matchesNativeReceipt, nativeHistoryRequests, parseNativeArguments, rece
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MessageMenubar from "./MessageMenubar.vue";
 import { useMessageToolbarPresence } from "../../composables/ui/useMessageReadingArea";
+import AssetRecoveryReceipt from "./AssetRecoveryReceipt.vue";
+import { AGENT_ASSET_TOOL } from "@/shared/runtime/agent-assets";
+import type { batchReceipt } from "@/shared/agents/library";
 import ToolResultMedia from "./ToolResultMedia.vue";
 import ToolDuration from "./ToolDuration.vue";
 import ChatCodeMirrorEditor from "../message-input/ChatCodeMirrorEditor.vue";
@@ -691,6 +694,20 @@ function toggleRow(index: number) {
   if (!collapseLocked.value)
     choose(callKey(toolCalls.value[index].requestId), rowCollapsed(index));
 }
+const recoveryReceipts = computed(() => {
+  const outputs = nativeResultsById(props.message.metadata?.nativeToolExchange);
+  const receipts: ReturnType<typeof batchReceipt>[] = [];
+  for (const call of toolCalls.value) {
+    if ((call.toolId ?? originalRequests.value.get(call.requestId)?.toolId) !== AGENT_ASSET_TOOL) continue;
+    const raw = outputs.get(call.requestId);
+    if (!raw?.includes('"batch_id"')) continue;
+    try {
+      const { trash } = JSON.parse(raw);
+      if (trash?.batch_id && trash.library_id && trash.count) receipts.push(trash);
+    } catch { /* 截断的结果仍可从图库查看。 */ }
+  }
+  return receipts;
+});
 const failureReasons = computed(() => {
   if (
     forcedCollapse.value !== undefined ||
@@ -1778,6 +1795,13 @@ defineExpose({
         </div>
       </transition>
 
+      <template v-if="!isEditing && !isSessionReadOnly">
+        <AssetRecoveryReceipt
+          v-for="receipt in recoveryReceipts"
+          :key="receipt.batch_id"
+          :receipt="receipt"
+        />
+      </template>
       <ToolResultMedia
         v-if="!continuous && resultImages.length && !isEditing"
         :media="resultImages"

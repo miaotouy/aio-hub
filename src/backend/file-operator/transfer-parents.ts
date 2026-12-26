@@ -40,28 +40,33 @@ function changed(): never {
     "目标父目录已变化，请检查保留路径后重试"
   );
 }
+export async function findMissingParents(parent: string) {
+  const paths: string[] = [];
+  for (;;) {
+    const current = await stat(parent);
+    if (current) return { anchorPath: parent, current, paths: paths.reverse() };
+    paths.push(parent);
+    if (paths.length > 256 || path.dirname(parent) === parent) changed();
+    parent = path.dirname(parent);
+  }
+}
 /** Capture the nearest existing physical ancestor before any mkdir; the journal persists this intent first. */
 export async function planTransferParents(
   target: string,
   access: Access,
   includeTarget = false
 ): Promise<ReplacementParentPlan | undefined> {
-  let parent = includeTarget ? target : path.dirname(target);
+  const parent = includeTarget ? target : path.dirname(target);
   await access.guard([parent]);
-  const paths: string[] = [];
-  for (;;) {
-    const current = await stat(parent);
-    if (current) {
-      if (!current.isDirectory() || (await canonicalPath(parent)) !== parent)
-        changed();
-      return paths.length
-        ? { anchorPath: parent, anchor: info(current), paths: paths.reverse() }
-        : undefined;
-    }
-    paths.push(parent);
-    if (paths.length > 256 || path.dirname(parent) === parent) changed();
-    parent = path.dirname(parent);
-  }
+  const { anchorPath, current, paths } = await findMissingParents(parent);
+  if (
+    !current.isDirectory() ||
+    (await canonicalPath(anchorPath)) !== anchorPath
+  )
+    changed();
+  return paths.length
+    ? { anchorPath, anchor: info(current), paths }
+    : undefined;
 }
 /** Existing planned directories need an exact creation checkpoint; unrecorded or replaced directories stay untouched. */
 export async function inspectTransferParents(

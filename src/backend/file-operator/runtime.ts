@@ -253,7 +253,7 @@ export function createFileOperatorTool(
     return lanes.run(
       targets,
       context.signal,
-      async () => {
+      async (reserveParents) => {
         // Tree checks and recovery journals distinguish a move from a copy.
         const operation = method === "transfer" ? `${args.mode}_file` : method;
         const access = await authorize(
@@ -264,6 +264,8 @@ export function createFileOperatorTool(
             workspacePaths
           ),
           real = access.paths.get(filename)!;
+        if (mode === "write" && method !== "delete_file" && !asset)
+          await reserveParents(access.paths.get(destination ?? filename)!);
         switch (method) {
           case "get_working_directory":
             await createDirectory(
@@ -583,6 +585,7 @@ export function createFileOperatorTool(
               if (!ports.agentImages)
                 fail("AGENT_IMAGE_UNAVAILABLE", "当前无法读取角色图片素材");
               const { bytes } = await ports.agentImages(asset, context);
+              await reserveParents(real);
               const saved = await copyFileBytes(
                 filename,
                 bytes,

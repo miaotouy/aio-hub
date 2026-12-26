@@ -265,6 +265,35 @@ it("keeps workspace references inside the current session while preserving absol
   ).toBe("allowed absolute file");
 });
 
+it("copies parallel role images into a new workspace directory", async () => {
+  ports.agentImages = async (ref) => ({
+    bytes: Buffer.from(ref),
+    mimeType: "image/png",
+    extension: "png",
+  });
+  const names = ["a", "b", "c", "d"];
+  const copies = await Promise.allSettled(
+    names.map((name) =>
+      invoke(
+        "transfer",
+        {
+          mode: "copy",
+          sourcePath: `agent-asset://self/wardrobe/${name}`,
+          targetPath: `workspace:refs/${name}.png`,
+        },
+        { ...context(), chatSessionId: "chat" }
+      )
+    )
+  );
+  for (const [index, copy] of copies.entries()) {
+    if (copy.status === "rejected") throw copy.reason;
+    const target = copy.value.data.targetPath;
+    expect(path.basename(target)).toBe(`${names[index]}.png`);
+    expect(await fs.readFile(target, "utf8")).toBe(
+      `agent-asset://self/wardrobe/${names[index]}`
+    );
+  }
+});
 it("copies authorized role images through transfer and keeps destination policy and rollback", async () => {
   const bytes = Buffer.from([137, 80, 78, 71, 0, 255]);
   const viewer: ChatAgent = {

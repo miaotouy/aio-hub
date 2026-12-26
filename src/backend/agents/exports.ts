@@ -3,6 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Stats } from "node:fs";
+import { Readable } from "node:stream";
 import JSZip from "jszip";
 import yaml from "js-yaml";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../../background-runtime/host/application-files";
 import { withinPath } from "../../background-runtime/host/file-security";
 import { NodeContextImages } from "../../background-runtime/context/images";
+import { AGENT_ASSET_MAX_BYTES } from "../../shared/runtime/agent-assets";
 import {
   AGENT_EXPORT_TOOL,
   agentExportName,
@@ -47,6 +49,9 @@ import { embedAgentBundle, isPng } from "./export-png";
 const MAX_FILE = 32 * 1024 * 1024,
   MAX_TOTAL = 64 * 1024 * 1024,
   MAX_PREVIEW = 16 * 1024 * 1024;
+function checkPreviewSize(size: number) {
+  if (!size || size > MAX_PREVIEW) fail("预览图需在 16 MiB 以内");
+}
 const version = (s: Stats) =>
   JSON.stringify([s.dev, s.ino, s.size, s.mtimeMs, s.ctimeMs]);
 const identity = (s: Stats) => [s.dev, s.ino].join(":");
@@ -179,7 +184,8 @@ export class AgentExports {
   private async readAsset(
     agentId: string,
     relative: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    checkSize: (size: number) => void
   ): Promise<Buffer> {
     relativeApplicationPath(relative);
     const filename = await containedApplicationPath(
@@ -197,8 +203,8 @@ export class AgentExports {
         });
     try {
       const before = await file.stat();
-      if (!before.isFile() || before.size > MAX_FILE)
-        fail("资产需为 32 MiB 以内的普通文件：" + relative);
+      if (!before.isFile()) fail("资产需为普通文件：" + relative);
+      checkSize(before.size);
       const bytes = Buffer.alloc(before.size + 1);
       let size = 0;
       while (size < bytes.length) {
@@ -309,27 +315,41 @@ export class AgentExports {
     const entries = new Map<string, Uint8Array>(),
       names = new Set<string>();
     const usedEntries = new Set<string>();
-    let total = 0;
+    let assetBytes = 0,
+      contentBytes = 0;
+    const countBytes = (size: number, assetPath?: string) => {
+      // ZIP and folder assets share the desktop import limit. PNG embeds everything as Base64.
+      if (assetPath && type !== "png") {
+        assetBytes += size;
+        if (assetBytes > AGENT_ASSET_MAX_BYTES)
+          fail("导出资产总量超过 256 MiB，请减少资产或分批导出：" + assetPath);
+        return;
+      }
+      contentBytes += size;
+      if (size > MAX_FILE || contentBytes > MAX_TOTAL)
+        fail(
+          type === "png"
+            ? "PNG 内嵌内容超过单文件 32 MiB 或整批 64 MiB，请改用 ZIP 导出"
+            : "配置与世界书超过单文件 32 MiB 或整批 64 MiB，请分批导出"
+        );
+    };
     const add = (name: string, content: Uint8Array) => {
       relativeApplicationPath(name);
       const key = name.normalize("NFC").toLowerCase();
       if (usedEntries.has(key)) fail("导出文件名冲突：" + name);
-      if (
-        content.byteLength > MAX_FILE ||
-        total + content.byteLength > MAX_TOTAL ||
-        entries.size >= 4096
-      )
-        fail("导出内容超过单文件 32 MiB 或整批 64 MiB，请分批导出");
-      total += content.byteLength;
+      if (entries.size >= 4096) fail("导出文件超过 4096 个，请分批导出");
       usedEntries.add(key);
       entries.set(name, content);
     };
-    const encode = (v: unknown) =>
-      Buffer.from(
+    const encode = (v: unknown) => {
+      const bytes = Buffer.from(
         format === "yaml"
           ? yaml.dump(v, { noRefs: true })
           : JSON.stringify(v, null, 2)
       );
+      countBytes(bytes.byteLength);
+      return bytes;
+    };
     const wbNames = new Map<string, string>(),
       usedBooks = new Set<string>();
     for (const id of wbIds)
@@ -371,7 +391,12 @@ export class AgentExports {
           : relative.startsWith("assets/")
             ? unwrappedAssetPath(relative)
             : "assets/" + relative;
-        const bytes = await this.readAsset(agent.id, relative, context.signal);
+        const bytes = await this.readAsset(
+          agent.id,
+          relative,
+          context.signal,
+          (size) => countBytes(size, relative)
+        );
         let output = base;
         const ext = path.posix.extname(base);
         for (
@@ -504,36 +529,47 @@ export class AgentExports {
         throw error;
       }
     } else {
-      let bytes: Uint8Array;
+      let bytes: Uint8Array | AsyncIterable<Uint8Array>;
       if (type === "file") bytes = [...entries.values()][0];
       else {
         const zip = new JSZip();
         for (const [name, content] of entries) zip.file(name, content);
         context.signal.throwIfAborted();
         let lastPercent = -1;
-        bytes = await zip.generateAsync(
-          {
-            type: "uint8array",
-            compression: "DEFLATE",
-            compressionOptions: { level: 6 },
-          },
-          (progress) => {
-            context.signal.throwIfAborted();
-            const percent = Math.floor(progress.percent);
-            if (percent === lastPercent) return;
-            lastPercent = percent;
-            context.reportProgress(
-              "正在打包智能体",
-              0.6 + (progress.percent / 100) * 0.25
-            );
-          }
-        );
-        if (type === "png") {
+        const compression = {
+          compression: "DEFLATE",
+          compressionOptions: { level: 6 },
+        } as const;
+        const progress: JSZip.OnUpdateCallback = ({ percent }) => {
+          if (Math.floor(percent) === lastPercent) return;
+          lastPercent = Math.floor(percent);
+          context.reportProgress(
+            "正在打包智能体",
+            0.6 + (percent / 100) * 0.25
+          );
+        };
+        if (type === "zip") {
+          // JSZip's legacy readable needs wrapping for the publisher's async iterator.
+          bytes = new Readable().wrap(
+            zip.generateNodeStream(
+              { ...compression, streamFiles: true },
+              progress
+            )
+          );
+        } else {
+          const archive = await zip.generateAsync(
+            { ...compression, type: "uint8array" },
+            (update) => {
+              context.signal.throwIfAborted();
+              progress(update);
+            }
+          );
           const preview = command.preview!;
           let image: Uint8Array;
-          if (preview.kind === "bytes")
+          if (preview.kind === "bytes") {
             image = Buffer.from(preview.data, "base64");
-          else {
+            checkPreviewSize(image.byteLength);
+          } else {
             const agent = snapshots.find((a) => a.id === preview.agentId)!;
             let icon = agent.icon ?? "";
             for (const prefix of [
@@ -541,10 +577,13 @@ export class AgentExports {
               "appdata://llm-chat/agents/" + agent.id + "/",
             ])
               if (icon.startsWith(prefix)) icon = icon.slice(prefix.length);
-            image = await this.readAsset(agent.id, icon, context.signal);
+            image = await this.readAsset(
+              agent.id,
+              icon,
+              context.signal,
+              checkPreviewSize
+            );
           }
-          if (!image.byteLength || image.byteLength > MAX_PREVIEW)
-            fail("预览图需在 16 MiB 以内");
           if (!isPng(image)) {
             const buffer = new ArrayBuffer(image.byteLength);
             new Uint8Array(buffer).set(image);
@@ -554,7 +593,7 @@ export class AgentExports {
             if (image.byteLength > MAX_FILE)
               fail("转换后的预览图过大，请缩小图片");
           }
-          bytes = embedAgentBundle(image, bytes);
+          bytes = embedAgentBundle(image, archive);
         }
       }
       await guard([destination]);

@@ -24,6 +24,23 @@ bun install
 
 不要改用 npm、yarn 或 pnpm。仓库锁文件和脚本均以 Bun 为准。
 
+## 编译环境排查
+
+在仓库根目录运行 `bun run doctor`。它会列出实际使用的工具版本和路径，检查工作区依赖。Windows 还会查找 Visual Studio、Windows SDK、CMake、Ninja、NASM 和 libclang，核对桌面端与原生扩展的 CMake 缓存。缺少必需工具时命令返回非零退出码。Android 开发使用 `bun run doctor -- --android`，详见[移动端构建说明](./mobile-build.md#环境准备)。
+
+| 首条具体错误 | 处理方式 |
+| --- | --- |
+| `nasm.targets` 中出现 `MSB4175`、`XamlTaskFactory` | 查看诊断列出的生成器。安装 Ninja 或 Visual Studio 的「用于 Windows 的 C++ CMake 工具」，检查终端是否指定了 Visual Studio 生成器，随后从项目脚本重跑。 |
+| CMake 提示生成器与缓存冲突 | 查看诊断列出的缓存文件。若自定义过 `CARGO_BUILD_BUILD_DIR`，可在当前终端取消该覆盖，或给当前生成器分配单独的目录。 |
+| `Unable to find libclang` | 确认 LLVM 安装目录中有 `libclang.dll`，将 `LIBCLANG_PATH` 指向所在目录，重新打开终端。 |
+
+桌面 Rust 测试可以直接带过滤词。需要传入自定义 Cargo 参数时，用第二条命令的形式复用开发环境。
+
+```bash
+bun run test:backend -- --lib commands::git_committer::tests
+bun run native:cargo -- check --locked --manifest-path native/knowledge-addon/Cargo.toml
+```
+
 ## 常用命令
 
 ```bash

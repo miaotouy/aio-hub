@@ -29,6 +29,7 @@
 
 - 包管理器与脚本运行统一使用 Bun。
 - 运行检查、测试、构建或开发服务前先读取对应 `package.json` 的 scripts，并优先使用已有脚本。
+- 桌面 Rust 定向测试用 `bun run test:backend -- --lib <过滤词>`，自定义 Cargo 命令用 `bun run native:cargo -- <子命令及参数>`。Windows 下这些入口会查找 CMake、Ninja 并隔离生成器缓存。遇到 `MSB4175`、工具缺失或缓存冲突，先运行 `bun run doctor`（Android 用 `bun run doctor -- --android`），结合首条具体错误修复后重跑原命令。详见[环境排查](docs/guide/getting-started.md#编译环境排查)。
 - 前端改动确认前除类型检查外同步运行 Vite 构建，以覆盖打包期导入、插件和 CSS 检查。
 - 普通浏览器用于验证明确具有 mock 或 browser fallback 的纯前端场景；涉及 Tauri WebView、IPC、插件或真实窗口运行态的功能，在真实环境中进行验证。
 - 排查当前正在运行的 Tauri / Electron dev 或日用安装版，优先使用 `bun run control -- instances` 发现目标，再用 `--pid <进程号>` 连接；dev 始终开启本机调试接管，安装版在“设置 → 高级与维护 → 日志与诊断”开启。连接、页面操作和现场导出见[CLI 接管指南](docs/guide/production-control.md)。

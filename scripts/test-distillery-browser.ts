@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import path from "node:path";
 import { prepareLinuxDesktop } from "./dev-control/linux-environment";
+import { prepareNativeBuild } from "./native-build";
 prepareLinuxDesktop();
+prepareNativeBuild("dev");
 if (
   process.platform === "linux" &&
   !process.env.DISPLAY &&
@@ -16,19 +18,6 @@ const setup = Bun.spawn(["bun", "scripts/setup-wry-patch.ts"], {
   stderr: "inherit",
 });
 if (await setup.exited) process.exit(setup.exitCode ?? 1);
-// Compile the production native leaf before the test hook starts its runtime budget.
-const native = Bun.spawn(
-  [
-    "cargo",
-    "build",
-    "--release",
-    "--locked",
-    "--manifest-path",
-    "native/knowledge-addon/Cargo.toml",
-  ],
-  { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
-);
-if (await native.exited) process.exit(native.exitCode ?? 1);
 const build = Bun.spawn(
   [
     "cargo",
@@ -39,7 +28,7 @@ const build = Bun.spawn(
     "--example",
     "managed_browser_probe",
   ],
-  { stdin: "inherit", stdout: "inherit", stderr: "inherit" }
+  { env: process.env, stdin: "inherit", stdout: "inherit", stderr: "inherit" }
 );
 if (await build.exited) process.exit(build.exitCode ?? 1);
 const target = process.env.CARGO_TARGET_DIR

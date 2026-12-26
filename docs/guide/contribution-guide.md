@@ -54,7 +54,7 @@ Tauri 的 `beforeBuildCommand` 以 `tauri-bundle` 模式构建前端，并通过
 
 `bun run build:portable` 和 `bun run build:portable:local` 内部使用 `--no-bundle`，在 `src-tauri/target/release/portable/` 导出 EXE、后台运行时、内置资源和 `portable.flag`。移动便携版时请一起复制整个目录。需要安装包时使用 `bun run tauri:build` 或 `bun run tauri:build:local`。
 
-Windows 桌面打包与开发启动共用 Ninja 自动发现逻辑，优先使用 PATH 或 Visual Studio「用于 Windows 的 C++ CMake 工具」组件中的 Ninja。打包的中间产物放在各 Rust workspace 的 `target/build-ninja/`，开发使用 `target/dev-ninja/`，以避免与原有 MSBuild 的 CMake 缓存冲突。安装包和便携版的输出路径保持原样；显式设置的 `CMAKE_GENERATOR` 和 `CARGO_BUILD_BUILD_DIR` 继续沿用。
+Windows 上，Tauri、Electron、桌面 Rust 检查与测试共用 [原生构建脚本](../../scripts/native-build.ts)。脚本先从 PATH 查找 CMake 和 Ninja，再查 Visual Studio 的「用于 Windows 的 C++ CMake 工具」组件。Ninja 中间产物按 Rust 工作区隔离，打包使用 `target/build-ninja/`，开发、检查和测试使用 `target/dev-ninja/`。最终程序和原生扩展保留原输出路径。显式设置的 `CMAKE_GENERATOR` 和 `CARGO_BUILD_BUILD_DIR` 优先。自定义 Cargo 命令与常见报错见[编译环境排查](./getting-started.md#编译环境排查)。
 
 ### Monaco 依赖升级
 

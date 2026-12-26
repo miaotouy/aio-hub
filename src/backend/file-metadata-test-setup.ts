@@ -10,8 +10,9 @@ export default async function setup(project: {
   const root = path.resolve("native/knowledge-addon");
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
-      "cargo",
+      "bun",
       [
+        path.resolve("scripts/native-build.ts"),
         "build",
         "--release",
         "--locked",

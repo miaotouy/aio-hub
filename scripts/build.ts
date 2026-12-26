@@ -18,7 +18,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { resolveTauriVersion } from "./app-version";
 import { captureBuildLog } from "./build-log";
-import { prepareTauriBuild } from "./tauri-dev";
+import { prepareNativeBuild } from "./native-build";
 
 await captureBuildLog("desktop");
 
@@ -81,7 +81,7 @@ if (process.argv.includes("--patch-config")) {
   }
 }
 
-prepareTauriBuild();
+prepareNativeBuild("build");
 
 // 检查关键变量和参数
 const hasKey = !!process.env.TAURI_SIGNING_PRIVATE_KEY;

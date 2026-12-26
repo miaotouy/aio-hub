@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "mtad": "tauri android dev",
+    "mtad": "bun ../scripts/android-java.ts",
     "mtab": "bun ../scripts/build-android.ts",
     "mtid": "tauri ios dev",
     "mtib": "tauri ios build",

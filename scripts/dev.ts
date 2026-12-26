@@ -21,7 +21,7 @@ import { scheduleDevCleanup } from "./dev-control/cleanup";
 import { INSTANCE_ID_PATTERN } from "./dev-control/protocol";
 import { loadDevSettings, applyDevEnvironment } from "./dev-settings";
 import { prepareLinuxDesktop } from "./dev-control/linux-environment";
-import { prepareTauriDev } from "./tauri-dev";
+import { prepareNativeBuild } from "./native-build";
 
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
 if (args.includes("--help") || args.includes("-h")) {
@@ -63,7 +63,7 @@ if (agent && !INSTANCE_ID_PATTERN.test(settings.idSuffix)) {
   console.error("[Dev] 控制实例名称需要 1–64 位字母、数字、下划线或连字符。");
   process.exit(1);
 }
-prepareTauriDev();
+prepareNativeBuild("dev");
 const control = agent
   ? await (
       await import("./dev-control/launch")

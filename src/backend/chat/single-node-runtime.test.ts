@@ -2814,7 +2814,7 @@ it.each([
       expect((await backend.chatSessions.read(owner.receipt.id)).nativeToolPreview).toBeUndefined();
     }
     expect(declaredName).toMatch(/^native-fixture__read/);
-    const checkReopened = async (key: string, expected: object[]) => {
+    const reopenAndRead = async (key: string) => {
       // Start a new owner from disk; no live replay buffer or runtime task is reused.
       await runtime.shutdown();
       runtime = createRuntime();
@@ -2843,10 +2843,10 @@ it.each([
       const wire = requests[2].body;
       if (wire?.kind !== "json") throw new Error("Expected a JSON follow-up");
       const messages = (wire.value as Record<string, unknown>)[key] as object[];
-      expect(messages.slice(1, 1 + expected.length)).toEqual(expected);
       expect(JSON.stringify(messages[messages.length - 1])).toContain(
         "Next question"
       );
+      return messages;
     };
     if (useAnthropic || useGemini) {
       expect(result).toMatchObject({ status: "complete", iterations: 2 });
@@ -2890,7 +2890,8 @@ it.each([
           : { role: "user", parts: [{ text: "Saved history" }] },
         ...group,
       ]);
-      await checkReopened(key, group);
+      const reopened = await reopenAndRead(key);
+      expect(reopened.slice(1, 1 + group.length)).toEqual(group);
       expect(approve).toHaveBeenCalledTimes(2);
       expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
       return;
@@ -2919,28 +2920,24 @@ it.each([
       expect(
         requests[1].body?.kind === "json" && requests[1].body.value
       ).not.toHaveProperty("previous_response_id");
-      expect(requests[1].body).toMatchObject({
-        value: {
-          input: [
-            { role: "user", content: "Saved history" },
-            ...firstOutput,
-            {
-              type: "function_call_output",
-              call_id: "call_0",
-              output: "count: 3",
-            },
-            {
-              type: "function_call_output",
-              call_id: "call_1",
-              output: "count: 4",
-            },
-          ],
-        },
-      });
-      await checkReopened("input", [
-        ...firstOutput,
+      const history = { role: "user", content: "Saved history" };
+      const toolOutputs = [
         { type: "function_call_output", call_id: "call_0", output: "count: 3" },
         { type: "function_call_output", call_id: "call_1", output: "count: 4" },
+      ];
+      expect(requests[1].body).toMatchObject({
+        value: {
+          input: [history, ...firstOutput, ...toolOutputs],
+        },
+      });
+      const reopened = await reopenAndRead("input");
+      // The new user turn leaves out the old reasoning item at the head of firstOutput.
+      expect(reopened).toEqual([
+        history,
+        ...firstOutput.slice(1),
+        ...toolOutputs,
+        responseMessage("msg_2", "Final native answer"),
+        { role: "user", content: "Next question" },
       ]);
       expect(approve).toHaveBeenCalledTimes(2);
       expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
@@ -3006,7 +3003,8 @@ it.each([
           messages: [{ role: "user", content: "Saved history" }, ...group],
         },
       });
-      await checkReopened("messages", group);
+      const reopened = await reopenAndRead("messages");
+      expect(reopened.slice(1, 1 + group.length)).toEqual(group);
       if (useDeepSeek) {
         expect(requests[2].body).toMatchObject({
           kind: "json",

@@ -33,6 +33,9 @@
       @canplay="handleCanPlay"
       @ended="handleEnded"
       @play="onPlay"
+      @playing="resumeProgress"
+      @waiting="pauseProgress"
+      @emptied="resetProgress"
       @pause="onPause"
       @volumechange="handleVolumeChange"
       @error="handleError"
@@ -133,15 +136,21 @@
       <div
         class="waveform-container"
         ref="waveformRef"
+        :style="{ '--progress': progressPercentage + '%' }"
         @mousedown="startDragging"
         @mousemove="handleProgressHover"
         @mouseleave="showHoverPreview = false"
       >
-        <!-- Canvas 波形 -->
-        <canvas ref="waveformCanvasRef" class="waveform-canvas"></canvas>
-
-        <!-- 播放头指示器 -->
-        <div class="playhead" :style="{ left: progressPercentage + '%' }"></div>
+        <svg
+          class="waveform"
+          :viewBox="`0 -1 ${samples - 1} 2`"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path :d="waveformPath" fill="rgba(255, 255, 255, 0.15)" />
+          <path :d="waveformPath" class="waveform-played" />
+        </svg>
+        <div class="playhead"></div>
 
         <!-- 悬停预览线 -->
         <div
@@ -332,6 +341,7 @@ import {
   watch,
   nextTick,
 } from "vue";
+import { useRafFn } from "@vueuse/core";
 import { useMediaSource } from "@/composables/useMediaSource";
 import ColorThief from "color-thief-ts";
 import * as mm from "music-metadata-browser";
@@ -400,7 +410,6 @@ const emit = defineEmits<{
 // 引用
 const audioRef = ref<HTMLAudioElement | null>(null);
 const waveformRef = ref<HTMLElement | null>(null);
-const waveformCanvasRef = ref<HTMLCanvasElement | null>(null);
 
 // 状态
 const isPlaying = ref(false);
@@ -554,13 +563,32 @@ function onPlay() {
 }
 
 function onPause() {
+  pauseProgress();
+  syncCurrentTime();
   isPlaying.value = false;
   emit("pause");
 }
 
-function handleTimeUpdate() {
+function syncCurrentTime() {
   if (!audioRef.value || isDragging.value) return;
   currentTime.value = audioRef.value.currentTime;
+}
+
+const { resume: resumeProgress, pause: pauseProgress } = useRafFn(
+  syncCurrentTime,
+  { immediate: false }
+);
+
+function resetProgress() {
+  pauseProgress();
+  isPlaying.value = false;
+  currentTime.value = 0;
+  duration.value = 0;
+  bufferedPercentage.value = 0;
+}
+
+function handleTimeUpdate() {
+  syncCurrentTime();
   updateBuffered();
 }
 
@@ -590,6 +618,8 @@ function handleLoadedMetadata() {
 }
 
 function handleEnded() {
+  pauseProgress();
+  syncCurrentTime();
   if (isLoop.value) {
     audioRef.value?.play();
     return;
@@ -654,6 +684,8 @@ function handleCanPlay() {
 }
 
 function handleError(e: any) {
+  pauseProgress();
+  isPlaying.value = false;
   playWhenReady.value = false;
   isLoading.value = false;
   error.value = true;
@@ -721,7 +753,6 @@ async function parseMetadata() {
 async function initWaveform() {
   if (!currentAudio.value.src) {
     waveformData.value = Array(samples).fill(0.1);
-    drawWaveform();
     return;
   }
 
@@ -732,7 +763,6 @@ async function initWaveform() {
       if (!waveformData.value.length) {
         waveformData.value = Array(samples).fill(0.1);
       }
-      drawWaveform();
       return;
     }
 
@@ -754,151 +784,33 @@ async function initWaveform() {
       rawData.push(sum / blockSize);
     }
 
-    const max = Math.max(...rawData);
+    const max = Math.max(...rawData) || 1;
     waveformData.value = rawData.map((v) => Math.max(0.05, v / max));
     await audioCtx.close();
-    drawWaveform();
   } catch (err) {
     logger.warn("波形解析失败", err);
     waveformData.value = Array(samples).fill(0.2);
-    drawWaveform();
   }
 }
 
-// 绘制连续波形
-function drawWaveform() {
-  const canvas = waveformCanvasRef.value;
-  if (!canvas) return;
-
-  const container = waveformRef.value;
-  if (!container) return;
-
-  // 设置 canvas 尺寸（考虑设备像素比）
-  const dpr = window.devicePixelRatio || 1;
-  const rect = container.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-  canvas.style.width = `${rect.width}px`;
-  canvas.style.height = `${rect.height}px`;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  ctx.scale(dpr, dpr);
-
-  const width = rect.width;
-  const height = rect.height;
+// 采样变化时生成一次对称曲线，播放和拖动只更新裁剪位置。
+const waveformPath = computed(() => {
   const data = waveformData.value;
-  const progress = progressPercentage.value / 100;
+  if (!data.length) return "";
 
-  // 清空画布
-  ctx.clearRect(0, 0, width, height);
-
-  // 获取主题色
-  const computedStyle = getComputedStyle(document.documentElement);
-  const primaryColor =
-    computedStyle.getPropertyValue("--el-color-primary").trim() || "#409eff";
-
-  // 绘制背景波形（未播放部分）
-  drawWaveformPath(ctx, data, width, height, "rgba(255, 255, 255, 0.15)", 0, 1);
-
-  // 绘制进度波形（已播放部分）- 使用渐变
-  if (progress > 0) {
-    const gradient = ctx.createLinearGradient(0, 0, width * progress, 0);
-    gradient.addColorStop(0, primaryColor);
-    gradient.addColorStop(1, primaryColor);
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, width * progress, height);
-    ctx.clip();
-    drawWaveformPath(ctx, data, width, height, gradient, 0, 1);
-    ctx.restore();
+  const last = data.length - 1;
+  let path = `M0 ${-data[0]}`;
+  for (let i = 1; i <= last; i++) {
+    const mid = (data[i - 1] + data[i]) / 2;
+    path += `Q${i - 1} ${-data[i - 1]} ${i - 0.5} ${-mid}`;
   }
-}
-
-// 绘制波形路径（使用贝塞尔曲线平滑）
-function drawWaveformPath(
-  ctx: CanvasRenderingContext2D,
-  data: number[],
-  width: number,
-  height: number,
-  fillStyle: string | CanvasGradient,
-  startRatio: number,
-  endRatio: number
-) {
-  if (data.length === 0) return;
-
-  const isMinimal = effectiveLayout.value === "minimal";
-  const padding = isMinimal ? 2 : 8; // 极简模式减小留白
-  const availableHeight = Math.max(2, (height - padding * 2) / 2);
-  const centerY = height / 2;
-  const stepX = width / (data.length - 1);
-
-  ctx.fillStyle = fillStyle;
-  ctx.beginPath();
-
-  // 上半部分波形
-  const startIndex = Math.floor(data.length * startRatio);
-  const endIndex = Math.ceil(data.length * endRatio);
-
-  // 移动到起点
-  ctx.moveTo(startIndex * stepX, centerY);
-
-  // 绘制上半部分（使用二次贝塞尔曲线平滑）
-  for (let i = startIndex; i < endIndex; i++) {
-    const x = i * stepX;
-    const y = centerY - data[i] * availableHeight;
-    if (i === startIndex) {
-      ctx.lineTo(x, y);
-    } else {
-      const prevX = (i - 1) * stepX;
-      const prevY = centerY - data[i - 1] * availableHeight;
-      const cpX = (prevX + x) / 2;
-      ctx.quadraticCurveTo(prevX, prevY, cpX, (prevY + y) / 2);
-    }
+  path += `L${last} ${-data[last]}V${data[last]}`;
+  for (let i = last - 1; i >= 0; i--) {
+    const mid = (data[i] + data[i + 1]) / 2;
+    path += `Q${i + 1} ${data[i + 1]} ${i + 0.5} ${mid}`;
   }
-
-  // 连接到最后一个点
-  if (endIndex > startIndex) {
-    const lastX = (endIndex - 1) * stepX;
-    const lastY = centerY - data[endIndex - 1] * availableHeight;
-    ctx.lineTo(lastX, lastY);
-  }
-
-  // 绘制下半部分（镜像）
-  for (let i = endIndex - 1; i >= startIndex; i--) {
-    const x = i * stepX;
-    const y = centerY + data[i] * availableHeight;
-
-    if (i === endIndex - 1) {
-      ctx.lineTo(x, y);
-    } else {
-      const nextX = (i + 1) * stepX;
-      const nextY = centerY + data[i + 1] * availableHeight;
-      const cpX = (nextX + x) / 2;
-      ctx.quadraticCurveTo(nextX, nextY, cpX, (nextY + y) / 2);
-    }
-  }
-
-  // 连接回起点
-  if (startIndex < data.length) {
-    const firstX = startIndex * stepX;
-    const firstY = centerY + data[startIndex] * availableHeight;
-    ctx.lineTo(firstX, firstY);
-  }
-
-  ctx.closePath();
-  ctx.fill();
-}
-
-// 监听进度变化重绘波形
-watch(progressPercentage, () => {
-  drawWaveform();
+  return path + `L0 ${data[0]}Z`;
 });
-
-// 监听窗口大小变化
-let resizeObserver: ResizeObserver | null = null;
 
 // 交互逻辑
 function calculateTimeFromEvent(e: MouseEvent): number {
@@ -1077,13 +989,7 @@ onMounted(() => {
     src: props.src,
     currentIndex: currentIndex.value,
   });
-  initWaveform(); // 监听容器大小变化
-  if (waveformRef.value) {
-    resizeObserver = new ResizeObserver(() => {
-      drawWaveform();
-    });
-    resizeObserver.observe(waveformRef.value);
-  }
+  initWaveform();
 });
 
 onBeforeUnmount(() => {
@@ -1092,11 +998,6 @@ onBeforeUnmount(() => {
   audioRef.value?.load();
   document.removeEventListener("mousemove", handleDrag);
   document.removeEventListener("mouseup", stopDragging);
-
-  if (resizeObserver) {
-    resizeObserver.disconnect();
-    resizeObserver = null;
-  }
 });
 </script>
 
@@ -1276,12 +1177,21 @@ onBeforeUnmount(() => {
   background: var(--el-fill-color-lighter);
 }
 
-.waveform-canvas {
-  position: absolute;
-  top: 0;
-  left: 0;
+.waveform {
+  display: block;
   width: 100%;
   height: 100%;
+  padding: 8px 0;
+  box-sizing: border-box;
+}
+
+.layout-minimal .waveform {
+  padding: 2px 0;
+}
+
+.waveform-played {
+  fill: var(--el-color-primary);
+  clip-path: inset(0 calc(100% - var(--progress)) 0 0);
 }
 
 .playhead {
@@ -1294,7 +1204,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 8px var(--el-color-primary);
   pointer-events: none;
   z-index: 5;
-  transition: left 0.1s linear;
+  left: var(--progress);
 }
 
 .time-info {

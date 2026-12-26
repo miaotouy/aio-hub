@@ -262,7 +262,7 @@ Linux 加密叶子调用 `secret-tool`，Debian 分发包声明 `libsecret-tools
 
 职责：
 
-- 给鼠标悬停的元素添加高亮边框
+- 悬停框和持久标记使用 `fixed` 与 `getBoundingClientRect()` 的视口坐标；窗口尺寸变化及页面、内层容器滚动时同步边框，按鼠标位置重新命中悬停元素。
 - 用户点击时生成 CSS 选择器并通过 bridge 发送 [`element-selected`](src/tools/web-distillery/core/iframe-bridge.ts:140) 消息
 - 支持 `include` / `exclude` 两种模式，支持持久高亮同步
 

@@ -21,6 +21,7 @@ const emit = defineEmits<{
 }>();
 
 const viewerRef = ref<HTMLDivElement | null>(null);
+const animateTransform = ref(false);
 const scale = ref(1);
 const rotation = ref(0);
 const offsetX = ref(0);
@@ -50,7 +51,8 @@ function clampScale(value: number) {
   return Math.min(4, Math.max(1, value));
 }
 
-function setScale(value: number) {
+function setScale(value: number, animate = false) {
+  animateTransform.value = animate;
   scale.value = clampScale(value);
   if (scale.value === 1) {
     offsetX.value = 0;
@@ -78,6 +80,7 @@ function pointerDistance() {
 
 function onPointerDown(event: PointerEvent) {
   if (!props.immersive) return;
+  animateTransform.value = false;
   (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
   activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (activePointers.size === 1) {
@@ -138,10 +141,11 @@ function toggleZoom(event: MouseEvent) {
   }
   event.preventDefault();
   if (scale.value > 1) {
-    setScale(1);
+    setScale(1, true);
     return;
   }
   const rect = viewerRef.value?.getBoundingClientRect();
+  animateTransform.value = true;
   scale.value = 2;
   if (rect) {
     offsetX.value =
@@ -159,12 +163,14 @@ function onWheel(event: WheelEvent) {
 }
 
 function rotate() {
-  rotation.value = (rotation.value + 90) % 360;
+  animateTransform.value = true;
+  rotation.value += 90;
 }
 
 watch(
   () => props.src,
   () => {
+    animateTransform.value = false;
     scale.value = 1;
     rotation.value = 0;
     offsetX.value = 0;
@@ -193,6 +199,7 @@ watch(
       draggable="false"
       role="button"
       tabindex="0"
+      :class="{ 'animate-transform': animateTransform }"
       :style="{ transform: imageTransform }"
       @load="emit('ready')"
       @error="emit('error')"
@@ -204,12 +211,22 @@ watch(
       class="image-tools"
       role="toolbar"
       aria-label="图片工具"
+      @pointerdown.stop
+      @dblclick.stop
     >
-      <button type="button" aria-label="缩小" @click="setScale(scale - 0.5)">
+      <button
+        type="button"
+        aria-label="缩小"
+        @click="setScale(scale - 0.5, true)"
+      >
         <ZoomOut :size="20" />
       </button>
       <span>{{ Math.round(scale * 100) }}%</span>
-      <button type="button" aria-label="放大" @click="setScale(scale + 0.5)">
+      <button
+        type="button"
+        aria-label="放大"
+        @click="setScale(scale + 0.5, true)"
+      >
         <ZoomIn :size="20" />
       </button>
       <button type="button" aria-label="顺时针旋转" @click="rotate">
@@ -245,7 +262,12 @@ img {
   max-height: 42vh;
   object-fit: contain;
   user-select: none;
-  transition: transform 160ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  img.animate-transform {
+    transition: transform 160ms ease;
+  }
 }
 
 .immersive img {

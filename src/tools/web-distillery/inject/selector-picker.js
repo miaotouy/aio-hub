@@ -20,18 +20,18 @@
   if (window.__distillerySelectorPicker) return;
 
   const style = `
-    #distillery-overlay {
+    #distillery-overlay, .distillery-persistent-highlight {
       position: fixed;
+      box-sizing: border-box;
       pointer-events: none;
+    }
+    #distillery-overlay {
       z-index: 2147483647;
       background: rgba(64, 158, 255, 0.2);
       border: 2px solid #409EFF;
-      transition: all 0.05s ease;
       display: none;
     }
     .distillery-persistent-highlight {
-      position: absolute;
-      pointer-events: none;
       z-index: 2147483646;
       border: 2px dashed;
     }
@@ -89,23 +89,42 @@
 
   let lastElement = null;
   let currentOptions = { mode: "include", continuous: true };
-  let persistentHighlights = new Map(); // selector -> element
+  let pointer = null;
+  let enabled = false;
+  const persistentHighlights = new Map(); // selector -> element
+
+  // fixed 高亮与 getBoundingClientRect 共用视口坐标，边框算在目标尺寸内。
+  function placeHighlight(box, rect) {
+    box.style.top = rect.top + "px";
+    box.style.left = rect.left + "px";
+    box.style.width = rect.width + "px";
+    box.style.height = rect.height + "px";
+  }
+
+  function onViewportChange() {
+    if (pointer) updateHover(pointer.x, pointer.y, true);
+    if (persistentHighlights.size) updatePersistentHighlights();
+  }
+
+  function syncViewportListeners() {
+    if (enabled || persistentHighlights.size) {
+      window.addEventListener("scroll", onViewportChange, true);
+      window.addEventListener("resize", onViewportChange);
+    } else {
+      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onViewportChange);
+    }
+  }
 
   function updatePersistentHighlights() {
-    // 清理已经不存在的元素的高亮
-    for (const [selector, highlightEl] of persistentHighlights.entries()) {
-      const targetEl = document.querySelector(selector);
-      if (!targetEl) {
-        highlightEl.remove();
-        persistentHighlights.delete(selector);
-        continue;
-      }
-      const rect = targetEl.getBoundingClientRect();
-      highlightEl.style.top = rect.top + window.scrollY + "px";
-      highlightEl.style.left = rect.left + window.scrollX + "px";
-      highlightEl.style.width = rect.width + "px";
-      highlightEl.style.height = rect.height + "px";
+    // 集中读取后再写样式，避免多个标记交替触发布局。
+    const positions = [];
+    for (const [selector, box] of persistentHighlights) {
+      const target = document.querySelector(selector);
+      if (target) positions.push([box, target.getBoundingClientRect()]);
+      else removePersistentHighlight(selector);
     }
+    for (const [box, rect] of positions) placeHighlight(box, rect);
   }
 
   function addPersistentHighlight(selector, mode) {
@@ -116,14 +135,11 @@
 
     const highlightEl = document.createElement("div");
     highlightEl.className = `distillery-persistent-highlight mode-${mode}`;
-    const rect = targetEl.getBoundingClientRect();
-    highlightEl.style.top = rect.top + window.scrollY + "px";
-    highlightEl.style.left = rect.left + window.scrollX + "px";
-    highlightEl.style.width = rect.width + "px";
-    highlightEl.style.height = rect.height + "px";
+    placeHighlight(highlightEl, targetEl.getBoundingClientRect());
 
     shadow.appendChild(highlightEl);
     persistentHighlights.set(selector, highlightEl);
+    syncViewportListeners();
   }
 
   function removePersistentHighlight(selector) {
@@ -131,6 +147,7 @@
     if (el) {
       el.remove();
       persistentHighlights.delete(selector);
+      syncViewportListeners();
     }
   }
 
@@ -139,6 +156,7 @@
       el.remove();
     }
     persistentHighlights.clear();
+    syncViewportListeners();
   }
 
   function getSelector(el) {
@@ -189,19 +207,26 @@
     return path.join(" > ");
   }
 
+  function clearHover() {
+    pointer = null;
+    lastElement = null;
+    overlay.style.display = "none";
+  }
+
   function onMouseMove(e) {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el || el === lastElement || el === container) return;
+    pointer = { x: e.clientX, y: e.clientY };
+    updateHover(pointer.x, pointer.y);
+  }
 
+  function updateHover(x, y, viewportChanged = false) {
+    const el = document.elementFromPoint(x, y);
+    if (!el || el === container) return clearHover();
+
+    if (el === lastElement && !viewportChanged) return;
+    placeHighlight(overlay, el.getBoundingClientRect());
+    if (el === lastElement) return;
     lastElement = el;
-    const rect = el.getBoundingClientRect();
-
     overlay.style.display = "block";
-    overlay.style.top = rect.top + window.scrollY + "px";
-    overlay.style.left = rect.left + window.scrollX + "px";
-    overlay.style.width = rect.width + "px";
-    overlay.style.height = rect.height + "px";
-
     const selector = getSelector(el);
     label.textContent =
       (currentOptions.mode === "exclude" ? "- " : "+ ") + selector;
@@ -213,7 +238,7 @@
         data: {
           selector: selector,
           tagName: el.tagName,
-          textPreview: el.innerText.substring(0, 100).trim(),
+          textPreview: (el.innerText ?? el.textContent ?? "").substring(0, 100).trim(),
         },
       });
     }
@@ -232,7 +257,7 @@
           data: {
             selector: selector,
             tagName: el.tagName,
-            innerText: el.innerText.substring(0, 100).trim(),
+            innerText: (el.innerText ?? el.textContent ?? "").substring(0, 100).trim(),
             mode: currentOptions.mode,
           },
         });
@@ -267,18 +292,23 @@
       if (currentOptions.mode === "action")
         overlay.classList.add("mode-action");
 
+      enabled = true;
+      syncViewportListeners();
+      document.addEventListener("mouseleave", clearHover);
       document.addEventListener("mousemove", onMouseMove, true);
       document.addEventListener("click", onClick, true);
       document.addEventListener("keydown", onKeyDown, true);
-      overlay.style.display = "none";
+      clearHover();
       console.log("Distillery Selector Picker Enabled", currentOptions);
     },
     disable: () => {
       document.removeEventListener("mousemove", onMouseMove, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKeyDown, true);
-      overlay.style.display = "none";
-      lastElement = null;
+      document.removeEventListener("mouseleave", clearHover);
+      enabled = false;
+      syncViewportListeners();
+      clearHover();
       console.log("Distillery Selector Picker Disabled");
     },
     addHighlight: addPersistentHighlight,

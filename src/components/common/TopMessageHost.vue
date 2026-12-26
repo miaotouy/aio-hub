@@ -455,7 +455,6 @@ onBeforeUnmount(() => {
           <div
             v-if="message.duration > 0"
             class="top-message__progress"
-            :class="{ 'is-paused': message.paused }"
             aria-hidden="true"
           >
             <span
@@ -624,11 +623,6 @@ onBeforeUnmount(() => {
   height: 100%;
   background: var(--top-message-accent);
   transform-origin: left center;
-  transition: transform 16ms linear;
-}
-
-.top-message__progress.is-paused .top-message__progress-fill {
-  transition: none;
 }
 
 .top-message-transition-enter-active,
@@ -650,8 +644,7 @@ onBeforeUnmount(() => {
   .top-message-transition-leave-active,
   .top-message-transition-move,
   .top-message__copy,
-  .top-message__close,
-  .top-message__progress-fill {
+  .top-message__close {
     transition: none;
   }
 }

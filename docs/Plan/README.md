@@ -1,6 +1,6 @@
 # 桌面端计划总览
 
-最近整理：2026-12-20。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
+最近整理：2026-12-26。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
 
 ## 1. 设备验收入口
 
@@ -20,7 +20,8 @@
 
 | 专项 | 当前下一步 |
 | --- | --- |
-| [用户档案重整与统一资产库](./user-profiles-and-asset-libraries.md) | 桌面首版已接入表情面板、用户资产、最近删除和跨库工具。跨端及存量角色迁移进度见正文。 |
+| [用户档案与统一资产库 · 维护](./user-profiles-and-asset-libraries.md) | dev 按现有功能修复同名档案选择、导入绑定、删除关联和跨窗回执问题。 |
+| [角色库 · 重构实验](./role-library-experiment.md) | experiment/role-library 从空配置起步，先试一次正反扮演，再定编辑器与配置归属。 |
 | [12 月 3 日用户反馈](./desktop-user-feedback-20261203.md) | 9 项已处理。旧渠道兼容、New API 工具续答和压缩失败原因通过定向回归；透明主题、复制菜单及配置入口完成桌面走查，安装器升级页已实包查看。原始渠道与 VCP 日记召回的实网条件见逐项记录。 |
 | [批量文件翻译](../../src/tools/translator/docs/Plan/batch-files-translation-design.md) | 1A、1B 已交付 TXT、Markdown 和 SRT / WebVTT 批量翻译。下一阶段按需增加 JSON / YAML 字符串值与 CSV / TSV 指定列翻译。 |
 | [分词器资产](../../src/tools/token-calculator/docs/Plan/分词器资产注册表方案.md) | 实施远端下载、校验、缓存、版本与失败恢复。 |

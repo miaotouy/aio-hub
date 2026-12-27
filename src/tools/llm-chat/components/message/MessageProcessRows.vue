@@ -80,6 +80,7 @@ defineEmits<{ "select-segment": [id: string] }>();
     "
   >
     <MessageRow
+      :process-title="process.title"
       v-bind="
         rowProps(
           member,

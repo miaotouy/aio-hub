@@ -22,6 +22,7 @@ import StreamingIndicator from "./StreamingIndicator.vue";
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";
+import { toolActivityHeading } from "../../utils/toolActivityHeading";
 import ToolResultMedia from "./ToolResultMedia.vue";
 import MessageExternalAvatar from "./MessageExternalAvatar.vue";
 import MessageHeader from "./MessageHeader.vue";
@@ -59,9 +60,22 @@ const props = defineProps<{
     "save-to-branch"?: RowEditHandler;
   };
   embedded?: boolean;
+  processTitle?: string;
   toolbarHost?: HTMLElement | null;
   pairedToolResult?: ChatMessageNode;
 }>();
+const activityHeading = computed(() => {
+  const parent = props.sessionDetail?.nodes[props.message.parentId ?? ""];
+  const heading = toolActivityHeading(parent);
+  return heading && !props.processTitle?.includes(heading) ? heading : undefined;
+});
+// Keep the reasoning disclosure and timing, but avoid echoing a title-only summary.
+const headingOnly = computed(() =>
+  !!props.pairedToolResult &&
+  props.message.content.length === 1 &&
+  !props.message.content[0].text.trim().includes("\n") &&
+  !!toolActivityHeading(props.message)
+);
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
     ? projectMessageMedia(props.message).images
@@ -249,6 +263,7 @@ const common = computed(() => ({
     :class="{
       'message-slot': !embedded,
       'process-step': embedded,
+      'heading-only': headingOnly,
       'is-continuous': bubbleLayout.continuous,
       'grouped-segment': grouped,
       'interactive-segment': selectable,
@@ -359,6 +374,7 @@ const common = computed(() => ({
           <ToolCallMessage
             ref="content"
             v-else-if="message.role === 'tool'"
+            :activity-heading="activityHeading"
             v-bind="common"
             :toolbar-target="toolbarTarget"
             :siblings="siblingInfo.siblings"
@@ -444,6 +460,9 @@ const common = computed(() => ({
   </div>
 </template>
 <style scoped>
+.heading-only :deep(.chat-message-thinking .think-preview) {
+  display: none;
+}
 .message-body {
   min-width: 0;
 }

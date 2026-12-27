@@ -112,6 +112,7 @@ import type { CollapseStrategy } from "../screenshot/screenshotTypes";
 import { createMessageEditAttempt } from "../../utils/messageEditAttempt";
 
 interface Props {
+  activityHeading?: string;
   continuous?: boolean;
   hideStatistics?: boolean;
   compactActions?: boolean;
@@ -1169,6 +1170,7 @@ defineExpose({
           aria-hidden="true"
         />
         <Terminal v-else :size="13" aria-hidden="true" />
+        <span v-if="activityHeading" class="summary-title" :title="activityHeading">{{ activityHeading }} ·</span>
         <span class="summary-title" :title="summaryTitle">{{
           summaryTitle
         }}</span>
@@ -1220,6 +1222,7 @@ defineExpose({
               · 第 {{ message.metadata.vcpResponse.round }} 轮</template
             >
           </span>
+          <span v-if="activityHeading && !continuous" class="tool-name" :title="activityHeading">{{ activityHeading }}</span>
           <span
             v-if="vcpDisplay && vcpDisplay.blocks.length > 1"
             class="tool-name"

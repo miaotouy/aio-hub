@@ -428,6 +428,32 @@ describe("OpenAI Adapter - Responses", () => {
     }
   );
 
+  it.each([
+    ["gpt-6.2-sol", "medium", undefined, "auto"],
+    ["gpt-5.4", "high", "detailed", "detailed"],
+    ["gpt-5.4", "none", undefined, undefined],
+    ["gpt-4.1", undefined, undefined, undefined],
+  ] as const)(
+    "requests native tool summaries for %s with effort %s",
+    async (modelId, reasoningEffort, summary, expected) => {
+      const body = await sentBody(undefined, {
+        modelId,
+        reasoningEffort,
+        thinkingConfigType: reasoningEffort ? "effort" : "none",
+        managedNativeTools: "openai-responses",
+        tools: [
+          {
+            type: "function",
+            function: { name: "lookup", parameters: { type: "object" } },
+          },
+        ],
+        ...(summary && { extraBody: { reasoning: { summary } } }),
+      });
+      expect(body.reasoning?.summary).toBe(expected);
+      expect(body.reasoning?.effort).toBe(reasoningEffort);
+    }
+  );
+
   it("combines channel defaults with per-request reasoning and cache breakpoints", async () => {
     const body = await sentBody(
       {

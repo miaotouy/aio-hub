@@ -107,7 +107,9 @@ Agent 可读取和控制自己创建的任务及其后代。人工操作可访�
 
 `ask` 返回的 Agent 可读结果保留 `response`、Agent 身份及会话／任务句柄；工具执行信封的 `executionMetadata.backgroundTask` 提供自包含关系快照，供派发卡片降级展示。
 
-模型工具目录按状态查询和活动查询分别判定授权。两项均授权时，目录合并为一个带可选 `activity` 的 `get_task_status` 入口；仅授权状态查询时展示只收 `taskId` 的 `get_task_status`，仅授权活动查询时展示 `get_task_activity`。
+角色将 `list_available_agents` 设为按需，同时开启名单查询和 `ask`，且名单查询按规则免审批时，原生 `ask` 可附带至多四名可派遣内置搭档的 ID、名称和简述。名单较大或需要查外部执行者时，按需加载名单。执行派工时继续核对目标是否可用。
+
+模型工具目录按状态查询和活动查询分别判定授权。两项均授权、投递方式一致且保留原说明时，目录合并为一个带可选 `activity` 的 `get_task_status` 入口；仅授权状态查询时展示只收 `taskId` 的 `get_task_status`，仅授权活动查询时展示 `get_task_activity`。
 
 ### 4.1 同一子对话的顺序
 

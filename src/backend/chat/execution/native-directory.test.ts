@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from "vitest";
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import { backendFileOperatorMethods } from "../../../shared/tools/file-operator-methods";
 import { createNativeToolPlan } from "./native-tools";
 import { loadCallResult } from "./native-directory";
@@ -12,6 +13,7 @@ const files = {
     ...backendFileOperatorMethods,
     {
       name: "get_media_path",
+      nativeDirectory: { group: "workspace", delivery: "deferred" as const },
       parameters: [],
       agentCallable: true,
       returnType: "object",
@@ -75,4 +77,121 @@ it("routes a filename filter with a query to content search and keeps filename-o
     files.methods.filter((m) => m.name !== "search_content")
   );
   expect(denied.validation?.isValid).toBe(false);
+});
+
+it("loads the displayed names, keywords and groups once in catalog order, respecting role selection", async () => {
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    methodDelivery: {
+      "agent-assets_create_asset_group": "deferred",
+      "agent-assets_update_asset_group": "deferred",
+      comfyui_list_workflows: "deferred",
+    } as const,
+  };
+  const method = (name: string, displayName: string, group = "assets") => ({
+    name,
+    displayName,
+    agentCallable: true,
+    parameters: [],
+    returnType: "object",
+    nativeDirectory: { group },
+  });
+  const assets = {
+    toolId: "agent-assets",
+    toolName: "角色素材",
+    methods: [
+      method("query_assets", "查询素材"),
+      method("create_asset_group", "创建素材分组"),
+      method("update_asset_group", "编辑素材分组"),
+    ],
+  };
+  const workflows = {
+    toolId: "comfyui",
+    toolName: "工作流",
+    methods: [method("list_workflows", "工作流列表", "workflows")],
+  };
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [assets, workflows],
+    config
+  );
+  const first = plan.declarations;
+  const revoked = {
+    ...config,
+    toolToggles: { "agent-assets": true },
+    methodToggles: { "agent-assets_create_asset_group": false },
+  };
+  expect(
+    plan.loadGroup!({ methods: ["创建素材分组"] }, revoked)
+  ).toBeUndefined();
+  expect(
+    plan.loadGroup!({ methods: ["创建素材分组", "已停用"] })
+  ).toBeUndefined();
+  expect(plan.declarations).toEqual(first);
+  expect(plan.loadGroup!({ methods: ["创建素材分组"] })).toEqual([
+    "agent-assets:create_asset_group",
+  ]);
+  expect(plan.declarations.length).toBe(first.length + 1);
+  expect(plan.loadGroup!({ query: "整理素材分组" })).toHaveLength(2);
+  expect(plan.loadGroup!({ groups: ["workflows", "assets"] })).toHaveLength(3);
+  const after = plan.declarations;
+  plan.loadGroup!({ methods: ["update_asset_group"], group: "workflows" });
+  expect(plan.declarations).toEqual(after);
+  expect(
+    plan.methodSources!.slice(first.length).map((s) => s.registeredMethodName)
+  ).toEqual(["create_asset_group", "update_asset_group", "list_workflows"]);
+  const partial = createNativeToolPlan(
+    "openai-responses",
+    [{ ...assets, methods: assets.methods.slice(0, 1) }],
+    config
+  );
+  expect(partial.loadGroup?.({ query: "整理素材分组" })).toBeUndefined();
+  const [blocked] = await partial.parseCalls([
+    call(after[first.length].function.name, {}),
+  ]);
+  expect(blocked.validation?.isValid).toBe(false);
+});
+
+it("makes batch actions available only when their tools have been loaded, even in a fully deferred catalog", async () => {
+  const methods = files.methods.filter((m) =>
+    ["write", "apply_diff"].includes(m.name)
+  );
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    nativeOrchestration: true,
+    methodDelivery: {
+      "aio-file-operator_write": "deferred",
+      "aio-file-operator_apply_diff": "deferred",
+    } as const,
+  };
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [{ ...files, methods }],
+    config
+  );
+  const names = () => plan.declarations.map((d) => d.function.name);
+  expect(names()).toEqual(["load_tools"]);
+  plan.loadGroup!({ methods: ["apply_diff"] });
+  expect(names()).toEqual(
+    expect.arrayContaining(["apply_patch", "orchestrate"])
+  );
+  await expect(
+    plan.bindChild!("write", { path: "out", content: "hello" })
+  ).rejects.toThrow();
+  plan.loadGroup!({ methods: ["write"] });
+  expect(
+    (await plan.bindChild!("write", { path: "out", content: "hello" }))
+      .methodName
+  ).toBe("write");
+  const direct = createNativeToolPlan(
+    "openai-responses",
+    [{ ...files, methods }],
+    { ...config, maxIterations: 1 }
+  );
+  expect(
+    (await direct.bindChild!("write", { path: "out", content: "hello" }))
+      .methodName
+  ).toBe("write");
 });

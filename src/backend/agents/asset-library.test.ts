@@ -17,6 +17,7 @@ import { AGENT_ASSET_TOOL } from "../../shared/runtime/agent-assets";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import type { ToolArguments, ToolRuntimeRpc } from "../../shared/runtime/tools";
 import { openWorkspaceDirectory } from "../../background-runtime/host/tool-work-directory";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
 import { BackendServices } from "../services";
 import { sanitizeImportedAgent } from "./import-config";
 import { AgentPrivateAssets } from "./private-assets";
@@ -981,4 +982,127 @@ it("keeps relative preset attachments in sync and asks before removing them, lea
     result: { count: 1, errors: [] },
   });
   expect(await attachments()).toEqual([{ assetId: name }, fixed]);
+});
+
+it("routes native saves to the original method and honors partial grants, overrides and older receipts", async () => {
+  async function plan(history = false) {
+    const scope = await owner.discovery.createScope(target);
+    return createNativeToolPlan(
+      "openai-responses",
+      scope.getToolDefinitions({}, history),
+      scope.agent.toolCallConfig
+    );
+  }
+  const native = await plan();
+  const collect = await native.bindChild!("save_asset", {
+    action: "collect",
+    source: "second",
+    name: "雨夜",
+  });
+  expect(collect.methodName).toBe("collect_asset");
+  expect(collect.nativeArgs).toEqual({ source: "second", name: "雨夜" });
+  const updated = await native.bindChild!("save_asset", {
+    action: "update",
+    ref: originalRef,
+    source: "other",
+  });
+  expect(updated.methodName).toBe("update_asset");
+  const legacy = {
+    type: "function" as const,
+    id: "past",
+    function: {
+      name: native.methodSources!.find(
+        (s) => s.registeredMethodName === "save_asset"
+      )!.name,
+      arguments: JSON.stringify({
+        action: "update",
+        ref: originalRef,
+        name: "新版",
+      }),
+    },
+  };
+  const saved = (await owner.agents.get(target.id))!.toolCallConfig!;
+  await edit({
+    toolCallConfig: {
+      ...saved,
+      methodToggles: { "agent-assets_update_asset": false },
+    },
+  });
+  const partial = await plan();
+  await expect(
+    partial.bindChild!("save_asset", {
+      action: "update",
+      ref: originalRef,
+      name: "新版",
+    })
+  ).rejects.toThrow();
+  expect(
+    (await partial.parseCalls([legacy], true))[0].validation?.isValid
+  ).toBe(false);
+  const [stillAllowed] = await partial.parseCalls(
+    [
+      {
+        ...legacy,
+        function: {
+          name: legacy.function.name,
+          arguments: JSON.stringify({
+            action: "collect",
+            source: "second",
+            name: "雨夜",
+          }),
+        },
+      },
+    ],
+    true
+  );
+  expect(stillAllowed).toMatchObject({
+    methodName: "collect_asset",
+    nativeArgs: { source: "second", name: "雨夜" },
+  });
+  const oldName = partial.methodSources!.find(
+    (s) => s.registeredMethodName === "collect_asset"
+  )!.name;
+  await edit({
+    toolCallConfig: {
+      ...saved,
+      overrides: {
+        "agent-assets:update_asset": {
+          enabled: true,
+          description: "仅在用户选定后编辑",
+        },
+      },
+    },
+  });
+  const custom = await plan();
+  expect(
+    (
+      await custom.bindChild!("update_asset", {
+        ref: originalRef,
+        name: "新版",
+      })
+    ).methodName
+  ).toBe("update_asset");
+  await edit({ toolCallConfig: saved });
+  const replay = await plan(true);
+  const [old] = await replay.parseCalls(
+    [
+      {
+        ...legacy,
+        function: { name: oldName, arguments: JSON.stringify(request) },
+      },
+    ],
+    true
+  );
+  expect(old).toMatchObject({
+    methodName: "collect_asset",
+    nativeArgs: request,
+  });
+  const deleted = await native.bindChild!("manage_assets", {
+    action: "delete",
+    refs: [originalRef],
+  });
+  expect(deleted.nativeArgs).toEqual({ refs: [originalRef] });
+  await expect(
+    native.bindChild!("manage_assets", { action: "delete", ref: originalRef })
+  ).rejects.toThrow();
 });

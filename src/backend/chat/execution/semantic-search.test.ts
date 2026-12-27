@@ -103,9 +103,59 @@ it("limits the shared declaration and dispatch to delivered sources", async () =
     { ...context, access: { ...access, enabled: false } }
   );
   const search = plan.declarations.find((d) => d.function.name === "search")!;
-  expect(search.function.parameters?.properties.source.enum).toEqual(["网页"]);
+  expect(search.function.parameters?.required).toEqual(["query"]);
+  expect(search.function.parameters?.properties.source).toBeUndefined();
+  const [implicit, legacy, stale] = await plan.parseCalls([
+    call("only", {}),
+    call("legacy", { source: "网页" }),
+    call("stale", { source: "资料库" }),
+  ]);
+  for (const request of [implicit, legacy])
+    expect(request).toMatchObject({
+      toolId: "web-distillery",
+      methodName: "searchWeb",
+      nativeArgs: { query: "query" },
+    });
+  expect(stale.validation?.isValid).toBe(false);
   const [hidden] = await plan.parseCalls([
     call("private", { source: "资料库", scope: ["a"] }),
   ]);
   expect(hidden.validation?.isValid).toBe(false);
+});
+
+it("keeps a revoked library search out of on-demand discovery", () => {
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [knowledge, web],
+    { ...config, methodDelivery: { knowledge_search: "deferred" } },
+    { ...context, access: { ...access, allowedLibraryIds: [] } }
+  );
+  expect(plan.loadGroup?.({ methods: ["knowledge:search"] })).toBeUndefined();
+});
+
+it("keeps the declared search function stable when a same-named library method is loaded later", async () => {
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [knowledge, web],
+    { ...config, methodDelivery: { knowledge_search: "deferred" } },
+    context
+  );
+  plan.loadGroup!({ methods: ["knowledge:search"] });
+  expect(
+    await plan.bindChild!("search", { query: "public", limit: 2 })
+  ).toMatchObject({
+    toolId: "web-distillery",
+    methodName: "searchWeb",
+    nativeArgs: { query: "public", count: 2 },
+  });
+  expect(
+    await plan.bindChild!("knowledge:search", {
+      query: "private",
+      libraryIds: ["a"],
+    })
+  ).toMatchObject({
+    toolId: "knowledge",
+    methodName: "search",
+    nativeArgs: { query: "private", libraryIds: ["a"] },
+  });
 });

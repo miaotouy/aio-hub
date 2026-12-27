@@ -361,7 +361,15 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 ### 目录精简和脚本读取查询结果
 
-[原生工具目录](../../backend/chat/execution/native-directory.ts)在授权过滤后分组。工作区管理与媒体路径、持久 Shell、子任务管理、媒体模型查询按需加载。候选方法少于三个、只有待加载方法或只允许一轮工具调用时直接平铺。角色自定义说明的方法常驻。`load_tools({group})` 在本次生成的后续请求中追加对应声明，重复加载同组沿用当前目录。加载本身由聊天循环处理，实际方法依旧提交后台任务；下次生成从初始目录开始。历史调用重跑使用当下授权重新解析。文本协议和已注册的外部工具沿用原目录。
+后台和角色编辑器共用[方法筛选](../../shared/tool-calling/native-parameters.ts)、[原生目录](../../shared/tool-calling/native-directory.ts)和[动作映射](../../shared/tool-calling/native-actions.ts)。方法先按角色、可见范围和原开关筛选，再按 `methodDelivery` 划分。方法元数据 `nativeDirectory` 提供组名、默认投递方式和检索词。沿用 `workspace`、`shell_session`、`tasks`、`workflows` 和 `models`。缺省按需方法少于三个、全部方法缺省按需或角色只允许调用一轮时，直接平铺。显式按需优先于小目录优化。自定义说明默认常驻。VCP 桥接和外部插件使用各自的声明。
+
+[`load_tools`](../../backend/chat/execution/native-directory.ts) 接受 `group`、`groups`、`methods` 和 `query`，中文显示名与方法短名须唯一，也可指定 `工具ID:方法名`。按目录顺序追加，重选沿用已加载的声明。加载状态随本次生成结束。合并搜索只有一个来源时由当轮绑定补齐来源，已失效的显式来源会报错。按需单独加载的来源保留原方法。编排优先使用已声明的 `search`，同名的独立方法用 `工具ID:方法名`。
+
+同次投递且动作齐备时，素材保存、分组、删除与恢复、独立脚本、媒体模型查询和工作流查询按动作映射到原方法。局部授权、单独点名、说明覆盖或参数类型冲突时保留独立声明。历史原生调用按原方法和当前授权重新解析。合并入口拆开后，保留的动作仍可从历史重跑。工作流关键词唯一命中时，列表和参数查询各受理一次，执行工作流另行提交。
+
+[多文件补丁与工具编排](../../backend/chat/execution/native-batch.ts)由聊天循环拆为独立任务，复用当前会话身份、授权、审批和取消。每步保存原方法、任务号、状态与审批来源。`apply_patch` 逐文件执行，见[文件工具](../aio-file-operator/ARCHITECTURE.md#52-写入与覆盖策略)。
+
+角色开启 `nativeOrchestration` 后可使用 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，只通过 `await call(方法名, 参数对象)` 交换 JSON。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。每次最多 64 个子调用，默认串行，允许并行时每批最多 3 项。脚本内存上限 24 MiB，每段计算限 500 毫秒，整次编排含审批限 120 秒。错误、拒绝、超时和取消都会停止后续派发。同批已受理任务按各自的实际状态记录。
 
 [查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total` 和 `next_offset`；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
 

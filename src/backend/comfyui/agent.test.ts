@@ -12,6 +12,8 @@ import {
   type ToolCallContext,
   type ToolService,
 } from "../tools/types";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
+import { runNativeBatch } from "../chat/execution/native-batch";
 import { createComfyTool } from "./tool";
 
 const graph = {
@@ -313,5 +315,61 @@ it("rechecks the default connection after remote confirmation", async () => {
   };
   await expect(call("run_workflow", request)).rejects.toThrow(/已变更/);
   expect(uploaded).toHaveLength(0);
+  expect(submitted).toHaveLength(0);
+});
+
+it("only follows a unique native keyword match with a separately approved detail lookup", async () => {
+  await publish();
+  const plan = createNativeToolPlan("openai-responses", [
+    {
+      toolId: service.id,
+      toolName: service.name,
+      methods: service.methods
+        .map((m) => m.metadata)
+        .filter((m) => m.agentCallable),
+    },
+  ]);
+  const inspect = async (keyword: string, deny = false) => {
+    const request = await plan.bindChild!("inspect_workflows", { keyword });
+    const methods: string[] = [];
+    const reply = await runNativeBatch(
+      request,
+      plan,
+      async (child) => {
+        methods.push(child.methodName);
+        const refused = deny && child.methodName === "get_workflow_parameters";
+        const structuredResult = refused
+          ? undefined
+          : await call(child.methodName, child.nativeArgs!);
+        return {
+          requestId: child.requestId,
+          toolName: child.toolName,
+          status: refused ? "denied" : "success",
+          result: refused ? "denied" : JSON.stringify(structuredResult),
+          structuredResult,
+          durationMs: 0,
+        };
+      },
+      context.signal,
+      { parallelExecution: false }
+    );
+    return { reply, methods };
+  };
+  const one = await inspect("修边");
+  expect(one.methods).toEqual(["list_workflows", "get_workflow_parameters"]);
+  expect(JSON.parse(one.reply.result)).toMatchObject({
+    guide: spec.guide,
+    inputs: { 边缘: { default: 5 } },
+  });
+  expect((await inspect("修边", true)).reply.status).toBe("denied");
+  await call("publish_workflow", {
+    ...spec,
+    source: "workspace:demo.json",
+    workflow: "立绘/修边二",
+  });
+  const many = await inspect("修边");
+  expect(many.methods).toEqual(["list_workflows"]);
+  expect(JSON.parse(many.reply.result).workflows).toHaveLength(2);
+  expect((await inspect("旁白")).methods).toEqual(["list_workflows"]);
   expect(submitted).toHaveLength(0);
 });

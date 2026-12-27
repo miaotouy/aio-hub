@@ -6,6 +6,8 @@ import JSZip from "jszip";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool, type FileOperatorPorts } from "./runtime";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
+import { runNativeBatch } from "../chat/execution/native-batch";
 import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import type { ToolArguments } from "../../shared/runtime/tools";
@@ -1511,4 +1513,165 @@ it("reads legacy document snapshots with original content versions and rechecks 
   };
   await expect(invoke("read_file", { path: target })).rejects.toThrow();
   expect(await fs.readFile(target, "utf8")).toBe("new external version");
+});
+
+it("checks every version again before a planned patch, then reports a mid-write failure separately", async () => {
+  const service = createFileOperatorTool(root, ports);
+  const createPlan = () =>
+    createNativeToolPlan("openai-responses", [
+      {
+        toolId: service.id,
+        toolName: service.name,
+        methods: service.methods.map((m) => m.metadata),
+      },
+    ]);
+  const plan = createPlan();
+  const targets = ["a.txt", "b.txt", "c.txt"].map(file);
+  const files = targets.map((path) => ({
+    path,
+    action: "update",
+    edits: [{ search: "before", replace: "after" }],
+  }));
+  const contents = () =>
+    Promise.all(targets.map((t) => fs.readFile(t, "utf8")));
+  for (const target of targets) await fs.writeFile(target, "before\r\n");
+  const run = async (args: ToolArguments, current = plan) => {
+    const [request] = await current.parseCalls([
+      {
+        type: "function",
+        id: crypto.randomUUID(),
+        function: { name: "apply_patch", arguments: JSON.stringify(args) },
+      },
+    ]);
+    return runNativeBatch(
+      request,
+      current,
+      async (child) => {
+        const input = child.nativeArgs!;
+        const structuredResult = await invoke(child.methodName, input);
+        return {
+          requestId: child.requestId,
+          toolName: child.toolName,
+          result: stringifyToolResult(structuredResult),
+          structuredResult,
+          status: "success",
+          durationMs: 0,
+        };
+      },
+      new AbortController().signal,
+      { parallelExecution: false }
+    );
+  };
+  try {
+    const preview = await run({ preflight: true, files });
+    const { planId, files: checked } = JSON.parse(preview.result);
+    expect(checked[1]).toMatchObject({
+      status: "checked",
+      preview: [{ matchRange: [1, 1], replace: "after" }],
+    });
+    expect(await contents()).toEqual(Array(3).fill("before\r\n"));
+    expect((await run({ planId }, createPlan())).status).toBe("error");
+    await fs.writeFile(targets[1], "before changed");
+    const conflict = await run({ planId });
+    expect(JSON.parse(conflict.result)).toMatchObject([
+      { status: "checked" },
+      { status: "error" },
+      { status: "skipped" },
+    ]);
+    expect(await contents()).toEqual([
+      "before\r\n",
+      "before changed",
+      "before\r\n",
+    ]);
+    const next = JSON.parse((await run({ preflight: true, files })).result);
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === targets[1])
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return rename(from, to);
+    });
+    const failed = await run({ planId: next.planId });
+    expect(JSON.parse(failed.result)).toMatchObject([
+      { status: "applied" },
+      { status: "error" },
+      { status: "skipped" },
+    ]);
+    expect(await contents()).toEqual([
+      "after\r\n",
+      "before changed",
+      "before\r\n",
+    ]);
+    expect((await run({ planId: next.planId })).status).toBe("error");
+  } finally {
+    await service.dispose?.();
+  }
+});
+it("reports committed, failed and skipped files when a patch encounters an existing add target", async () => {
+  const service = createFileOperatorTool(root, ports);
+  const plan = createNativeToolPlan("openai-responses", [
+    {
+      toolId: service.id,
+      toolName: service.name,
+      methods: service.methods.map((m) => m.metadata),
+    },
+  ]);
+  await fs.writeFile(file("one.txt"), "green and blue");
+  await fs.writeFile(file("two.txt"), "keep");
+  const [request] = await plan.parseCalls([
+    {
+      type: "function",
+      id: "batch",
+      function: {
+        name: "apply_patch",
+        arguments: JSON.stringify({
+          files: [
+            {
+              action: "update",
+              path: file("one.txt"),
+              edits: [
+                { search: "green", replace: "blue" },
+                { search: "blue", replace: "red" },
+              ],
+            },
+            { action: "add", path: file("two.txt"), content: "conflict" },
+            {
+              action: "move",
+              path: file("one.txt"),
+              targetPath: file("later.txt"),
+            },
+          ],
+        }),
+      },
+    },
+  ]);
+  const response = await runNativeBatch(
+    request,
+    plan,
+    async (child) => {
+      const structuredResult = await invoke(
+        child.methodName,
+        child.nativeArgs!
+      );
+      return {
+        requestId: child.requestId,
+        toolName: child.toolName,
+        result: stringifyToolResult(structuredResult),
+        structuredResult,
+        status: "success",
+        durationMs: 0,
+      };
+    },
+    new AbortController().signal,
+    { parallelExecution: false }
+  );
+  expect(response.status).toBe("error");
+  expect(JSON.parse(response.result)).toMatchObject([
+    { status: "applied", path: file("one.txt") },
+    { status: "error", path: file("two.txt") },
+    { status: "skipped", targetPath: file("later.txt") },
+  ]);
+  expect(await fs.readFile(file("one.txt"), "utf8")).toBe("blue and red");
+  expect(await fs.readFile(file("two.txt"), "utf8")).toBe("keep");
+  expect((await fs.readdir(allowed)).sort()).toEqual(["one.txt", "two.txt"]);
+  await service.dispose?.();
 });

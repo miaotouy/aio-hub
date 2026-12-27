@@ -22,6 +22,7 @@ import {
 } from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
 import { createToolRequestExecutor } from "../tool-calling/request-executor";
 import { PowerShellSession } from "../../background-runtime/host/powershell-session";
 
@@ -904,4 +905,39 @@ it("uses the owning chat workspace as the default process directory", async () =
   expect(a).toEqual(c);
   expect(a).not.toEqual(b);
   expect((await fs.stat(a!)).isDirectory()).toBe(true);
+});
+
+it("keeps the shell interpreter specific to shell invocations in a combined native script", async () => {
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    toolToggles: { process: true },
+    methodToggles: { process_run_js: true, process_shell: true },
+  };
+  const agent = fixture.saveAgent({ toolCallConfig: config });
+  const scope = await fixture.discovery.createScope({ id: agent.id });
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    scope.getToolDefinitions(),
+    config
+  );
+  const script = 'echo "春风 & A B"';
+  const shell = await plan.bindChild!("script", {
+    language: "shell",
+    script,
+    shell: "pwsh",
+  });
+  expect(shell.methodName).toBe("shell");
+  expect(shell.nativeArgs).toEqual({ script, shell: "pwsh" });
+  expect(
+    (
+      await plan.bindChild!("script", {
+        language: "js",
+        script: "console.log(42)",
+      })
+    ).methodName
+  ).toBe("run_js");
+  await expect(
+    plan.bindChild!("script", { language: "js", script, shell: "pwsh" })
+  ).rejects.toThrow();
 });

@@ -43,6 +43,7 @@ import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
 import { isLoadRequest, loadCallResult } from "./native-directory";
 import { nativeToolReplay } from "./native-tools";
+import { isNativeBatch, runNativeBatch } from "./native-batch";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
 import { createToolStatusCheckpoint } from "./tool-status-checkpoint";
 import { waitForExecutionDelay } from "./wait-for-execution-delay";
@@ -98,7 +99,8 @@ export interface ChatOrchestrationPorts {
     modelBinding: ToolContext["modelBinding"],
     signal?: AbortSignal,
     mediaScope?: SingleNodeExecuteResult["mediaScope"],
-    approvalNodeId?: string
+    approvalNodeId?: string,
+    childSignal?: AbortSignal
   ): Promise<ToolCallCycleResult>;
   formatCycleResults(
     results: ToolCallCycleResult["executionResults"],
@@ -834,95 +836,131 @@ export async function runChatOrchestration(
         const controlRequests = preParsedRequests.filter(
           (request) =>
             (toolPlan?.compaction && isCompactionRequest(request)) ||
-            (nativePlan?.loadGroup && isLoadRequest(request))
+            (nativePlan?.loadGroup && isLoadRequest(request)) ||
+            (nativePlan && isNativeBatch(request))
         );
         const businessRequests = preParsedRequests.filter(
           (request) => !controlRequests.includes(request)
         );
-        const businessCycle = await processCycle(
-          toolPlan?.compaction || nativePlan ? businessRequests : responseContent,
-          toolConfig,
-          ports.requestApproval
-            ? async (request, security) => {
-                abortController.signal.throwIfAborted();
-                return ports.requestApproval!({
-                  sessionId: session.id,
-                  request,
-                  security,
-                  signal: security?.signal ?? abortController.signal,
-                  agent: executionAgent,
-                });
-              }
-            : undefined,
-          (requestId, status, dispatch, callIndex, timing) => {
-            if (controlRequests.length && callIndex !== undefined)
-              callIndex = preParsedRequests.indexOf(
-                businessRequests[callIndex]
-              );
-            // 简化回调：仅更新已有节点的元数据状态
-            if (toolNode && session.nodes?.[toolNode.id]) {
-              const node = session.nodes[toolNode.id];
-              if (node.metadata?.toolCalls) {
-                const index =
-                  callIndex ??
-                  node.metadata.toolCalls.findIndex(
-                    (t) => t.requestId === requestId
-                  );
-                const tc = node.metadata.toolCalls[index];
-                if (tc) {
-                  const backgroundTask = tc.resultMetadata?.backgroundTask as
-                    { taskId?: string; childSessionId?: string } | undefined;
-                  if (
-                    tc.status === status &&
-                    (!dispatch ||
-                      (backgroundTask?.taskId === dispatch.taskId &&
-                        backgroundTask?.childSessionId ===
-                          dispatch.childSessionId))
-                  )
-                    return;
-                  tc.status = status;
-                  if (timing) Object.assign(tc, timing);
-                  if (dispatch)
-                    tc.resultMetadata = {
-                      ...tc.resultMetadata,
-                      backgroundTask: dispatch,
-                    };
+        const execute = (
+          input: string | ParsedToolRequest[],
+          parent?: ParsedToolRequest,
+          childSignal?: AbortSignal
+        ) =>
+          processCycle(
+            input,
+            toolConfig,
+            ports.requestApproval
+              ? async (request, security) => {
+                  abortController.signal.throwIfAborted();
+                  return ports.requestApproval!({
+                    sessionId: session.id,
+                    request,
+                    security,
+                    signal: security?.signal ?? abortController.signal,
+                    agent: executionAgent,
+                  });
+                }
+              : undefined,
+            (requestId, status, dispatch, callIndex, timing) => {
+              if (parent) {
+                callIndex = preParsedRequests.indexOf(parent);
+                if (status === "completed" || status === "error")
+                  status = "executing";
+              } else if (controlRequests.length && callIndex !== undefined)
+                callIndex = preParsedRequests.indexOf(
+                  businessRequests[callIndex]
+                );
+              // 简化回调：仅更新已有节点的元数据状态
+              if (toolNode && session.nodes?.[toolNode.id]) {
+                const node = session.nodes[toolNode.id];
+                if (node.metadata?.toolCalls) {
+                  const index =
+                    callIndex ??
+                    node.metadata.toolCalls.findIndex(
+                      (t) => t.requestId === requestId
+                    );
+                  const tc = node.metadata.toolCalls[index];
+                  if (tc) {
+                    const backgroundTask = tc.resultMetadata?.backgroundTask as
+                      { taskId?: string; childSessionId?: string } | undefined;
+                    if (
+                      tc.status === status &&
+                      (!dispatch ||
+                        (backgroundTask?.taskId === dispatch.taskId &&
+                          backgroundTask?.childSessionId ===
+                            dispatch.childSessionId))
+                    )
+                      return;
+                    tc.status = status;
+                    if (timing) Object.assign(tc, timing);
+                    if (dispatch)
+                      tc.resultMetadata = {
+                        ...tc.resultMetadata,
+                        backgroundTask: dispatch,
+                      };
 
-                  // 工具节点在审批期间展示等待，审批通过进入执行态。
-                  const hasPendingApproval = node.metadata.toolCalls.some(
-                    (toolCall) => toolCall.status === "awaiting_approval"
-                  );
-                  if (hasPendingApproval) {
-                    node.status = "waiting";
-                  } else {
-                    node.status = "generating";
+                    // 工具节点在审批期间展示等待，审批通过进入执行态。
+                    const hasPendingApproval = node.metadata.toolCalls.some(
+                      (toolCall) => toolCall.status === "awaiting_approval"
+                    );
+                    if (hasPendingApproval) {
+                      node.status = "waiting";
+                    } else {
+                      node.status = "generating";
+                    }
+
+                    // 同步更新助手节点的请求状态
+                    const req =
+                      currentAssistantNode.metadata?.toolCallsRequested?.[
+                        index
+                      ];
+                    if (req) req.status = status;
+
+                    statusCheckpoints.schedule();
                   }
-
-                  // 同步更新助手节点的请求状态
-                  const req =
-                    currentAssistantNode.metadata?.toolCallsRequested?.[index];
-                  if (req) req.status = status;
-
-                  statusCheckpoints.schedule();
                 }
               }
-            }
-          },
-          {
-            id: executionAgent.id,
-            knowledgeAccess: executionAgent.knowledgeAccess,
-          },
-          delegationDepth,
-          { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
-          abortController.signal,
-          mediaScope,
-          currentAssistantNode.id
-        ).finally(() => statusCheckpoints.flush());
-        const controlResults = controlRequests.map((request) =>
-          isLoadRequest(request) && nativePlan?.loadGroup
-            ? loadCallResult(request, nativePlan.loadGroup)
-            : compactionCallResult(request, preParsedRequests.length === 1)
+            },
+            {
+              id: executionAgent.id,
+              knowledgeAccess: executionAgent.knowledgeAccess,
+            },
+            delegationDepth,
+            { profileId: agentConfig.profileId, modelId: agentConfig.modelId },
+            abortController.signal,
+            mediaScope,
+            currentAssistantNode.id,
+            childSignal
+          ).finally(() => statusCheckpoints.flush());
+        const businessCycle = await execute(
+          toolPlan?.compaction || nativePlan
+            ? businessRequests
+            : responseContent
         );
+        const controlResults: ToolCallCycleResult["executionResults"] = [];
+        for (const request of controlRequests) {
+          if (nativePlan && isNativeBatch(request)) {
+            controlResults.push(
+              await runNativeBatch(
+                request,
+                nativePlan,
+                async (child, signal) => {
+                  const childCycle = await execute([child], request, signal);
+                  return childCycle.executionResults[0];
+                },
+                abortController.signal,
+                toolConfig
+              )
+            );
+          } else {
+            controlResults.push(
+              isLoadRequest(request) && nativePlan?.loadGroup
+                ? loadCallResult(request, nativePlan.loadGroup, toolConfig)
+                : compactionCallResult(request, preParsedRequests.length === 1)
+            );
+          }
+        }
         const cycleResult: ToolCallCycleResult = controlRequests.length
           ? {
               hasToolRequests: true,

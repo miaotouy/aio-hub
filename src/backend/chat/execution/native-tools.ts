@@ -29,9 +29,18 @@ import type { ParsedToolRequest } from "../../../shared/tool-calling/types";
 import type { MethodMetadata } from "../../../services/types";
 import {
   LOAD_TOOLS,
+  PATCH,
+  ORCHESTRATE,
+  nativeBatchTools,
+  supportsMethodDelivery,
   nativeDirectory,
-  projectFileSearch,
-} from "./native-directory";
+} from "../../../shared/tool-calling/native-directory";
+import { createDirectoryLoader, type LoadGroup } from "./native-directory";
+import {
+  projectNativeTool,
+  nativeActionRoutes,
+  bindAction,
+} from "../../../shared/tool-calling/native-actions";
 import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
 
 type NativeCall = NonNullable<LlmResponse["toolCalls"]>[number];
@@ -45,7 +54,8 @@ export interface NativeToolPlan {
   adapterId: NonNullable<LlmRequestOptions["managedNativeTools"]>;
   declarations: NativeDefinitions;
   methodSources?: NativeToolMethodSource[];
-  loadGroup?(group: string): boolean;
+  loadGroup?: LoadGroup;
+  bindChild?(name: string, args: ToolArguments): Promise<ParsedToolRequest>;
   parseCalls(
     calls: readonly NativeCall[],
     history?: boolean
@@ -57,7 +67,7 @@ export { resolveNativeToolAdapter } from "../../../shared/chat/native-tool-adapt
 function functionName(toolId: string, method: string): string {
   if (
     toolId === COMPACTION_TOOL_ID &&
-    (method === COMPACTION_METHOD || method === LOAD_TOOLS)
+    [COMPACTION_METHOD, LOAD_TOOLS, PATCH, ORCHESTRATE].includes(method)
   )
     return method;
   const hash = createHash("sha256")
@@ -79,32 +89,105 @@ export function createNativeToolPlan(
   >();
   let declarations: NativeDefinitions = [];
   let methodSources: NativeToolMethodSource[] = [];
-  const search = projectSearch(definitions, config, searchContext?.access);
+  const { primary, deferred } = nativeDirectory(
+    definitions,
+    config,
+    searchContext?.access
+  );
+  const search = projectSearch(primary, config, searchContext?.access);
+  const children = new Map<string, string[]>();
   if (search.targets.size) {
     declarations.push(
       searchDeclaration(search.targets, adapterId === "openai-responses")
     );
     methodSources.push(searchSource(search.targets));
   }
-  const { primary, deferred } = nativeDirectory(search.definitions, config);
-  const loaded = new Set<string>();
+
+  const actionRoutes = new Map<
+    string,
+    { route: Parameters<typeof bindAction>[0]; toolName: string }
+  >();
+  const historyTargets = new Map<
+    string,
+    { toolId: string; label: string; method: MethodMetadata }
+  >();
   let contentSearch: MethodMetadata | undefined;
-  function register(tool: ToolDefinitionInput) {
-    const projected = projectFileSearch(tool, config);
-    if (projected.content) contentSearch = projected.content;
-    tool = projected.tool;
-    for (const method of tool.methods) {
+  function register(tool: ToolDefinitionInput, deferred = false) {
+    const projection = projectNativeTool(tool, config, deferred);
+    if (projection.content) contentSearch = projection.content;
+    const declarationTool = projection.tool;
+    if (projection.routes.size)
+      for (const method of tool.methods) {
+        if (isNativeToolMethod(method))
+          historyTargets.set(functionName(tool.toolId, method.name), {
+            toolId: tool.toolId,
+            label: tool.toolName + " / " + (method.displayName || method.name),
+            method,
+          });
+      }
+    const routedNames = new Map<string, string>();
+    for (const shown of declarationTool.methods) {
+      const method =
+        projection.originals.find((m) => m.name === shown.name) ?? shown;
       if (!isNativeToolMethod(method)) continue;
       const name = functionName(tool.toolId, method.name);
+      const route = projection.routes.get(method.name);
+      if (route) {
+        actionRoutes.set(name, { route, toolName: tool.toolName });
+        for (const original of route.methods.values())
+          routedNames.set(original.name, method.name);
+      }
+      if (supportsMethodDelivery(tool, method)) {
+        for (const key of new Set([
+          method.name,
+          tool.toolId + ":" + method.name,
+          name,
+        ])) {
+          const names = children.get(key) ?? [];
+          names.push(name);
+          children.set(key, names);
+        }
+      }
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
       targets.set(name, { toolId: tool.toolId, label, method });
       methodSources.push(nativeMethodSource(tool, method, name));
       declarations.push(
-        createNativeToolDeclaration(tool, method, name, adapterId)
+        createNativeToolDeclaration(declarationTool, shown, name, adapterId)
       );
     }
+    return routedNames;
   }
-  for (const tool of primary) register(tool);
+  for (const tool of search.definitions) register(tool);
+  const delivered = primary.slice();
+  function registerBatchTools() {
+    for (const tool of nativeBatchTools(delivered, config)) {
+      for (const method of tool.methods) {
+        if (!targets.has(method.name)) {
+          register({ ...tool, methods: [method] });
+        } else if (method.name === PATCH) {
+          // A later load can add an action such as move. Keep earlier request snapshots intact.
+          const index = declarations.findIndex(
+            (d) => d.function.name === PATCH
+          );
+          declarations[index] = createNativeToolDeclaration(
+            tool,
+            method,
+            PATCH,
+            adapterId
+          );
+        }
+      }
+    }
+  }
+  registerBatchTools();
+  const loadGroup = createDirectoryLoader(deferred, (tool) => {
+    declarations = declarations.slice();
+    methodSources = methodSources.slice();
+    delivered.push(tool);
+    const routed = register(tool, true);
+    registerBatchTools();
+    return routed;
+  });
   return {
     adapterId,
     get declarations() {
@@ -113,22 +196,41 @@ export function createNativeToolPlan(
     get methodSources() {
       return methodSources;
     },
-    loadGroup(group) {
-      const tools = deferred.get(group);
-      if (!tools) return false;
-      if (!loaded.has(group)) {
-        loaded.add(group);
-        // Keep earlier request snapshots intact and append to the stable prefix.
-        declarations = declarations.slice();
-        methodSources = methodSources.slice();
-        for (const tool of tools) register(tool);
-      }
-      return true;
+    loadGroup,
+    async bindChild(name, args) {
+      const functions = children.get(name);
+      const fn =
+        name === SEARCH_FUNCTION && search.targets.size
+          ? SEARCH_FUNCTION
+          : functions?.length === 1
+            ? functions[0]
+            : undefined;
+      if (!fn) throw new Error("请使用已加载且唯一的 AIO 方法名：" + name);
+      const [request] = await this.parseCalls([
+        {
+          id: crypto.randomUUID(),
+          type: "function",
+          function: { name: fn, arguments: JSON.stringify(args) },
+        },
+      ]);
+      if (request.validation?.isValid === false)
+        throw new Error(request.validation.reason);
+      return request;
     },
     async parseCalls(calls, history = false) {
+      let routes = actionRoutes;
       if (history) {
         // Reparse uses today's authorized methods, including those normally loaded on demand.
         for (const group of deferred.keys()) this.loadGroup?.(group);
+        // A saved alias can cover fewer actions today. Keep it out of live declarations.
+        routes = new Map(actionRoutes);
+        for (const tool of definitions) {
+          for (const route of nativeActionRoutes(tool, config)) {
+            const name = functionName(tool.toolId, route.family.name);
+            if (!routes.has(name))
+              routes.set(name, { route, toolName: tool.toolName });
+          }
+        }
       }
       const ids = new Set<string>();
       for (const call of calls) {
@@ -143,6 +245,7 @@ export function createNativeToolPlan(
           const { name, arguments: rawBlock } = call.function;
           const target =
             targets.get(name) ??
+            (history ? historyTargets.get(name) : undefined) ??
             (history &&
             contentSearch &&
             name === functionName("aio-file-operator", "search_content")
@@ -166,7 +269,8 @@ export function createNativeToolPlan(
             validation: { isValid: false, reason },
           });
           const searching = name === SEARCH_FUNCTION && search.targets.size > 0;
-          if (!target && !searching)
+          const route = routes.get(name);
+          if (!target && !route && !searching)
             return reject("模型请求了本轮未声明的工具方法");
           let args: ToolArguments;
           try {
@@ -177,7 +281,25 @@ export function createNativeToolPlan(
           } catch {
             return reject("工具参数不是有效的 JSON");
           }
-          if (target) {
+          if (route) {
+            try {
+              const bound = bindAction(route.route, args);
+              args = bound.args;
+              if (bound.resolveWorkflow && actionRoutes.has(name))
+                request.resolveUniqueWorkflow = true;
+              request.toolId = route.route.family.toolId;
+              request.methodName = bound.method.name;
+              request.methodDisplayName = bound.method.displayName;
+              request.toolName =
+                route.toolName +
+                " / " +
+                (bound.method.displayName || bound.method.name);
+            } catch (error) {
+              return reject(
+                error instanceof Error ? error.message : "参数无效"
+              );
+            }
+          } else if (target) {
             const allowed = new Set(
               target.method.parameters.map((param) => param.name)
             );
@@ -202,6 +324,8 @@ export function createNativeToolPlan(
                 );
             }
           } else {
+            if (args.source === undefined && search.targets.size === 1)
+              args.source = [...search.targets.keys()][0];
             const match =
               typeof args.source === "string" &&
               search.targets.get(args.source);

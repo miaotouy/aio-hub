@@ -6,6 +6,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BackendServices } from "../services";
+import { createNativeToolPlan } from "./execution/native-tools";
+import { runNativeBatch } from "./execution/native-batch";
 import { deferred, until } from "../tools/__tests__/fixture";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -494,3 +496,146 @@ it("retains owned receipts after Agent deletion and restart, rejecting changed p
   });
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+// Exercise the same saved-agent admission and durable approvals as ordinary chat.
+async function scriptFixture(invoke: ToolMethod["invoke"]) {
+  const tools = [method("echo", invoke)];
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: tools,
+  });
+  const { owner, scope } = await accept();
+  const config = { ...agent.toolCallConfig!, nativeOrchestration: true };
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [
+      {
+        toolId: "cycle-fixture",
+        toolName: "Fixture",
+        methods: tools.map((m) => m.metadata),
+      },
+    ],
+    config
+  );
+  async function script(code: string, timeoutMs?: number) {
+    const [request] = await plan.parseCalls([
+      {
+        id: "parent",
+        type: "function",
+        function: { name: "orchestrate", arguments: JSON.stringify({ code }) },
+      },
+    ]);
+    return runNativeBatch(
+      request,
+      plan,
+      async (child, signal) => {
+        const cycle = await scope.processCycle(
+          [child],
+          config,
+          undefined,
+          () => {},
+          { id: agent.id },
+          undefined,
+          undefined,
+          owner.signal,
+          undefined,
+          undefined,
+          signal
+        );
+        return cycle.executionResults[0];
+      },
+      owner.signal,
+      config,
+      timeoutMs
+    );
+  }
+  return { owner, script };
+}
+
+it("keeps intermediate values in the script and checks saved authorization again before the next step", async () => {
+  const seen: string[] = [];
+  const { owner, script } = await scriptFixture(async (args) => {
+    seen.push(String(args.text));
+    if (args.text === "revoke") {
+      agent.toolCallConfig!.methodToggles = { "cycle-fixture_echo": false };
+      await saveAgent();
+    }
+    return { text: args.text, privateNote: "intermediate" };
+  });
+  const result = await script(
+    'const a=await call("echo",{text:"first"}); if(a.text==="first") return (await call("echo",{text:a.text+"!"})).text;'
+  );
+  expect(result.status).toBe("success");
+  expect(JSON.parse(result.result)).toBe("first!");
+  const blocked = await script(
+    'await call("echo",{text:"revoke"}); return await call("echo",{text:"later"});'
+  );
+  expect(blocked.status).toBe("error");
+  expect(seen).toEqual(["first", "first!", "revoke"]);
+  expect(
+    (await backend.tools.list()).filter((t) => t.status === "completed")
+  ).toHaveLength(3);
+  await owner.finish("completed");
+});
+
+it("ends the script on denied approval, keeping earlier receipts and leaving later actions undispatched", async () => {
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  await saveAgent();
+  const invoke = vi.fn((args) => args);
+  const { owner, script } = await scriptFixture(invoke);
+  const operation = script(
+    'for(const text of ["one","two","three"]) await call("echo",{text});'
+  );
+  for (const decision of ["approve", "deny"] as const) {
+    const [task] = await until(
+      () => backend.tools.listApprovals(),
+      (tasks) => tasks.length === 1
+    );
+    await backend.tools.resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision,
+    });
+  }
+  expect((await operation).status).toBe("denied");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect((await backend.tools.list()).map((t) => t.status)).toEqual([
+    "completed",
+    "failed",
+  ]);
+  await owner.finish("completed");
+});
+
+it.each(["cancel", "timeout"])(
+  "stops scheduling after %s and preserves the completed child",
+  async (reason) => {
+    const entered = deferred();
+    const { owner, script } = await scriptFixture(async (args, context) => {
+      if (args.text === "wait") {
+        entered.resolve();
+        await new Promise<void>((resolve) =>
+          context.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          })
+        );
+      }
+      return args;
+    });
+    const operation = script(
+      'for(const text of ["done","wait","later"]) await call("echo",{text});',
+      reason === "timeout" ? 1500 : undefined
+    );
+    await entered.promise;
+    if (reason === "cancel") await owner.cancel();
+    expect((await operation).status).toBe("error");
+    expect((await backend.tools.list()).map((t) => t.status)).toEqual([
+      "completed",
+      "cancelled",
+    ]);
+    if (reason === "timeout") {
+      expect(owner.signal.aborted).toBe(false);
+      await owner.finish("completed");
+    }
+  }
+);

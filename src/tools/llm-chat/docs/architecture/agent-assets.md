@@ -53,7 +53,11 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 2. 调用 `collect_asset({source: "workspace:蹲一个.webp", group: "handmade", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`。`source` 也接受当前聊天可读的图片资产 ID，兼容旧参数 `asset_id`。省略 `group` 时存到未分组（`default`）。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
 3. 换会话后用 `query_assets({group: "handmade"})` 查询该组，直接使用结果里的 `ref`。`{{assets}}` 默认列出可用素材的名称。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到完整地址和使用场景。
 
+已知多个完整名称时，用 `query_assets({group: "handmade", names: ["蹲一个", "歪头"]})` 在指定组内精确查询。结果沿用原有分页顺序，末页的 `next_offset` 为 `null`。
+
 ### 4.3 换图、编辑和删除
+
+原生聊天中，同批可用的收藏与编辑会合成 `save_asset`，动作分别为 `collect` 和 `update`。分组管理用 `manage_asset_group` 的 `create`、`update`、`delete`，批量删除和恢复用 `manage_assets` 的 `delete`、`restore`。删除时统一传 `refs` 数组。只开放部分方法时可直接用原方法。需要逐项收藏和编辑时，开启工具编排后可以按顺序调用并返回每步的引用。
 
 先用 `query_assets({})` 取得目标素材的完整 `ref`。按库分批提交。每次删除和换图都在 `trash` 中返回批次、到期时间与条目标识。用 `restore_assets({batch_id, item_ids})` 恢复指定项，省略 `item_ids` 可恢复剩余整批。
 
@@ -62,7 +66,7 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 const ref = "aio-asset:/portraits/星星袜";
 const source = "aio-asset:/draft/修复版";
 update_asset({ ref, source });
-// 换图成功后再清理草稿。单张用 delete_assets({ ref: source })。
+// 换图成功后再清理草稿。单张用 delete_assets({ refs: [source] })。
 delete_assets({ refs: [source, "aio-asset:/draft/临时底片"] });
 update_asset_group({ group: "portraits", name: "正式立绘", icon: "🎨" });
 delete_asset_group({ group: "draft" });

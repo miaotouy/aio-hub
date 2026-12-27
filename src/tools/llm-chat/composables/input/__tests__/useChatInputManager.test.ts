@@ -896,6 +896,41 @@ describe("useChatInputManager session drafts", () => {
     expect(restored.virtualAttachments.value[0].text).toBe("修改后的副本");
   });
 
+  it("clears imported images and text after the submitted draft passes through the JSON outbox", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("image-send");
+    await nextTick();
+    manager.setContent("看看这两张图");
+    manager.addAssets(
+      ["a", "b"].map((id) => ({
+        ...createAsset(id),
+        type: "image" as const,
+        importStatus: "complete" as const,
+        inlineOnly: undefined,
+      }))
+    );
+    await nextTick();
+    const submitted = JSON.parse(
+      JSON.stringify(manager.getDraftSnapshot("image-send"))
+    );
+    manager.clearSubmittedDraft("image-send", submitted);
+    await nextTick();
+    expect(manager.inputText.value).toBe("");
+    expect(manager.attachments.value).toEqual([]);
+  });
+
+  it("preserves a changed attachment order while awaiting the send receipt", async () => {
+    const manager = useChatInputManager();
+    manager.setActiveSessionId("reordered");
+    await nextTick();
+    const files = [createAsset("a"), createAsset("b")];
+    manager.addAssets(files);
+    const submitted = manager.getDraftSnapshot("reordered");
+    manager.reorderAttachments([...files].reverse());
+    manager.clearSubmittedDraft("reordered", submitted);
+    expect(manager.attachments.value.map((file) => file.id)).toEqual(["b", "a"]);
+  });
+
   it("retains unsaved material on disk errors and preserves edits made after submission", async () => {
     const manager = useChatInputManager();
     manager.setActiveSessionId("text-send");

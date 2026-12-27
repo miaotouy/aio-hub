@@ -1597,7 +1597,11 @@ class ChatInputManager {
     const current = this.getDraftSnapshot(sessionId);
     if (
       current.text !== submitted.text ||
-      !deepEqual(current.attachments, submitted.attachments) ||
+      // 与发送命令一样按顺序核对资产 ID。导入时的临时字段可能在队列序列化时丢失。
+      !deepEqual(
+        current.attachments.map((asset) => asset.id),
+        submitted.attachments.map((asset) => asset.id)
+      ) ||
       !deepEqual(current.virtualAttachments, submitted.virtualAttachments) ||
       !deepEqual(current.knowledgeReference, submitted.knowledgeReference)
     )

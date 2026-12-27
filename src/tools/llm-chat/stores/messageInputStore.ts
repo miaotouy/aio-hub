@@ -335,6 +335,8 @@ export const useMessageInputStore = defineStore(
       }
       await inputManager.ready;
       if ((chatStore.currentSessionId || undefined) !== sessionId) return;
+      // 先修复占位符，让发送正文与随后捕获的草稿使用相同的资产 ID。
+      inputManager.scanAndFixPlaceholders();
       const content = inputText.value.trim();
       const hasAttachmentsVal = hasAttachments.value;
 
@@ -383,9 +385,6 @@ export const useMessageInputStore = defineStore(
           return;
         }
       }
-
-      // 发送前兜底：修复可能因竞态遗漏的 uploading 占位符
-      inputManager.scanAndFixPlaceholders();
 
       const attachmentsVal =
         inputManager.attachmentCount.value > 0

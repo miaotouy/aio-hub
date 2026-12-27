@@ -222,6 +222,25 @@ it("bundles saved configuration, typed assets and collision-safe worldbooks with
       .metadata.custom
   ).toBe("book-b");
 });
+it("round-trips a ZIP with two 33 MiB assets", async () => {
+  const assets = ["a.bin", "b.bin"].map((filename) => ({
+    id: filename,
+    path: "assets/" + filename,
+    filename,
+    type: "file" as const,
+  }));
+  const agent = await save({ ...fixture(), assets });
+  const sample = Buffer.alloc(33 * 1024 * 1024);
+  for (const asset of assets)
+    await put("agent-manager/agents/one/" + asset.path, sample.fill(asset.id));
+  const task = await run(command([agent]));
+  expect(task.status, JSON.stringify(task.error)).toBe("completed");
+  const zip = await bundle();
+  for (const asset of assets) {
+    const data = await zip.file(asset.path)!.async("nodebuffer");
+    expect(data.equals(sample.fill(asset.id))).toBe(true);
+  }
+});
 it("exports available avatar history from imported paths without changing the saved history", async () => {
   const icon = "assets/import-1/assets/current.png";
   const avatarHistory = [

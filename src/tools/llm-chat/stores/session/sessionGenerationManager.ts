@@ -98,6 +98,12 @@ export function createSessionGenerationManager(
       createGenerationSubmissionStorage(useWindowSyncBus().windowLabel)),
     submit: (command) => client.submit(command),
     async accepted(entry, receipt) {
+      // 收到回执即可清理本次输入，避免会话同步较慢时已发送的内容滞留。
+      const drafts = entry.draft ? input() : undefined;
+      if (drafts && entry.draft) {
+        await drafts.ready;
+        drafts.clearSubmittedDraft(receipt.sessionId, entry.draft);
+      }
       // Ownership is discovered before the accepted tree is exposed to the rest of the window.
       await managers.observer.attach(receipt.sessionId);
       const detail = state.sessionDetailMap.value.get(receipt.sessionId);
@@ -131,12 +137,7 @@ export function createSessionGenerationManager(
           managers.observer.followFrom(receipt.id, entry.readingLeaf);
         }
       }
-      if (entry.draft) {
-        const drafts = input();
-        await drafts.ready;
-        drafts.clearSubmittedDraft(receipt.sessionId, entry.draft);
-        await drafts.flushDrafts();
-      }
+      await drafts?.flushDrafts();
       void managers.observer.watch(receipt.id).catch(() => {});
     },
   });

@@ -7,6 +7,15 @@ import { reactive, ref } from "vue";
 import ElementPlus from "element-plus";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+vi.mock("../../../stores/agentStore", () => ({
+  useAgentStore: () => ({ agents: [] }),
+}));
+vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
+  useVcpStore: () => ({ config: {} }),
+}));
+vi.mock("@/composables/useLlmProfiles", () => ({
+  useLlmProfiles: () => ({ profiles: ref([]) }),
+}));
 vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
   useToolCalling: () => ({ getDiscoveredMethods: () => [] }),
 }));

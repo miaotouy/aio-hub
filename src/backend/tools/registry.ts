@@ -529,7 +529,10 @@ export class BackendToolRegistry {
             await context.beforeInvoke(
               prepared.args,
               prepared.metadata,
-              signal
+              signal,
+              method.checkAccess &&
+                (() =>
+                  method.checkAccess!(prepared.args, { ...context, signal }))
             );
           } finally {
             resume();

@@ -33,7 +33,12 @@ import {
   unref,
 } from "vue";
 import { TriangleAlert, X } from "lucide-vue-next";
-import { useElementSize, useWindowSize } from "@vueuse/core";
+import {
+  useDebounceFn,
+  useElementSize,
+  useResizeObserver,
+  useWindowSize,
+} from "@vueuse/core";
 import { convertFileSrc, invoke } from "@/platform/native/core";
 import { isNativeRuntime } from "@/platform/core/env";
 import { hasQqRichClipboard } from "@/platform/native/clipboard";
@@ -199,17 +204,55 @@ const extraHeight = computed(
   () =>
     extraContentHeight.value + (activePanel.value ? panelHeight.value + 12 : 0)
 );
-const panelMaxHeight = computed(() =>
-  Math.max(
+const panelEnlarged = ref(false);
+watch(
+  () => activePanel.value?.id,
+  () => {
+    panelEnlarged.value = false;
+  }
+);
+const regularLimit = computed(() => activePanel.value?.maxHeight ?? 360);
+const detachedInsets = 92; // component offset, outer padding and bottom buffer
+const fixedHeight = ref(80);
+let measureFrame = 0;
+// Read the three heights in the same layout pass. Separate observers can
+// otherwise combine a new container height with the previous panel height.
+useResizeObserver(
+  () => [containerRef.value, panelHostRef.value?.$el, textareaRef.value?.$el],
+  () => {
+    if (measureFrame || !activePanel.value) return;
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = 0;
+      const container = containerRef.value;
+      const panel = panelHostRef.value?.$el;
+      const editor = textareaRef.value?.$el;
+      if (container && panel && editor) {
+        fixedHeight.value = Math.max(
+          0,
+          Math.round(
+            container.getBoundingClientRect().height -
+              panel.getBoundingClientRect().height -
+              editor.getBoundingClientRect().height
+          )
+        );
+      }
+    });
+  }
+);
+const panelBudget = computed(() => {
+  const available = props.isDetached
+    ? detachedAvailableHeight.value - detachedInsets
+    : viewportHeight.value - 156;
+  const header = panelHostRef.value?.headerHeight || 36;
+  return Math.max(
     0,
-    Math.min(
-      activePanel.value?.maxHeight ?? 260,
-      (props.isDetached
-        ? detachedAvailableHeight.value * 0.75
-        : viewportHeight.value * 0.6) -
-        extraContentHeight.value -
-        180
-    )
+    Math.floor(available - fixedHeight.value - header - 40 - 4)
+  );
+});
+const panelMaxHeight = computed(() =>
+  Math.min(
+    panelBudget.value,
+    panelEnlarged.value ? Math.max(560, regularLimit.value) : regularLimit.value
   )
 );
 
@@ -625,7 +668,7 @@ const updateDetachedWindowSize = async (
     // 这里的计算需要考虑到 DetachedComponentContainer.vue 中的 padding (32px * 2)
     // 以及组件自身的 top: 12px 定位和底部留出的缓冲空间
     const currentContentHeight = Math.ceil(
-      (containerHeight.value + 12 + 64 + 16) * scale
+      (containerHeight.value + detachedInsets) * scale
     );
 
     let targetHeight;
@@ -665,8 +708,11 @@ const updateDetachedWindowSize = async (
     }
   }
 };
+let stopWatchingPosition: (() => void) | undefined;
 onBeforeUnmount(() => {
   inputUnmounted = true;
+  stopWatchingPosition?.();
+  cancelAnimationFrame(measureFrame);
   inputManager.cancelInlineImageImports();
   panel.close();
 });
@@ -750,6 +796,16 @@ onMounted(async () => {
   if (props.isDetached) {
     // 同步设置已就绪时，也需要按渲染后的输入区尺寸初始化窗口。
     setTimeout(() => updateDetachedWindowSize(), 300);
+    const onMove = useDebounceFn(() => updateDetachedWindowSize(), 120);
+    try {
+      const stop = await getCurrentWindow().onMoved(() => {
+        void onMove();
+      });
+      if (inputUnmounted) stop();
+      else stopWatchingPosition = stop;
+    } catch (error) {
+      logger.warn("监听独立输入窗移动失败", error);
+    }
   }
 });
 
@@ -912,6 +968,8 @@ const handleDragStart = (e: MouseEvent) => {
         class="chat-input-panel"
         :data-panel-id="activePanel.id"
         v-model:collapsed="panelCollapsed"
+        v-model:enlarged="panelEnlarged"
+        :can-enlarge="panelBudget > regularLimit && regularLimit < 560"
         :panel="activePanel"
         :content-id="panel.contentId"
         :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"

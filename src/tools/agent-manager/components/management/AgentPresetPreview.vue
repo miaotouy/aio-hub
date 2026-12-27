@@ -22,13 +22,8 @@ const enabledTools = computed(
 );
 const approval = computed(() => {
   const config = tools.value;
-  if (config?.approveAll) return "全部自动批准";
-  if (config?.mode === "manual") return "手动批准";
-  if (config?.defaultAutoApprove) return "新工具默认自动批准";
-  const count = Object.entries(config?.toolToggles ?? {}).filter(
-    ([id, enabled]) => enabled && config?.autoApproveTools?.[id]
-  ).length;
-  return count ? `${count} 个工具开启自动批准` : "按工具和方法设置";
+  if (config?.approveAll) return "不审批";
+  return config?.mode === "manual" ? "手动" : "规则自动";
 });
 const enabledPresets = computed(() => {
   const { presetGroups, presetMessages } = props.config;

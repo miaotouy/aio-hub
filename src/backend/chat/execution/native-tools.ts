@@ -35,7 +35,11 @@ import {
   supportsMethodDelivery,
   nativeDirectory,
 } from "../../../shared/tool-calling/native-directory";
-import { createDirectoryLoader, type LoadGroup } from "./native-directory";
+import {
+  createDirectoryLoader,
+  type DeclaredDirectoryMethod,
+  type LoadGroup,
+} from "./native-directory";
 import {
   projectNativeTool,
   nativeActionRoutes,
@@ -95,12 +99,30 @@ export function createNativeToolPlan(
     searchContext?.access
   );
   const search = projectSearch(primary, config, searchContext?.access);
+  const declared: DeclaredDirectoryMethod[] = [];
+  function addDirectoryMethod(
+    tool: ToolDefinitionInput,
+    method: MethodMetadata,
+    callableName: string,
+    authorization?: DeclaredDirectoryMethod["authorization"]
+  ) {
+    if (deferred.size && method.name !== LOAD_TOOLS)
+      declared.push({
+        toolId: tool.toolId,
+        toolName: tool.toolName,
+        method,
+        callableName,
+        authorization,
+      });
+  }
   const children = new Map<string, string[]>();
   if (search.targets.size) {
     declarations.push(
       searchDeclaration(search.targets, adapterId === "openai-responses")
     );
     methodSources.push(searchSource(search.targets));
+    for (const { tool, method } of search.targets.values())
+      addDirectoryMethod(tool, method, SEARCH_FUNCTION);
   }
 
   const actionRoutes = new Map<
@@ -112,8 +134,8 @@ export function createNativeToolPlan(
     { toolId: string; label: string; method: MethodMetadata }
   >();
   let contentSearch: MethodMetadata | undefined;
-  function register(tool: ToolDefinitionInput, deferred = false) {
-    const projection = projectNativeTool(tool, config, deferred);
+  function register(tool: ToolDefinitionInput, onDemand = false) {
+    const projection = projectNativeTool(tool, config, onDemand);
     if (projection.content) contentSearch = projection.content;
     const declarationTool = projection.tool;
     if (projection.routes.size)
@@ -132,6 +154,23 @@ export function createNativeToolPlan(
       if (!isNativeToolMethod(method)) continue;
       const name = functionName(tool.toolId, method.name);
       const route = projection.routes.get(method.name);
+      if (!onDemand) {
+        const originals = route ? [...route.methods.values()] : [];
+        const authorization =
+          name === PATCH
+            ? { toolId: "aio-file-operator", methods: ["apply_diff"] }
+            : route
+              ? {
+                  toolId: tool.toolId,
+                  methods: originals.map((original) => original.name),
+                }
+              : undefined;
+        addDirectoryMethod(tool, shown, name, authorization);
+        for (const original of originals)
+          addDirectoryMethod(tool, original, name);
+        if (method.name === "search_files" && projection.content)
+          addDirectoryMethod(tool, projection.content, name);
+      }
       if (route) {
         actionRoutes.set(name, { route, toolName: tool.toolName });
         for (const original of route.methods.values())
@@ -180,14 +219,18 @@ export function createNativeToolPlan(
     }
   }
   registerBatchTools();
-  const loadGroup = createDirectoryLoader(deferred, (tool) => {
-    declarations = declarations.slice();
-    methodSources = methodSources.slice();
-    delivered.push(tool);
-    const routed = register(tool, true);
-    registerBatchTools();
-    return routed;
-  });
+  const loadGroup = createDirectoryLoader(
+    deferred,
+    (tool) => {
+      declarations = declarations.slice();
+      methodSources = methodSources.slice();
+      delivered.push(tool);
+      const routed = register(tool, true);
+      registerBatchTools();
+      return routed;
+    },
+    declared
+  );
   return {
     adapterId,
     get declarations() {

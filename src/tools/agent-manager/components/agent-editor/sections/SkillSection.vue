@@ -90,7 +90,7 @@ onMounted(refresh);
         "
         type="info"
         :closable="false"
-        title="保存前请在工具调用页启用工具调用和 Skill 系统工具。"
+        title="启用 AIO 工具调用和技能工具后，绑定及权限设置即可生效。"
       />
       <el-alert v-if="settings?.reviewLegacy" type="warning" :closable="false">
         <template #title
@@ -106,7 +106,7 @@ onMounted(refresh);
           @change="setFlag('autoInject', $event === true)"
         />
       </el-form-item>
-      <div class="catalog-header">
+      <div class="catalog-header" data-setting-id="skillAccess.read">
         <strong>可选技能</strong>
         <el-button size="small" :loading="loading" @click="refresh"
           >刷新</el-button
@@ -143,15 +143,18 @@ onMounted(refresh);
     <div class="section-group">
       <div class="section-group-title">维护共享技能</div>
       <div class="form-hint">
-        共享技能的内容会影响使用它的智能体。创建和修改时逐次确认。
+        共享技能的改动会影响使用它的智能体。手动和规则自动模式下，每次创建或修改都需要你确认。
       </div>
-      <el-form-item label="允许创建">
+      <el-form-item label="允许创建" data-setting-id="skillAccess.create">
         <el-switch
           :model-value="settings?.allowCreate === true"
           @change="setFlag('allowCreate', $event === true)"
         />
       </el-form-item>
-      <el-form-item label="允许修改已绑定技能">
+      <el-form-item
+        label="允许修改已绑定技能"
+        data-setting-id="skillAccess.update"
+      >
         <el-switch
           :model-value="settings?.allowUpdate === true"
           @change="setFlag('allowUpdate', $event === true)"

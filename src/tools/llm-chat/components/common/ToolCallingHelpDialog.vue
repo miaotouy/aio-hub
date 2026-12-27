@@ -89,11 +89,11 @@ const handleClose = () => {
                 <ul>
                   <li>
                     <strong>全局：</strong>
-                    总闸。设为手动模式时，所有自动批准均失效。
+                    手动模式逐次确认，已配置的闪电和 AI 审批会保留。
                   </li>
                   <li>
                     <strong>工具级：</strong>
-                    开启后，该工具的所有方法默认自动批准。
+                    开启后，规则自动模式会放行该工具的通用审批。
                   </li>
                   <li>
                     <strong>方法级：</strong>
@@ -108,26 +108,24 @@ const handleClose = () => {
         <div class="help-section">
           <div class="section-title">
             <Zap :size="16" class="title-icon zap-icon" />
-            <span>自动批准 优先级与覆盖关系</span>
+            <span>当前角色的审批模式</span>
           </div>
           <div class="relation-flow">
             <div class="flow-step">
               <div class="step-badge">1</div>
               <div class="step-text">
-                <strong>全局总闸 (底部"自动批准"开关)</strong>
-                <span>
-                  必须处于开启状态。如果全局为手动模式，所有工具和方法的自动批准开关均不生效。
-                </span>
+                <strong>手动</strong>
+                <span> 已授权调用由你确认。三档均保留禁止规则。 </span>
               </div>
             </div>
             <div class="flow-arrow">→</div>
             <div class="flow-step">
               <div class="step-badge">2</div>
               <div class="step-text">
-                <strong>方法级自动批准 (方法旁)</strong>
+                <strong>规则自动</strong>
                 <span>
-                  拥有最高优先级。即使工具级自动批准是关闭的，只要单独开启了该方法的
-                  自动批准，它依然会自动执行。
+                  工具或方法任一级闪电点亮即可放行通用审批。进程、文件权限和技能仍按专属设置检查。待审批调用根据角色设置交给
+                  AI 或由你确认。
                 </span>
               </div>
             </div>
@@ -135,10 +133,8 @@ const handleClose = () => {
             <div class="flow-step">
               <div class="step-badge">3</div>
               <div class="step-text">
-                <strong>工具级自动批准 (工具旁)</strong>
-                <span>
-                  作为工具内所有方法的默认值。开启后，工具内未单独设置的方法都会自动批准。
-                </span>
+                <strong>不审批</strong>
+                <span> 已授权调用跳过人工与 AI 确认，包括进程逐次确认。 </span>
               </div>
             </div>
           </div>

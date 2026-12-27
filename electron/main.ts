@@ -840,9 +840,30 @@ function windowCall(
       if (process.platform !== "win32" && decorations === windowDecorations.get(win)) return;
       return externalPlayer.setDecorations(win, decorations).then(() => { windowDecorations.set(win, decorations); });
     }
-    case "setSize":
-      win.setSize(...size(value, factor));
+    case "setSize": {
+      const [width, height] = size(value, factor);
+      const input = label === "detached-llm-chat:chat-input";
+      // Fixed Electron windows can pin min/max to their current size. Preserve
+      // the untouched axis in DIP when the editor changes only its height.
+      const fixed = input && !win.isResizable();
+      const bounds = win.getContentBounds();
+      let targetWidth = width;
+      if (input && process.platform === "win32" && record(value).type === "Physical" &&
+        record(value).width === screen.dipToScreenRect(win, bounds).width) {
+        // getContentBounds rounds both edges outwards. Feeding that width
+        // back on every keystroke can add a DIP per resize at 125% / 150%.
+        const left = Math.ceil(bounds.x * factor);
+        const right = Math.floor((bounds.x + bounds.width) * factor);
+        targetWidth = Math.max(1, Math.floor((right - left) / factor));
+      }
+      if (fixed) win.setResizable(true);
+      try {
+        win.setSize(targetWidth, height);
+      } finally {
+        if (fixed && !win.isDestroyed()) win.setResizable(false);
+      }
       return;
+    }
     case "setMinSize":
       win.setMinimumSize(...size(value, factor));
       return;

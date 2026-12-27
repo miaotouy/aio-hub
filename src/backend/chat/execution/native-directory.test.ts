@@ -8,7 +8,7 @@ import { loadCallResult } from "./native-directory";
 
 const files = {
   toolId: "aio-file-operator",
-  toolName: "文件",
+  toolName: "文件交互工具",
   methods: [
     ...backendFileOperatorMethods,
     {
@@ -151,6 +151,114 @@ it("loads the displayed names, keywords and groups once in catalog order, respec
     call(after[first.length].function.name, {}),
   ]);
   expect(blocked.validation?.isValid).toBe(false);
+});
+
+it("leaves declarations unchanged when only generic discovery terms match", async () => {
+  const plan = createNativeToolPlan("openai-responses", [files]);
+  const first = plan.declarations;
+  const queries = ["创建角色", "工具编排", "创建", "工具", "create role"];
+  const requests = await plan.parseCalls(
+    queries.map((query) => call("load_tools", { query }))
+  );
+  for (const request of requests)
+    expect(loadCallResult(request, plan.loadGroup!).status).toBe("error");
+  expect(plan.declarations).toEqual(first);
+
+  expect(plan.loadGroup!({ query: "创建目录" })).toEqual([
+    "aio-file-operator:create_directory",
+  ]);
+  expect(plan.loadGroup!({ query: "get working directory" })).toEqual([
+    "aio-file-operator:get_working_directory",
+  ]);
+});
+
+it("points to already declared functions and respects current authorization", async () => {
+  const agentManager = {
+    toolId: "agent-manager",
+    toolName: "角色管理",
+    methods: [
+      {
+        name: "create_agent",
+        displayName: "创建角色",
+        parameters: [],
+        agentCallable: true,
+        returnType: "object",
+      },
+    ],
+  };
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    nativeOrchestration: true,
+    toolToggles: { "aio-file-operator": true, "agent-manager": true },
+  };
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [files, agentManager],
+    config
+  );
+  const first = plan.declarations;
+  const createAgentName = plan.methodSources!.find(
+    (method) => method.registeredMethodName === "create_agent"
+  )!.name;
+  const [create, orchestrate] = await plan.parseCalls([
+    call("load_tools", { methods: ["创建角色"] }),
+    call("load_tools", { query: "工具编排" }),
+  ]);
+  expect(loadCallResult(create, plan.loadGroup!, config)).toMatchObject({
+    status: "success",
+    result: expect.stringContaining(createAgentName),
+  });
+  expect(loadCallResult(orchestrate, plan.loadGroup!, config)).toMatchObject({
+    status: "success",
+    result: expect.stringContaining("orchestrate"),
+  });
+
+  const revoked = {
+    ...config,
+    methodToggles: { "agent-manager_create_agent": false },
+    nativeOrchestration: false,
+  };
+  expect(loadCallResult(create, plan.loadGroup!, revoked).status).toBe("error");
+  expect(loadCallResult(orchestrate, plan.loadGroup!, revoked).status).toBe(
+    "error"
+  );
+  expect(plan.declarations).toEqual(first);
+});
+
+it("suggests a selector from the current deferred catalog", async () => {
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [
+      {
+        ...files,
+        methods: files.methods.filter(
+          (method) => method.name === "create_directory"
+        ),
+      },
+    ],
+    {
+      ...DEFAULT_TOOL_CALL_CONFIG,
+      enabled: true,
+      methodDelivery: { "aio-file-operator_create_directory": "deferred" },
+    }
+  );
+  const declaration = plan.declarations.find(
+    ({ function: fn }) => fn.name === "load_tools"
+  )!;
+  expect(declaration.function.parameters).toMatchObject({
+    properties: {
+      query: {
+        description: expect.stringContaining(
+          "aio-file-operator:create_directory"
+        ),
+      },
+    },
+  });
+  const [request] = await plan.parseCalls([
+    call("load_tools", { query: "aio-file-operator:create_directory" }),
+  ]);
+  expect(loadCallResult(request, plan.loadGroup!).status).toBe("success");
 });
 
 it("makes batch actions available only when their tools have been loaded, even in a fully deferred catalog", async () => {

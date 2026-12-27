@@ -1051,6 +1051,13 @@ export class BackendToolRuntime {
     mediaScope?: ToolMediaScope
   ) {
     const policy = admission?.policy;
+    const savedProcessPermissions = policy?.processPermissions;
+    const processPermissions: ProcessPermissions | undefined =
+      policy?.approveAll === true
+        ? { mode: "full", rules: savedProcessPermissions?.rules ?? [] }
+        : policy?.mode === "manual"
+          ? { mode: "confirm", rules: savedProcessPermissions?.rules ?? [] }
+          : savedProcessPermissions;
     let outcome: Partial<ToolTaskSnapshot>;
     let recordRecovery = false;
     try {
@@ -1080,11 +1087,7 @@ export class BackendToolRuntime {
                 agent: structuredClone(admission.agent),
                 ...(command.toolId === "process" && !boundary
                   ? {
-                      processPermissions: structuredClone(
-                        policy?.approveAll === true
-                          ? { mode: "full" as const, rules: [] }
-                          : admission.policy.processPermissions
-                      ),
+                      processPermissions: structuredClone(processPermissions),
                     }
                   : {}),
               }
@@ -1106,7 +1109,8 @@ export class BackendToolRuntime {
                 beforeInvoke: async (
                   args: ToolArguments,
                   method: import("../../shared/runtime/tools").ToolMethodDescriptor,
-                  signal: AbortSignal
+                  signal: AbortSignal,
+                  checkAccess?: () => Promise<void>
                 ) => {
                   await boundary?.authorize();
                   if (!policy) return;
@@ -1122,6 +1126,7 @@ export class BackendToolRuntime {
                         isRuleApproved(policy, companion[0], companion[1])))
                   )
                     return;
+                  await checkAccess?.();
                   const tool = this.registry
                     .list()
                     .find((tool) => tool.id === command.toolId)!;
@@ -1798,6 +1803,7 @@ export class BackendToolRuntime {
     const arbitrating =
       !manualOnly &&
       backendOwned &&
+      admission.policy.mode === "auto" &&
       admission.policy.decisionArbitration?.enabled === true &&
       !!this.approvalPolicy;
     let manualTimeout = backendOwned

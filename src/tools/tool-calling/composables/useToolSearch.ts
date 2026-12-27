@@ -26,6 +26,12 @@ export interface DiscoveredToolMethods {
   settingsFields?: import("@/shared/runtime/tool-settings").ToolSettingField[];
 }
 
+export function toolSource(tool: Pick<DiscoveredToolMethods, "factoryId">) {
+  if (tool.factoryId === "vcp-bridge") return "VCP";
+  if (tool.factoryId?.startsWith("plugin:")) return "插件";
+  return tool.factoryId ? "扩展" : "内置";
+}
+
 /**
  * 工具搜索优先级权重
  */

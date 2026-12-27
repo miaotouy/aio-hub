@@ -2,6 +2,8 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
+import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
+import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
 import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import DecisionPlayground from "@/tools/tool-calling/components/DecisionPlayground.vue";
 import ApprovalSettingsDialog from "@/tools/tool-calling/components/ApprovalSettingsDialog.vue";
@@ -13,6 +15,7 @@ import { useAgentEditorNavigation } from "../navigation";
 const { editForm, ensureConfig } = useAgentToolConfig();
 const { navigateTo } = useAgentEditorNavigation();
 const approvalDialogVisible = ref(false);
+const policySections = ref<string[]>([]);
 const playgroundSections = ref<string[]>([]);
 const approvalChannel = useDecisionChannelSettings();
 const usesJevArbitration = computed(
@@ -29,13 +32,56 @@ const defaultCallTimeout = computed<number>({
   },
 });
 
-const approveAll = computed<boolean>({
-  get: () => editForm?.toolCallConfig?.approveAll === true,
-  set: (value) => {
-    ensureConfig();
-    editForm.toolCallConfig.approveAll = value;
+function changeApprovalMode(value: {
+  mode: "auto" | "manual";
+  approveAll: boolean;
+}) {
+  Object.assign(editForm.toolCallConfig, value);
+}
+
+const toolDeliveryOptions = [
+  {
+    value: "auto",
+    label: "自动",
+    description: "按渠道和模型能力优先使用原生函数，其余使用 VCP 文本。",
   },
-});
+  {
+    value: "text",
+    label: "VCP 文本",
+    description:
+      "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
+  },
+  {
+    value: "native",
+    label: "模型原生",
+    description:
+      "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
+  },
+] as const satisfies readonly {
+  value: ChatToolFormatMode;
+  label: string;
+  description: string;
+}[];
+
+const toolDeliveryHelpVisible = ref(false);
+const toolDeliveryMenuOpen = ref(false);
+const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
+  () => editForm.toolCallConfig?.formatMode ?? "text"
+);
+const selectedToolDeliveryDescription = computed(
+  () =>
+    (
+      toolDeliveryOptions.find(
+        (option) => option.value === selectedToolDeliveryMode.value
+      ) ?? toolDeliveryOptions[0]
+    ).description
+);
+function dismissToolDeliveryHelp(event: KeyboardEvent) {
+  if (!toolDeliveryHelpVisible.value) return;
+  event.stopPropagation();
+  toolDeliveryHelpVisible.value = false;
+}
+
 const playgroundConfig = computed(() => ({
   ...DEFAULT_DECISION_ARBITRATION_CONFIG,
   ...editForm?.toolCallConfig?.decisionArbitration,
@@ -85,9 +131,10 @@ const toPercentModel = (key: ArbitrationNumericKey, maxPercent = 100) =>
       ),
     set: (val: number) => {
       ensureConfig();
-      const arb = editForm.toolCallConfig.decisionArbitration;
-      if (!arb) return;
-      arb[key] = Math.min(maxPercent, Math.max(0, val)) / 100;
+      editForm.toolCallConfig.decisionArbitration = {
+        ...playgroundConfig.value,
+        [key]: Math.min(maxPercent, Math.max(0, val)) / 100,
+      };
     },
   });
 
@@ -101,8 +148,10 @@ const arbitrationMode = computed<"gray-zone" | "aggressive">({
   get: () => editForm.toolCallConfig.decisionArbitration?.mode ?? "gray-zone",
   set: (val: "gray-zone" | "aggressive") => {
     ensureConfig();
-    const arb = editForm.toolCallConfig.decisionArbitration;
-    if (arb) arb.mode = val;
+    editForm.toolCallConfig.decisionArbitration = {
+      ...playgroundConfig.value,
+      mode: val,
+    };
   },
 });
 
@@ -112,8 +161,10 @@ const autoApproveExternal = computed<boolean>({
     false,
   set: (val: boolean) => {
     ensureConfig();
-    const arb = editForm.toolCallConfig.decisionArbitration;
-    if (arb) arb.autoApproveExternalSources = val;
+    editForm.toolCallConfig.decisionArbitration = {
+      ...playgroundConfig.value,
+      autoApproveExternalSources: val,
+    };
   },
 });
 </script>
@@ -132,34 +183,106 @@ const autoApproveExternal = computed<boolean>({
       >
     </div>
     <div class="tool-config-grid">
-      <el-form-item data-setting-id="execution.mode" label="自动批准">
-        <template #label>
-          <el-tooltip placement="top" :show-after="200">
-            <template #content>
-              <div class="tool-setting-help">
-                <div>
-                  开启：在工具与方法中允许自动批准的项目可直接执行，其余调用进入审批流程。
-                </div>
-                <div>关闭：工具调用均进入审批流程。</div>
-                <div>
-                  若启用「AI 自动审批」，待审批调用会先交给 AI
-                  审核，需要人工确认时再提示你。
-                </div>
-              </div>
-            </template>
-            <span class="tool-setting-label" tabindex="0">
-              <span>自动批准</span>
-              <el-icon :size="14"><InfoFilled /></el-icon>
-            </span>
-          </el-tooltip>
-        </template>
-        <el-switch
-          aria-label="自动批准工具调用"
-          :disabled="approveAll"
-          v-model="editForm.toolCallConfig.mode"
-          active-value="auto"
-          inactive-value="manual"
+      <el-form-item data-setting-id="execution.mode" label="审批模式">
+        <ToolApprovalModeSelect
+          :config="editForm.toolCallConfig"
+          @change="changeApprovalMode"
         />
+      </el-form-item>
+      <el-form-item data-setting-id="toolDeliveryMode" label="工具投递">
+        <template #label>
+          <span class="tool-delivery-label">
+            <span>工具投递</span>
+            <el-tooltip
+              :visible="toolDeliveryHelpVisible"
+              placement="top"
+              :enterable="false"
+            >
+              <template #content>
+                <div class="tool-delivery-option-tip">
+                  {{ selectedToolDeliveryDescription }}
+                </div>
+              </template>
+              <span
+                class="tool-delivery-help"
+                role="button"
+                tabindex="0"
+                aria-label="当前工具投递方式说明"
+                @mouseenter="toolDeliveryHelpVisible = true"
+                @mouseleave="toolDeliveryHelpVisible = false"
+                @focus="toolDeliveryHelpVisible = true"
+                @blur="toolDeliveryHelpVisible = false"
+                @click.stop.prevent="toolDeliveryHelpVisible = true"
+                @keydown.enter.prevent="toolDeliveryHelpVisible = true"
+                @keydown.space.prevent="toolDeliveryHelpVisible = true"
+                @keydown.esc="dismissToolDeliveryHelp"
+              >
+                <el-icon :size="14"><InfoFilled /></el-icon>
+              </span>
+            </el-tooltip>
+          </span>
+        </template>
+        <el-select
+          v-model="editForm.toolCallConfig.formatMode"
+          aria-label="工具投递"
+          placeholder="VCP 文本"
+          @visible-change="toolDeliveryMenuOpen = $event"
+        >
+          <el-option
+            v-for="option in toolDeliveryOptions"
+            :key="option.value"
+            :label="option.label"
+            :value="option.value"
+            :aria-label="`${option.label}：${option.description}`"
+          >
+            <el-tooltip
+              :disabled="!toolDeliveryMenuOpen"
+              placement="right"
+              :fallback-placements="['left', 'bottom', 'top']"
+              :show-after="250"
+              :hide-after="0"
+              :enterable="false"
+            >
+              <template #content>
+                <div class="tool-delivery-option-tip">
+                  {{ option.description }}
+                </div>
+              </template>
+              <span class="tool-delivery-option-label">
+                {{ option.label }}
+              </span>
+            </el-tooltip>
+          </el-option>
+        </el-select>
+      </el-form-item>
+
+      <el-form-item data-setting-id="execution.semanticSearch" label="合并搜索">
+        <el-tooltip
+          content="使用原生函数时，网页和资料库共用搜索入口，支持按库名查找。自定义过说明的方法保留独立入口。"
+          placement="top"
+          :show-after="300"
+        >
+          <el-switch
+            v-model="editForm.toolCallConfig.semanticSearch"
+            aria-label="合并搜索"
+          />
+        </el-tooltip>
+      </el-form-item>
+
+      <el-form-item
+        data-setting-id="execution.nativeOrchestration"
+        label="JS 工具编排"
+      >
+        <el-tooltip
+          content="使用模型原生投递且有可用的 AIO 原生方法时，可在隔离的 JavaScript 环境中串联已加载工具。每项调用独立检查权限和审批。"
+          placement="top"
+          :show-after="300"
+        >
+          <el-switch
+            v-model="editForm.toolCallConfig.nativeOrchestration"
+            aria-label="工具编排"
+          />
+        </el-tooltip>
       </el-form-item>
       <el-form-item data-setting-id="execution.parallel" label="并行执行">
         <template #label><ParallelExecutionLabel /></template>
@@ -263,23 +386,6 @@ const autoApproveExternal = computed<boolean>({
         />
       </el-form-item>
     </div>
-    <div class="arbitration-card" data-setting-id="approveAll">
-      <div class="arbitration-card-header">
-        <div class="arbitration-card-title">全部通过</div>
-        <el-switch v-model="approveAll" aria-label="全部通过工具审批" />
-      </div>
-      <p class="form-hint">
-        当前智能体的工具调用、文件访问、命令和脚本直接执行，跳过 AI
-        审核与人工确认。随智能体设置保存。
-      </p>
-      <el-alert
-        v-if="approveAll"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="已启用全部通过，工具将按当前系统账户权限执行；进程逐次确认及拒绝规则也会跳过。"
-      />
-    </div>
     <div class="approval-summary" data-setting-id="approvalModel">
       <div>
         <strong>全局审批模型</strong>
@@ -292,6 +398,7 @@ const autoApproveExternal = computed<boolean>({
               : "尚未配置审批模型"
           }}
         </p>
+        <p class="form-hint">保存模型设置会影响所有使用 AI 审批的角色。</p>
       </div>
       <el-button
         data-testid="open-approval-settings"
@@ -299,161 +406,144 @@ const autoApproveExternal = computed<boolean>({
         >审批模型设置</el-button
       >
     </div>
-    <!-- 当前智能体的 AI 审批策略 -->
-    <div
-      v-show="!approveAll"
-      class="arbitration-card"
-      data-setting-id="decisionArbitration"
-    >
+    <div class="arbitration-card" data-setting-id="decisionArbitration">
       <div class="arbitration-card-header">
-        <div class="arbitration-card-title">
-          <span>AI 自动审批</span>
-          <el-tooltip
-            content="审批前先由配置的模型审核。JEV 按阈值批准、拒绝或转人工；普通 LLM 的拒绝建议与不确定结果交由人工确认。默认关闭。"
-            placement="top"
-            :show-after="300"
-          >
-            <el-icon :size="14" style="color: var(--el-text-color-secondary)"
-              ><InfoFilled
-            /></el-icon>
-          </el-tooltip>
-        </div>
+        <strong>AI 自动审批</strong>
         <el-switch
           v-model="arbitrationEnabled"
           aria-label="启用当前智能体 AI 审批"
         />
       </div>
-      <template v-if="arbitrationEnabled">
-        <div class="form-hint" style="margin-bottom: 8px">
-          以下审批策略仅用于当前智能体，随智能体设置一起保存。
-        </div>
-        <el-form label-position="top" size="small">
-          <el-form-item label="仲裁策略模式">
-            <el-radio-group v-model="arbitrationMode">
-              <el-radio-button value="gray-zone">
-                保守灰区（推荐）
-              </el-radio-button>
-              <el-radio-button value="aggressive">激进模式</el-radio-button>
-            </el-radio-group>
-          </el-form-item>
-          <el-alert
-            v-if="arbitrationMode === 'aggressive'"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="激进模式会审核命令、脚本及检测到风险的操作，结合任务授权决定是否放行。JEV 沿用强制审批风险上限，普通 LLM 要求用户已明确授权。"
-            style="margin-bottom: 12px"
-          />
-          <div v-if="usesJevArbitration" class="threshold-header">
-            <span>JEV 风险阈值</span>
-            <el-button size="small" @click="resetArbitrationThresholds">
-              恢复默认阈值
-            </el-button>
-          </div>
-          <div
-            v-if="usesJevArbitration"
-            class="tool-config-grid arbitration-threshold-grid"
-          >
-            <el-form-item label="自动放行风险上限 (%)">
-              <el-slider
-                v-model="autoRiskPercent"
-                show-input
-                :show-input-controls="false"
-                :min="0"
-                :max="100"
-                :step="1"
-                style="width: 100%"
-              />
-              <p class="threshold-hint">
-                风险评分在此值以内，且模型建议批准、意图与置信度达标时自动放行。调低会增加人工确认。
-              </p>
+      <p class="form-hint">
+        规则自动模式下，待审批调用可先经模型审核。策略与阈值随当前角色保存。
+      </p>
+      <el-collapse v-model="policySections">
+        <el-collapse-item title="审批策略与阈值" name="policy">
+          <el-form label-position="top" size="small">
+            <el-form-item label="仲裁策略模式">
+              <el-radio-group v-model="arbitrationMode">
+                <el-radio-button value="gray-zone">
+                  保守灰区（推荐）
+                </el-radio-button>
+                <el-radio-button value="aggressive">激进模式</el-radio-button>
+              </el-radio-group>
             </el-form-item>
-            <el-form-item label="风险自动拒绝下限 (%)">
-              <el-slider
-                v-model="denyRiskPercent"
-                show-input
-                :show-input-controls="false"
-                :min="0"
-                :max="100"
-                :step="1"
-                style="width: 100%"
-              />
-              <p class="threshold-hint">
-                风险达到此值且置信度达标时自动拒绝；模型同时建议批准时转人工。调低会拦截更多操作。
-              </p>
-            </el-form-item>
-            <el-form-item label="意图一致性最低要求 (%)">
-              <el-slider
-                v-model="intentPercent"
-                show-input
-                :show-input-controls="false"
-                :min="0"
-                :max="100"
-                :step="1"
-                style="width: 100%"
-              />
-              <p class="threshold-hint">
-                操作与用户要求的符合程度，达到此值才可自动放行。调高会增加人工确认。
-              </p>
-            </el-form-item>
-            <el-form-item label="裁决置信度最低要求 (%)">
-              <el-slider
-                v-model="confidencePercent"
-                show-input
-                :show-input-controls="false"
-                :min="0"
-                :max="100"
-                :step="1"
-                style="width: 100%"
-              />
-              <p class="threshold-hint">
-                模型对裁决的把握程度，低于此值统一转人工；自动批准与拒绝都受此值约束。
-              </p>
-            </el-form-item>
-            <el-form-item
+            <el-alert
               v-if="arbitrationMode === 'aggressive'"
-              label="强制审批放行风险上限 (%)"
-            >
-              <el-slider
-                v-model="forceApprovalRiskPercent"
-                show-input
-                :show-input-controls="false"
-                :min="0"
-                :max="100"
-                :step="1"
-                style="width: 100%"
-              />
-              <p class="threshold-hint">
-                命令、脚本等强制审批操作使用此上限与普通放行上限中较低的值。超出后转人工。
-              </p>
-            </el-form-item>
-          </div>
-          <div
-            v-if="!usesJevArbitration"
-            class="form-hint"
-            style="margin-bottom: 12px"
-          >
-            普通 LLM
-            按操作风险和用户授权审核：低风险且符合用户意图的请求可自动批准；模型建议拒绝或信息不足时，展示原因并转人工确认。
-          </div>
-          <el-form-item label="外部来源安全防线">
-            <div class="arbitration-external-row">
-              <el-switch v-model="autoApproveExternal" />
-              <span class="form-hint">
-                允许 VCP / 外部协同工具调用自动放行；关闭时外部来源仅提供模型
-                建议，必须人工确认。
-              </span>
+              type="warning"
+              :closable="false"
+              show-icon
+              title="激进模式会审核命令、脚本及检测到风险的操作，结合任务授权决定是否放行。JEV 沿用强制审批风险上限，普通 LLM 要求用户已明确授权。"
+              style="margin-bottom: 12px"
+            />
+            <div class="threshold-header">
+              <span>JEV 风险阈值</span>
+              <el-button size="small" @click="resetArbitrationThresholds">
+                恢复默认阈值
+              </el-button>
             </div>
-          </el-form-item>
-        </el-form>
-        <el-collapse v-if="usesJevArbitration" v-model="playgroundSections"
-          ><el-collapse-item title="审批策略试验" name="playground"
-            ><DecisionPlayground
-              v-if="playgroundSections.includes('playground')"
-              :config="playgroundConfig"
-              :channel="approvalChannel" /></el-collapse-item
-        ></el-collapse>
-      </template>
+            <p v-if="!usesJevArbitration" class="form-hint">
+              当前使用普通 LLM，以下阈值在全局审批模型切换为 JEV 后生效。
+            </p>
+            <div class="tool-config-grid arbitration-threshold-grid">
+              <el-form-item label="自动放行风险上限 (%)">
+                <el-slider
+                  v-model="autoRiskPercent"
+                  show-input
+                  :show-input-controls="false"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  style="width: 100%"
+                />
+                <p class="threshold-hint">
+                  风险评分在此值以内，且模型建议批准、意图与置信度达标时自动放行。调低会增加人工确认。
+                </p>
+              </el-form-item>
+              <el-form-item label="风险自动拒绝下限 (%)">
+                <el-slider
+                  v-model="denyRiskPercent"
+                  show-input
+                  :show-input-controls="false"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  style="width: 100%"
+                />
+                <p class="threshold-hint">
+                  风险达到此值且置信度达标时自动拒绝；模型同时建议批准时转人工。调低会拦截更多操作。
+                </p>
+              </el-form-item>
+              <el-form-item label="意图一致性最低要求 (%)">
+                <el-slider
+                  v-model="intentPercent"
+                  show-input
+                  :show-input-controls="false"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  style="width: 100%"
+                />
+                <p class="threshold-hint">
+                  操作与用户要求的符合程度，达到此值才可自动放行。调高会增加人工确认。
+                </p>
+              </el-form-item>
+              <el-form-item label="裁决置信度最低要求 (%)">
+                <el-slider
+                  v-model="confidencePercent"
+                  show-input
+                  :show-input-controls="false"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  style="width: 100%"
+                />
+                <p class="threshold-hint">
+                  模型对裁决的把握程度，低于此值统一转人工；自动批准与拒绝都受此值约束。
+                </p>
+              </el-form-item>
+              <el-form-item label="强制审批放行风险上限 (%)">
+                <el-slider
+                  v-model="forceApprovalRiskPercent"
+                  show-input
+                  :show-input-controls="false"
+                  :min="0"
+                  :max="100"
+                  :step="1"
+                  style="width: 100%"
+                />
+                <p class="threshold-hint">
+                  激进模式下，命令、脚本等强制审批操作使用此上限与普通放行上限中较低的值。超出后转人工。
+                </p>
+              </el-form-item>
+            </div>
+            <div
+              v-if="!usesJevArbitration"
+              class="form-hint"
+              style="margin-bottom: 12px"
+            >
+              普通 LLM
+              按操作风险和用户授权审核：低风险且符合用户意图的请求可自动批准；模型建议拒绝或信息不足时，展示原因并转人工确认。
+            </div>
+            <el-form-item label="外部来源安全防线">
+              <div class="arbitration-external-row">
+                <el-switch v-model="autoApproveExternal" />
+                <span class="form-hint">
+                  允许 VCP / 外部协同工具调用自动放行；关闭时外部来源仅提供模型
+                  建议，必须人工确认。
+                </span>
+              </div>
+            </el-form-item>
+          </el-form>
+          <el-collapse v-if="usesJevArbitration" v-model="playgroundSections"
+            ><el-collapse-item title="审批策略试验" name="playground"
+              ><DecisionPlayground
+                v-if="playgroundSections.includes('playground')"
+                :config="playgroundConfig"
+                :channel="approvalChannel" /></el-collapse-item
+          ></el-collapse>
+        </el-collapse-item>
+      </el-collapse>
     </div>
     <ApprovalSettingsDialog v-model="approvalDialogVisible" />
   </div>
@@ -469,7 +559,7 @@ const autoApproveExternal = computed<boolean>({
 
 .tool-config-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: 8px 24px;
   margin-bottom: 16px;
   padding: 16px;
@@ -507,13 +597,33 @@ const autoApproveExternal = computed<boolean>({
   align-items: center;
 }
 
-.arbitration-card-title {
-  display: flex;
+.tool-delivery-label,
+.tool-delivery-help {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: bold;
-  color: var(--el-text-color-primary);
+}
+
+.tool-delivery-label {
+  gap: 4px;
+}
+
+.tool-delivery-help {
+  cursor: help;
+}
+
+.tool-delivery-help:focus-visible {
+  outline: 1px solid var(--el-color-primary);
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+.tool-delivery-option-label {
+  display: block;
+}
+
+.tool-delivery-option-tip {
+  max-width: min(240px, calc(100vw - 44px));
+  line-height: 1.5;
 }
 
 .arbitration-external-row {
@@ -536,6 +646,10 @@ const autoApproveExternal = computed<boolean>({
 .tool-config-grid :deep(.el-form-item__label) {
   margin-bottom: 0;
   flex-shrink: 0;
+}
+
+.tool-config-grid :deep(.el-select) {
+  max-width: 100%;
 }
 
 .tool-config-grid :deep(.el-form-item__content) {

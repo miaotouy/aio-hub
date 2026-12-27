@@ -227,7 +227,7 @@ const entries = computed(() => {
       !inherited && (!agent.finalProfileId || !agent.finalModelId);
     const recommendation = result.modelRecommendations?.[id];
     const issues = [
-      agent.toolCallConfig?.approveAll && "全部通过",
+      agent.toolCallConfig?.approveAll && "不审批",
       missingModel
         ? "待选择模型"
         : unmatched.has(index) &&
@@ -604,14 +604,12 @@ const handleCancel = () => {
         <div v-if="approveAllAgents.length" class="warning" role="alert">
           <ShieldAlert :size="19" />
           <div>
-            <strong>工具审批「全部通过」</strong>
+            <strong>工具审批模式为「不审批」</strong>
             <span v-if="batch" class="warning-names" :title="approvalNames">
               · {{ approvalNames }}
             </span>
             <p>
-              工具调用、文件访问、命令和脚本将以当前账户权限直接执行，跳过 AI
-              审核、人工确认及本机进程的逐次确认和拒绝规则。导入后可在「工具调用
-              → 审批设置」中关闭。
+              已授权的工具调用可跳过通用审批直接执行，底层禁止规则仍会拦截。导入后可在角色的「执行与权限」中切换审批模式。
             </p>
           </div>
         </div>
@@ -629,7 +627,7 @@ const handleCancel = () => {
             :loading="loading"
           >
             {{
-              approveAllAgents.length ? "确认导入并保留全部通过" : "确认导入"
+              approveAllAgents.length ? "确认导入并保留审批模式" : "确认导入"
             }}
           </el-button>
         </div>

@@ -1,5 +1,6 @@
 <!-- Copyright 2025-2026 miaotouy(Github@miaotouy) -->
 <script setup lang="ts">
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { computed, nextTick, ref, shallowRef, useId, watch } from "vue";
 import { Search } from "lucide-vue-next";
 import {
@@ -96,27 +97,29 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="slash-command-panel" @keydown="onKeydown">
-    <label class="command-search">
-      <Search :size="15" aria-hidden="true" />
-      <input
-        v-model="query"
-        type="text"
-        role="combobox"
-        aria-label="搜索斜杠命令"
-        aria-autocomplete="list"
-        :aria-expanded="true"
-        :aria-controls="listId"
-        :aria-activedescendant="selected && optionId(selected)"
-        placeholder="搜索命令"
-        @compositionstart="composing = true"
-        @compositionend="composing = false"
-      />
-    </label>
+  <div class="slash-command-panel">
+    <InputPanelHeader
+      ><label class="command-search" @keydown="onKeydown">
+        <Search :size="15" aria-hidden="true" />
+        <input
+          v-model="query"
+          type="text"
+          role="combobox"
+          aria-label="搜索斜杠命令"
+          aria-autocomplete="list"
+          :aria-expanded="true"
+          :aria-controls="listId"
+          :aria-activedescendant="selected && optionId(selected)"
+          placeholder="搜索命令"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+        /> </label
+    ></InputPanelHeader>
     <div
       :id="listId"
       ref="list"
       class="command-list"
+      @keydown="onKeydown"
       role="listbox"
       aria-label="斜杠命令"
     >
@@ -166,7 +169,7 @@ function onKeydown(event: KeyboardEvent) {
   align-items: center;
   flex: none;
   gap: 7px;
-  margin: 0 2px 3px;
+  margin: 0;
   padding: 0 8px;
   border: var(--border-width) solid var(--border-color);
   border-radius: 5px;

@@ -21,6 +21,7 @@
 | 专项 | 当前下一步 |
 | --- | --- |
 | [用户档案与统一资产库 · 维护](./user-profiles-and-asset-libraries.md) | dev 按现有功能修复同名档案选择、导入绑定、删除关联和跨窗回执问题。 |
+| [输入框上方面板与工具开关](./chat-input-panels-and-tool-settings.md) | 已实施面板自适应、放大还原、工具来源分组、投递预配、三档审批和按需发现。 |
 | [聊天体验候选](./user-profiles-and-asset-libraries.md#聊天体验候选) | [角色库三轮实验](./role-library-experiment.md)已归档。沿用用户档案和 Agent 分工，按需复查找人、跨窗同步、草稿与历史、图片预览和失败重试。 |
 | [12 月 3 日用户反馈](./desktop-user-feedback-20261203.md) | 9 项已处理。旧渠道兼容、New API 工具续答和压缩失败原因通过定向回归；透明主题、复制菜单及配置入口完成桌面走查，安装器升级页已实包查看。原始渠道与 VCP 日记召回的实网条件见逐项记录。 |
 | [批量文件翻译](../../src/tools/translator/docs/Plan/batch-files-translation-design.md) | 1A、1B 已交付 TXT、Markdown 和 SRT / WebVTT 批量翻译。下一阶段按需增加 JSON / YAML 字符串值与 CSV / TSV 指定列翻译。 |

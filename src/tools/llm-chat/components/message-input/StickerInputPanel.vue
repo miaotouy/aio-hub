@@ -1,5 +1,6 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ElDropdown,
@@ -274,20 +275,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sticker-panel" @keydown.esc.stop.prevent="returnToEditor">
-    <div class="sticker-search">
-      <Search :size="15" aria-hidden="true" />
-      <input
-        v-model="query"
-        type="search"
-        aria-label="搜索表情"
-        placeholder="搜索表情"
-        @pointerdown="saveSelection"
-      />
-      <button type="button" class="sticker-library" @click="openMaterials">
-        <Images :size="15" aria-hidden="true" />
-        全部素材…
-      </button>
-    </div>
+    <InputPanelHeader
+      ><div class="sticker-search" @keydown.esc.stop.prevent="returnToEditor">
+        <Search :size="15" aria-hidden="true" />
+        <input
+          v-model="query"
+          type="search"
+          aria-label="搜索表情"
+          placeholder="搜索表情"
+          @pointerdown="saveSelection"
+        />
+        <button type="button" class="sticker-library" @click="openMaterials">
+          <Images :size="15" aria-hidden="true" />
+          全部素材…
+        </button>
+      </div></InputPanelHeader
+    >
     <div v-if="sourceError" class="sticker-status" role="status">
       部分素材读取失败 <button type="button" @click="refresh">重试</button>
     </div>
@@ -411,6 +414,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px 8px;
 }
+.sticker-library,
 .sticker-panel button {
   border: 1px solid transparent;
   background-color: transparent;
@@ -419,6 +423,7 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
 }
+.sticker-library:hover,
 .sticker-panel button:hover,
 .sticker-panel button[aria-pressed="true"] {
   background-color: color-mix(in srgb, var(--primary-color) 14%, transparent);

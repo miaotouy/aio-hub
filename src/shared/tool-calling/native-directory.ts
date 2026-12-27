@@ -191,6 +191,8 @@ export function nativeDirectory(
         .flatMap((t) => t.methods.map((m) => m.displayName || m.name))
         .join("、")
   ).join("；");
+  const exampleTool = deferred.values().next().value![0];
+  const exampleMethod = exampleTool.toolId + ":" + exampleTool.methods[0].name;
   primary.push({
     toolId: "chat-runtime",
     toolName: "按需工具",
@@ -200,7 +202,8 @@ export function nativeDirectory(
         displayName: "加载工具",
         agentCallable: true,
         returnType: "object",
-        description: "按组、方法名或关键词加载，后续步骤直接调用。" + guide,
+        description:
+          "按组、方法名或具体用途加载。已声明的方法可直接调用。" + guide,
         parameters: [
           { name: "group", type: "string", description: "组名" },
           { name: "groups", type: "string[]", description: "多个组名" },
@@ -212,7 +215,8 @@ export function nativeDirectory(
           {
             name: "query",
             type: "string",
-            description: "按用途查找并加载，如整理素材分组",
+            description:
+              "按具体用途查找，或使用完整方法标识，如 " + exampleMethod,
           },
         ],
       },

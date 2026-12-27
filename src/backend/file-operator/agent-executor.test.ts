@@ -35,7 +35,10 @@ afterEach(async () => {
   }
 });
 
-function setup(policy: Partial<ContextFilePolicy> = {}) {
+function setup(
+  policy: Partial<ContextFilePolicy> = {},
+  mode: "manual" | "auto" | "skip" = "auto"
+) {
   const tool = createFileOperatorTool(file("app"), {
     loadPolicy: async () => ({
       sandboxMode: "whitelist",
@@ -53,6 +56,8 @@ function setup(policy: Partial<ContextFilePolicy> = {}) {
   const config = {
     ...DEFAULT_TOOL_CALL_CONFIG,
     enabled: true,
+    mode: mode === "skip" ? ("auto" as const) : mode,
+    approveAll: mode === "skip",
     toolToggles: { [tool.id]: true },
     autoApproveTools: { [tool.id]: true },
   };
@@ -184,6 +189,31 @@ it.each(["白名单", "死区"] as const)(
     });
     expect(reply.result).not.toContain("protected fixture contents");
     expect(approve).not.toHaveBeenCalled();
+  }
+);
+
+it.each(["manual", "auto", "skip"] as const)(
+  "rejects blocked paths before either approval in %s mode",
+  async (mode) => {
+    const target = file("blocked.txt");
+    await fs.writeFile(target, "protected");
+    const call = setup(
+      {
+        sandboxMode: "blacklist",
+        blackListRules: [{ path: target, type: "block" }],
+      },
+      mode
+    );
+    const approve = vi.fn(async () => true);
+    const reply = await call(
+      "write",
+      { path: target, mode: "append", content: "changed" },
+      approve
+    );
+    expect(reply.status).toBe("error");
+    expect(reply.result).toContain("死区");
+    expect(approve).not.toHaveBeenCalled();
+    expect(await fs.readFile(target, "utf8")).toBe("protected");
   }
 );
 

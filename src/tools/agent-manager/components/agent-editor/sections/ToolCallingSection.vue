@@ -34,7 +34,10 @@ import {
 } from "@element-plus/icons-vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue";
-import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
+import {
+  toolSource,
+  useToolSearch,
+} from "@/tools/tool-calling/composables/useToolSearch";
 import {
   hasToolInstructions,
   hasToolSourceSlot,
@@ -61,48 +64,9 @@ const toolsParamMacro = "{{tools::id}}";
 const { editForm, ensureConfig } = useAgentToolConfig();
 const { navigateTo } = useAgentEditorNavigation();
 
-const toolDeliveryOptions = [
-  {
-    value: "auto",
-    label: "自动",
-    description: "按渠道和模型能力优先使用原生函数，其余使用 VCP 文本。",
-  },
-  {
-    value: "text",
-    label: "VCP 文本",
-    description:
-      "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
-  },
-  {
-    value: "native",
-    label: "模型原生",
-    description:
-      "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
-  },
-] as const satisfies readonly {
-  value: ChatToolFormatMode;
-  label: string;
-  description: string;
-}[];
-
-const toolDeliveryHelpVisible = ref(false);
-const toolDeliveryMenuOpen = ref(false);
 const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
   () => editForm.toolCallConfig?.formatMode ?? "text"
 );
-const selectedToolDeliveryDescription = computed(
-  () =>
-    (
-      toolDeliveryOptions.find(
-        (option) => option.value === selectedToolDeliveryMode.value
-      ) ?? toolDeliveryOptions[0]
-    ).description
-);
-function dismissToolDeliveryHelp(event: KeyboardEvent) {
-  if (!toolDeliveryHelpVisible.value) return;
-  event.stopPropagation();
-  toolDeliveryHelpVisible.value = false;
-}
 
 const canUseTextToolPrompt = computed(
   () => selectedToolDeliveryMode.value !== "native"
@@ -194,11 +158,6 @@ onMounted(refreshCatalog);
 const searchQuery = ref("");
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 const sourceFilter = ref("全部");
-function toolSource(tool: { factoryId?: string }) {
-  if (tool.factoryId === "vcp-bridge") return "VCP";
-  if (tool.factoryId?.startsWith("plugin:")) return "插件";
-  return tool.factoryId ? "扩展" : "内置";
-}
 const sources = computed(() => {
   const counts = new Map([["全部", filteredTools.value.length]]);
   for (const tool of discoveredTools.value) counts.set(toolSource(tool), 0);
@@ -322,13 +281,24 @@ const pasteAllToolSettings = async () => {
             @click="showHelpDialog = true"
           />
         </div>
-        <el-switch
-          aria-label="启用 AIO 工具调用"
-          v-model="editForm.toolCallConfig.enabled"
-          @change="ensureConfig"
-        />
+        <div class="header-actions">
+          <el-button
+            link
+            type="primary"
+            @click="navigateTo({ sectionId: 'abilities.execution' })"
+            >执行设置</el-button
+          >
+          <el-switch
+            aria-label="启用 AIO 工具调用"
+            v-model="editForm.toolCallConfig.enabled"
+            @change="ensureConfig"
+          />
+        </div>
       </div>
 
+      <div v-if="!editForm.toolCallConfig.enabled" class="form-hint">
+        工具调用已关闭，仍可预配方法和放行规则。
+      </div>
       <div v-if="canUseTextToolPrompt" class="form-hint">
         使用文本投递时，可在提示词与开场中通过
         <code>{{ toolPromptMacro }}</code>
@@ -388,105 +358,6 @@ const pasteAllToolSettings = async () => {
       </transition>
 
       <div class="tool-config-grid">
-        <el-form-item label="工具投递">
-          <template #label>
-            <span class="tool-delivery-label">
-              <span>工具投递</span>
-              <el-tooltip
-                :visible="toolDeliveryHelpVisible"
-                placement="top"
-                :enterable="false"
-              >
-                <template #content>
-                  <div class="tool-delivery-option-tip">
-                    {{ selectedToolDeliveryDescription }}
-                  </div>
-                </template>
-                <span
-                  class="tool-delivery-help"
-                  role="button"
-                  tabindex="0"
-                  aria-label="当前工具投递方式说明"
-                  @mouseenter="toolDeliveryHelpVisible = true"
-                  @mouseleave="toolDeliveryHelpVisible = false"
-                  @focus="toolDeliveryHelpVisible = true"
-                  @blur="toolDeliveryHelpVisible = false"
-                  @click.stop.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.enter.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.space.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.esc="dismissToolDeliveryHelp"
-                >
-                  <el-icon :size="14"><InfoFilled /></el-icon>
-                </span>
-              </el-tooltip>
-            </span>
-          </template>
-          <el-select
-            v-model="editForm.toolCallConfig.formatMode"
-            aria-label="工具投递"
-            placeholder="VCP 文本"
-            @visible-change="toolDeliveryMenuOpen = $event"
-          >
-            <el-option
-              v-for="option in toolDeliveryOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-              :aria-label="`${option.label}：${option.description}`"
-            >
-              <el-tooltip
-                :disabled="!toolDeliveryMenuOpen"
-                placement="right"
-                :fallback-placements="['left', 'bottom', 'top']"
-                :show-after="250"
-                :hide-after="0"
-                :enterable="false"
-              >
-                <template #content>
-                  <div class="tool-delivery-option-tip">
-                    {{ option.description }}
-                  </div>
-                </template>
-                <span class="tool-delivery-option-label">
-                  {{ option.label }}
-                </span>
-              </el-tooltip>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item
-          v-if="selectedToolDeliveryMode !== 'text'"
-          label="合并搜索"
-        >
-          <el-tooltip
-            content="使用原生函数时，网页和资料库共用搜索入口，支持按库名查找。自定义过说明的方法保留独立入口。"
-            placement="top"
-            :show-after="300"
-          >
-            <el-switch
-              v-model="editForm.toolCallConfig.semanticSearch"
-              aria-label="合并搜索"
-            />
-          </el-tooltip>
-        </el-form-item>
-
-        <el-form-item
-          v-if="selectedToolDeliveryMode !== 'text'"
-          label="工具编排"
-        >
-          <el-tooltip
-            content="允许在隔离的 JavaScript 环境中串联已加载的原生工具，逐项执行权限检查与审批。仅将脚本返回值及必要错误交给模型。"
-            placement="top"
-            :show-after="300"
-          >
-            <el-switch
-              v-model="editForm.toolCallConfig.nativeOrchestration"
-              aria-label="工具编排"
-            />
-          </el-tooltip>
-        </el-form-item>
-
         <el-form-item v-if="canUseTextToolPrompt" label="角色转换">
           <template #label>
             <el-tooltip
@@ -713,35 +584,6 @@ const pasteAllToolSettings = async () => {
   background: var(--container-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
-}
-
-.tool-delivery-label,
-.tool-delivery-help {
-  display: inline-flex;
-  align-items: center;
-}
-
-.tool-delivery-label {
-  gap: 4px;
-}
-
-.tool-delivery-help {
-  cursor: help;
-}
-
-.tool-delivery-help:focus-visible {
-  outline: 1px solid var(--el-color-primary);
-  outline-offset: 2px;
-  border-radius: 50%;
-}
-
-.tool-delivery-option-label {
-  display: block;
-}
-
-.tool-delivery-option-tip {
-  max-width: min(240px, calc(100vw - 44px));
-  line-height: 1.5;
 }
 
 .arbitration-external-row .form-hint {

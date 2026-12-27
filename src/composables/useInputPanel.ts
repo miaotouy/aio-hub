@@ -10,6 +10,9 @@ import {
   type InjectionKey,
 } from "vue";
 
+export const inputPanelHeaderKey: InjectionKey<string> =
+  Symbol("input-panel-header");
+
 export type InputPanelRepeatClickAction = "collapse" | "close";
 
 export interface InputPanelDefinition {

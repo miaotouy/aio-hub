@@ -211,8 +211,24 @@ export const agentEditSections: AgentEditSection[] = [
     items: [
       {
         id: "execution.mode",
-        label: "自动批准",
-        keywords: "auto approve 自动批准",
+        label: "审批模式",
+        keywords:
+          "approval mode auto approve 自动批准 全部通过 手动 规则自动 不审批",
+      },
+      {
+        id: "toolDeliveryMode",
+        label: "工具投递",
+        keywords: "tool delivery format mode VCP 文本 模型原生 按需 常驻",
+      },
+      {
+        id: "execution.semanticSearch",
+        label: "合并搜索",
+        keywords: "semantic search 网页 资料库 合并搜索",
+      },
+      {
+        id: "execution.nativeOrchestration",
+        label: "JS 工具编排",
+        keywords: "JS JavaScript QuickJS 编排 orchestrate nativeOrchestration",
       },
       {
         id: "execution.parallel",
@@ -231,7 +247,6 @@ export const agentEditSections: AgentEditSection[] = [
         label: "结束时限速",
         keywords: "rate 限速",
       },
-      { id: "approveAll", label: "全部通过", keywords: "approve all 全部通过" },
       {
         id: "decisionArbitration",
         label: "AI 自动审批策略",
@@ -247,6 +262,21 @@ export const agentEditSections: AgentEditSection[] = [
         id: "skillAccess",
         label: "技能绑定",
         keywords: "skill 技能 绑定 脚本",
+      },
+      {
+        id: "skillAccess.read",
+        label: "技能读取审批",
+        keywords: "skill_get 读取说明 免审批",
+      },
+      {
+        id: "skillAccess.create",
+        label: "创建技能",
+        keywords: "skill_create 允许创建 共享技能",
+      },
+      {
+        id: "skillAccess.update",
+        label: "修改技能",
+        keywords: "skill_update 允许修改 共享技能",
       },
     ],
   },
@@ -317,12 +347,14 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "toolDisplay.tool",
         label: "工具调用详情",
-        keywords: "tool call collapse 工具与记录展示 工具调用折叠 工具调用默认折叠 展开 跟随全局",
+        keywords:
+          "tool call collapse 工具与记录展示 工具调用折叠 工具调用默认折叠 展开 跟随全局",
       },
       {
         id: "toolDisplay.record",
         label: "独立记录卡片",
-        keywords: "record writing 工具与记录展示 日记 思绪 书写时展开 折叠 跟随全局",
+        keywords:
+          "record writing 工具与记录展示 日记 思绪 书写时展开 折叠 跟随全局",
       },
       {
         id: "toolDisplay.failure",

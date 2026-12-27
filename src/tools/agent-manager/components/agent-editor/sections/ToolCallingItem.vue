@@ -16,7 +16,13 @@
 
 <script setup lang="ts">
 import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
+import MethodDeliverySelect from "@/tools/tool-calling/components/MethodDeliverySelect.vue";
+import {
+  setMethodDeliveryPreference,
+  type MethodDeliveryPreference,
+} from "@/tools/tool-calling/components/methodDeliveryPreference";
 import ToolDisplaySelect from "../components/ToolDisplaySelect.vue";
+import { useAgentEditorNavigation } from "../navigation";
 import {
   nativeRecordKind,
   type RecordDisplayMode,
@@ -26,6 +32,11 @@ import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
 } from "@/shared/runtime/media-generation";
+import {
+  approvalHint,
+  usesGeneralApproval,
+  skillApprovalLocation,
+} from "@/tools/tool-calling/components/approvalPreferences";
 import { usesSkillPageApproval } from "@/shared/skills/agent-access";
 import {
   isAgentMethodEnabled,
@@ -56,7 +67,6 @@ import {
   ORCHESTRATE,
   fileActions,
   nativeBatchTools,
-  methodDelivery,
   supportsMethodDelivery,
   nativeDirectory,
 } from "@/shared/tool-calling/native-directory";
@@ -64,7 +74,6 @@ import { projectNativeTool } from "@/shared/tool-calling/native-actions";
 import { visibleToolMethods } from "@/shared/tool-calling/native-parameters";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
 import type { ToolCallConfig } from "@/shared/agents/types";
-import type { MethodMetadata } from "@/services/types";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
@@ -106,6 +115,7 @@ const toolCallConfig = computed<ToolCallConfig | undefined>(
   () => editForm.toolCallConfig
 );
 const toolsStore = useToolsStore();
+const { navigateTo } = useAgentEditorNavigation();
 
 const display = computed<ToolDisplayPreferences>(
   () => editForm.toolDisplay ?? {}
@@ -231,24 +241,19 @@ const isToolEnabled = computed(() => {
 });
 
 const isAutoApproveEnabled = computed(() => {
-  if (!editForm.toolCallConfig) return false;
-  return (
-    editForm.toolCallConfig.autoApproveTools?.[props.tool.toolId] ??
-    (props.tool.toolId !== MEDIA_AGENT_TOOL_ID &&
-      editForm.toolCallConfig.defaultAutoApprove)
-  );
+  return toolCallConfig.value?.autoApproveTools?.[props.tool.toolId] === true;
 });
+const toolApprovalHint = computed(() =>
+  approvalHint(toolCallConfig.value, props.tool.toolId)
+);
+const hasToolApproval = computed(() =>
+  props.tool.methods.some((m) => usesGeneralApproval(props.tool.toolId, m))
+);
 
 const toggleTool = () => {
   ensureConfig();
   const currentValue = isToolEnabled.value;
   editForm.toolCallConfig.toolToggles[props.tool.toolId] = !currentValue;
-  if (
-    !editForm.toolCallConfig.toolToggles[props.tool.toolId] &&
-    props.expanded
-  ) {
-    emit("toggle-expand");
-  }
 };
 
 const toggleAutoApprove = () => {
@@ -266,33 +271,13 @@ function methodIsEnabled(toolId: string, methodName: string) {
 const isMethodEnabled = (methodName: string) =>
   methodIsEnabled(props.tool.toolId, methodName);
 
-const deliveryOptions = [
-  { value: "off", label: "关闭" },
-  { value: "deferred", label: "按需" },
-  { value: "always", label: "常驻" },
-] as const;
-function canSetMethodDelivery(method: MethodMetadata) {
-  return (
-    props.deliveryMode !== "text" && supportsMethodDelivery(props.tool, method)
-  );
-}
-
-function getMethodDelivery(method: MethodMetadata) {
-  return isMethodEnabled(method.name)
-    ? methodDelivery(props.tool.toolId, method, toolCallConfig.value)
-    : "off";
-}
-
-function setMethodDelivery(methodName: string, value: unknown) {
+function setMethodDelivery(
+  methodName: string,
+  value: MethodDeliveryPreference
+) {
   const config = toolCallConfig.value;
-  if (!config) return;
-  if (value === "off") {
-    setMethods([methodName], false);
-  } else if (value === "deferred" || value === "always") {
-    setMethods([methodName], true);
-    (config.methodDelivery ??= {})[`${props.tool.toolId}_${methodName}`] =
-      value;
-  }
+  if (config)
+    setMethodDeliveryPreference(config, props.tool.toolId, methodName, value);
 }
 const isMethodAutoApproveEnabled = (methodName: string) => {
   if (!editForm.toolCallConfig?.autoApproveMethods) return false;
@@ -313,7 +298,6 @@ const toggleMethodAutoApprove = (methodName: string) => {
   const currentValue = isMethodAutoApproveEnabled(methodName);
   editForm.toolCallConfig.autoApproveMethods[key] = !currentValue;
 };
-
 // 统计
 const enabledMethodsCount = computed(() => {
   const total = props.tool.methods.length;
@@ -682,6 +666,14 @@ const pasteToolSettings = async () => {
           <span class="tool-name">{{ tool.toolName }}</span>
           <span v-if="advanced" class="tool-id">({{ tool.toolId }})</span>
           <el-tag
+            v-if="!isToolEnabled || !toolCallConfig?.enabled"
+            size="small"
+            type="info"
+            effect="plain"
+          >
+            关闭
+          </el-tag>
+          <el-tag
             size="small"
             :type="
               enabledMethodsCount.enabled === enabledMethodsCount.total
@@ -691,7 +683,9 @@ const pasteToolSettings = async () => {
             effect="plain"
             class="methods-count-tag"
           >
-            {{ enabledMethodsCount.enabled }}/{{ enabledMethodsCount.total }}
+            已配置 {{ enabledMethodsCount.enabled }}/{{
+              enabledMethodsCount.total
+            }}
           </el-tag>
         </div>
         <div class="tool-methods">
@@ -764,19 +758,17 @@ const pasteToolSettings = async () => {
         </el-icon>
         <div class="tool-switch-group">
           <el-tooltip
-            v-if="tool.toolId !== 'process'"
-            :content="
-              isAutoApproveEnabled ? '已开启自动批准' : '点击开启自动批准'
-            "
+            v-if="hasToolApproval"
+            :content="toolApprovalHint"
             placement="top"
             :show-after="500"
           >
-            <div
+            <button
+              type="button"
+              :aria-label="`${tool.toolName}放行配置`"
+              :aria-pressed="isAutoApproveEnabled"
               class="icon-toggle icon-toggle--auto"
-              :class="{
-                active: isAutoApproveEnabled,
-                'is-ineffective': editForm.toolCallConfig.mode !== 'auto',
-              }"
+              :class="{ active: isAutoApproveEnabled }"
               @click.stop="toggleAutoApprove"
             >
               <Zap
@@ -784,20 +776,24 @@ const pasteToolSettings = async () => {
                 class="toggle-icon"
                 :fill="isAutoApproveEnabled ? 'currentColor' : 'none'"
               />
-            </div>
+            </button>
           </el-tooltip>
           <el-tooltip
             :content="isToolEnabled ? '工具已启用' : '工具已禁用'"
             placement="top"
             :show-after="500"
           >
-            <div
+            <button
+              type="button"
+              role="switch"
+              :aria-label="tool.toolName"
+              :aria-checked="isToolEnabled"
               class="icon-toggle icon-toggle--power"
               :class="{ active: isToolEnabled }"
               @click.stop="toggleTool"
             >
               <Power :size="16" class="toggle-icon" />
-            </div>
+            </button>
           </el-tooltip>
         </div>
       </div>
@@ -992,24 +988,35 @@ const pasteToolSettings = async () => {
                     </div>
                   </el-tooltip>
                   <el-tooltip
-                    v-if="
-                      tool.toolId !== 'process' &&
-                      !usesSkillPageApproval(tool.toolId, method.name)
-                    "
+                    v-if="usesSkillPageApproval(tool.toolId, method.name)"
+                    content="在技能页配置"
+                    placement="top"
+                    :show-after="500"
+                  >
+                    <el-button
+                      link
+                      type="primary"
+                      size="small"
+                      :aria-label="`${methodLabel(method)}的技能审批设置`"
+                      @click="navigateTo(skillApprovalLocation(method.name))"
+                      >技能设置</el-button
+                    >
+                  </el-tooltip>
+                  <el-tooltip
+                    v-else-if="usesGeneralApproval(tool.toolId, method)"
                     :content="
-                      isMethodAutoApproveEnabled(method.name)
-                        ? '已开启自动批准'
-                        : '点击开启自动批准'
+                      approvalHint(toolCallConfig, tool.toolId, method.name)
                     "
                     placement="top"
                     :show-after="500"
                   >
-                    <div
+                    <button
+                      type="button"
+                      :aria-label="`${methodLabel(method)}放行配置`"
+                      :aria-pressed="isMethodAutoApproveEnabled(method.name)"
                       class="icon-toggle icon-toggle--auto icon-toggle--small"
                       :class="{
                         active: isMethodAutoApproveEnabled(method.name),
-                        'is-ineffective':
-                          editForm.toolCallConfig.mode !== 'auto',
                       }"
                       @click="toggleMethodAutoApprove(method.name)"
                     >
@@ -1022,23 +1029,17 @@ const pasteToolSettings = async () => {
                             : 'none'
                         "
                       />
-                    </div>
+                    </button>
                   </el-tooltip>
-                  <el-select
-                    v-if="canSetMethodDelivery(method)"
-                    class="method-delivery"
-                    size="small"
-                    :aria-label="`${methodLabel(method)}投递方式`"
-                    :model-value="getMethodDelivery(method)"
-                    @update:model-value="setMethodDelivery(method.name, $event)"
-                  >
-                    <el-option
-                      v-for="option in deliveryOptions"
-                      :key="option.value"
-                      :value="option.value"
-                      :label="option.label"
-                    />
-                  </el-select>
+                  <MethodDeliverySelect
+                    v-if="
+                      toolCallConfig && supportsMethodDelivery(tool, method)
+                    "
+                    :config="toolCallConfig"
+                    :tool-id="tool.toolId"
+                    :method="method"
+                    @change="setMethodDelivery(method.name, $event)"
+                  />
                   <el-tooltip
                     v-else
                     :content="
@@ -1374,6 +1375,12 @@ const pasteToolSettings = async () => {
   opacity: 0.4;
 }
 
+button.icon-toggle {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
 .icon-toggle:hover:not(.disabled) {
   background-color: var(--el-fill-color-light);
   opacity: 0.8;
@@ -1386,11 +1393,6 @@ const pasteToolSettings = async () => {
 .icon-toggle--auto.active {
   color: var(--el-color-warning);
   filter: drop-shadow(0 0 3px rgba(var(--el-color-warning-rgb), 0.4));
-}
-
-.icon-toggle--auto.active.is-ineffective {
-  opacity: 0.25;
-  filter: none;
 }
 
 .icon-toggle--power.active {
@@ -1513,10 +1515,6 @@ const pasteToolSettings = async () => {
 
 .display-choice .el-select {
   width: 104px;
-}
-
-.method-delivery.el-select {
-  width: 76px;
 }
 
 .icon-toggle--small {

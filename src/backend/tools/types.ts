@@ -56,7 +56,7 @@ export interface ToolCallContext extends ToolMediaScope {
     args: ToolArguments,
     method: ToolMethodDescriptor,
     signal: AbortSignal,
-    manualOnly?: boolean
+    checkAccess?: () => Promise<void>
   ): Promise<void>;
   /** value is the completed fraction, from 0 to 1. */
   reportProgress(message: string, value?: number, data?: JsonValue): void;
@@ -83,6 +83,8 @@ export interface ToolMethod {
     args: ToolArguments,
     context: ToolCallContext
   ): ToolArguments;
+  /** Reject forbidden targets before a generic approval exposes the request. */
+  checkAccess?(args: ToolArguments, context: ToolCallContext): Promise<void>;
   /** Safe, bounded descriptive arguments retained with a task; null deliberately disables its audit projection. */
   summarizeRequest?(
     args: Readonly<ToolArguments>

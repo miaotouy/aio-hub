@@ -1,6 +1,6 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-21。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
+> 更新：2026-12-27。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
 
 ## 待实施与待补验证
 
@@ -8,6 +8,7 @@
 | --- | --- |
 | [原生工具历史编辑与重新解析](./native-tool-history-edit-reparse.md) | 已实现原生参数编辑、回放修正和按项重跑。记录卡的消息列表走查见[独立记录卡](./record-stream.md)，树图入口待核对。 |
 | [后台迁移交互兼容性复查](./backend-migration-feature-audit-20261207.md) | 静默执行、在途审批超时更新、普通续写模型选择与历史文本工具重新解析共 4 项兼容性修复已完成，相关回归及 Windows Electron 隔离实例验证通过。 |
+| [输入框上方面板与工具开关](../../../../../docs/Plan/chat-input-panels-and-tool-settings.md) | 已实施面板自适应、工具设置与三档审批。拖拽仍只调整文字输入区。 |
 | [输入区思考强度快捷控件](./input-thinking-control-20261206.md) | 快捷控件、模型默认偏好、草稿与请求透传、会话覆写清理及预算联动已实施，相关回归与 Electron 界面走查通过；窄屏 compact 视觉效果待单独走查。 |
 | [截点异步压缩后续观察](./context-compaction-async-cutoff-plan.md#9-实施记录与接续范围) | 本地异步整理、显式模型跟随与共用摘要请求已实施；待真实长任务 Usage 对照，VCP 托管循环提前捕获需完整材料支持。 |
 | [VCP 压缩真实模型联调](./agent-proactive-context-compaction-investigation.md#5-实施与验证记录) | AIO 单侧复用现有预约、中止和压缩续跑，待真实模型持续工作验证。 |

@@ -183,11 +183,11 @@ export function createFileOperatorTool(
     await access.guard([directory]);
     return items;
   }
-  async function invoke(
+  async function resolveTargets(
     method: string,
     args: ToolArguments,
     context: ToolCallContext
-  ): Promise<JsonValue> {
+  ) {
     if (method === "transfer" && args.mode !== "copy" && args.mode !== "move")
       fail("INVALID_ARGUMENTS", "transfer 的 mode 请选择 copy 或 move");
     if (method === "write") {
@@ -248,12 +248,25 @@ export function createFileOperatorTool(
         )
       );
     const targets = requested.map(({ filename }) => filename);
-    const [filename, destination] = targets;
     const workspacePaths = new Set(
       requested
         .filter(({ workspaceBound }) => workspaceBound)
         .map(({ filename }) => filename)
     );
+    const operation = method === "transfer" ? `${args.mode}_file` : method;
+    return { asset, targets, workspacePaths, operation };
+  }
+  async function invoke(
+    method: string,
+    args: ToolArguments,
+    context: ToolCallContext
+  ): Promise<JsonValue> {
+    const { asset, targets, workspacePaths, operation } = await resolveTargets(
+      method,
+      args,
+      context
+    );
+    const [filename, destination] = targets;
     const mode = [
       "read_file",
       "inspect",
@@ -266,8 +279,6 @@ export function createFileOperatorTool(
       targets,
       context.signal,
       async (reserveParents) => {
-        // Tree checks and recovery journals distinguish a move from a copy.
-        const operation = method === "transfer" ? `${args.mode}_file` : method;
         const access = await authorize(
             operation,
             targets,
@@ -834,6 +845,16 @@ export function createFileOperatorTool(
         resolveArguments: (args: ToolArguments, context: ToolCallContext) =>
           drafts.resolve(metadata.name, args, context),
       }),
+      // Recheck under the operation lane on execution: permissions or targets
+      // can change while a generic approval waits for a human or the model.
+      async checkAccess(args, context) {
+        const { targets, workspacePaths, operation } = await resolveTargets(
+          metadata.name,
+          args,
+          context
+        );
+        await files.checkPaths(operation, targets, context, workspacePaths);
+      },
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
     async getExtraPromptContext(_settings, signal, sessionId) {

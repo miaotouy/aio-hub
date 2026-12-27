@@ -26,6 +26,17 @@ vi.mock(
 );
 import ToolCallingItem from "./ToolCallingItem.vue";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
+import MethodDeliverySelect from "@/tools/tool-calling/components/MethodDeliverySelect.vue";
+import { SKILL_AGENT_TOOL_ID } from "@/shared/runtime/skills";
+import { agentEditorNavigationKey } from "../navigation";
+
+const navigateTo = vi.fn();
+const navigation = {
+  [agentEditorNavigationKey as symbol]: {
+    activeSection: ref("abilities.tools"),
+    navigateTo,
+  },
+};
 
 it("edits mixed-tool display overrides independently of method bindings", async () => {
   const tool = {
@@ -46,7 +57,10 @@ it("edits mixed-tool display overrides independently of method bindings", async 
   });
   const wrapper = mount(ToolCallingItem, {
     props: { tool, deliveryMode: "text", expanded: true, advanced: false },
-    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+    global: {
+      plugins: [ElementPlus],
+      provide: { ...navigation, "agent-edit-form": form },
+    },
   });
   try {
     const [toolRow, ordinary, record] =
@@ -80,6 +94,63 @@ it("edits mixed-tool display overrides independently of method bindings", async 
   }
 });
 
+it("keeps drafts editable while tool calling and the individual tool are off", async () => {
+  const tool = {
+    toolId: "preview",
+    toolName: "Preview tool",
+    methods: [
+      {
+        name: "read",
+        agentCallable: true,
+        returnType: "string",
+        parameters: [],
+      },
+    ],
+  };
+  const config = reactive({
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    mode: "manual" as const,
+    defaultAutoApprove: true,
+    toolToggles: { preview: true },
+  });
+  const wrapper = mount(ToolCallingItem, {
+    props: { tool, deliveryMode: "text", expanded: true, advanced: false },
+    global: {
+      plugins: [ElementPlus],
+      provide: { ...navigation, "agent-edit-form": { toolCallConfig: config } },
+    },
+  });
+  try {
+    await wrapper
+      .get('[role="switch"][aria-label="Preview tool"]')
+      .trigger("click");
+    expect(config.toolToggles.preview).toBe(false);
+    expect(wrapper.emitted("toggle-expand")).toBeUndefined();
+
+    const toolApproval = wrapper.get('[aria-label="Preview tool放行配置"]');
+    const methodApproval = wrapper.get('[aria-label="read放行配置"]');
+    expect(toolApproval.attributes("aria-pressed")).toBe("false");
+    expect(methodApproval.attributes("aria-pressed")).toBe("false");
+    await toolApproval.trigger("click");
+    await methodApproval.trigger("click");
+    wrapper
+      .getComponent(MethodDeliverySelect)
+      .getComponent(ElSelect)
+      .vm.$emit("update:modelValue", "deferred");
+
+    await flushPromises();
+    expect(config.enabled).toBe(false);
+    expect(config.autoApproveTools).toEqual({ preview: true });
+    expect(config.autoApproveMethods).toEqual({ preview_read: true });
+    expect(config.methodToggles).toEqual({ preview_read: true });
+    expect(config.methodDelivery).toEqual({ preview_read: "deferred" });
+    expect(toolApproval.attributes("aria-pressed")).toBe("true");
+    expect(methodApproval.attributes("aria-pressed")).toBe("true");
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it("previews only enabled methods with the production declaration format and exposes instruction editing in the normal view", async () => {
   const tool = {
     toolId: "preview",
@@ -105,7 +176,10 @@ it("previews only enabled methods with the production declaration format and exp
   });
   const wrapper = mount(ToolCallingItem, {
     props: { tool, deliveryMode: "native", expanded: true, advanced: false },
-    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+    global: {
+      plugins: [ElementPlus],
+      provide: { ...navigation, "agent-edit-form": form },
+    },
   });
   try {
     await vi.waitFor(() =>
@@ -214,7 +288,10 @@ it("keeps deferred methods in their loading group until the directory sends them
   });
   const wrapper = mount(ToolCallingItem, {
     props: { tool, deliveryMode: "native", expanded: true, advanced: false },
-    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+    global: {
+      plugins: [ElementPlus],
+      provide: { ...navigation, "agent-edit-form": form },
+    },
   });
   const previews = () => wrapper.findAllComponents(NativeToolDeclarations);
   const firstNames = () =>
@@ -248,7 +325,7 @@ it("limits the preview to bound skill actions and the selected model's visual su
     parameters: [],
   });
   const skills = {
-    toolId: "skill:system",
+    toolId: SKILL_AGENT_TOOL_ID,
     toolName: "技能",
     methods: [method("skill_get"), method("skill_update")],
   };
@@ -276,7 +353,10 @@ it("limits the preview to bound skill actions and the selected model's visual su
     },
     global: {
       plugins: [ElementPlus],
-      provide: { "agent-edit-form": reactive({ toolCallConfig: config }) },
+      provide: {
+        ...navigation,
+        "agent-edit-form": reactive({ toolCallConfig: config }),
+      },
     },
   });
   const names = () =>
@@ -286,6 +366,21 @@ it("limits the preview to bound skill actions and the selected model's visual su
       ?.map((item) => item.registeredMethodName);
   const notes = { name: "notes", description: "读写笔记", source: "builtin" };
   try {
+    await wrapper
+      .get('[aria-label="skill_get的技能审批设置"]')
+      .trigger("click");
+    expect(navigateTo).toHaveBeenCalledWith({
+      sectionId: "abilities.skills",
+      settingId: "skillAccess.read",
+    });
+    await wrapper
+      .get('[aria-label="skill_update的技能审批设置"]')
+      .trigger("click");
+    expect(navigateTo).toHaveBeenLastCalledWith({
+      sectionId: "abilities.skills",
+      settingId: "skillAccess.update",
+    });
+    expect(config.autoApproveMethods).toEqual({});
     await wrapper.setProps({ boundSkills: [notes] });
     await vi.waitFor(() => expect(names()).toEqual(["skill_get"]));
     await wrapper.setProps({ boundSkills: [{ ...notes, source: "user" }] });

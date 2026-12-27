@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatPipelineScope } from "./chat/pipeline-runtime";
 import type { ChatSessionDetail } from "../shared/chat/session";
-import { resolveChannelToolHandling } from "../shared/chat/channel-tool-handling";
+import { supportsVisualToolPreview } from "../shared/chat/channel-tool-handling";
 import { randomUUID } from "node:crypto";
 import type { PreviewEnvironment } from "../shared/chat/preview-artifacts";
 import type { ChatMessageNode } from "../shared/chat/types/message";
@@ -33,14 +33,8 @@ export function canDeliverPreviews(
   modelId: string
 ) {
   const { profile, vcpWsUrl, processorIds } = pipeline;
-  const channel = resolveChannelToolHandling(profile, vcpWsUrl);
-  // The local executor owns both the tool result and the follow-up on these transports.
   return (
-    !!profile.models.find((model) => model.id === modelId)?.capabilities
-      ?.vision &&
-    profile.type !== "virtual" &&
-    !channel.isVcpTextChannel &&
-    channel.handling.callConsumer === "aio" &&
+    supportsVisualToolPreview(profile, modelId, vcpWsUrl) &&
     processorIds.includes("primary:session-loader") &&
     !!pipeline.agent.toolCallConfig?.enabled
   );

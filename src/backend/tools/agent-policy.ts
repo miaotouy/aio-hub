@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
-import { needsExplicitProcessBinding } from "../../shared/runtime/process-settings";
+import {
+  isAgentMethodEnabled,
+  isRuleApproved,
+} from "../../shared/tool-calling/method-policy";
 import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
 import {
   DEFAULT_DECISION_ARBITRATION_CONFIG,
@@ -21,17 +24,12 @@ import {
   isProcessPermissions,
   type ProcessPermissions,
 } from "../../shared/runtime/process-permissions";
-import {
-  MEDIA_AGENT_TOOL_ID,
-  requiresExplicitMediaMethod,
-} from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
-import {
-  migrateSkillAgentConfig,
-  requiresExplicitSkillScript,
-} from "../../shared/skills/agent-access";
+import { migrateSkillAgentConfig } from "../../shared/skills/agent-access";
 import type { ToolCallContext } from "./types";
 import { ToolRuntimeError, assertArguments } from "./types";
+
+export { isAgentMethodEnabled, isRuleApproved };
 
 /** Backend-owned acceptance snapshot. Never accepted from a renderer. */
 export interface ToolAgentPolicy {
@@ -264,18 +262,6 @@ export function validateAgentPolicy(value: ToolAgentPolicy): void {
       assertArguments(settings);
   }
 }
-export function isAgentMethodEnabled(
-  policy: ToolAgentPolicy,
-  toolId: string,
-  method: string
-) {
-  return (
-    policy.methodToggles?.[`${toolId}_${method}`] ??
-    (!needsExplicitProcessBinding(toolId, method) &&
-      !requiresExplicitSkillScript(toolId, method) &&
-      !requiresExplicitMediaMethod(toolId, method))
-  );
-}
 export function assertAgentBinding(
   policy: ToolAgentPolicy,
   toolId: string,
@@ -294,19 +280,4 @@ export function assertAgentBinding(
       "AGENT_METHOD_DISABLED",
       "该方法已在智能体设置中停用"
     );
-}
-export function isRuleApproved(
-  policy: ToolAgentPolicy,
-  toolId: string,
-  method: string
-): boolean {
-  return (
-    policy.approveAll === true ||
-    (policy.mode === "auto" &&
-      ((policy.autoApproveMethods?.[`${toolId}_${method}`] ?? false) ||
-        (policy.autoApproveTools[toolId] ??
-          (toolId !== MEDIA_AGENT_TOOL_ID &&
-            !requiresExplicitMediaMethod(toolId, method) &&
-            policy.defaultAutoApprove))))
-  );
 }

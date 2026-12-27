@@ -703,7 +703,12 @@ export class BackendServices {
         this.fileSettings.archiveScope(action, mode === "restore"),
       (paths) => this.fileSettings.validateArchive(paths)
     );
-    this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
+    this.discovery = new BackendToolDiscovery(
+      this.agents,
+      registry,
+      tools,
+      subAgents ? () => subAgents().listAgents() : undefined
+    );
     const startupTiming = createStartupTiming();
     const startupLogger = createModuleLogger("backend/startup");
     const filePreparation = (this.filePreparation = startupTiming

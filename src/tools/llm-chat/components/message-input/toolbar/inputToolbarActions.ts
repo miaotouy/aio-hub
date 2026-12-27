@@ -7,6 +7,7 @@ import {
   AtSign,
   BookOpenCheck,
   WandSparkles,
+  Slash,
   Type,
   MessageSquare,
   MessageSquarePlus,
@@ -48,6 +49,13 @@ export interface ToolbarAction extends ToolbarActionDefinition {
 }
 export const INPUT_TOOLBAR_ACTIONS: ToolbarActionDefinition[] = [
   { id: "attachment", label: "添加附件", icon: Paperclip, group: "聊天与资料" },
+  {
+    id: "slash-commands",
+    label: "斜杠命令",
+    icon: Slash,
+    group: "聊天与资料",
+    kind: "panel",
+  },
   {
     id: "stickers",
     label: "表情",
@@ -230,6 +238,7 @@ export function resolveInputToolbarActions(
     switch (action.id) {
       case "text-attachment":
       case "stickers":
+      case "slash-commands":
         action.disabled = state.disabled;
         break;
       case "knowledge":

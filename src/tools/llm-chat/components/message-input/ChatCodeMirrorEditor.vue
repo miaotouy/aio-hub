@@ -22,6 +22,8 @@ import {
   onBeforeUnmount,
   shallowRef,
   nextTick,
+  h,
+  render,
 } from "vue";
 import {
   EditorView,
@@ -42,6 +44,8 @@ import { markdown } from "@codemirror/lang-markdown";
 import { vscodeLight, vscodeDark } from "@uiw/codemirror-theme-vscode";
 import {
   autocompletion,
+  acceptCompletion,
+  completionStatus,
   CompletionContext,
   CompletionResult,
   Completion,
@@ -69,10 +73,7 @@ import {
   filterCommands,
   applyCommand,
 } from "../../services/slashCommandService";
-import type {
-  SlashCommandItem,
-  ChatInputContext,
-} from "../../types/slash-command";
+import type { ChatInputContext } from "../../types/slash-command";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { createModuleLogger } from "@/utils/logger";
@@ -80,6 +81,7 @@ import {
   imagePlaceholderWidgets,
   type PlaceholderImage,
 } from "./imagePlaceholderWidgets";
+import { presentSlashCommand } from "./slashCommandPresentation";
 
 const externalChange = StateEffect.define<{
   undo: () => void;
@@ -261,6 +263,7 @@ function buildSlashCommandContext(editView: EditorView): ChatInputContext {
 const slashCommandCompletionSource = async (
   context: CompletionContext
 ): Promise<CompletionResult | null> => {
+  if (props.disabled || isComposing) return null;
   const line = context.state.doc.lineAt(context.pos);
   const textBefore = line.text.slice(0, context.pos - line.from);
 
@@ -279,29 +282,25 @@ const slashCommandCompletionSource = async (
   const filtered = filterCommands(commands, prefix);
   if (filtered.length === 0) return null;
 
-  const options: Completion[] = filtered.map((item: SlashCommandItem) => ({
-    label: `/${item.name}`,
-    detail:
-      item.categoryLabel && item.category !== "system"
-        ? `${item.categoryLabel} · ${item.displayName}`
-        : item.description,
-    type: "slash-command",
-    info: item.description,
-    boost: item.category === "system" ? 10 : 0,
-    apply: (
-      applyView: EditorView,
-      _c: Completion,
-      from: number,
-      to: number
-    ) => {
-      // 移除已输入的 /词
-      applyView.dispatch({
-        changes: { from, to, insert: "" },
-      });
-      const ctx = buildSlashCommandContext(applyView);
-      applyCommand(item, ctx);
-    },
-  }));
+  const options: SlashCompletion[] = filtered.map((item) => {
+    const presentation = presentSlashCommand(item);
+    return {
+      label: `/${item.name}`,
+      displayLabel: presentation.title,
+      detail: presentation.description,
+      type: "slash-command",
+      presentation,
+      apply: (applyView, _completion, from, to) => {
+        applyView.dispatch({
+          changes: { from, to, insert: "" },
+          selection: { anchor: from },
+        });
+        void applyCommand(item, buildSlashCommandContext(applyView)).catch(
+          (error) => logger.warn("斜杠命令执行失败", error)
+        );
+      },
+    };
+  });
 
   return {
     from: slashStart,
@@ -309,6 +308,16 @@ const slashCommandCompletionSource = async (
     filter: false,
   };
 };
+
+interface SlashCompletion extends Completion {
+  presentation: ReturnType<typeof presentSlashCommand>;
+}
+
+function getSlashPresentation(completion: Completion) {
+  return completion.type === "slash-command"
+    ? (completion as SlashCompletion).presentation
+    : undefined;
+}
 
 // 基础样式扩展
 const baseTheme = EditorView.theme({
@@ -427,7 +436,12 @@ onMounted(() => {
           },
           {
             key: "Enter",
-            run: () => {
+            run: (editView) => {
+              if (isComposing || editView.composing) return false;
+              if (completionStatus(editView.state)) {
+                acceptCompletion(editView);
+                return true;
+              }
               if (props.sendKey === "enter") {
                 emit("submit");
                 return true;
@@ -458,7 +472,33 @@ onMounted(() => {
       imageWidgets.extensions,
       autocompletion({
         override: [macroCompletionSource, slashCommandCompletionSource],
-        icons: false, // 暂时关闭图标以保持简洁
+        icons: false,
+        addToOptions: [
+          {
+            position: 20,
+            render(completion) {
+              const entry = getSlashPresentation(completion);
+              if (!entry) return null;
+              const icon = document.createElement("span");
+              icon.className = "cm-slash-command-icon";
+              render(h(entry.icon, { size: 16, "aria-hidden": "true" }), icon);
+              return icon;
+            },
+          },
+          {
+            position: 60,
+            render(completion) {
+              const entry = getSlashPresentation(completion);
+              if (!entry) return null;
+              const metadata = [entry.group, entry.delivery].filter(Boolean);
+              if (!metadata.length) return null;
+              const detail = document.createElement("span");
+              detail.className = "cm-slash-command-meta";
+              detail.textContent = metadata.join(" · ");
+              return detail;
+            },
+          },
+        ],
       }),
       tooltips({
         parent: document.body,
@@ -634,6 +674,8 @@ watch(
 
 // 暴露方法给父组件
 defineExpose({
+  getSlashCommandContext: () =>
+    view.value && buildSlashCommandContext(view.value),
   recordExternalChange: (undo: () => void, redo: () => void) => {
     view.value?.dispatch({
       effects: externalChange.of({ undo, redo, direction: "record" }),
@@ -853,9 +895,41 @@ const handleContainerMouseDown = (e: MouseEvent) => {
   margin-left: 8px !important;
 }
 
-/* 斜杠命令补全项：徽章样式 */
-.cm-completionItem.slash-command .cm-completionDetail {
-  color: var(--text-color-light) !important;
+.cm-tooltip.cm-tooltip-autocomplete > ul:has(.cm-slash-command-icon) {
+  max-height: min(288px, 42vh);
+  max-width: min(680px, 90vw);
+}
+.cm-tooltip-autocomplete li:has(.cm-slash-command-icon) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
+}
+.cm-slash-command-icon ~ .cm-completionDetail {
+  font-style: normal !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-tooltip-autocomplete li > .cm-slash-command-icon {
+  display: inline-flex;
+  margin-right: 8px;
+  vertical-align: middle;
+  color: var(--text-color-secondary);
+}
+
+.cm-tooltip-autocomplete li[aria-selected] > .cm-slash-command-icon {
+  color: var(--primary-color);
+}
+
+.cm-slash-command-icon ~ .cm-completionLabel {
+  font-weight: 500;
+}
+
+.cm-slash-command-meta {
+  margin-left: 8px;
+  color: var(--primary-color);
+  font-size: 12px;
 }
 </style>
 

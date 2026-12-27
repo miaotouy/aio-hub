@@ -962,7 +962,6 @@ const getFileStatus = (path: string, isStaged: boolean): string => {
   flex: 1;
   position: relative;
   overflow: hidden;
-  background-color: var(--card-bg);
 }
 
 .diff-view {
@@ -1049,6 +1048,7 @@ const getFileStatus = (path: string, isStaged: boolean): string => {
   width: 100%;
   height: 100%;
   min-height: 0;
+  background-color: var(--git-editor-bg);
 }
 
 /* 文件当前内容视图 */
@@ -1085,6 +1085,7 @@ const getFileStatus = (path: string, isStaged: boolean): string => {
 .file-editor {
   width: 100%;
   height: 100%;
+  background-color: var(--git-editor-bg);
   min-height: 0;
 }
 

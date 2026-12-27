@@ -36,6 +36,7 @@ export interface FFmpegParams {
   audioBitrate?: string;
   sampleRate?: string;
   audioChannels?: number;
+  copyCover?: boolean; // 音频提取时保留内嵌封面
 
   // 其他
   customArgs?: string[]; // 输出作用域参数（`-i` 之后）

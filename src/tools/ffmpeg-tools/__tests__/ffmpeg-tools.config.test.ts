@@ -18,6 +18,32 @@ import type { FFmpegParams } from "../../../shared/ffmpeg/types";
 import { applyPresetParams } from "../utils/preset";
 
 describe("FFmpeg 内置预设", () => {
+  it("从有损配置切到 FLAC 预设时保留原采样率、声道和封面", () => {
+    const params: FFmpegParams = {
+      mode: "extract_audio",
+      inputPath: "in.wav",
+      outputPath: "",
+      ffmpegPath: "ffmpeg",
+      hwaccel: false,
+      audioEncoder: "libmp3lame",
+      container: "mp3",
+      audioBitrate: "128k",
+      sampleRate: "48000",
+      audioChannels: 2,
+      copyCover: false,
+    };
+    applyPresetParams(
+      params,
+      BUILTIN_PRESETS.find((p) => p.id === "builtin-audio-lossless")!.params
+    );
+    expect(params).toMatchObject({
+      audioEncoder: "flac",
+      container: undefined,
+      sampleRate: undefined,
+      audioChannels: undefined,
+      copyCover: true,
+    });
+  });
   it("提供不添加缩放滤镜的原始分辨率画质预设", () => {
     const preset = BUILTIN_PRESETS.find(
       (item) => item.id === "builtin-quality-only"

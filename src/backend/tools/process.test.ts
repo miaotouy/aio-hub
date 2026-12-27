@@ -224,6 +224,37 @@ it.each(["run", "shell"])(
   }
 );
 
+it("lets two independently approved commands create their shared workspace once", async () => {
+  const executable = await fs.realpath(process.execPath);
+  const submit = async () =>
+    waiting(
+      await fixture.runtime.submitUser({
+        ...command(executable, []),
+        args: { executable, args: [] },
+      })
+    );
+  const tasks = await Promise.all([submit(), submit()]);
+  expect(run).not.toHaveBeenCalled();
+  await Promise.all(
+    tasks.map((task) =>
+      fixture.runtime.resolveApproval({
+        taskId: task.id,
+        approvalId: task.approval!.id,
+        decision: "approve",
+      })
+    )
+  );
+  const results = await Promise.all(
+    tasks.map((task) => fixture.client.waitForTask(task.id))
+  );
+  expect(results.map((task) => task.status)).toEqual([
+    "completed",
+    "completed",
+  ]);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run.mock.calls[0][2].cwd).toBe(run.mock.calls[1][2].cwd);
+});
+
 it("uses the selected tool workspace when cwd is omitted and rechecks it after approval", async () => {
   const executable = await fs.realpath(process.execPath);
   const workspace = path.join(root, "tool workspace");

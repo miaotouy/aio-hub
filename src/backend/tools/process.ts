@@ -156,14 +156,19 @@ export function createProcessTool(
       throw new ToolRuntimeError("INVALID_DIRECTORY", "工作目录需为已有目录");
     return { cwd, directory, workspace, input };
   }
+  // Two commands can be approved together before their shared chat workspace exists.
+  // Share just that creation, keeping each command's approval and target checks.
+  type WorkspaceCreation = { users: number; ready?: Promise<string> };
+  const workspaceCreations = new Map<string, WorkspaceCreation>();
   async function prepareTarget(
     context: ToolCallContext,
     target: Awaited<ReturnType<typeof workingDirectory>>,
     executable: string,
-    programId: string
+    programId: string,
+    creation?: WorkspaceCreation
   ) {
     const { cwd, directory, workspace, input } = target;
-    const directoryId = directory && [directory.dev, directory.ino].join(":");
+    let directoryId = directory && [directory.dev, directory.ino].join(":");
     const guardWorkspace = async () => {
       context.signal.throwIfAborted();
       if (
@@ -178,14 +183,20 @@ export function createProcessTool(
     };
     if (!directory && workspace) {
       await guardWorkspace();
-      await createDirectory(
-        "get_working_directory",
-        cwd,
-        { guard: guardWorkspace },
-        context,
-        journals,
-        true
-      );
+      const create = async () => {
+        await createDirectory(
+          "get_working_directory",
+          cwd,
+          { guard: guardWorkspace },
+          context,
+          journals,
+          true
+        );
+        const created = await fs.stat(cwd);
+        return [created.dev, created.ino].join(":");
+      };
+      directoryId = await (creation ? (creation.ready ??= create()) : create());
+      context.signal.throwIfAborted();
     }
     const currentDirectory = await fs.stat(cwd);
     if (
@@ -281,33 +292,51 @@ export function createProcessTool(
         "PROCESS_RULE_DENIED",
         "此命令被智能体的进程规则拒绝"
       );
-    if (decision !== "allow")
-      await context.requestApproval(
-        {
-          kind: "permission",
-          title: snippet
-            ? "运行本机 JS/TS 脚本"
-            : shellDetails
-              ? "运行本机 Shell 脚本"
-              : "运行本机程序",
-          details: {
-            executable,
-            args: argv,
-            ...(snippet
-              ? { script: snippet, language: "JS/TS" }
-              : shellDetails),
-            cwd,
-            timeoutMs,
-            maxOutputBytes,
-            access: "host",
-            permission: "命令按当前系统账户权限访问本机文件、进程和网络",
+    const creation =
+      !resolvedDirectory.directory && resolvedDirectory.workspace
+        ? (workspaceCreations.get(cwd) ?? { users: 0 })
+        : undefined;
+    if (creation) {
+      creation.users++;
+      workspaceCreations.set(cwd, creation);
+    }
+    try {
+      if (decision !== "allow")
+        await context.requestApproval(
+          {
+            kind: "permission",
+            title: snippet
+              ? "运行本机 JS/TS 脚本"
+              : shellDetails
+                ? "运行本机 Shell 脚本"
+                : "运行本机程序",
+            details: {
+              executable,
+              args: argv,
+              ...(snippet
+                ? { script: snippet, language: "JS/TS" }
+                : shellDetails),
+              cwd,
+              timeoutMs,
+              maxOutputBytes,
+              access: "host",
+              permission: "命令按当前系统账户权限访问本机文件、进程和网络",
+            },
           },
-        },
-        context.signal,
-        decision === "manual"
+          context.signal,
+          decision === "manual"
+        );
+      context.signal.throwIfAborted();
+      await prepareTarget(
+        context,
+        resolvedDirectory,
+        executable,
+        programId,
+        creation
       );
-    context.signal.throwIfAborted();
-    await prepareTarget(context, resolvedDirectory, executable, programId);
+    } finally {
+      if (creation && --creation.users === 0) workspaceCreations.delete(cwd);
+    }
     const started = Date.now();
     context.reportProgress("正在运行命令", undefined, { startedAt: started });
     try {

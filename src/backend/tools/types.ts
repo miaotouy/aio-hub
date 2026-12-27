@@ -78,6 +78,11 @@ export interface ToolMethod {
   /** Keep the invocation outcome attached until physical side effects and compensation have settled. */
   completionBound?: boolean;
   metadata: ToolMethodDescriptor;
+  /** Expand a scoped, temporary reference before approval. Approval and execution see the same arguments. */
+  resolveArguments?(
+    args: ToolArguments,
+    context: ToolCallContext
+  ): ToolArguments;
   /** Safe, bounded descriptive arguments retained with a task; null deliberately disables its audit projection. */
   summarizeRequest?(
     args: Readonly<ToolArguments>

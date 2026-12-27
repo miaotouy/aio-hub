@@ -519,6 +519,10 @@ export class BackendToolRegistry {
             method.maxTimeoutMs ?? Infinity
           ),
       async (signal, pauseTimeout) => {
+        if (method.resolveArguments) {
+          prepared.args = method.resolveArguments(prepared.args, context);
+          assertArguments(prepared.args);
+        }
         if (context.beforeInvoke) {
           const resume = pauseTimeout();
           try {

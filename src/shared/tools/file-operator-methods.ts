@@ -2,9 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ToolMethodDescriptor } from "../runtime/tools";
 
+const retryParameters = [
+  {
+    name: "ticket",
+    type: "string",
+    required: false,
+    description: "失败回执中的票据，重试只传 ticket 和 fixes",
+  },
+  {
+    name: "fixes",
+    type: "array",
+    required: false,
+    description:
+      "按回执修正，每项含 editIndex（从 1 起）和 candidate、定位参数或 draftEdits",
+  },
+];
 export const fileOperatorMethods: ToolMethodDescriptor[] = [
   {
     name: "get_working_directory",
+    nativeDirectory: { group: "workspace", delivery: "deferred" },
     displayName: "获取工作目录",
     description:
       "创建或查询工作区。选 global 获取公共工作区，可按需跨会话留存或复用文件。用绝对路径读写，留存时记下相对公共根目录的路径。聊天中用 workspace: 回贴当前会话的副本。",
@@ -67,14 +83,20 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
         name: "mode",
         type: "'write' | 'append'",
         required: false,
-        defaultValue: "write",
       },
       {
         name: "path",
         type: "string",
-        required: true,
+        required: false,
+        description: "首次必填",
       },
-      { name: "content", type: "string", required: true },
+      {
+        name: "content",
+        type: "string",
+        required: false,
+        description: "首次必填",
+      },
+      ...retryParameters,
       {
         name: "allowOverwrite",
         type: "boolean",
@@ -118,25 +140,46 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
   {
     name: "apply_diff",
     displayName: "局部替换文本",
-    description: "替换一处，支持模糊匹配和缩进修正。",
+    description:
+      "单组用 search / replace，按原文行号或多处修改用 edits。同版定位，全部通过后写入。",
     parameters: [
       {
         name: "path",
         type: "string",
-        required: true,
+        required: false,
+        description: "首次必填",
+      },
+      ...retryParameters,
+      {
+        name: "edits",
+        type: "array",
+        required: false,
+        description:
+          "每项 {search,replace,startLine?,replaceAll?} 或 {startLine,endLine,replace}。行范围从 1 起含两端，须附 expectedContentHash。整行替换保留行尾，空串删行。",
       },
       {
         name: "search",
         type: "string",
-        required: true,
-        description: "原文块，尽量唯一",
+        required: false,
+        description: "单组模式的原文字面量，保留空格和缩进，不能为空",
       },
-      { name: "replace", type: "string", required: true },
+      {
+        name: "replace",
+        type: "string",
+        required: false,
+        description: "单组模式的替换文本，传空字符串表示删除",
+      },
       {
         name: "startLine",
         type: "number",
         required: false,
-        description: "同文多处时选最近的匹配，行号从 1 开始",
+        description: "仅查找从该行开始的匹配，行号从 1 开始",
+      },
+      {
+        name: "replaceAll",
+        type: "boolean",
+        required: false,
+        description: "填 true 替换范围内全部命中，省略时要求唯一命中",
       },
     ],
     returnType: "Promise<FileOperationResult>",
@@ -144,6 +187,7 @@ export const fileOperatorMethods: ToolMethodDescriptor[] = [
   },
   {
     name: "create_directory",
+    nativeDirectory: { group: "workspace", delivery: "deferred" },
     displayName: "创建目录",
     description: "一并创建缺失的父目录。",
     parameters: [

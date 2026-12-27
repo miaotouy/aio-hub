@@ -20,13 +20,16 @@ import { ToolRuntimeError, ToolRecoveryError } from "../tools/types";
 import type { ToolArguments, JsonValue } from "../../shared/runtime/tools";
 import { backendFileOperatorMethods } from "../../shared/tools/file-operator-methods";
 import { isAssetReference } from "../../shared/agents/asset-refs";
-import { applySearchReplaceDiff } from "../../shared/tools/search-replace-diff";
-import { createLineEndingHelper } from "../../shared/file-operator/line-ending";
+import {
+  applyExactSearchReplaceEdits,
+  SearchReplaceError,
+} from "../../shared/tools/search-replace-diff";
 import { extractOfficeText } from "../../background-runtime/documents/office-text";
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { utf8Prefix } from "../../shared/chat/request-budget";
 import { DEFAULT_MAX_READ_TEXT_BYTES } from "../../shared/file-operator/security-defaults";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
+import { EditDrafts, fileDiffEdits } from "./edit-drafts";
 import { FileOperationLanes } from "./lanes";
 import type { PreviewAgentImageReader } from "./preview-images";
 import {
@@ -96,6 +99,14 @@ function readTextPage(text: string, maxBytes: number): string {
   return lastBreak >= 0 ? prefix.slice(0, lastBreak + 1) : prefix;
 }
 
+function countLines(text: string, completeOnly = false) {
+  let count = 0;
+  const breaks = /\r\n?|\n/g;
+  while (breaks.test(text)) count++;
+  if (!completeOnly && text && !/[\r\n]$/.test(text)) count++;
+  return count;
+}
+
 function bool(value: JsonValue | undefined, fallback = false) {
   if (value === undefined) return fallback;
   if (value === true || value === "true") return true;
@@ -135,6 +146,7 @@ export function createFileOperatorTool(
   const load =
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
+  const drafts = new EditDrafts();
   const lanes = new FileOperationLanes();
   let replacementJournals =
     ports.replacementJournals ?? new FileReplacementJournals(root);
@@ -266,6 +278,14 @@ export function createFileOperatorTool(
           real = access.paths.get(filename)!;
         if (mode === "write" && method !== "delete_file" && !asset)
           await reserveParents(access.paths.get(destination ?? filename)!);
+        // A patch targets files only. In particular, a typo must never move a whole directory.
+        if (
+          args.patchFile === true &&
+          (method === "transfer" || method === "delete_file")
+        ) {
+          if (!(await fs.lstat(real)).isFile())
+            fail("INVALID_FILE", "补丁只接受普通文件");
+        }
         switch (method) {
           case "get_working_directory":
             await createDirectory(
@@ -392,22 +412,15 @@ export function createFileOperatorTool(
               contentHash: hash(data.bytes),
               ...(pageCount === undefined ? {} : { pageCount }),
             };
+            const start = integer(args.startLine, 1),
+              end = integer(args.endLine, Number.MAX_SAFE_INTEGER, start);
+            let selected = content;
             if (args.startLine !== undefined || args.endLine !== undefined) {
-              const start = integer(args.startLine, 1),
-                end = integer(args.endLine, Number.MAX_SAFE_INTEGER, start);
               const lines =
-                  content.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g)?.filter(Boolean) ??
-                  [],
-                selected = lines.slice(start - 1, end);
-              details.content = selected.join("");
-              details.lineRange = {
-                startLine: selected.length ? start : null,
-                endLine: selected.length ? start + selected.length - 1 : null,
-                totalLines: lines.length,
-                returnedLines: selected.length,
-              };
+                content.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g)?.filter(Boolean) ??
+                [];
+              selected = lines.slice(start - 1, end).join("");
             }
-            const selected = details.content as string;
             const offset = integer(args.offset, 0, 0, selected.length);
             if (offset > 0 && /^[\udc00-\udfff]/.test(selected.slice(offset)))
               fail(
@@ -419,6 +432,14 @@ export function createFileOperatorTool(
               access.maxReadTextBytes ?? DEFAULT_MAX_READ_TEXT_BYTES
             );
             details.content = page;
+            const first = start + countLines(selected.slice(0, offset), true);
+            const returnedLines = countLines(page);
+            details.lineRange = {
+              startLine: returnedLines ? first : null,
+              endLine: returnedLines ? first + returnedLines - 1 : null,
+              totalLines: countLines(content),
+              returnedLines,
+            };
             const nextOffset = offset + page.length;
             if (nextOffset < selected.length) details.nextOffset = nextOffset;
             return result("文件读取已完成", details);
@@ -426,7 +447,7 @@ export function createFileOperatorTool(
           case "write":
           case "apply_diff": {
             const append = method === "write" && args.mode === "append";
-            let existing = await fs.stat(real).catch((error) => {
+            const existing = await fs.stat(real).catch((error) => {
               if (missing(error)) return undefined;
               throw error;
             });
@@ -437,7 +458,22 @@ export function createFileOperatorTool(
               expected = existing ? version(existing) : null,
               content: string;
             let diffDetails: Record<string, JsonValue> = {};
+            if (args.expectedPath !== undefined && args.expectedPath !== real)
+              fail("FILE_PATH_CHANGED", "目标路径已变化，请重读原文件");
+            if (
+              args.expectedFileVersion !== undefined &&
+              args.expectedFileVersion !== expected
+            )
+              fail("FILE_CHANGED", "文件已变化，请重读原文件后重试");
+            let draftArgs: ToolArguments = {
+              ...args,
+              expectedPath: real,
+              expectedFileVersion: expected,
+            };
+            let diffSummary = "";
             if (method === "write" && !append) {
+              if (existing && args.patchFile === true)
+                fail("FILE_EXISTS", "新增文件的路径已存在");
               content = text(args.content, "文件内容");
               const overwrite =
                 overwritePolicy === "always" ||
@@ -477,13 +513,45 @@ export function createFileOperatorTool(
               const before = existing
                 ? await readBytes(filename, access, context.signal)
                 : undefined;
+              const originalHash =
+                before && (!append || args.expectedContentHash !== undefined)
+                  ? hash(before.bytes)
+                  : undefined;
               if (
                 args.expectedContentHash !== undefined &&
                 (!before ||
-                  text(args.expectedContentHash, "内容版本") !==
-                    hash(before.bytes))
-              )
-                fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
+                  text(args.expectedContentHash, "内容版本") !== originalHash)
+              ) {
+                const reread =
+                  method === "apply_diff"
+                    ? fileDiffEdits(args).flatMap((edit) =>
+                        edit.startLine
+                          ? [
+                              {
+                                startLine: edit.startLine,
+                                endLine:
+                                  "endLine" in edit
+                                    ? edit.endLine
+                                    : edit.startLine +
+                                      countLines(edit.search, true),
+                              },
+                            ]
+                          : []
+                      )
+                    : [];
+                const scope = reread.length
+                  ? "第 " +
+                    reread
+                      .map((r) => r.startLine + "–" + r.endLine)
+                      .join("、") +
+                    " 行附近"
+                  : "待修改的内容";
+                throw new ToolRuntimeError(
+                  "FILE_CHANGED",
+                  "文件内容已变化，请重读原文件" + scope + "并更新版本",
+                  { reread }
+                );
+              }
               const original = before
                 ? new TextDecoder("utf-8", {
                     fatal: true,
@@ -495,23 +563,46 @@ export function createFileOperatorTool(
               expected = before?.version ?? null;
               if (append) content = original + text(args.content, "追加内容");
               else {
-                const helper = createLineEndingHelper(original),
-                  diff = applySearchReplaceDiff(
-                    helper.normalize(original),
-                    helper.normalize(text(args.search, "搜索文本")),
-                    helper.normalize(text(args.replace, "替换文本")),
-                    args.startLine === undefined
-                      ? {}
-                      : { startLine: integer(args.startLine, 1) }
-                  );
-                content = helper.restore(diff.content);
-                diffDetails = {
-                  strategy: diff.strategy,
-                  confidence: diff.confidence,
-                  matchRange: diff.matchRange,
-                  duplicateCount: diff.duplicateCount,
-                  warnings: diff.warnings,
+                const edits = fileDiffEdits(args);
+                draftArgs = {
+                  path: args.path,
+                  expectedPath: real,
+                  expectedContentHash: originalHash!,
+                  edits,
+                  ...(args.previewOnly === true && { previewOnly: true }),
                 };
+                let diff: ReturnType<typeof applyExactSearchReplaceEdits>;
+                try {
+                  diff = applyExactSearchReplaceEdits(original, edits);
+                } catch (error) {
+                  if (error instanceof SearchReplaceError)
+                    throw drafts.failure(context, method, draftArgs, error);
+                  throw error;
+                }
+                content = diff.content;
+                diffDetails = {
+                  strategy: "exact",
+                  confidence: 1,
+                  warnings: [],
+                  matchCount: diff.matchCount,
+                  edits: diff.groups,
+                  ...(edits.length === 1
+                    ? {
+                        matchRange: diff.groups[0].matchRange,
+                        duplicateCount: diff.groups[0].duplicateCount,
+                      }
+                    : {}),
+                };
+                diffSummary = `，替换 ${diff.matchCount} 处。`;
+                if (diff.groups.length > 1)
+                  diffSummary +=
+                    "\n" +
+                    diff.groups
+                      .map(
+                        ({ editIndex, matchCount }) =>
+                          `第 ${editIndex} 组替换 ${matchCount} 处`
+                      )
+                      .join("，");
               }
             }
             if (
@@ -530,7 +621,33 @@ export function createFileOperatorTool(
                 fail("FILE_CHANGED", "文件内容已变化，请重新读取后重试");
               if (target === filename) expected = before.version;
             }
+            if (method === "write") {
+              if (
+                args.expectedSavePath !== undefined &&
+                args.expectedSavePath !== target
+              )
+                fail("FILE_PATH_CHANGED", "另存路径已变化，请重新确认保存位置");
+              draftArgs.expectedSavePath = target;
+            }
             const bytes = Buffer.from(content, "utf8");
+            if (bytes.length > access.security.maxSize)
+              throw drafts.failure(
+                context,
+                method,
+                draftArgs,
+                new ToolRuntimeError(
+                  "FILE_TOO_LARGE",
+                  "文件大小超过限制：" + access.security.maxSize + " 字节"
+                )
+              );
+            if (method === "apply_diff" && args.previewOnly === true) {
+              await access.guard();
+              return result("预检通过，尚未写入" + diffSummary, {
+                path: real,
+                contentHash: draftArgs.expectedContentHash,
+                ...diffDetails,
+              });
+            }
             const saved = await publishFile(
               target,
               bytes,
@@ -538,7 +655,20 @@ export function createFileOperatorTool(
               access,
               context,
               replacementJournals
-            );
+            ).catch((error: NodeJS.ErrnoException) => {
+              if (
+                ["EBUSY", "EPERM", "EACCES", "ENOSPC", "EROFS"].includes(
+                  error.code ?? ""
+                )
+              )
+                throw drafts.failure(
+                  context,
+                  method,
+                  draftArgs,
+                  new ToolRuntimeError(error.code!, error.message)
+                );
+              throw error;
+            });
             const details = {
               path: saved,
               size: bytes.length,
@@ -551,12 +681,11 @@ export function createFileOperatorTool(
                 "文件修改已保存，取消发生于发布完成后，请检查保存结果",
                 details
               );
-            return result(
+            const message =
               saved === real
                 ? "文件修改已保存"
-                : `同名文件已保留，已另存到 ${saved}`,
-              details
-            );
+                : `同名文件已保留，已另存到 ${saved}`;
+            return result(message + diffSummary, details);
           }
           case "delete_file": {
             const recycle = ports.recycle;
@@ -578,9 +707,10 @@ export function createFileOperatorTool(
           }
           case "transfer": {
             const overwrite =
-              access.overwritePolicy === "always" ||
-              (access.overwritePolicy === "follow" &&
-                bool(args.allowOverwrite));
+              args.patchFile !== true &&
+              (access.overwritePolicy === "always" ||
+                (access.overwritePolicy === "follow" &&
+                  bool(args.allowOverwrite)));
             if (asset) {
               if (!ports.agentImages)
                 fail("AGENT_IMAGE_UNAVAILABLE", "当前无法读取角色图片素材");
@@ -653,6 +783,7 @@ export function createFileOperatorTool(
         replacementJournals = new FileReplacementJournals(root);
     },
     async dispose() {
+      drafts.clear();
       try {
         await legacyDocuments.shutdown();
       } finally {
@@ -664,7 +795,7 @@ export function createFileOperatorTool(
         ...metadata,
         ...(metadata.name === "read_file"
           ? {
-              description: `按行读 UTF-8、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}；DOC、PPT、XLS 依赖转换设置。媒体请省略行号和偏移。`,
+              description: `返回原始行号与文件版本 contentHash。按行读 UTF-8、CSV、DOCX、PPTX、XLSX${ports.extractPdfText ? "、PDF" : ""}；DOC、PPT、XLS 依赖转换设置。媒体请省略行号和偏移。`,
             }
           : {}),
         parameters: [
@@ -699,6 +830,10 @@ export function createFileOperatorTool(
               ports.summarizeRequest!(metadata.name, args),
           }
         : {}),
+      ...(["write", "apply_diff"].includes(metadata.name) && {
+        resolveArguments: (args: ToolArguments, context: ToolCallContext) =>
+          drafts.resolve(metadata.name, args, context),
+      }),
       invoke: (args, context) => invoke(metadata.name, args, context),
     })),
     async getExtraPromptContext(_settings, signal, sessionId) {

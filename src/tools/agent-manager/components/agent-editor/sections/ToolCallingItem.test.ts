@@ -35,6 +35,7 @@ it("edits mixed-tool display overrides independently of method bindings", async 
       name,
       description: name,
       agentCallable: true,
+      returnType: "object",
       parameters: [],
     })),
   };
@@ -150,10 +151,17 @@ it("previews only enabled methods with the production declaration format and exp
     });
     expect(form.toolCallConfig.toolToggles.preview).toBe(true);
     expect(form.toolCallConfig.autoApproveMethods).toEqual({});
-    await wrapper.get('[role="switch"][aria-label="read"]').trigger("click");
+    wrapper
+      .findAllComponents(ElSelect)
+      .find((select) => select.classes("method-delivery"))!
+      .vm.$emit("update:modelValue", "always");
+    await flushPromises();
     expect(form.toolCallConfig.methodToggles).toEqual({
       preview_write: false,
       preview_read: true,
+    });
+    expect(form.toolCallConfig.methodDelivery).toEqual({
+      preview_read: "always",
     });
     await actions[0].trigger("click");
     await vi.waitFor(() =>
@@ -166,6 +174,129 @@ it("previews only enabled methods with the production declaration format and exp
       expect(
         wrapper.findComponent(NativeToolDeclarations).props("declarations")
       ).toHaveLength(0)
+    );
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("keeps deferred methods in their loading group until the directory sends them directly", async () => {
+  const deferredNames = [
+    "get_working_directory",
+    "create_directory",
+    "get_media_path",
+  ];
+  const tool = {
+    toolId: "aio-file-operator",
+    toolName: "文件",
+    methods: ["inspect", ...deferredNames].map((name) => ({
+      name,
+      ...(name === "inspect"
+        ? {}
+        : {
+            nativeDirectory: {
+              group: "workspace",
+              delivery: "deferred" as const,
+            },
+          }),
+      agentCallable: true,
+      returnType: "object",
+      parameters: [],
+    })),
+  };
+  const form = reactive({
+    toolCallConfig: {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      toolToggles: { [tool.toolId]: true },
+      methodToggles: { "aio-file-operator_get_media_path": true },
+    },
+  });
+  const wrapper = mount(ToolCallingItem, {
+    props: { tool, deliveryMode: "native", expanded: true, advanced: false },
+    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+  });
+  const previews = () => wrapper.findAllComponents(NativeToolDeclarations);
+  const firstNames = () =>
+    previews()[0]
+      .props("declarations")
+      .map(({ function: fn }) => fn.name);
+  try {
+    await vi.waitFor(() => expect(previews()).toHaveLength(2));
+    expect(firstNames()).toHaveLength(2);
+    expect(firstNames()).toContain("load_tools");
+    expect(
+      previews()[1]
+        .props("sources")
+        ?.map((source) => source.registeredMethodName)
+    ).toEqual(deferredNames);
+
+    form.toolCallConfig.maxIterations = 1;
+    await vi.waitFor(() => expect(firstNames()).toHaveLength(4));
+    expect(firstNames()).not.toContain("load_tools");
+    expect(previews()).toHaveLength(1);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("limits the preview to bound skill actions and the selected model's visual support", async () => {
+  const method = (name: string) => ({
+    name,
+    agentCallable: true,
+    returnType: "object",
+    parameters: [],
+  });
+  const skills = {
+    toolId: "skill:system",
+    toolName: "技能",
+    methods: [method("skill_get"), method("skill_update")],
+  };
+  const files = {
+    toolId: "aio-file-operator",
+    toolName: "文件",
+    methods: [
+      method("read_file"),
+      { ...method("render_preview"), requiresVisualPreview: true },
+    ],
+  };
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    toolToggles: { [skills.toolId]: true, [files.toolId]: true },
+    skillAccess: { bindings: { notes: { enabled: true } }, allowUpdate: true },
+  };
+  const wrapper = mount(ToolCallingItem, {
+    props: {
+      tool: skills,
+      catalog: [files, skills],
+      deliveryMode: "native",
+      expanded: true,
+      advanced: false,
+    },
+    global: {
+      plugins: [ElementPlus],
+      provide: { "agent-edit-form": reactive({ toolCallConfig: config }) },
+    },
+  });
+  const names = () =>
+    wrapper
+      .getComponent(NativeToolDeclarations)
+      .props("sources")
+      ?.map((item) => item.registeredMethodName);
+  const notes = { name: "notes", description: "读写笔记", source: "builtin" };
+  try {
+    await wrapper.setProps({ boundSkills: [notes] });
+    await vi.waitFor(() => expect(names()).toEqual(["skill_get"]));
+    await wrapper.setProps({ boundSkills: [{ ...notes, source: "user" }] });
+    await vi.waitFor(() =>
+      expect(names()).toEqual(["skill_get", "skill_update"])
+    );
+    await wrapper.setProps({ tool: files });
+    await vi.waitFor(() => expect(names()).toEqual(["read_file"]));
+    await wrapper.setProps({ allowVisualPreview: true });
+    await vi.waitFor(() =>
+      expect(names()).toEqual(["read_file", "render_preview"])
     );
   } finally {
     wrapper.unmount();

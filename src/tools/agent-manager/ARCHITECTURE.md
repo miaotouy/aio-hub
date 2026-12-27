@@ -246,6 +246,8 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 - [parameterEditorConfig.ts](./components/parameters/parameterEditorConfig.ts) 维护参数分组、搜索元数据与可见性。思考开关按 `thinkingConfigType` 区分 switch、budget、effort；安全设置按模型能力或 Gemini 家族显示。
 - [模型参数适配规则草案](./docs/Plan/agent-model-parameter-rules-draft.md) 保留后续构想，现行实现沿用单一 `parameters` 对象和请求前能力过滤。
 
+「工具与方法」在自动和原生模式下为内置方法提供关闭、按需、常驻三项。关闭写入 `methodToggles`，按需和常驻开启原方法并在 `methodDelivery` 保存 `deferred` 或 `always`，两者共用 `toolId_methodName` 键。免审批、展示偏好及自定义提示各自保留。新建空白角色默认按需加载素材分组管理、删除和恢复、搭档名单、工作流发布。已有角色保留原有选择。预览按当前草稿、可用技能绑定和模型的看图能力筛选。实际聊天还会核对宿主能否提供画面和当前会话的处理器。首轮与按需声明见[工具调用](../tool-calling/ARCHITECTURE.md#目录精简和脚本读取查询结果)。
+
 当前 Agent 的执行权限与审批策略位于“能力与执行 → 执行与权限”，写入 Agent 草稿。全局审批模型由工具调用模块的 `ApprovalSettingsDialog` 独立编辑保存；Agent 编辑器提供快捷入口及已保存模型摘要。模块配置贡献通过 `targetSectionId` 指定分区，VCP 记忆挂在 `memory.recall`，配置继续存于 `moduleConfig["vcp-connector"]`。
 
 ### 工具与记录展示

@@ -25,13 +25,16 @@ import {
 import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
-  requiresExplicitMediaMethod,
 } from "@/shared/runtime/media-generation";
+import { usesSkillPageApproval } from "@/shared/skills/agent-access";
 import {
-  requiresExplicitSkillScript,
-  usesSkillPageApproval,
-} from "@/shared/skills/agent-access";
-import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
+  isAgentMethodEnabled,
+  skillMethodAvailable,
+} from "@/shared/tool-calling/method-policy";
+import {
+  SKILL_AGENT_TOOL_ID,
+  type SkillCatalogEntry,
+} from "@/shared/runtime/skills";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import {
   applyToolMethodOverride,
@@ -47,7 +50,21 @@ import {
   searchDeclaration,
   searchSource,
 } from "@/shared/tool-calling/semantic-search";
+import {
+  LOAD_TOOLS,
+  PATCH,
+  ORCHESTRATE,
+  fileActions,
+  nativeBatchTools,
+  methodDelivery,
+  supportsMethodDelivery,
+  nativeDirectory,
+} from "@/shared/tool-calling/native-directory";
+import { projectNativeTool } from "@/shared/tool-calling/native-actions";
+import { visibleToolMethods } from "@/shared/tool-calling/native-parameters";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
+import type { ToolCallConfig } from "@/shared/agents/types";
+import type { MethodMetadata } from "@/services/types";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
@@ -67,8 +84,10 @@ import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 
 const props = defineProps<{
-  tool: any;
+  tool: ToolDefinitionInput;
   catalog?: ToolDefinitionInput[];
+  allowVisualPreview?: boolean;
+  boundSkills?: SkillCatalogEntry[];
   deliveryMode: ChatToolFormatMode;
   expanded: boolean;
   advanced: boolean;
@@ -83,6 +102,9 @@ const savedAgent = inject<{ id: string } | undefined>(
   undefined
 );
 const editForm = inject<any>("agent-edit-form");
+const toolCallConfig = computed<ToolCallConfig | undefined>(
+  () => editForm.toolCallConfig
+);
 const toolsStore = useToolsStore();
 
 const display = computed<ToolDisplayPreferences>(
@@ -238,15 +260,40 @@ const toggleAutoApprove = () => {
 // 方法开关逻辑
 const methodLabel = (method: { name: string; displayName?: string }) =>
   method.displayName || method.name;
-const isMethodEnabled = (methodName: string) => {
-  const key = `${props.tool.toolId}_${methodName}`;
+function methodIsEnabled(toolId: string, methodName: string) {
+  return isAgentMethodEnabled(toolCallConfig.value ?? {}, toolId, methodName);
+}
+const isMethodEnabled = (methodName: string) =>
+  methodIsEnabled(props.tool.toolId, methodName);
+
+const deliveryOptions = [
+  { value: "off", label: "关闭" },
+  { value: "deferred", label: "按需" },
+  { value: "always", label: "常驻" },
+] as const;
+function canSetMethodDelivery(method: MethodMetadata) {
   return (
-    editForm.toolCallConfig?.methodToggles?.[key] ??
-    (!needsExplicitProcessBinding(props.tool.toolId, methodName) &&
-      !requiresExplicitSkillScript(props.tool.toolId, methodName) &&
-      !requiresExplicitMediaMethod(props.tool.toolId, methodName))
+    props.deliveryMode !== "text" && supportsMethodDelivery(props.tool, method)
   );
-};
+}
+
+function getMethodDelivery(method: MethodMetadata) {
+  return isMethodEnabled(method.name)
+    ? methodDelivery(props.tool.toolId, method, toolCallConfig.value)
+    : "off";
+}
+
+function setMethodDelivery(methodName: string, value: unknown) {
+  const config = toolCallConfig.value;
+  if (!config) return;
+  if (value === "off") {
+    setMethods([methodName], false);
+  } else if (value === "deferred" || value === "always") {
+    setMethods([methodName], true);
+    (config.methodDelivery ??= {})[`${props.tool.toolId}_${methodName}`] =
+      value;
+  }
+}
 const isMethodAutoApproveEnabled = (methodName: string) => {
   if (!editForm.toolCallConfig?.autoApproveMethods) return false;
   const key = `${props.tool.toolId}_${methodName}`;
@@ -336,41 +383,79 @@ const getToolIcon = () => {
 
 // 提示词预览
 const vcpProtocol = new VcpToolCallingProtocol();
-const previewDefinition = computed<ToolDefinitionInput>(() => {
-  const toolOverride = getOverride(props.tool.toolId);
-  const toolName = toolOverride?.enabled
-    ? toolOverride.displayName || props.tool.toolName
-    : props.tool.toolName;
-  const toolDescription = toolOverride?.enabled
-    ? toolOverride.description || props.tool.toolDescription
-    : props.tool.toolDescription;
-  const descriptionOverride =
-    toolDescription !== props.tool.toolDescription
-      ? toolDescription
-      : undefined;
-
-  const methodsWithOverrides = props.tool.methods
-    .filter(
-      (method: any) =>
-        editForm.toolCallConfig?.enabled &&
-        isToolEnabled.value &&
-        isMethodEnabled(method.name)
+const canSaveResult = computed(() => {
+  const config = toolCallConfig.value;
+  return (
+    !!config?.enabled &&
+    (config.toolToggles?.["aio-file-operator"] ?? config.defaultToolEnabled) &&
+    methodIsEnabled("aio-file-operator", "write") &&
+    (props.catalog ?? [props.tool]).some(
+      (t) =>
+        t.toolId === "aio-file-operator" &&
+        t.methods.some((m) => m.name === "write")
     )
-    .map((method: any) => {
-      const methodKey = `${props.tool.toolId}:${method.name}`;
-      return applyToolMethodOverride(
-        method,
-        getOverride(methodKey),
-        descriptionOverride
-      );
-    });
-
-  return {
-    toolId: props.tool.toolId,
-    toolName,
-    toolDescription,
-    methods: methodsWithOverrides,
-  };
+  );
+});
+function authorizedDefinition(tool: ToolDefinitionInput): ToolDefinitionInput {
+  const config = toolCallConfig.value;
+  const { toolId } = tool;
+  const override = getOverride(toolId);
+  const toolDescription = override.enabled
+    ? override.description || tool.toolDescription
+    : tool.toolDescription;
+  const descriptionOverride =
+    toolDescription !== tool.toolDescription ? toolDescription : undefined;
+  const enabled =
+    config?.enabled &&
+    (config.toolToggles?.[toolId] ?? config.defaultToolEnabled);
+  const methods = enabled
+    ? tool.methods
+        .filter(
+          (method) =>
+            methodIsEnabled(toolId, method.name) &&
+            (!method.requiresVisualPreview || props.allowVisualPreview) &&
+            (toolId !== SKILL_AGENT_TOOL_ID ||
+              skillMethodAvailable(
+                method.name,
+                config.skillAccess,
+                props.boundSkills ?? []
+              ))
+        )
+        .map((method) =>
+          applyToolMethodOverride(
+            method,
+            getOverride(`${toolId}:${method.name}`),
+            descriptionOverride
+          )
+        )
+    : [];
+  return visibleToolMethods(
+    {
+      ...tool,
+      toolName: (override.enabled && override.displayName) || tool.toolName,
+      toolDescription,
+      methods,
+    },
+    config,
+    canSaveResult.value
+  );
+}
+const previewDefinition = computed(() => authorizedDefinition(props.tool));
+const emptyPreviewText = computed(() => {
+  if (!toolCallConfig.value?.enabled)
+    return "打开上方的「AIO 工具调用」后可预览。";
+  if (!isToolEnabled.value) return "请先开启此工具。";
+  if (!enabledMethodsCount.value.enabled) return "请至少开启一个方法。";
+  if (props.tool.toolId === SKILL_AGENT_TOOL_ID)
+    return "请前往「技能」页绑定可用技能，或开启相应的技能管理权限。";
+  if (
+    props.tool.methods.some(
+      (m) => m.requiresVisualPreview && isMethodEnabled(m.name)
+    ) &&
+    !props.allowVisualPreview
+  )
+    return "请选择支持看图且由 AIO 执行工具的模型。";
+  return "当前配置下没有可投递的方法。";
 });
 const toolPromptPreview = computed(() =>
   vcpProtocol.generateToolDefinitions([previewDefinition.value])
@@ -384,38 +469,79 @@ const previewAdapter = computed(() => {
     ? resolveNativeToolAdapter(profile, editForm.modelId)
     : undefined;
 });
-// The expanded tool previews the same joint search declaration as the request.
 const nativePreview = computed(() => {
-  const own = previewDefinition.value;
-  const config = editForm.toolCallConfig;
-  if (
-    !props.expanded ||
-    !config?.semanticSearch ||
-    !own.methods.some((m) => m.searchBinding)
-  )
-    return { definition: own };
-  const selected = (props.catalog ?? [own]).map((tool) =>
-    tool.toolId === own.toolId
-      ? own
-      : {
-          ...tool,
-          methods: tool.methods.filter(
-            (m) =>
-              m.searchBinding &&
-              (config.toolToggles?.[tool.toolId] ??
-                config.defaultToolEnabled) &&
-              (config.methodToggles?.[`${tool.toolId}_${m.name}`] ?? true)
-          ),
-        }
-  );
-  const { definitions, targets } = projectSearch(
+  const initial: ToolDefinitionInput[] = [];
+  const groups = new Map<string, ToolDefinitionInput[]>();
+  if (!props.expanded || props.deliveryMode === "text")
+    return { initial, groups };
+  const { toolId } = props.tool;
+  const config = toolCallConfig.value;
+  const selected = (props.catalog ?? [props.tool])
+    .map((tool) =>
+      tool.toolId === toolId
+        ? previewDefinition.value
+        : authorizedDefinition(tool)
+    )
+    .filter((tool) => tool.methods.length > 0);
+  const { primary, deferred } = nativeDirectory(
     selected,
     config,
     editForm.knowledgeAccess
   );
+  const { definitions, targets } = projectSearch(
+    primary,
+    config,
+    editForm.knowledgeAccess
+  );
+  const batchFor = (available: ToolDefinitionInput[]) =>
+    nativeBatchTools(available, config).flatMap((tool) => {
+      const methods = tool.methods.filter((m) =>
+        m.name === PATCH
+          ? toolId === "aio-file-operator"
+          : previewDefinition.value.methods.some((method) =>
+              supportsMethodDelivery(props.tool, method)
+            )
+      );
+      return methods.length ? [{ ...tool, methods }] : [];
+    });
+  const batches = batchFor(primary);
+  for (const [group, tools] of deferred) {
+    const matching = tools.filter((tool) => tool.toolId === toolId);
+    if (!matching.length) continue;
+    const afterLoad = matching.map(
+      (t) => projectNativeTool(t, config, true).tool
+    );
+    const changesPatch = matching.some(
+      (t) =>
+        t.toolId === "aio-file-operator" &&
+        t.methods.some((m) =>
+          Object.values(fileActions).some((name) => m.name === name)
+        )
+    );
+    for (const batch of batchFor([...primary, ...matching])) {
+      const methods = batch.methods.filter(
+        (m) =>
+          (m.name === PATCH && changesPatch) ||
+          !batches.some((b) => b.methods.some((p) => p.name === m.name))
+      );
+      if (methods.length) afterLoad.push({ ...batch, methods });
+    }
+    groups.set(group, afterLoad);
+  }
+  for (const tool of definitions) {
+    if (
+      tool.toolId === toolId ||
+      (groups.size &&
+        tool.toolId === "chat-runtime" &&
+        tool.methods.some((method) => method.name === LOAD_TOOLS))
+    )
+      initial.push(projectNativeTool(tool, config).tool);
+  }
+  initial.push(...batches);
   return {
-    definition: definitions.find((t) => t.toolId === own.toolId) ?? own,
-    search: [...targets.values()].some((t) => t.tool.toolId === own.toolId)
+    initial,
+    groups,
+    search: [...targets.values()].some((t) => t.tool.toolId === toolId)
       ? {
           declaration: searchDeclaration(
             targets,
@@ -426,8 +552,51 @@ const nativePreview = computed(() => {
       : undefined,
   };
 });
-const nativeDeclarations = ref<NativeToolDeclaration[]>([]);
-const nativeSources = ref<NativeToolMethodSource[]>([]);
+interface PreviewDeclarations {
+  declarations: NativeToolDeclaration[];
+  sources: NativeToolMethodSource[];
+}
+
+async function buildPreviewDeclarations(
+  definitions: ToolDefinitionInput[],
+  adapter: typeof previewAdapter.value
+): Promise<PreviewDeclarations> {
+  const entries = definitions.flatMap((tool) =>
+    tool.methods.filter(isNativeToolMethod).map(async (method) => {
+      let name = method.name;
+      if (
+        tool.toolId !== "chat-runtime" ||
+        ![LOAD_TOOLS, PATCH, ORCHESTRATE].includes(method.name)
+      ) {
+        const bytes = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(JSON.stringify([tool.toolId, method.name]))
+        );
+        const digest = Array.from(new Uint8Array(bytes), (byte) =>
+          byte.toString(16).padStart(2, "0")
+        ).join("");
+        name = nativeFunctionName(tool.toolId, method.name, digest);
+      }
+      return {
+        declaration: createNativeToolDeclaration(tool, method, name, adapter),
+        source: nativeMethodSource(tool, method, name),
+      };
+    })
+  );
+  const resolved = await Promise.all(entries);
+  return {
+    declarations: resolved.map(({ declaration }) => declaration),
+    sources: resolved.map(({ source }) => source),
+  };
+}
+
+const firstRequestPreview = ref<PreviewDeclarations>({
+  declarations: [],
+  sources: [],
+});
+const deferredPreviews = ref<Array<PreviewDeclarations & { group: string }>>(
+  []
+);
 const nativePreviewError = ref("");
 watch(
   () =>
@@ -437,46 +606,36 @@ watch(
       nativePreview.value,
       previewAdapter.value,
     ] as const,
-  async ([expanded, mode, { definition, search }, adapter], _, onCleanup) => {
+  async (
+    [expanded, mode, { initial, groups, search }, adapter],
+    _,
+    onCleanup
+  ) => {
     let stale = false;
     onCleanup(() => {
       stale = true;
     });
-    nativeDeclarations.value = [];
-    nativeSources.value = [];
+    firstRequestPreview.value = { declarations: [], sources: [] };
+    deferredPreviews.value = [];
     nativePreviewError.value = "";
     if (!expanded || mode === "text") return;
     try {
-      const methods = definition.methods.filter(isNativeToolMethod);
-      const declarations = await Promise.all(
-        methods.map(async (method) => {
-          const bytes = await crypto.subtle.digest(
-            "SHA-256",
-            new TextEncoder().encode(
-              JSON.stringify([definition.toolId, method.name])
-            )
-          );
-          const digest = Array.from(new Uint8Array(bytes), (byte) =>
-            byte.toString(16).padStart(2, "0")
-          ).join("");
-          return createNativeToolDeclaration(
-            definition,
-            method,
-            nativeFunctionName(definition.toolId, method.name, digest),
-            adapter
-          );
-        })
-      );
+      const [firstRequest, loadedGroups] = await Promise.all([
+        buildPreviewDeclarations(initial, adapter),
+        Promise.all(
+          Array.from(groups, async ([group, tools]) => ({
+            group,
+            ...(await buildPreviewDeclarations(tools, adapter)),
+          }))
+        ),
+      ]);
       if (stale) return;
-      const sources = methods.map((method, i) =>
-        nativeMethodSource(definition, method, declarations[i].function.name)
-      );
       if (search) {
-        declarations.unshift(search.declaration);
-        sources.unshift(search.source);
+        firstRequest.declarations.unshift(search.declaration);
+        firstRequest.sources.unshift(search.source);
       }
-      nativeDeclarations.value = declarations;
-      nativeSources.value = sources;
+      firstRequestPreview.value = firstRequest;
+      deferredPreviews.value = loadedGroups;
     } catch {
       if (!stale)
         nativePreviewError.value = "工具声明预览失败，请折叠后重新展开。";
@@ -865,7 +1024,23 @@ const pasteToolSettings = async () => {
                       />
                     </div>
                   </el-tooltip>
+                  <el-select
+                    v-if="canSetMethodDelivery(method)"
+                    class="method-delivery"
+                    size="small"
+                    :aria-label="`${methodLabel(method)}投递方式`"
+                    :model-value="getMethodDelivery(method)"
+                    @update:model-value="setMethodDelivery(method.name, $event)"
+                  >
+                    <el-option
+                      v-for="option in deliveryOptions"
+                      :key="option.value"
+                      :value="option.value"
+                      :label="option.label"
+                    />
+                  </el-select>
                   <el-tooltip
+                    v-else
                     :content="
                       isMethodEnabled(method.name) ? '方法已启用' : '方法已禁用'
                     "
@@ -972,15 +1147,13 @@ const pasteToolSettings = async () => {
               {{ previewDefinition.methods.length }} 个方法</span
             >
           </div>
-          <p class="delivery-preview-note">
-            预览使用当前编辑配置；保存后用于后续发送。
-          </p>
+          <p class="delivery-preview-note">预览按当前设置生成，保存后生效。</p>
           <template v-if="deliveryMode === 'text'">
             <pre v-if="toolPromptPreview" class="preview-content">{{
               toolPromptPreview
             }}</pre>
             <p v-else class="delivery-preview-note">
-              当前配置没有启用的工具方法
+              {{ emptyPreviewText }}
             </p>
           </template>
           <el-tabs v-else>
@@ -991,18 +1164,29 @@ const pasteToolSettings = async () => {
                 type="error"
                 :closable="false"
               />
-              <NativeToolDeclarations
-                v-else
-                :declarations="nativeDeclarations"
-                :sources="nativeSources"
-              />
+              <div v-else class="native-previews">
+                <NativeToolDeclarations
+                  title="首轮工具声明"
+                  :empty-text="emptyPreviewText"
+                  :declarations="firstRequestPreview.declarations"
+                  :sources="firstRequestPreview.sources"
+                />
+                <NativeToolDeclarations
+                  v-for="preview in deferredPreviews"
+                  :key="preview.group"
+                  :title="`按需工具组 · ${preview.group}`"
+                  :declarations="preview.declarations"
+                  :sources="preview.sources"
+                  :default-expanded="false"
+                />
+              </div>
             </el-tab-pane>
             <el-tab-pane v-if="deliveryMode === 'auto'" label="VCP 文本">
               <pre v-if="toolPromptPreview" class="preview-content">{{
                 toolPromptPreview
               }}</pre>
               <p v-else class="delivery-preview-note">
-                当前配置没有启用的工具方法
+                {{ emptyPreviewText }}
               </p>
             </el-tab-pane>
           </el-tabs>
@@ -1141,6 +1325,11 @@ const pasteToolSettings = async () => {
   margin: 0 0 4px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.native-previews {
+  display: grid;
+  gap: 8px;
 }
 
 .preview-content {
@@ -1324,6 +1513,10 @@ const pasteToolSettings = async () => {
 
 .display-choice .el-select {
   width: 104px;
+}
+
+.method-delivery.el-select {
+  width: 76px;
 }
 
 .icon-toggle--small {

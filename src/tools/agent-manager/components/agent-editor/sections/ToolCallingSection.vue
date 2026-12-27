@@ -15,7 +15,16 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
+import { supportsVisualToolPreview } from "@/shared/chat/channel-tool-handling";
+import { invokeSkill } from "@/services/backend-skills-client";
+import { skillBinding } from "@/shared/skills/agent-access";
+import {
+  SKILL_AGENT_TOOL_ID,
+  type SkillCatalogEntry,
+} from "@/shared/runtime/skills";
 import {
   CopyDocument,
   Files,
@@ -33,6 +42,8 @@ import {
   PRESET_SOURCE_ANCHORS,
 } from "@/shared/chat/anchors";
 import { someEnabledPresetText } from "@/shared/chat/preset-content";
+import { canShowDelegates } from "@/shared/tool-calling/native-parameters";
+import { useAgentStore } from "../../../stores/agentStore";
 import { useAgentToolConfig } from "../useAgentToolConfig";
 import { useAgentEditorNavigation } from "../navigation";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
@@ -122,7 +133,22 @@ const switchToPersonality = () =>
 
 // 工具发现逻辑
 const { getDiscoveredMethods } = useToolCalling();
-const discoveredTools = computed(() => getDiscoveredMethods());
+const agentStore = useAgentStore();
+const discoveredTools = computed(() =>
+  getDiscoveredMethods().map((tool) => {
+    if (tool.toolId !== "sub-agent") return tool;
+    const config = editForm.toolCallConfig;
+    if (!canShowDelegates(config)) return tool;
+    const nativeDelegates = agentStore.agents
+      .filter((a) => a.subAgentConfig?.enabled)
+      .map((a) => ({
+        id: a.id,
+        name: a.displayName || a.name,
+        description: a.description || "",
+      }));
+    return { ...tool, nativeDelegates };
+  })
+);
 const catalogError = toolCatalog.error;
 const refreshingCatalog = ref(false);
 const unavailableBindings = computed(() => {
@@ -195,6 +221,45 @@ const visibleTools = computed(() =>
 
 // 展开配置的工具ID
 const expandedToolId = ref<string | null>(null);
+const { profiles } = useLlmProfiles();
+const vcp = useVcpStore();
+const allowVisualPreview = computed(() =>
+  supportsVisualToolPreview(
+    profiles.value.find((item) => item.id === editForm.profileId),
+    editForm.modelId,
+    vcp.config.wsUrl
+  )
+);
+const skillCatalog = ref<SkillCatalogEntry[]>();
+const boundSkills = computed(() =>
+  (skillCatalog.value ?? []).filter((skill) =>
+    skillBinding(editForm.toolCallConfig?.skillAccess, skill.name)
+  )
+);
+watch(
+  () => {
+    const config = editForm.toolCallConfig;
+    return (
+      !!expandedToolId.value &&
+      !!config?.enabled &&
+      (config.toolToggles?.[SKILL_AGENT_TOOL_ID] ??
+        config.defaultToolEnabled) &&
+      Object.keys(config.skillAccess?.bindings ?? {}).some((name) =>
+        skillBinding(config.skillAccess, name)
+      )
+    );
+  },
+  async (needed) => {
+    if (!needed || skillCatalog.value) return;
+    try {
+      skillCatalog.value = await invokeSkill<SkillCatalogEntry[]>(
+        "get_skill_agent_catalog"
+      );
+    } catch {
+      customMessage.warning("读取技能目录失败，请重新展开工具刷新预览。");
+    }
+  }
+);
 const advancedTools = ref(false);
 const showHelpDialog = ref(false);
 // 切换配置展开状态
@@ -406,6 +471,22 @@ const pasteAllToolSettings = async () => {
           </el-tooltip>
         </el-form-item>
 
+        <el-form-item
+          v-if="selectedToolDeliveryMode !== 'text'"
+          label="工具编排"
+        >
+          <el-tooltip
+            content="允许在隔离的 JavaScript 环境中串联已加载的原生工具，逐项执行权限检查与审批。仅将脚本返回值及必要错误交给模型。"
+            placement="top"
+            :show-after="300"
+          >
+            <el-switch
+              v-model="editForm.toolCallConfig.nativeOrchestration"
+              aria-label="工具编排"
+            />
+          </el-tooltip>
+        </el-form-item>
+
         <el-form-item v-if="canUseTextToolPrompt" label="角色转换">
           <template #label>
             <el-tooltip
@@ -562,6 +643,8 @@ const pasteAllToolSettings = async () => {
             :key="tool.toolId"
             :tool="tool"
             :catalog="discoveredTools"
+            :allow-visual-preview="allowVisualPreview"
+            :bound-skills="boundSkills"
             :delivery-mode="selectedToolDeliveryMode"
             :advanced="advancedTools"
             :expanded="expandedToolId === tool.toolId"

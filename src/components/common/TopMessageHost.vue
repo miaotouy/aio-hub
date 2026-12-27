@@ -399,8 +399,8 @@ onBeforeUnmount(() => {
           @mouseenter="pauseTimer(message)"
           @mouseleave="resumeTimer(message)"
           @click="copyMessage(message)"
-          @keydown.enter.prevent="copyMessage(message)"
-          @keydown.space.prevent="copyMessage(message)"
+          @keydown.enter.self.prevent="copyMessage(message)"
+          @keydown.space.self.prevent="copyMessage(message)"
         >
           <div class="top-message__main">
             <div class="top-message__icon" aria-hidden="true">
@@ -516,6 +516,13 @@ onBeforeUnmount(() => {
 
 .top-message--success {
   --top-message-accent: var(--el-color-success);
+}
+
+.top-message--file {
+  background: color-mix(in srgb, var(--top-message-accent) 12%, var(--card-bg));
+}
+.top-message--file .top-message__main {
+  align-items: center;
 }
 
 .top-message--warning {

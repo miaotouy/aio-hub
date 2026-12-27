@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { savePreviewFile } from "@/composables/useFileDownload";
 import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { getBrowserClipboard } from "@/platform/browser";
 
@@ -507,21 +508,13 @@ const handleDownload = async () => {
   try {
     const response = await fetch(resolvedSrc.value);
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement("a");
-    a.href = url;
     // 尝试从 alt 或 src 中获取文件名，默认为 image.png
     let filename = props.alt || "image";
     if (!filename.includes(".")) {
       const type = blob.type.split("/")[1] || "png";
       filename += `.${type}`;
     }
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    await savePreviewFile(blob, filename);
   } catch (error) {
     console.error("下载图片失败:", error);
     customMessage.error("下载图片失败");

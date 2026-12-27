@@ -37,6 +37,7 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import type { VirtualTextAttachment } from "../../../shared/chat/types/virtual-attachment";
 import {
   createVirtualTextAttachment,
@@ -218,7 +219,10 @@ async function saveFile({ text, title }: VirtualTextAttachment) {
       defaultPath: `${name}.txt`,
       filters: [{ name: "文本文件", extensions: ["txt"] }],
     });
-    if (path) await saveChatOutput(path, text);
+    if (path) {
+      await saveChatOutput(path, text);
+      showFileSaved(path);
+    }
   } catch (cause) {
     errorHandler.handle(cause, {
       userMessage: "另存文件失败，请重试",

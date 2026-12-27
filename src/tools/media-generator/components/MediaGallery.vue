@@ -20,6 +20,7 @@ import { writeImage } from "@/platform/native/clipboard";
 import { save } from "@/platform/native/dialog";
 import { copyFile } from "@/platform/native/fs";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useMediaGenReferenceInput } from "../composables/useMediaGenReferenceInput";
 import { useMediaGenRestoreInput } from "../composables/useMediaGenRestoreInput";
@@ -193,7 +194,7 @@ const handleDownload = async (asset: Asset) => {
     });
     if (!target) return;
     await copyFile(await getAssetPath(asset), target);
-    customMessage.success("文件已下载成功");
+    showFileSaved(target, "文件已下载");
   } catch (error) {
     errorHandler.error(error, "下载失败，请重试");
   }

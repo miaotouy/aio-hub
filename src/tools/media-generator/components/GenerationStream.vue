@@ -22,6 +22,7 @@ import { useMediaGenStore } from "../stores/mediaGenStore";
 import { useMediaGenInputManager } from "../composables/useMediaGenInputManager";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { save } from "@/platform/native/dialog";
 import { copyFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
@@ -165,7 +166,7 @@ const handleDownloadTask = async (task: MediaTask) => {
 
     if (targetPath) {
       await copyFile(sourcePath, targetPath);
-      customMessage.success("文件已下载成功");
+      showFileSaved(targetPath, "文件已下载");
     }
   } catch {
     customMessage.error("下载失败，请重试");

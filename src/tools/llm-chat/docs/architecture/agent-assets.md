@@ -57,7 +57,7 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 ### 4.3 换图、编辑和删除
 
-原生聊天中，同批可用的收藏与编辑会合成 `save_asset`，动作分别为 `collect` 和 `update`。分组管理用 `manage_asset_group` 的 `create`、`update`、`delete`，批量删除和恢复用 `manage_assets` 的 `delete`、`restore`。删除时统一传 `refs` 数组。只开放部分方法时可直接用原方法。需要逐项收藏和编辑时，开启工具编排后可以按顺序调用并返回每步的引用。
+原生聊天中，同批可用的收藏与编辑会合成 `save_asset`，动作分别为 `collect` 和 `update`。分组管理用 `manage_asset_group` 的 `create`、`update`、`delete`，批量删除和恢复用 `manage_assets` 的 `delete`、`restore`。删除时统一传 `refs` 数组。只开放部分方法时可直接用原方法。
 
 先用 `query_assets({})` 取得目标素材的完整 `ref`。按库分批提交。每次删除和换图都在 `trash` 中返回批次、到期时间与条目标识。用 `restore_assets({batch_id, item_ids})` 恢复指定项，省略 `item_ids` 可恢复剩余整批。
 
@@ -75,6 +75,35 @@ delete_asset_group({ group: "draft" });
 - `update_asset` 的 `source` 也接受当前聊天可用的图片资产 ID 和 `workspace:` 图片地址。只换图时 `entryId` 和 `ref` 都保留。传 `name`、`description`、`group` 可分别改名、改描述、移动分组。改名或换组后请使用返回的 `ref`，历史消息沿用原有绑定和解析规则。
 - `delete_assets` 一次最多接收 256 个地址，整批确认后一起保存。改名会同步「跟随当前角色」的预设附件；删除这类附件需用户确认。固定附件保留原绑定。
 - `update_asset_group` 可修改显示名称、图标和描述，保留分组 ID。`delete_asset_group` 将组内素材移至 `default`，回执中的 `moved` 是移动数量。
+
+#### 同一素材库批量保存
+
+每批 1–256 项，统一校验、一次保存。收藏和编辑沿用各自的权限。回执的 `count` 是处理条数，`items` 按输入顺序给出 `ref`。同一库的多批操作按顺序提交。保存时遇到版本冲突，重新查询并核对目标后再提交。
+
+- 编辑时每项传完整 `ref` 和要修改的字段。可同时改描述、改名、移动分组。清空描述传 `description: ""`。一条素材的修改写在同一项里。地址变化时回执附上 `previous_ref`。换图沿用单条 `source`。
+- 收藏时每项传 `source`、`name`，可选 `group`、`description`。目标库短码 `library` 放在清单外。图片合计最多 256 MiB。逐项返回 `created` 或 `existing`，同图复用已有地址。
+- 工作区脚本可以把查询页里的 `items` 映射成修改清单，只保留地址和要改的字段。将数组或 `{"items":[...]}` 写成当前会话工作区内的 UTF-8 JSON 文件（最多 4 MiB），用 `sourceFile` 代替 `items`。例如 `save_asset({action: "update", sourceFile: "workspace:资产描述优化.json"})`。
+
+开启 JS 工具编排后，可以直接在 `orchestrate` 内生成清单，每批只占一次保存调用。下面的脚本先查完所有页，再把指定的两张素材移到已有分组，避免移动后分页位置变化。只开放编辑方法时，将保存那行换成 `await call("update_asset", { items })`。
+
+```js
+const items = [];
+let offset = 0;
+do {
+  const page = await call("query_assets", {
+    group: "draft",
+    limit: 100,
+    offset,
+  });
+  for (const { ref, name } of page.items) {
+    if (["盯", "扶额"].includes(name)) items.push({ ref, group: "handmade" });
+  }
+  offset = page.next_offset;
+} while (offset !== null);
+if (!items.length) return { count: 0 };
+const saved = await call("save_asset", { action: "update", items });
+return { count: saved.count, refs: saved.items.map((item) => item.ref) };
+```
 
 ### 4.4 让模型看图或据图生成
 

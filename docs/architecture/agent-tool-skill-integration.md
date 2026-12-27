@@ -33,7 +33,7 @@ interface ToolCallConfig {
   mode: "auto" | "manual"; // 自动批准 vs 每步审批
   maxIterations: number; // 最大循环轮次（防止死循环）
   timeout: number; // 单次执行超时（ms）
-  parallelExecution: boolean; // 同轮多请求是否并行执行
+  nativeOrchestration?: boolean; // 允许用隔离 JS 编排原生工具
   toolToggles: Record<string, boolean>; // 按工具 ID 开关
   autoApproveTools: Record<string, boolean>; // 按工具 ID 自动批准
   defaultToolEnabled: boolean; // 默认启用

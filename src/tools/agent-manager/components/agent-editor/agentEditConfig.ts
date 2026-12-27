@@ -231,11 +231,6 @@ export const agentEditSections: AgentEditSection[] = [
         keywords: "JS JavaScript QuickJS 编排 orchestrate nativeOrchestration",
       },
       {
-        id: "execution.parallel",
-        label: "并行执行",
-        keywords: "parallel 并行",
-      },
-      {
         id: "execution.iterations",
         label: "最大迭代",
         keywords: "iterations 迭代 轮次",

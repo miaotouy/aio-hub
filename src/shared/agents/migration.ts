@@ -151,6 +151,10 @@ export function createAgentMigrator(
       typeof agent.toolCallConfig === "object" &&
       !Array.isArray(agent.toolCallConfig)
     ) {
+      if ("parallelExecution" in agent.toolCallConfig) {
+        delete agent.toolCallConfig.parallelExecution;
+        changed = true;
+      }
       for (const [key, value] of Object.entries(DEFAULT_TOOL_CALL_CONFIG)) {
         if (
           (agent.toolCallConfig as unknown as Record<string, unknown>)[key] ===

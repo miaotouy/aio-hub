@@ -12,6 +12,7 @@ import {
   fileActions,
 } from "../../../shared/tool-calling/native-directory";
 import type { NativeToolPlan } from "./native-tools";
+import { ToolRuntimeError } from "../../tools/types";
 
 type Dispatch = (
   request: ParsedToolRequest,
@@ -35,6 +36,70 @@ type Step = {
   taskId?: unknown;
   approvalOrigin?: unknown;
 };
+
+// Admission, approval and cancellation stay outside the guest's error handling.
+function stopsScript(result: ToolExecutionResult) {
+  const code = String(result.metadata?.failureType ?? "");
+  return (
+    result.status === "denied" ||
+    result.interrupted === true ||
+    result.metadata?.approvalOrigin === "cancelled" ||
+    code.startsWith("APPROVAL_") ||
+    [
+      "AGENT_METHOD_DISABLED",
+      "AGENT_TOOL_DISABLED",
+      "AGENT_NOT_FOUND",
+      "TOOL_DISABLED",
+      "RUNTIME_STOPPED",
+      "RUNTIME_INTERRUPTED",
+      "FILE_POLICY_CHANGED",
+      "TASK_STATE_NOT_SAVED",
+      "RESULT_NOT_SAVED",
+      "TASK_PROGRESS_TOO_LARGE",
+      "SHELL_SESSION_LIMIT",
+    ].includes(code) ||
+    /_(DENIED|FORBIDDEN|NOT_ALLOWED|CANCELLED|CANCELED|TIMEOUT|LIMIT_EXCEEDED)$/.test(
+      code
+    )
+  );
+}
+
+function scriptFailure(reason: string, steps: Step[]) {
+  if (!steps.length) return "编排停止，已派发 0 次。\n" + reason;
+  const groups = new Map<
+    string,
+    { count: number; last: number; taskId?: unknown }
+  >();
+  let succeeded = 0;
+  for (const [i, step] of steps.entries()) {
+    if (step.status === "success") succeeded++;
+    const key = step.toolId + ":" + step.method + " " + step.status;
+    groups.set(key, {
+      count: (groups.get(key)?.count ?? 0) + 1,
+      last: i + 1,
+      taskId: step.taskId,
+    });
+  }
+  const summary = [...groups].map(
+    ([key, g]) =>
+      key +
+      " ×" +
+      g.count +
+      "，最后第 " +
+      g.last +
+      " 步" +
+      (g.taskId ? "，任务 " + g.taskId : "")
+  );
+  return [
+    "编排停止，已派发 " +
+      steps.length +
+      " 次，成功 " +
+      succeeded +
+      " 次。已成功操作仍然生效，请核对任务记录，只继续未完成的步骤。",
+    reason,
+    ...summary,
+  ].join("\n");
+}
 
 export function isNativeBatch(request: ParsedToolRequest) {
   return (
@@ -89,8 +154,7 @@ export async function runNativeBatch(
   plan: NativeToolPlan,
   dispatch: Dispatch,
   parent: AbortSignal,
-  config: Pick<ToolCallConfig, "parallelExecution" | "nativeOrchestration">,
-  timeoutMs = 120000
+  config: Pick<ToolCallConfig, "nativeOrchestration">
 ): Promise<ToolExecutionResult> {
   const started = Date.now();
   const steps: Step[] = [];
@@ -108,10 +172,11 @@ export async function runNativeBatch(
   });
   async function invoke(
     child: ParsedToolRequest,
-    signal: AbortSignal
+    signal: AbortSignal,
+    reserveCall?: (name: string) => void
   ): Promise<ToolExecutionResult> {
     signal.throwIfAborted();
-    if (steps.length >= 64) throw new Error("单次编排最多调用 64 次工具");
+
     const step: Step = {
       toolId: child.toolId,
       method: child.methodName,
@@ -136,6 +201,7 @@ export async function runNativeBatch(
         value?.workflows?.length === 1 && value.workflows[0].workflow;
       if (workflow) {
         // The detail lookup has its own saved permission, approval and receipt.
+        reserveCall?.("comfyui:inspect_workflows");
         const details = await plan.bindChild!("comfyui:inspect_workflows", {
           workflow,
         });
@@ -292,29 +358,50 @@ export async function runNativeBatch(
     const { code } = request.nativeArgs;
     if (typeof code !== "string" || !code.trim())
       throw new Error("请提供 JavaScript 函数体 code");
-    const timer = AbortSignal.timeout(timeoutMs);
-    const signal = AbortSignal.any([parent, timer]);
-    const { runToolScript } = await import("./tool-script");
+    // The registry owns per-method deadlines and pauses them during approval.
+    const { runToolScript, ToolCallFailure } = await import("./tool-script");
     const result = await runToolScript(
       code,
-      async (name, args) => {
+      async (name, args, reserveCall, signal) => {
         signal.throwIfAborted();
         const child = await plan.bindChild!(name, args);
-        const outcome = await invoke(child, signal);
-        if (outcome.status !== "success")
-          throw new Error(child.toolName + "：" + outcome.result);
+        const outcome = await invoke(child, signal, reserveCall);
+        if (outcome.status !== "success") {
+          const message = child.toolName + "：" + outcome.result;
+          if (stopsScript(outcome)) throw new Error(message);
+          const { failureType, taskId } = outcome.metadata ?? {};
+          throw new ToolCallFailure(
+            message,
+            typeof failureType === "string" ? failureType : undefined,
+            typeof taskId === "string" ? taskId : undefined
+          );
+        }
         return "structuredResult" in outcome
           ? outcome.structuredResult
           : outcome.result;
       },
-      signal,
-      config.parallelExecution
+      parent
     );
     return receipt("success", result);
   } catch (error) {
-    return receipt(
+    const undispatched =
+      error instanceof ToolRuntimeError &&
+      error.code === "SCRIPT_UNDISPATCHED_CALLS"
+        ? error.details
+        : undefined;
+    const message =
+      parent.aborted && !undispatched
+        ? "调用已取消"
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    const result = receipt(
       denied ? "denied" : "error",
-      error instanceof Error ? error.message : String(error)
+      request.methodName === ORCHESTRATE
+        ? scriptFailure(message, steps)
+        : message
     );
+    if (undispatched) result.metadata = { steps, undispatched };
+    return result;
   }
 }

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { waitForOwnerTask } from "../../utils/waitForOwnerOperation";
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
@@ -122,10 +123,11 @@ export class ChatToolCycleRuntime {
       childSignal?: AbortSignal
     ) =>
       createToolRequestExecutor({
+        queuesAfterApproval: true,
         submitUser: async () => {
           throw new Error("聊天工具调用需要已接受的智能体身份");
         },
-        submitAgent: (command) => {
+        submitAgent: (command, after) => {
           signal.throwIfAborted();
           childSignal?.throwIfAborted();
           const started = performance.now();
@@ -140,7 +142,15 @@ export class ChatToolCycleRuntime {
               recentUserIntent(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               ) || undefined,
-              mediaScope,
+              after
+                ? {
+                    ...mediaScope,
+                    waitForTurn: async (signal) => {
+                      await waitForOwnerTask(after, signal);
+                      return mediaScope;
+                    },
+                  }
+                : mediaScope,
               buildApprovalConversation(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               )
@@ -192,7 +202,8 @@ export class ChatToolCycleRuntime {
             if (
               task.status === "completed" &&
               (isMediaDelivery(task.toolId, task.method) ||
-                (task.toolId === "comfyui" && task.method === "run_workflow")) &&
+                (task.toolId === "comfyui" &&
+                  task.method === "run_workflow")) &&
               task.agent?.id === binding.agentId &&
               task.owner?.generationId === owner.receipt.id
             ) {

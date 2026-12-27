@@ -1559,7 +1559,7 @@ it("checks every version again before a planned patch, then reports a mid-write 
         };
       },
       new AbortController().signal,
-      { parallelExecution: false }
+      {}
     );
   };
   try {
@@ -1662,7 +1662,7 @@ it("reports committed, failed and skipped files when a patch encounters an exist
       };
     },
     new AbortController().signal,
-    { parallelExecution: false }
+    {}
   );
   expect(response.status).toBe("error");
   expect(JSON.parse(response.result)).toMatchObject([

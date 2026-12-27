@@ -100,7 +100,6 @@ const shortcuts = [
   ],
   ["工具投递", "toolDeliveryMode", "原生 文本 native"],
   ["合并搜索", "execution.semanticSearch", "semantic search"],
-  ["并行执行", "execution.parallel", "parallel"],
   ["AI 审批", "decisionArbitration", "模型 阈值 放行"],
 ].map(([label, settingId, keywords]) => ({
   label,

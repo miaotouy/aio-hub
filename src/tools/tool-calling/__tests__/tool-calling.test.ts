@@ -67,7 +67,6 @@ const defaultConfig: ToolCallConfig = {
   defaultAutoApprove: true,
   maxIterations: 5,
   timeout: 30000,
-  parallelExecution: false,
   protocol: "vcp",
 };
 

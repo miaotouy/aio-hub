@@ -98,7 +98,6 @@ export function buildDecisionArbitrationAgent(
       defaultAutoApprove: false,
       maxIterations: 3,
       timeout: 15000,
-      parallelExecution: false,
       protocol: "vcp",
       convertToolRoleToUser: true,
       decisionArbitration: {

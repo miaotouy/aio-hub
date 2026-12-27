@@ -25,7 +25,7 @@ const families: Family[] = [
     selector: "action",
     actions: { collect: "collect_asset", update: "update_asset" },
     description:
-      "collect 需 source、name，同名异图请改名；update 需 ref，换图用 source 可填自己的图片 ref，保留原引用。改名或移动请使用新引用。",
+      "单条 collect 传 source、name，update 由 ref 确定目标库，换图用 source 可填自己的图片 ref。多条请按库用 items 或 sourceFile 一次提交，改名或移动后使用新 ref。",
   },
   {
     toolId: "agent-assets",
@@ -171,11 +171,18 @@ function projectActions(tool: ToolDefinitionInput, config?: ToolCallConfig) {
         param.description = "显示名称";
       if (family.name === "save_asset" && param.name === "group")
         param.description = "目标分组 ID，未分组用 default";
+      if (family.name === "save_asset" && param.name === "items")
+        param.description =
+          "同库 1–256 项，整批一次保存，按顺序返回 ref。update 每项传 ref 和要改的 name、group 或 description，换图用单条。collect 每项传 source、name，可选 group、description，图片合计最多 256 MiB。";
     }
     const combined: MethodMetadata = {
       name: family.name,
       displayName: family.label,
-      description: family.description,
+      description:
+        family.description +
+        (family.name === "save_asset" && config?.nativeOrchestration
+          ? " 编排时先查完各页，再用 await call('save_asset',{action:'update',items}) 提交，仅 return 所需的 count 或 items。多批按顺序写入同一库。"
+          : ""),
       parameters,
       agentCallable: true,
       returnType: "object",
@@ -212,11 +219,15 @@ export function bindAction(route: Route, arguments_: ToolArguments) {
     .map((p) => p.name);
   if (
     family.name === "save_asset" &&
-    key === "collect" &&
-    args.source === undefined &&
-    args.asset_id === undefined
-  )
-    required.push("source");
+    args.items === undefined &&
+    args.sourceFile === undefined
+  ) {
+    if (key === "collect") {
+      if (args.source === undefined && args.asset_id === undefined)
+        required.push("source");
+      if (args.name === undefined) required.push("name");
+    } else if (args.ref === undefined) required.push("ref");
+  }
   if (required.length) throw new Error("当前动作需要 " + required.join("、"));
   const resolveWorkflow =
     family.name === "inspect_workflows" &&

@@ -418,7 +418,7 @@ it("only follows a unique native keyword match with a separately approved detail
         };
       },
       context.signal,
-      { parallelExecution: false }
+      {}
     );
     return { reply, methods };
   };

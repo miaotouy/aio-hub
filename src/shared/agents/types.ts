@@ -189,7 +189,6 @@ export interface ToolCallConfig {
   maxIterations: number;
   /** 普通方法的默认执行时长（毫秒）；方法默认值和领域计时优先。旧值 0 使用 30 秒缺省值。 */
   timeout: number;
-  parallelExecution: boolean;
   protocol?: "vcp";
   /**
    * 将工具角色转换为用户角色
@@ -323,7 +322,6 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   defaultAutoApprove: false,
   maxIterations: 20,
   timeout: 30000,
-  parallelExecution: false,
   protocol: "vcp",
   convertToolRoleToUser: true,
   toolSettings: {},

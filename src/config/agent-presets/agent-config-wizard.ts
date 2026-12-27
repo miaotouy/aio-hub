@@ -159,7 +159,6 @@ const preset: Omit<AgentPreset, "id"> = {
     defaultAutoApprove: false,
     maxIterations: 20,
     timeout: 30000,
-    parallelExecution: false,
     autoInjectIfMacroMissing: true,
   },
 };

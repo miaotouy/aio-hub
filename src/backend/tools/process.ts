@@ -326,6 +326,7 @@ export function createProcessTool(
           context.signal,
           decision === "manual"
         );
+      await context.waitForTurn?.(context.signal);
       context.signal.throwIfAborted();
       await prepareTarget(
         context,
@@ -702,6 +703,7 @@ export function createProcessTool(
       {
         timeoutPolicy: "domain" as const,
         completionBound: true,
+        waitsAfterApproval: true,
         metadata: {
           name: "run",
           displayName: "运行程序",
@@ -728,6 +730,7 @@ export function createProcessTool(
       {
         timeoutPolicy: "domain" as const,
         completionBound: true,
+        waitsAfterApproval: true,
         metadata: {
           name: bunSnippetMethod,
           displayName: "运行 JS/TS 片段",
@@ -747,6 +750,7 @@ export function createProcessTool(
       {
         timeoutPolicy: "domain" as const,
         completionBound: true,
+        waitsAfterApproval: true,
         metadata: {
           name: "shell",
           displayName: "运行 Shell 命令",

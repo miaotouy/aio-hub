@@ -15,7 +15,10 @@ import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { createAgentImageAccess } from "./agents/image-access";
-import { workspaceImageReader } from "./agents/workspace-image";
+import {
+  workspaceImageReader,
+  workspaceJsonReader,
+} from "./agents/workspace-image";
 import {
   createAgentImageInspector,
   createImageInfoReader,
@@ -753,10 +756,9 @@ export class BackendServices {
             signal
           ),
       });
-      const readWorkspaceImage = workspaceImageReader(
-        root,
-        loadPolicy ?? (async () => (await this.fileSettings.read()).config)
-      );
+      const workspacePolicy =
+        loadPolicy ?? (async () => (await this.fileSettings.read()).config);
+      const readWorkspaceImage = workspaceImageReader(root, workspacePolicy);
       const imageInfo = createImageInfoReader(nativeRuntimeRoot);
       const inspectImage = createAgentImageInspector({
         readWorkspaceImage,
@@ -918,6 +920,7 @@ export class BackendServices {
           createAgentAssetTool({
             libraries,
             readWorkspaceImage,
+            readWorkspaceJson: workspaceJsonReader(root, workspacePolicy),
             agents,
             assets: privateAssets,
             readImage: mediaAgent?.readReferenceImage,

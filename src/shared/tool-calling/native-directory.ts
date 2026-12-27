@@ -9,6 +9,13 @@ import { isNativeToolMethod } from "./native-declarations";
 export const LOAD_TOOLS = "load_tools";
 export const PATCH = "apply_patch";
 export const ORCHESTRATE = "orchestrate";
+export const SCRIPT_LIMITS = {
+  calls: 256,
+  concurrency: 3,
+  memoryMiB: 64,
+  stackKiB: 512,
+  computeMs: 500,
+} as const;
 export const fileActions = {
   add: "write",
   update: "apply_diff",
@@ -78,16 +85,14 @@ export function nativeBatchTools(
       agentCallable: true,
       returnType: "object",
       description:
-        "隔离 JS 串联已加载的 AIO 工具，适合分页、筛选和批量查询。用 await call('方法名',参数对象) 得到原始 JSON，重名用 '工具ID:方法名'。每项独立授权审批。无宿主、文件或网络 API。显式 return 最终数据。最多 64 次，Promise.all " +
-        (config.parallelExecution ? "并行上限 3" : "按顺序执行") +
-        "。",
+        "隔离 JS 串联已加载的 AIO 工具。await call('函数名',参数对象) 得到原始 JSON。原样使用工具声明中的完整函数名，或使用唯一的方法短名。无宿主、文件或网络 API。显式 return 最终数据。" +
+        `最多 ${SCRIPT_LIMITS.calls} 次子调用，remainingCalls() 查剩余额度。每段计算 ${SCRIPT_LIMITS.computeMs}ms，内存 ${SCRIPT_LIMITS.memoryMiB} MiB，栈 ${SCRIPT_LIMITS.stackKiB} KiB。工具各自计时，审批等待单独处理。`,
       parameters: [
         {
           name: "code",
           type: "string",
           required: true,
-          description:
-            "异步函数体，可用条件分支和 Promise.all。工具失败或拒绝时结束编排。",
+          description: `异步函数体。等待全部调用后再返回，遗留排队调用会跳过并报错。依赖操作逐次 await，独立任务最多 ${SCRIPT_LIMITS.concurrency} 路并行。业务失败可用 try/catch 处理。Promise.all 遇错后队列仍可继续，逐项核对用 await Promise.allSettled。拒绝、撤权、取消或超限会停止编排，已成功操作仍生效。`,
         },
       ],
     });

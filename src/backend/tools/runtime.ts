@@ -78,8 +78,11 @@ import {
   ToolRuntimeError,
   ToolRecoveryError,
   type ToolMediaScope,
+  type ToolCallContext,
 } from "./types";
 import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
+
+type ChatToolScope = ToolMediaScope & Pick<ToolCallContext, "waitForTurn">;
 
 class ToolStateSaveError extends ToolRuntimeError {
   constructor(readonly cause: unknown) {
@@ -611,7 +614,7 @@ export class BackendToolRuntime {
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
     recentUserMessage?: string,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
@@ -659,7 +662,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
@@ -706,7 +709,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     if (
@@ -725,6 +728,7 @@ export class BackendToolRuntime {
     const referenceScope =
       owner && mediaScope
         ? {
+            waitForTurn: mediaScope.waitForTurn,
             effectiveUserProfileId: mediaScope.effectiveUserProfileId,
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
           }
@@ -950,7 +954,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
@@ -1048,7 +1052,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope
+    mediaScope?: ChatToolScope
   ) {
     const policy = admission?.policy;
     const savedProcessPermissions = policy?.processPermissions;

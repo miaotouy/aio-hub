@@ -51,6 +51,8 @@ export interface ToolCallContext extends ToolMediaScope {
   /** Agent fallback for methods without their own default; domain timers use their own rules. */
   readonly timeoutMs?: number;
   readonly processPermissions?: import("../../shared/runtime/process-permissions").ProcessPermissions;
+  /** Earlier requests in the same chat response can be awaiting approval or execution. */
+  waitForTurn?(signal: AbortSignal): Promise<ToolMediaScope | undefined>;
   /** Backend orchestration hook; covered by the invocation lease and cancellation. */
   beforeInvoke?(
     args: ToolArguments,
@@ -77,6 +79,8 @@ export interface ToolMethod {
   maxTimeoutMs?: number;
   /** Keep the invocation outcome attached until physical side effects and compensation have settled. */
   completionBound?: boolean;
+  /** This method prepares its own approval, then waits for its turn before acting. */
+  waitsAfterApproval?: boolean;
   metadata: ToolMethodDescriptor;
   /** Expand a scoped, temporary reference before approval. Approval and execution see the same arguments. */
   resolveArguments?(

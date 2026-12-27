@@ -47,7 +47,7 @@
 | **🆔 基本信息** | 名称、图标、描述、分类标签                        | [基础设定](./editor-guide#agent-identity)      |
 | **👤 角色设定** | 系统提示词、角色人格定义、预设消息                | [参数配置](./parameters)                       |
 | **⚙️ 模型参数** | 关联的服务渠道 (Profile)、模型 ID、Temperature 等 | [参数配置](./parameters)                       |
-| **🔧 工具配置** | 工具调用开关、自动批准规则、并行执行控制          | [工具调用](../tool-calling/index)              |
+| **🔧 工具配置** | 工具调用开关、自动批准规则、JS 工具编排          | [工具调用](../tool-calling/index)              |
 | **📖 关联资源** | 世界书、快捷操作、用户档案绑定                    | [关联资源](./parameters#关联资源)              |
 | **🧩 扩展配置** | 插件扩展启用状态、环境增强                        | [环境增强](./editor-guide#agent-perception)    |
 | **🎨 输出表现** | 渲染样式、正则替换、视觉化指南                    | [交互与呈现](./editor-guide#agent-interaction) |

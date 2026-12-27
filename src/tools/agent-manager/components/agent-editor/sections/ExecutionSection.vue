@@ -4,7 +4,6 @@ import { computed, ref } from "vue";
 import { InfoFilled } from "@element-plus/icons-vue";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
-import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
 import DecisionPlayground from "@/tools/tool-calling/components/DecisionPlayground.vue";
 import ApprovalSettingsDialog from "@/tools/tool-calling/components/ApprovalSettingsDialog.vue";
 import { useDecisionChannelSettings } from "@/services/decision-arbiter/channelConfig";
@@ -274,7 +273,7 @@ const autoApproveExternal = computed<boolean>({
         label="JS 工具编排"
       >
         <el-tooltip
-          content="使用模型原生投递且有可用的 AIO 原生方法时，可在隔离的 JavaScript 环境中串联已加载工具。每项调用独立检查权限和审批。"
+          content="使用模型原生投递且有可用的 AIO 原生方法时，可在隔离的 JavaScript 环境中串联已加载工具。每项调用独立审批。脚本可按顺序执行，或同时处理最多三项独立任务。"
           placement="top"
           :show-after="300"
         >
@@ -283,13 +282,6 @@ const autoApproveExternal = computed<boolean>({
             aria-label="工具编排"
           />
         </el-tooltip>
-      </el-form-item>
-      <el-form-item data-setting-id="execution.parallel" label="并行执行">
-        <template #label><ParallelExecutionLabel /></template>
-        <el-switch
-          aria-label="并行执行工具调用"
-          v-model="editForm.toolCallConfig.parallelExecution"
-        />
       </el-form-item>
       <el-form-item data-setting-id="execution.iterations" label="最大迭代">
         <template #label>

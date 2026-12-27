@@ -151,7 +151,6 @@ export interface RecallFixtureAgent {
     defaultAutoApprove: boolean;
     maxIterations: number;
     timeout: number;
-    parallelExecution: boolean;
     protocol: "vcp";
     convertToolRoleToUser: boolean;
   };
@@ -423,7 +422,6 @@ export function buildRecallWorkflowManifest(
       defaultAutoApprove: false,
       maxIterations: 20,
       timeout: 30000,
-      parallelExecution: false,
       protocol: "vcp",
       convertToolRoleToUser: true,
     },

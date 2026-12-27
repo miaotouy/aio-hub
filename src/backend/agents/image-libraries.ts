@@ -228,10 +228,10 @@ export class ImageLibraries {
         dirty = true;
       }
       const before = actor ? structuredClone(lib) : undefined;
-      let created: string | undefined;
+      const created: string[] = [];
       try {
         const result = await action(lib, (file) => {
-          created = file;
+          created.push(file);
         });
         if (before) {
           checkNames(lib);
@@ -248,9 +248,9 @@ export class ImageLibraries {
         }
         return result;
       } catch (error) {
-        if (created)
+        for (const file of created)
           await fs
-            .unlink(created)
+            .unlink(file)
             .catch((cause) => logger.warn("清理未入库的图片失败", { cause }));
         throw error;
       }
@@ -267,6 +267,137 @@ export class ImageLibraries {
     if (!kind?.mime.startsWith("image/")) fail("无法识别图片");
     return { bytes, mimeType: kind.mime, extension: kind.ext };
   }
+  async updateMetadata<T>(
+    id: string,
+    expectedRevision: number | undefined,
+    actor: string,
+    update: (lib: AssetCatalog) => T
+  ) {
+    return this.withLibrary(
+      id,
+      async (lib) => {
+        if (expectedRevision !== lib.repositoryRevision)
+          fail("图库已变化，请重新查询后操作");
+        return update(lib);
+      },
+      actor
+    );
+  }
+
+  async collectImages(
+    id: string,
+    images: { entry: AgentAsset; bytes: Buffer }[],
+    actor: string,
+    expectedRevision: number | undefined,
+    signal: AbortSignal
+  ) {
+    return this.withLibrary(
+      id,
+      async (lib, createdFile) => {
+        if (expectedRevision !== lib.repositoryRevision)
+          fail("图库已变化，请重新查询后操作");
+        const items = [];
+        const cache = new Map<string, { size: number; digest?: string }>();
+        for (const [index, { entry, bytes }] of images.entries()) {
+          signal.throwIfAborted();
+          try {
+            const existing = await this.storeImage(
+              lib,
+              entry,
+              bytes,
+              createdFile,
+              { action: "add", name: entry.id },
+              cache
+            );
+            const saved = existing ?? entry;
+            items.push({
+              status: existing ? "existing" : "created",
+              ref: buildLibraryAssetRef(saved, lib, lib.shortId),
+              name: saved.id,
+              group: saved.group ?? "default",
+            });
+          } catch (error) {
+            if (error instanceof ToolRuntimeError)
+              fail(`第 ${index + 1} 项：${error.message}`);
+            throw error;
+          }
+        }
+        signal.throwIfAborted();
+        return { status: "collected", count: items.length, items };
+      },
+      actor
+    );
+  }
+
+  private async storeImage(
+    lib: Catalog,
+    entry: AgentAsset,
+    bytes: Buffer,
+    createdFile: (file: string) => void,
+    command?: LibraryAddition,
+    cache = new Map<string, { size: number; digest?: string }>()
+  ) {
+    const id = lib.id,
+      assets = (lib.assets ??= []),
+      group = entry.group || "default";
+
+    if (bytes.length > AGENT_ASSET_MAX_BYTES) fail("图片超过大小限制");
+    const { fileTypeFromBuffer } = await import("file-type");
+    const kind = await fileTypeFromBuffer(bytes);
+    if (!kind || !imagePattern.test("." + kind.ext))
+      fail("请选择支持的图片格式");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (command) {
+      for (const a of assets) {
+        if (!cache.has(a.path)) {
+          const file = await libraryFile(this.root, id, a.path);
+          const info = await optional(fs.lstat(file), null);
+          cache.set(a.path, { size: info?.isFile() ? info.size : -1 });
+        }
+        const stored = cache.get(a.path)!;
+        if (stored.size !== bytes.length) continue;
+        if (!stored.digest) {
+          const file = await libraryFile(this.root, id, a.path);
+          stored.digest = createHash("sha256")
+            .update(await fs.readFile(file))
+            .digest("hex");
+        }
+        if (stored.digest === digest) return a;
+      }
+      ensureGroup(lib, group);
+      if (command.renameOnConflict) {
+        const used = new Set(
+          assets
+            .filter((a) => effectiveAssetGroup(a, lib) === group)
+            .map((a) => a.id)
+        );
+        const stem = entry.id.replace(imagePattern, "");
+        const ext = entry.id.slice(stem.length);
+        for (let i = 2; used.has(entry.id); i++)
+          entry.id = `${stem} (${i})${ext}`;
+      }
+      entry.entryId ??= randomUUID();
+      assets.push(entry);
+    }
+    checkNames(lib);
+    const filename = randomUUID() + "." + kind.ext;
+    const path = await libraryFile(this.root, id, filename);
+    await fs.mkdir(applicationPath(this.root, imageLibraryDirectory(id)), {
+      recursive: true,
+    });
+    await fs.writeFile(path, bytes, { flag: "wx" });
+    createdFile(path);
+    Object.assign(entry, {
+      filename,
+      path: filename,
+      sha256: digest,
+      mimeType: kind.mime,
+      size: bytes.length,
+      collectedAt: Date.now(),
+    });
+    cache.set(filename, { size: bytes.length, digest });
+  }
+
   async edit(
     id: string,
     command: LibraryEdit | LibraryAddition,
@@ -395,60 +526,19 @@ export class ImageLibraries {
             if (command.description !== undefined)
               entry.description = command.description;
             if (bytes) {
-              if (bytes.length > AGENT_ASSET_MAX_BYTES)
-                fail("图片超过大小限制");
-              const { fileTypeFromBuffer } = await import("file-type");
-              const kind = await fileTypeFromBuffer(bytes);
-              if (!kind || !imagePattern.test("." + kind.ext))
-                fail("请选择支持的图片格式");
-              const digest = createHash("sha256").update(bytes).digest("hex");
-              if (command.action === "add") {
-                for (const a of assets) {
-                  const file = await libraryFile(this.root, id, a.path);
-                  const info = await optional(fs.lstat(file), null);
-                  if (!info?.isFile() || info.size !== bytes.length) continue;
-                  if (
-                    createHash("sha256")
-                      .update(await fs.readFile(file))
-                      .digest("hex") === digest
-                  )
-                    return {
-                      status: "existing",
-                      entry: a,
-                      ref: buildLibraryAssetRef(a, lib, lib.shortId),
-                    };
-                }
-                ensureGroup(lib, group);
-                if (command.renameOnConflict) {
-                  const used = new Set(
-                    assets
-                      .filter((a) => effectiveAssetGroup(a, lib) === group)
-                      .map((a) => a.id)
-                  );
-                  const stem = entry.id.replace(imagePattern, "");
-                  const ext = entry.id.slice(stem.length);
-                  for (let i = 2; used.has(entry.id); i++)
-                    entry.id = `${stem} (${i})${ext}`;
-                }
-                assets.push(entry);
-              }
-              checkNames(lib);
-              const filename = randomUUID() + "." + kind.ext;
-              const path = await libraryFile(this.root, id, filename);
-              await fs.mkdir(
-                applicationPath(this.root, imageLibraryDirectory(id)),
-                { recursive: true }
+              const existing = await this.storeImage(
+                lib,
+                entry,
+                bytes,
+                createdFile,
+                command.action === "add" ? command : undefined
               );
-              await fs.writeFile(path, bytes, { flag: "wx" });
-              createdFile(path);
-              Object.assign(entry, {
-                filename,
-                path: filename,
-                sha256: digest,
-                mimeType: kind.mime,
-                size: bytes.length,
-                collectedAt: Date.now(),
-              });
+              if (existing)
+                return {
+                  status: "existing",
+                  entry: existing,
+                  ref: buildLibraryAssetRef(existing, lib, lib.shortId),
+                };
             }
           }
         }

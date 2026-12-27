@@ -351,7 +351,7 @@ graph TD
 为了增强智能体的交互能力，系统实现了一套完整的工具调用流程。
 
 - **审批模式**为手动、规则自动或不审批。三档都检查工具授权和底层禁止规则，具体见[审批仲裁](../../../docs/architecture/tool-approval-arbitration.md)。
-- **执行控制**: 支持 `parallelExecution` 和 `maxIterations` 防止模型陷入无限工具调用循环。
+- **执行控制**: 同轮普通请求一起送审，按请求顺序执行。`maxIterations` 限制工具调用轮数。
 - **状态追踪**: 消息节点通过 `toolCallsRequested` 和 `toolCall` 元数据记录调用的参数、状态、耗时及结果。
 - **VCP 协议支持**: 纯文本结构适用于所有能输出文本的模型，不挑 API 支持度。
 - **角色兼容性**: 提供 `convertToolRoleToUser` 选项，将 `tool` 角色消息转换为 `user` 角色，以适配不支持原生工具角色的模型。

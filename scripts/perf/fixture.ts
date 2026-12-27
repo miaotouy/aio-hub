@@ -248,7 +248,6 @@ export function buildPerfFixture(options: PerfFixtureOptions = {}): {
       defaultAutoApprove: false,
       maxIterations: 1,
       timeout: 30,
-      parallelExecution: false,
       protocol: "vcp",
       convertToolRoleToUser: false,
     },

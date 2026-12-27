@@ -79,7 +79,6 @@ VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解
 | `defaultAutoApprove` | `boolean`                 | 未在 autoApproveTools 中指定的工具的默认自动批准状态                    |
 | `maxIterations`      | `number`                  | 最大迭代轮次（防止死循环）                                              |
 | `timeout`            | `number`                  | 普通方法默认执行时长（ms），方法默认值和领域计时优先；旧值 0 使用 30 秒 |
-| `parallelExecution`  | `boolean`                 | 同一轮次多个请求是否并行执行                                            |
 | `protocol`           | `"vcp"`                   | 使用的通信协议                                                          |
 
 请求、执行结果、审批安全上下文与协议接口归 `src/shared/tool-calling/{types,protocol}.ts`，Agent 的 `ToolCallConfig` 直接引用 `src/shared/agents/types.ts`，异步任务契约直接引用 `src/shared/runtime/async-task.ts`。工作台持有 Vue 适配、目录展示与人工操作。
@@ -128,7 +127,7 @@ tool-calling/
 
 内部接受将会话／生成归属写入持久工具任务并参与操作指纹。父生成停止或释放时显式取消所属任务，等待迟到接受回执与真实调用租约收尾；窗口结束观察继续沿原任务生命周期处理。并行待审批任务共同决定生成的等待状态，决策仍走持久审批命令。完整聊天发送及规则／JEV／LLM／人工审批策略、审计已由同一后台执行；模型审批设置由下述版本化仓储提供保存态。
 
-聊天工具节点中的调用在提交前使用 `pending`（排队中），节点保持执行态；收到后台 `waitingApproval` 回执后才投影为 `awaiting_approval`。串行执行中后续调用排队期间，整组状态沿正在执行的调用显示。普通视图和紧凑视图的标题均显示当前状态，执行中附带转圈图标；展开列表按调用分别显示“执行中”“排队中”“等待确认”等状态，全部调用排队时整组显示“排队中”。
+聊天工具节点中的调用在提交前使用 `pending`（排队中），节点保持执行态；收到后台 `waitingApproval` 回执后才投影为 `awaiting_approval`。同轮普通调用一起发起审批，已批准的后续调用在前序任务结束前保持排队。普通视图和紧凑视图的标题均显示当前状态，执行中附带转圈图标；展开列表按调用分别显示“执行中”“排队中”“等待确认”等状态，全部调用排队时整组显示“排队中”。
 
 ### 3.2. 审批模型配置
 
@@ -288,7 +287,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 ### 4.5. 执行器 (`core/executor.ts`)
 
-`executeToolRequests()` 保留串行／并行提交及协议结果呈现，业务执行在 Bun：
+同轮普通请求由 `executeToolRequests()` 一起提交给 Bun，通用审批可逐个处理或批量处理。工具实际执行按请求顺序排队，前序请求被拒绝或校验失败时跳过该项。排队和等待审批期间暂停执行计时。一次性进程命令在自身审批后排队；会话 Shell 的审批依赖前序命令执行后的实际目录，随命令依次处理。
 
 1. 为调用分配客户端 `operationId`；模型的 `request_id` 继续用于消息关联。复用同一请求对象重试时沿用回执，不同轮次独立提交。
 2. 将 JSON 参数和已保存 Agent 标识提交给 `tools.submitAgent`；工具测试的显式用户操作走 `tools.submitUser`。
@@ -369,9 +368,15 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 [多文件补丁与工具编排](../../backend/chat/execution/native-batch.ts)由聊天循环拆为独立任务，复用当前会话身份、授权、审批和取消。每步保存原方法、任务号、状态与审批来源。`apply_patch` 逐文件执行，见[文件工具](../aio-file-operator/ARCHITECTURE.md#52-写入与覆盖策略)。
 
-角色开启 `nativeOrchestration` 后可使用 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，只通过 `await call(方法名, 参数对象)` 交换 JSON。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。每次最多 64 个子调用，默认串行，允许并行时每批最多 3 项。脚本内存上限 24 MiB，每段计算限 500 毫秒，整次编排含审批限 120 秒。错误、拒绝、超时和取消都会停止后续派发。同批已受理任务按各自的实际状态记录。
+角色开启 `nativeOrchestration` 后可使用 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，通过 `await call(方法名, 参数对象)` 交换 JSON。方法名可直接复制声明中的完整函数名，也可用唯一的短名或 `工具ID:方法名`。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。
 
-[查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total` 和 `next_offset`；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
+每次最多 256 个子调用，入队时扣减，`remainingCalls()` 返回剩余额度。唯一工作流的自动详情查询也计一次。逐次 `await` 保持顺序，独立请求可用 `Promise.all` 或 `Promise.allSettled`，最多三路并发，有空位即补。脚本内存上限 64 MiB，栈 512 KiB，每段计算限 500 毫秒。工具沿用各自的执行时限，等待审批时暂停工具计时，父任务可随时取消。
+
+主脚本返回后停止派发，已启动的任务按原规则收尾。仍有排队调用时，编排返回错误，正文和 `metadata.undispatched` 列出未派发总数、方法名及各方法次数。`metadata.steps` 只记录已派发的子任务。捕获 `Promise.all` 的首个错误后，如果脚本继续等待其他调用，调度器仍会按入队顺序补位。需要完整结果时用 `await Promise.allSettled(...)`。
+
+普通业务失败以 Promise 拒绝返回，可读取错误的 `message`、`code` 和 `taskId`。审批拒绝、撤权、取消、超时或超限会停止后续派发，并向本次编排中仍在等待或运行的子任务发送取消信号。失败回执按方法和状态汇总已派发步骤，附最近的任务标识；完整记录见 `metadata.steps`。已成功操作继续生效。
+
+[批量保存素材](../llm-chat/docs/architecture/agent-assets.md#同一素材库批量保存)支持两条路径。编排脚本在内存里整理查询结果，通过 `await call("save_asset", {action: "update", items})` 一次提交。工作区脚本生成 JSON 清单后，可以传 `sourceFile` 直接提交文件。每批最多 256 项，只计一次子调用，按动作检查 `update_asset` 或 `collect_asset` 的授权与审批。
 
 ### 工具投递与执行归属
 

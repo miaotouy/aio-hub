@@ -46,6 +46,8 @@ export interface ToolExecutionResult extends ToolResultWithLocalMedia {
   result: string;
   /** Transient structured value consumed only by local native composition. */
   structuredResult?: unknown;
+  /** Submission or observation failed, or the backend interrupted the task. */
+  interrupted?: boolean;
   durationMs: number;
   metadata?: Record<string, unknown>;
 }
@@ -79,7 +81,7 @@ export interface ToolApprovalSecurityContext {
 }
 
 export type ToolCallStatus =
-  "executing" | "awaiting_approval" | "completed" | "error";
+  "pending" | "executing" | "awaiting_approval" | "completed" | "error";
 
 export interface ToolSecurityPolicyResult {
   status: "allow" | "approve" | "block";

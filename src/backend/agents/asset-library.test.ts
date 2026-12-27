@@ -984,6 +984,231 @@ it("keeps relative preset attachments in sync and asks before removing them, lea
   expect(await attachments()).toEqual([{ assetId: name }, fixed]);
 });
 
+it("edits two pages of saved query results in one revision, preserving identities and group instructions", async () => {
+  const saved = (await owner.agents.get(target.id))!;
+  const assets = Array.from({ length: 111 }, (_, i) => ({
+    id: "衣柜" + String(i).padStart(3, "0"),
+    group: "handmade",
+    type: "image" as const,
+    path: `assets/${i}.png`,
+    filename: `${i}.png`,
+  }));
+  await edit({
+    assets,
+    assetGroups: saved.assetGroups!.map((group) =>
+      group.id === "handmade"
+        ? { ...group, description: "搜衣柜000找常服" }
+        : group
+    ),
+    toolCallConfig: {
+      ...saved.toolCallConfig!,
+      defaultToolEnabled: true,
+      approveAll: true,
+      toolToggles: {
+        ...saved.toolCallConfig!.toolToggles,
+        "aio-file-operator": true,
+      },
+    },
+  });
+  const dir = await openWorkspaceDirectory(root, "visible");
+  const items: ToolArguments[] = [];
+  for (const offset of [0, 100]) {
+    const page = await run("query_assets", {
+      offset,
+      limit: 100,
+      saveResult: true,
+    });
+    expect(page.status, JSON.stringify(page.error)).toBe("completed");
+    const { relativePath } = page.result as { relativePath: string };
+    const rows = JSON.parse(
+      await fs.readFile(path.join(dir, relativePath), "utf8")
+    ).items;
+    for (const { ref, name } of rows)
+      items.push({ ref, description: name + " 常服" });
+  }
+  expect(items).toHaveLength(111);
+  await fs.writeFile(
+    path.join(dir, "资产描述优化.json"),
+    JSON.stringify({ items })
+  );
+  const before = (await owner.agents.get(target.id))!;
+  expect(
+    await run("update_asset", { sourceFile: "workspace:资产描述优化.json" })
+  ).toMatchObject({
+    result: { status: "updated", count: 111 },
+  });
+  const after = (await owner.agents.get(target.id))!;
+  expect(after.repositoryRevision).toBe(before.repositoryRevision! + 1);
+  expect(after.assets).toEqual(
+    before.assets!.map((a) => ({ ...a, description: a.id + " 常服" }))
+  );
+  expect(await run("query_assets", { name: "衣柜000" })).toMatchObject({
+    result: {
+      group_details: expect.arrayContaining([
+        { id: "handmade", name: "自制", description: "搜衣柜000找常服" },
+      ]),
+      items: [{ name: "衣柜000", description: "衣柜000 常服" }],
+    },
+  });
+}, 15000);
+
+it("uses original refs for swaps and moves and rejects invalid batches without partial edits", async () => {
+  const other = "agent-asset://self/default/晴天";
+  await run("collect_asset", {
+    items: [request, { source: "other", name: "晴天" }],
+  });
+  const first = {
+    ref: originalRef,
+    description: "",
+    group: "portrait",
+    name: "晴天",
+  };
+  const before = (await owner.agents.get(target.id))!;
+  for (const args of [
+    { items: [first, { ref: other, group: "missing" }] },
+    {
+      items: [
+        first,
+        { ref: "aio-asset:/handmade/雨夜.v2", description: "重复" },
+      ],
+    },
+    { items: [first, { ref: other, source: "second" }] },
+    { items: [first, { ref: other, name: "晴天" }] },
+    { items: [first, { ref: other, description: 12 }] },
+    { items: [first], ref: other },
+    { items: [first], library: "other" },
+    { items: [first], sourceFile: "workspace:both.json" },
+    { items: Array(257).fill(first) },
+    { sourceFile: "workspace:../outside.json" },
+  ] as ToolArguments[]) {
+    expect(await run("update_asset", args)).toMatchObject({ status: "failed" });
+  }
+  expect(await owner.agents.get(target.id)).toEqual(before);
+  const items = [first, { ref: other, name: request.name }];
+  const moved = "agent-asset://self/portrait/晴天";
+  expect(await run("update_asset", { items, library: "self" })).toMatchObject({
+    result: {
+      count: 2,
+      items: [
+        { previous_ref: originalRef, ref: moved },
+        { previous_ref: other, ref: "agent-asset://self/default/雨夜.v2" },
+      ],
+    },
+  });
+  expect((await owner.agents.get(target.id))!.assets).toMatchObject([
+    {
+      entryId: before.assets![0].entryId,
+      id: "晴天",
+      group: "portrait",
+      description: "",
+    },
+    { entryId: before.assets![1].entryId, id: request.name },
+  ]);
+});
+
+it("checks each collection source, deduplicates within one batch and discards copies on revision conflict", async () => {
+  const items = [
+    { source: "second", name: "第一张" },
+    { source: "other", name: "第二张" },
+    { source: "foreign", name: "重复" },
+  ];
+  expect(
+    await run("collect_asset", {
+      items: [items[0], { source: "hidden", name: "禁止" }],
+    })
+  ).toMatchObject({
+    error: { code: "REFERENCE_NOT_IN_CONTEXT" },
+  });
+  race({ description: "同时编辑" });
+  expect(await run("collect_asset", { items })).toMatchObject({
+    error: { code: "AGENT_REVISION_CONFLICT" },
+  });
+  const before = (await owner.agents.get(target.id))!;
+  expect(before.assets ?? []).toHaveLength(0);
+  expect(trash).toHaveBeenCalledTimes(2);
+  const dir = await openWorkspaceDirectory(root, "visible");
+  await fs.writeFile(path.join(dir, "收藏.json"), JSON.stringify(items));
+  const ref = "agent-asset://self/default/第一张";
+  expect(
+    await run("collect_asset", { sourceFile: "workspace:收藏.json" })
+  ).toMatchObject({
+    result: {
+      count: 3,
+      items: [
+        { status: "created", ref },
+        { status: "created" },
+        { status: "existing", ref },
+      ],
+    },
+  });
+  const after = (await owner.agents.get(target.id))!;
+  expect(after.repositoryRevision).toBe(before.repositoryRevision! + 1);
+  expect(after.assets).toHaveLength(2);
+  expect(await fs.readFile(privateFile(after.assets![1].path))).toEqual(
+    Buffer.concat([pixel, Buffer.from([1])])
+  );
+});
+
+it("rolls back public-library files on a later conflict and commits metadata in one library revision", async () => {
+  const saved = (await owner.agents.get(target.id))!;
+  await edit({
+    toolCallConfig: {
+      ...saved.toolCallConfig!,
+      toolSettings: { "agent-assets": { allLibraries: true } },
+    },
+  });
+  const query = await run("query_assets", {});
+  const library = (query.result as { public_library: { shortId: string } })
+    .public_library.shortId;
+  const first = { source: "second", name: "甲", group: "冬装" };
+  expect(
+    await run("collect_asset", {
+      library,
+      items: [first, { ...first, source: "other" }],
+    })
+  ).toMatchObject({ status: "failed" });
+  expect((await owner.imageLibraries.get(PUBLIC_LIBRARY))!.assets).toEqual([]);
+  const batch = await run("collect_asset", {
+    library,
+    items: [first, { ...first, source: "other", name: "乙" }, first],
+  });
+  const prefix = "aio-asset://" + library + "/";
+  expect(batch).toMatchObject({
+    result: {
+      items: [
+        { status: "created" },
+        { status: "created" },
+        { status: "existing" },
+      ],
+    },
+  });
+  const before = (await owner.imageLibraries.get(PUBLIC_LIBRARY))!;
+  const items: ToolArguments[] = [
+    { ref: prefix + "冬装/甲", description: "厚" },
+    { ref: prefix + "冬装/乙", group: "default" },
+  ];
+  expect(
+    await run("update_asset", {
+      items: [...items, { ref: originalRef, description: "越库" }],
+    })
+  ).toMatchObject({ status: "failed" });
+  expect(await run("update_asset", { items, library: "self" })).toMatchObject({
+    status: "failed",
+  });
+  expect(await run("update_asset", { items })).toMatchObject({
+    result: {
+      count: 2,
+      items: [{ ref: prefix + "冬装/甲" }, { ref: prefix + "default/乙" }],
+    },
+  });
+  const after = (await owner.imageLibraries.get(PUBLIC_LIBRARY))!;
+  expect(after.repositoryRevision).toBe(before.repositoryRevision! + 1);
+  expect(after.assets).toMatchObject([
+    { description: "厚" },
+    { group: "default" },
+  ]);
+});
+
 it("routes native saves to the original method and honors partial grants, overrides and older receipts", async () => {
   async function plan(history = false) {
     const scope = await owner.discovery.createScope(target);
@@ -1007,6 +1232,16 @@ it("routes native saves to the original method and honors partial grants, overri
     source: "other",
   });
   expect(updated.methodName).toBe("update_asset");
+  const batches: [string, ToolArguments][] = [
+    ["collect", { items: [{ name: "雨夜", source: "second" }] }],
+    ["update", { items: [{ ref: originalRef, description: "雨夜" }] }],
+    ["update", { sourceFile: "workspace:整理.json" }],
+  ];
+  for (const [action, args] of batches) {
+    const call = await native.bindChild!("save_asset", { action, ...args });
+    expect(call.methodName).toBe(action + "_asset");
+    expect(call.nativeArgs).toEqual(args);
+  }
   const legacy = {
     type: "function" as const,
     id: "past",

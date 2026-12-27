@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openWorkspaceDirectory } from "../../background-runtime/host/tool-work-directory";
+import { openComfyDesktop } from "../../background-runtime/host/comfy-desktop";
 import { DEFAULT_AGENT_KNOWLEDGE_ACCESS } from "../../shared/agents/knowledge-access";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import {
@@ -15,6 +16,10 @@ import {
 import { createNativeToolPlan } from "../chat/execution/native-tools";
 import { runNativeBatch } from "../chat/execution/native-batch";
 import { createComfyTool } from "./tool";
+
+vi.mock("../../background-runtime/host/comfy-desktop", () => ({
+  openComfyDesktop: vi.fn(),
+}));
 
 const graph = {
   "1": { class_type: "LoadImage", inputs: { image: "original.png" } },
@@ -264,6 +269,68 @@ it("uses a desktop favorite immediately, keeping duplicate app and input names d
   });
   expect(uploaded).toEqual([1, 2]);
   expect(submitted).toHaveLength(1);
+});
+
+it("shares a Desktop launch and only submits the caller still waiting for the local API", async () => {
+  await publish();
+  await call("saveConnection", {
+    kind: "local",
+    connectionId,
+    port: 8188,
+    desktopStartupSeconds: 120,
+  });
+  let online = false;
+  let probes = 0;
+  let finishLaunch!: () => void;
+  vi.mocked(openComfyDesktop).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishLaunch = resolve;
+      })
+  );
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/system_stats")) {
+      if (online) return Response.json({ system: {}, devices: [] });
+      probes++;
+      throw Object.assign(new TypeError("offline"), { code: "ECONNREFUSED" });
+    }
+    return fetcher(url, init);
+  });
+  const controller = new AbortController();
+  const first = call("run_workflow", request, {
+    ...context,
+    signal: controller.signal,
+  });
+  await vi.waitFor(() => expect(openComfyDesktop).toHaveBeenCalledOnce());
+  const second = call("run_workflow", request);
+  await vi.waitFor(() => expect(probes).toBe(2));
+  expect(uploaded).toEqual([]);
+  controller.abort(Error("cancelled"));
+  await expect(first).rejects.toThrow("cancelled");
+  online = true;
+  finishLaunch();
+  const result = await second;
+  expect(result.assetIds).toEqual(["result"]);
+  expect(uploaded).toEqual([1, 2]);
+  expect(submitted).toHaveLength(1);
+  await call("run_workflow", { run_id: result.runId });
+  expect(openComfyDesktop).toHaveBeenCalledOnce();
+  expect(submitted).toHaveLength(1);
+});
+
+it("leaves a different local service alone and sends it no images", async () => {
+  await publish();
+  await call("saveConnection", {
+    kind: "local",
+    connectionId,
+    port: 8188,
+    desktopStartupSeconds: 120,
+  });
+  const other = vi.fn(async () => Response.json({ system: "other" }));
+  vi.stubGlobal("fetch", other);
+  await expect(call("run_workflow", request)).rejects.toThrow(/端口/);
+  expect(other).toHaveBeenCalledOnce();
+  expect(openComfyDesktop).not.toHaveBeenCalled();
 });
 
 it("validates the entire request before uploading even the first input", async () => {

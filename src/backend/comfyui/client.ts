@@ -21,7 +21,8 @@ import {
   type Snapshot,
   type StoredRun,
 } from "./app";
-import { localConnection } from "./connection";
+import { localConnection, refused } from "./connection";
+import { ensureDesktop } from "./desktop";
 import { preflight } from "./preflight";
 
 export type ComfyPorts = {
@@ -72,7 +73,18 @@ export class ComfyClient {
         credentials: "omit",
         redirect: "error",
       });
-    } catch {
+    } catch (error) {
+      if (this.port && refused(error)) {
+        this.signal.throwIfAborted();
+        if (
+          !this.target.desktopStartupSeconds &&
+          (path === "/prompt" || path === "/upload/image")
+        )
+          fail(
+            `本机 ${this.port} 未连接，工作流尚未提交。请启动 ComfyUI 或在「管理连接」中配置自动启动`
+          );
+        fail(`本机 ${this.port} 未连接，请启动对应的 ComfyUI 实例并核对端口`);
+      }
       return this.requestFailed(
         path,
         `无法连接「${this.target.name}」，请检查原服务和 API 基址`
@@ -219,6 +231,19 @@ export class ComfyClient {
     const receipt = runId ? { runId } : undefined;
     context.reportProgress("检查工作流输入", undefined, receipt);
     const graph = bindValues(app, values);
+    if (this.port && this.target.desktopStartupSeconds) {
+      await ensureDesktop(
+        this.port,
+        this.target.desktopStartupSeconds,
+        this.signal,
+        () =>
+          context.reportProgress(
+            `正在等待 Comfy Desktop 启动本机 ${this.port}`,
+            undefined,
+            receipt
+          )
+      );
+    }
     await preflight(app, graph, this.target, (type) =>
       this.json(`/object_info/${encodeURIComponent(type)}`)
     );

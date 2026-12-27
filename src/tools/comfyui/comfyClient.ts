@@ -10,6 +10,7 @@ export const publishedApp = shallowRef<ComfyApp>();
 
 type Query =
   | "connections"
+  | "scanLocal"
   | "library"
   | "recent"
   | "runs"

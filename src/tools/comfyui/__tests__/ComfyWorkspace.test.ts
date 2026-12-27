@@ -203,6 +203,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("扫描后复用同端口的连接，选择新实例只在确认保存时新增连接", async () => {
+  await click("管理连接");
+  const instances = [
+    { kind: "portable", port: 8190, name: "ComfyUI_Max", online: false },
+    { kind: "desktop", port: 8000, name: "工作室", online: false },
+  ];
+  mocks.query.mockResolvedValueOnce(instances);
+  await click("扫描本机");
+  await click("查看已有连接");
+  expect(input("本机端口").element.value).toBe("8190");
+  mocks.execute.mockResolvedValueOnce({ api: { ok: true, message: "在线" } });
+  await click("测试连接");
+  expect(calls("testConnection")).toEqual([
+    { connectionId: second.connectionId },
+  ]);
+  mocks.query.mockResolvedValueOnce(instances);
+  await click("扫描本机");
+  await click("填入连接");
+  expect(calls("saveConnection")).toEqual([]);
+  mocks.execute.mockResolvedValueOnce({
+    ...local(8000, "new"),
+    name: "工作室",
+  });
+  await click("保存连接");
+  expect(calls("saveConnection")).toEqual([
+    { kind: "local", name: "工作室", port: 8000 },
+  ]);
+});
+
 it("编辑刚发布的工作流时校验重名，保存后按新字段更新桌面表单并可再次编辑", async () => {
   const published = { ...app, appId: "published", name: "改图工作流" };
   publishedApp.value = published;

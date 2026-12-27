@@ -16,6 +16,7 @@ import {
   type ComfyCredentialCrypto,
 } from "./auth";
 import { testConnection } from "./connection";
+import { scanLocal } from "./discovery";
 import {
   findApp,
   findConnection,
@@ -32,6 +33,7 @@ const methods = {
   workflowFields: "读取工作流可选字段",
   configureWorkflow: "保存工作流说明",
   connections: "读取连接",
+  scanLocal: "扫描本机 ComfyUI",
   saveConnection: "保存连接",
   removeConnection: "移除连接",
   testConnection: "测试连接",
@@ -103,6 +105,7 @@ export function createComfyTool(
         "workflowFields",
         "library",
         "connections",
+        "scanLocal",
         "recent",
         "runs",
         "workflow",
@@ -243,6 +246,8 @@ export function createComfyTool(
           });
         }
         if (name === "connections") return data.connections;
+        if (name === "scanLocal")
+          return scanLocal(args.directory, data.connections, signal);
         if (name === "library") return data.apps.map(summary);
         if (name === "workflow") {
           const { workflow } = findApp(data, args.appId);

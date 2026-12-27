@@ -35,7 +35,12 @@ describe("输出体积预估", () => {
       18937500
     );
     const audio = buildExecutionPlan(
-      { ...params, mode: "extract_audio" },
+      {
+        ...params,
+        mode: "extract_audio",
+        outputPath: "out.m4a",
+        copyCover: true,
+      },
       { durationSec: 100 }
     );
     expect(estimateFromBitrate(audio, { hasAudio: true })).toBeCloseTo(808000);

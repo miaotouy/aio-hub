@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { Component } from "vue";
+
 /**
  * 斜杠命令 (Slash Commands) 类型定义
  *
@@ -75,7 +77,7 @@ export interface SlashCommandItem {
   /** 种类中文标签（如 "工作流规范"），快捷操作组使用组名 */
   categoryLabel?: string;
   /** 图标（lucide 组件），可选 */
-  icon?: unknown;
+  icon?: Component;
   /** 插入文本还是执行前端动作 */
   type: "insert" | "action";
   /** 插入的内容模板，支持 {{宏}}，由宏引擎在发送时解析 */

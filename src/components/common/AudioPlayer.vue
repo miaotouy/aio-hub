@@ -999,6 +999,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("mousemove", handleDrag);
   document.removeEventListener("mouseup", stopDragging);
 });
+defineExpose({ currentTime });
 </script>
 
 <style scoped>

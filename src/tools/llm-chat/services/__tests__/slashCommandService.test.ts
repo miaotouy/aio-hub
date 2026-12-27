@@ -24,6 +24,8 @@ describe("slashCommandService", () => {
   it("filterCommands matches by name, aliases and pinyin initials", () => {
     const commands = getSystemCommands();
 
+    expect(filterCommands(commands, "/草稿")[0].name).toBe("剪切草稿");
+
     // 匹配中文名
     const matchName = filterCommands(commands, "新建会话");
     expect(matchName.some((c) => c.name === "新建会话")).toBe(true);

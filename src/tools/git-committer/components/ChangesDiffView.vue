@@ -400,5 +400,6 @@ onUnmounted(() => {
 .cdv-editor {
   height: 420px;
   width: 100%;
+  background-color: var(--git-editor-bg);
 }
 </style>

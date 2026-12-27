@@ -20,6 +20,7 @@ import {
   type ImageSequenceInput,
 } from "./image-sequence";
 import { formatTrimTime, hasTrimRange } from "./trim";
+import { supportsAudioCover, usesAudioBitrate } from "./audio";
 import { resolveScaleFilter } from "./resolution";
 
 export interface FFmpegExecutionPlan {
@@ -209,10 +210,30 @@ export function buildOutputArgs(
 ): string[] {
   const args: string[] = [];
 
+  const audioOnly = mode === "extract_audio" || params.videoEncoder === "none";
+  if (
+    mode === "extract_audio" &&
+    params.copyCover &&
+    supportsAudioCover(getContainerExtension(outputPath))
+  ) {
+    // 先选视频类流，再剔除普通视频轨。可选映射兼容无封面的音频和视频输入。
+    args.push(
+      "-map",
+      "0:a:0",
+      "-map",
+      "0:v?",
+      "-map",
+      "-0:V?",
+      "-c:v",
+      "copy",
+      "-disposition:v",
+      "attached_pic"
+    );
+  } else if (audioOnly) {
+    args.push("-vn");
+  }
+
   if (options.forceCopy) {
-    if (mode === "extract_audio" || params.videoEncoder === "none") {
-      args.push("-vn");
-    }
     if (params.audioEncoder === "none") {
       args.push("-an");
     }
@@ -228,9 +249,7 @@ export function buildOutputArgs(
     return args;
   }
 
-  if (mode === "extract_audio" || params.videoEncoder === "none") {
-    args.push("-vn");
-  } else {
+  if (!audioOnly) {
     const encoder = params.videoEncoder || "libx264";
     args.push("-c:v", encoder);
 
@@ -280,7 +299,8 @@ export function buildOutputArgs(
     args.push("-c:a", params.audioEncoder);
 
     if (params.audioEncoder !== "copy") {
-      if (params.audioBitrate) args.push("-b:a", params.audioBitrate);
+      if (usesAudioBitrate(params.audioEncoder) && params.audioBitrate)
+        args.push("-b:a", params.audioBitrate);
       if (params.sampleRate) args.push("-ar", params.sampleRate);
       if (params.audioChannels != null) {
         args.push("-ac", params.audioChannels.toString());

@@ -3,6 +3,7 @@
 export type InputToolbarActionId =
   | "streaming"
   | "macro"
+  | "slash-commands"
   | "attachment"
   | "stickers"
   | "text-attachment"

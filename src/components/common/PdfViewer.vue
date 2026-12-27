@@ -215,6 +215,7 @@
 </template>
 
 <script setup lang="ts">
+import { savePreviewFile } from "@/composables/useFileDownload";
 import { openBrowserWindow } from "@/platform/browser";
 
 import {
@@ -645,17 +646,7 @@ async function downloadPdf() {
       blob = new Blob([props.content], { type: "application/pdf" });
     }
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = props.fileName || "document.pdf";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    customMessage.success("PDF 下载已开始");
-    logger.info("PDF 下载成功", { fileName: props.fileName });
+    await savePreviewFile(blob, props.fileName || "document.pdf");
   } catch (error) {
     logger.error("PDF 下载失败", error as Error);
     customMessage.error("下载失败，请重试");

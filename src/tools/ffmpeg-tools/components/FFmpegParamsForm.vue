@@ -34,7 +34,11 @@
       label="输出容器"
       class="container-select"
     >
-      <el-select v-model="container" placeholder="自动">
+      <el-select
+        v-model="container"
+        placeholder="自动"
+        @change="onContainerChange"
+      >
         <el-option
           v-for="option in containerOptions"
           :key="option.value"
@@ -122,12 +126,7 @@
         </div>
         <div class="form-row">
           <el-form-item label="分辨率缩放" class="flex-1">
-            <el-select
-              v-model="resolution"
-              clearable
-              placeholder="选择分辨率"
-              :value-on-clear="KEEP_ORIGINAL_RESOLUTION"
-            >
+            <el-select v-model="resolution" clearable placeholder="选择分辨率">
               <el-option
                 label="保持原始分辨率"
                 :value="KEEP_ORIGINAL_RESOLUTION"
@@ -211,12 +210,7 @@
 
         <div class="form-row">
           <el-form-item label="分辨率缩放" class="flex-1">
-            <el-select
-              v-model="resolution"
-              clearable
-              placeholder="选择分辨率"
-              :value-on-clear="KEEP_ORIGINAL_RESOLUTION"
-            >
+            <el-select v-model="resolution" clearable placeholder="选择分辨率">
               <el-option
                 label="保持原始分辨率"
                 :value="KEEP_ORIGINAL_RESOLUTION"
@@ -256,8 +250,11 @@
 
     <!-- 音频配置区（自定义模式下不显示，用户在命令中自行指定） -->
     <template v-if="params.mode !== 'custom'">
-      <el-divider content-position="left">
-        {{ params.mode === "extract_audio" ? "音频提取配置" : "音频配置" }}
+      <el-divider
+        v-if="params.mode !== 'extract_audio'"
+        content-position="left"
+      >
+        音频配置
       </el-divider>
 
       <!-- 简单音频配置 (非音频模式且非专业模式) -->
@@ -289,38 +286,57 @@
       <template v-else>
         <div class="form-row">
           <el-form-item label="音频编码器" class="flex-1">
-            <el-select v-model="params.audioEncoder">
-              <el-option label="AAC (推荐)" value="aac" />
-              <el-option label="MP3" value="libmp3lame" />
-              <el-option label="Opus" value="libopus" />
-              <el-option label="FLAC (无损)" value="flac" />
-              <el-option label="直接流拷贝 (Copy)" value="copy" />
-              <el-option label="禁用音频流 (None)" value="none" />
+            <el-select
+              v-model="params.audioEncoder"
+              @change="onAudioEncoderChange"
+            >
+              <el-option
+                v-for="item in encoderOptions"
+                :key="item.encoder"
+                :label="item.label"
+                :value="item.encoder"
+              />
+              <el-option label="原音频流拷贝" value="copy" />
+              <el-option
+                v-if="params.mode !== 'extract_audio'"
+                label="禁用音频流"
+                value="none"
+              />
             </el-select>
           </el-form-item>
           <el-form-item
-            v-if="params.audioEncoder !== 'copy'"
+            v-if="usesAudioBitrate(params.audioEncoder)"
             label="音频比特率"
             class="flex-1"
           >
             <el-select v-model="params.audioBitrate">
-              <el-option label="64 kbps" value="64k" />
-              <el-option label="128 kbps" value="128k" />
-              <el-option label="192 kbps" value="192k" />
-              <el-option label="320 kbps" value="320k" />
+              <el-option
+                v-for="rate in [64, 96, 128, 160, 192, 224, 256, 320]"
+                :key="rate"
+                :label="rate + ' kbps'"
+                :value="rate + 'k'"
+              />
             </el-select>
           </el-form-item>
         </div>
-        <div class="form-row" v-if="params.audioEncoder !== 'copy'">
+        <div
+          class="form-row"
+          v-if="
+            params.audioEncoder !== 'copy' && params.audioEncoder !== 'none'
+          "
+        >
           <el-form-item label="采样率" class="flex-1">
             <el-select
               v-model="params.sampleRate"
               clearable
               placeholder="保持原始"
             >
-              <el-option label="44100 Hz" value="44100" />
-              <el-option label="48000 Hz" value="48000" />
-              <el-option label="96000 Hz" value="96000" />
+              <el-option
+                v-for="rate in sampleRates"
+                :key="rate"
+                :label="rate + ' Hz'"
+                :value="String(rate)"
+              />
             </el-select>
           </el-form-item>
           <el-form-item label="声道" class="flex-1">
@@ -334,6 +350,27 @@
               <el-option label="5.1 声道" :value="6" />
             </el-select>
           </el-form-item>
+        </div>
+        <div
+          v-if="params.mode === 'extract_audio'"
+          class="switch-row cover-row"
+        >
+          <div>
+            <span>保留内嵌封面</span>
+            <div class="help-text">
+              {{
+                canCopyCover
+                  ? "从源文件复制专辑封面"
+                  : "可切换到 M4A、MP3 或 FLAC 保留封面"
+              }}
+            </div>
+          </div>
+          <el-switch
+            :model-value="canCopyCover && !!params.copyCover"
+            :disabled="!canCopyCover"
+            aria-label="保留内嵌封面"
+            @change="params.copyCover = Boolean($event)"
+          />
         </div>
       </template>
     </template>
@@ -369,6 +406,13 @@ import type {
   FFmpegParams,
   ProcessingMode,
 } from "../../../shared/ffmpeg/types";
+import {
+  audioFormats,
+  supportsAudioCover,
+  usesAudioBitrate,
+} from "../../../shared/ffmpeg/audio";
+import { resolveContainer } from "../utils/naming";
+import { hasTrimRange } from "../../../shared/ffmpeg/trim";
 import { buildQuickCommandArgs } from "../utils/command";
 import { parseCommandLine } from "../../../shared/ffmpeg/args";
 import {
@@ -381,6 +425,8 @@ import FFmpegCustomCommand from "./FFmpegCustomCommand.vue";
 const props = defineProps<{
   params: FFmpegParams;
   isProfessional: boolean;
+  outputExtension?: string;
+  sourceAudioCodec?: string;
 }>();
 
 const emit = defineEmits<{
@@ -457,12 +503,63 @@ const VIDEO_CONTAINER_OPTIONS: PresetOption[] = [
 
 const AUDIO_CONTAINER_OPTIONS: PresetOption[] = [
   { label: "自动", value: "auto" },
-  { label: "M4A", value: "m4a" },
-  { label: "MP3", value: "mp3" },
-  { label: "FLAC", value: "flac" },
-  { label: "WAV", value: "wav" },
-  { label: "OGG", value: "ogg" },
+  ...Array.from(
+    new Set(audioFormats.flatMap((item) => item.containers)),
+    (value) => ({ label: value.toUpperCase(), value })
+  ),
 ];
+const canCopyCover = computed(() =>
+  supportsAudioCover(props.outputExtension || "")
+);
+const encoderOptions = computed(() =>
+  props.params.mode === "extract_audio"
+    ? audioFormats
+    : audioFormats.filter((item) =>
+        ["aac", "libmp3lame", "libopus", "flac"].includes(item.encoder)
+      )
+);
+const sampleRates = computed(() => {
+  switch (props.params.audioEncoder) {
+    case "libopus":
+      return [8000, 12000, 16000, 24000, 48000];
+    case "ac3":
+    case "eac3":
+      return [32000, 44100, 48000];
+    case "libmp3lame":
+      return [8000, 16000, 22050, 24000, 32000, 44100, 48000];
+    default:
+      return [8000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000];
+  }
+});
+
+function onContainerChange(ext: string) {
+  const p = props.params;
+  if (p.mode !== "extract_audio" || ext === "auto") return;
+  if (hasTrimRange(p)) p.trimMode = "precise";
+  if (
+    p.audioEncoder === "copy" &&
+    resolveContainer(
+      { ...p, container: undefined },
+      { inputFileName: "", sourceAudioCodec: props.sourceAudioCodec }
+    ) === ext
+  )
+    return;
+  const current = audioFormats.find((item) => item.encoder === p.audioEncoder);
+  if (!current?.containers.includes(ext)) {
+    p.audioEncoder = audioFormats.find((item) =>
+      item.containers.includes(ext)
+    )?.encoder;
+  }
+}
+
+function onAudioEncoderChange(encoder: string) {
+  const p = props.params;
+  if (p.mode !== "extract_audio") return;
+  if (hasTrimRange(p)) p.trimMode = encoder === "copy" ? "fast" : "precise";
+  if (!p.container) return;
+  const format = audioFormats.find((item) => item.encoder === encoder);
+  if (!format?.containers.includes(p.container)) p.container = undefined;
+}
 
 const container = computed({
   get: () => props.params.container || "auto",
@@ -556,10 +653,23 @@ const resolution = computed({
 const handleModeChange = (mode: ProcessingMode) => {
   if (mode === "custom") {
     props.params.customArgs = buildQuickCommandArgs(
-      props.params,
+      {
+        ...props.params,
+        outputPath: props.outputExtension
+          ? "output." + props.outputExtension
+          : props.params.outputPath,
+      },
       lastQuickMode.value
     );
   } else {
+    if (mode === "extract_audio" || lastQuickMode.value === "extract_audio") {
+      props.params.container = undefined;
+      if (
+        mode === "video" ||
+        ["none", "copy"].includes(props.params.audioEncoder || "")
+      )
+        props.params.audioEncoder = "aac";
+    }
     lastQuickMode.value = mode;
   }
 };
@@ -637,8 +747,7 @@ watch(
       props.params.audioEncoder = "copy";
     } else if (mode === "extract_audio") {
       props.params.videoEncoder = undefined;
-      // 保留预设已写入的编码器；手动从流拷贝切换时才回退到 AAC。
-      if (!props.params.audioEncoder || props.params.audioEncoder === "copy") {
+      if (!props.params.audioEncoder || props.params.audioEncoder === "none") {
         props.params.audioEncoder = "aac";
       }
     } else if (mode === "video") {
@@ -654,10 +763,17 @@ watch(
 watch(
   () => props.params.audioEncoder,
   (enc) => {
-    if (enc === "copy") {
+    if (
+      props.params.sampleRate &&
+      !sampleRates.value.includes(Number(props.params.sampleRate))
+    )
+      props.params.sampleRate = undefined;
+    if (enc === "copy" || enc === "none") {
       props.params.audioBitrate = undefined;
       props.params.sampleRate = undefined;
       props.params.audioChannels = undefined;
+    } else if (!usesAudioBitrate(enc)) {
+      props.params.audioBitrate = undefined;
     } else if (!props.params.audioBitrate) {
       props.params.audioBitrate = "128k";
     }
@@ -724,6 +840,7 @@ watch(
 }
 
 .flex-1 {
+  min-width: 0;
   flex: 1;
 }
 

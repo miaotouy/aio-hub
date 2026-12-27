@@ -91,6 +91,25 @@ describe("resolveContainer", () => {
     ).toBe("ogg");
   });
 
+  it("音频转码与快速裁剪分别按目标编码和源音轨命名", () => {
+    const context = baseContext({ sourceAudioCodec: "flac" });
+    const params = baseParams({
+      mode: "extract_audio",
+      audioEncoder: "pcm_s24le",
+      audioBitrate: "128k",
+      appendParamsToName: true,
+    });
+    expect(buildAutoOutputName(params, context)).toBe(
+      "clip_audio_only_pcm_s24le.wav"
+    );
+    expect(
+      resolveContainer({ ...params, trimStart: 1, trimMode: "fast" }, context)
+    ).toBe("flac");
+    expect(resolveContainer({ ...params, audioEncoder: "alac" }, context)).toBe(
+      "m4a"
+    );
+  });
+
   it("视频流拷贝沿用源容器", () => {
     expect(
       resolveContainer(

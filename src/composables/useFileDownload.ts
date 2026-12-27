@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isNativeRuntime } from "@/platform/core/env";
 import { useDownloadStore } from "@/stores/downloadStore";
 import { useAppSettingsStore } from "@/stores/appSettingsStore";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -22,7 +23,7 @@ import { save } from "@/platform/native/dialog";
 import { downloadDir, join, dirname } from "@/platform/native/path";
 import { revealItemInDir } from "@/platform/native/opener";
 import { emit } from "@/platform/native/events";
-import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { getCurrentWindow } from "@/platform/native/window";
 import {
   DOWNLOAD_EVENTS,
@@ -146,8 +147,9 @@ export function useFileDownload() {
       }
 
       // 3. 记录初始状态到 Store
+      const savedName = finalPath.split(/[\\/]/).pop() || filename;
       const record = await downloadStore.addDownload({
-        filename: filename,
+        filename: savedName,
         filepath: finalPath,
         size:
           data instanceof Uint8Array
@@ -170,7 +172,7 @@ export function useFileDownload() {
         // 6. 发出全局事件（替代原来的 notification.success）
         const payload: DownloadCompletedPayload = {
           id: record.id,
-          filename: filename,
+          filename: savedName,
           filepath: finalPath,
           size: record.size,
           status: "success",
@@ -182,7 +184,10 @@ export function useFileDownload() {
 
         // 7. 根据设置显示通知
         if (downloadSettings?.showNotification) {
-          customMessage.success(`文件下载成功: ${filename}`);
+          showFileSaved(
+            finalPath,
+            effectiveMode === "manual" ? "文件已保存" : "文件已下载"
+          );
         }
 
         // 8. 根据设置自动打开文件夹
@@ -226,4 +231,22 @@ export function useFileDownload() {
     downloadFile,
     openDownloadFolder,
   };
+}
+
+/** 桌面预览走统一另存流程，以最终写入路径提供打开操作。 */
+export async function savePreviewFile(content: Blob, filename: string) {
+  if (isNativeRuntime()) {
+    await useFileDownload().downloadFile({ content, filename, mode: "manual" });
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(content);
+  link.download = filename;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(link.href);
+  }
 }

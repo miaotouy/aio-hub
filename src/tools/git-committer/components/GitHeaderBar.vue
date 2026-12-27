@@ -559,6 +559,8 @@ const handleMoreCommand = async (command: string) => {
 <style scoped>
 .git-header-bar {
   height: 44px;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   padding: 0 12px;

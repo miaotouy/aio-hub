@@ -23,6 +23,7 @@ describe("input toolbar user layout", () => {
       "stickers",
       "temporary-model",
       "knowledge",
+      "slash-commands",
       "search",
       "agent-parameters",
     ]);
@@ -36,7 +37,7 @@ describe("input toolbar user layout", () => {
     expect(empty.pinnedActionIds).toEqual(["search", "agent-parameters"]);
     const changed = createCompactToolbarLayout();
     changed.pinnedActionIds.push("macro");
-    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(6);
+    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(7);
   });
 
   // v2 仅补一次新入口；用户之后显式移除不得被再次加回。

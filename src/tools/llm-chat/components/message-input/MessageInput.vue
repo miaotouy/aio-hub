@@ -59,6 +59,8 @@ import InputPanelHost from "@/components/common/input-panel/InputPanelHost.vue";
 import { provideInputPanel } from "@/composables/useInputPanel";
 import ChatCodeMirrorEditor from "./ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "./ChatTextareaEditor.vue";
+import { applyCommand } from "../../services/slashCommandService";
+import type { SlashCommandItem } from "../../types/slash-command";
 import CharacterCardIntake from "./CharacterCardIntake.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
 import BranchQueueDock from "./BranchQueueDock.vue";
@@ -178,6 +180,12 @@ const panelProps = computed(() =>
 function completePanel() {
   panel.close();
   void nextTick(() => textareaRef.value?.focus());
+}
+async function runSlashCommand(item: SlashCommandItem) {
+  const context = textareaRef.value?.getSlashCommandContext();
+  if (!context || props.disabled) return;
+  context.focus();
+  await applyCommand(item, context);
 }
 const { height: viewportHeight } = useWindowSize();
 const detachedAvailableHeight = ref(window.screen.availHeight);
@@ -1034,6 +1042,7 @@ const handleDragStart = (e: MouseEvent) => {
           :select-sticker="selectSticker"
           :save-sticker-selection="saveStickerSelection"
           :close-stickers="closeStickers"
+          :run-slash-command="runSlashCommand"
           @new-text-attachment="textAttachmentsRef?.openNew()"
           @toggle-streaming="toggleStreaming"
           @toggle-expand="toggleExpand"

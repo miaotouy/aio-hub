@@ -141,6 +141,8 @@ graph TD
 
 质量参数按编码器选择：NVENC 使用 `-cq`，QSV 使用 `-global_quality`，VP9/软件编码使用 `-crf`；preset 在 NVENC 下映射为 `p1..p7`。目标体积模式在有源时长时换算 `-b:v`。
 
+工作台音频模式默认启用 `copyCover`，M4A、MP3、FLAC 按输出后缀选取第一条音轨和可选封面，排除普通视频流。关闭封面、其他容器以及未启用该选项的后台提取任务沿用 `-vn`。编码和容器配对见 `src/shared/ffmpeg/audio.ts`，预设保存封面选项。
+
 输出命名与容器由 `utils/naming.ts` 统一处理：自动名称基于输入文件名、`FFmpegParams` 与 `MediaMetadata`（含 `audioCodec`/`videoCodec`）推导，`appendParamsToName` 时后缀使用实际质量标签（如 `cq23`）；`container` 字段可显式指定输出容器，未指定时按处理模式、自定义 `-f` 与源编码推导扩展名。用户手动改名后不再被参数变化覆盖，提交时对同路径、已存在文件与路径占用做校验。
 
 时间裁剪由 `utils/trim.ts` 与 `buildExecutionPlan` 协同：非自定义模式下 `trimStart` 生成 `inputArgs` 的 `-ss`、`trimEnd` 生成输出侧 `-t`；`trimMode === "fast"` 强制 `-c copy` 并跳过画质/滤镜，`"precise"` 复用当前编码质量策略。`plan.totalDuration` 以裁剪后时长作为进度分母。快速模式的关键帧吸附通过后端 `get_media_keyframes`（ffprobe `-skip_frame nokey`，整份文件扫描）与前端按文件缓存实现，仅展示请求与实际起点的差异，不保证所有容器的绝对安全边界。
@@ -151,7 +153,7 @@ graph TD
 | :------------- | :------------------------------------------------ | :----------------------------- |
 | **视频重编码** | 指定 `-c:v` (如 libx264/libx265) 和 `-crf` 或码率 | 视频压缩、画质优化             |
 | **流拷贝**     | 使用 `-c copy`                                    | 极速转换封装格式（不改变编码） |
-| **音频提取**   | 使用 `-vn -c:a`                                   | 视频转 MP3/AAC/FLAC            |
+| **音频提取**   | 按输出格式映射音轨与内嵌封面                                   | 视频转 MP3/AAC/FLAC            |
 | **自定义模式** | 允许用户直接输入原始命令行参数                    | 高级用户自定义需求             |
 
 ## 7. 关键特性

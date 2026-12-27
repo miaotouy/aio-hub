@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import { savePreviewFile } from "@/composables/useFileDownload";
 import { defineAsyncComponent, ref, computed, watch, watchEffect } from "vue";
 import { useDocumentViewer } from "@/composables/useDocumentViewer";
 import { createModuleLogger } from "@/utils/logger";
@@ -135,20 +136,13 @@ function handleCopy() {
   customMessage.success("已复制到剪贴板");
 }
 
-function handleDownload() {
+async function handleDownload() {
   try {
     if (!rawContent.value) return;
     const blob = new Blob([new Uint8Array(rawContent.value)], {
       type: mimeType.value || "text/plain",
     });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = props.fileName || "下载文件.txt";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    await savePreviewFile(blob, props.fileName || "下载文件.txt");
   } catch (error) {
     console.error("下载文件失败:", error);
     customMessage.error("下载文件失败");

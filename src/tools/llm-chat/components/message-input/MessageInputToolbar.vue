@@ -41,6 +41,8 @@ import {
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
 import StickerInputPanel from "./StickerInputPanel.vue";
+import SlashCommandPanel from "./SlashCommandPanel.vue";
+import type { SlashCommandItem } from "../../types/slash-command";
 import type { ChatMaterial } from "../materials/chatMaterials";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
@@ -103,6 +105,7 @@ interface Props {
   selectSticker: (image: ChatMaterial) => Promise<string | undefined>;
   saveStickerSelection: () => void;
   closeStickers: () => void;
+  runSlashCommand: (item: SlashCommandItem) => Promise<void>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -326,6 +329,33 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
   const current = actions.value.find((item) => item.id === action.id);
   if (!current || !current.visible || current.disabled) return;
   moreMenuRef.value?.close();
+  if (action.id === "slash-commands") {
+    panel.toggle(
+      {
+        id: action.id,
+        title: action.label,
+        icon: action.icon,
+        component: SlashCommandPanel,
+        scroll: "layout",
+        maxHeight: 270,
+        props: {
+          agentId: currentAgentId,
+          disabled,
+          selectCommand: async (item: SlashCommandItem) => {
+            if (disabled.value) return;
+            panel.close();
+            try {
+              await props.runSlashCommand(item);
+            } catch (error) {
+              toolbarErrorHandler.error(error, "命令执行失败，请重试");
+            }
+          },
+        },
+      },
+      () => (anchor?.isConnected ? anchor : moreButtonRef.value)
+    );
+    return;
+  }
   if (action.id === "stickers") {
     if (panel.activePanel.value?.id === "stickers") {
       if (panel.collapsed.value) panel.collapsed.value = false;

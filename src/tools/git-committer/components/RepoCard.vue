@@ -292,7 +292,6 @@ const handleCommit = async () => {
     background-color 0.2s ease,
     color 0.2s ease,
     opacity 0.2s ease;
-  backdrop-filter: blur(var(--ui-blur));
 }
 
 .repo-card:hover {

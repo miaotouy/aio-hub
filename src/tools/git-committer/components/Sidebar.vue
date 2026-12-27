@@ -581,6 +581,7 @@ const unstageAll = async () => {
 .git-committer-sidebar {
   display: flex;
   flex-direction: column;
+  background-color: color-mix(in srgb, var(--card-bg) 55%, transparent);
   height: 100%;
   flex-shrink: 0;
   box-sizing: border-box;

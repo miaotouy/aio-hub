@@ -27,6 +27,7 @@ import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useAssetManager } from "@/composables/useAssetManager";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { save } from "@/platform/native/dialog";
 import { copyFile } from "@/platform/native/fs";
 import { join } from "@/platform/native/path";
@@ -313,7 +314,7 @@ const handleDownloadTask = async (task: MediaTask, asset?: Asset) => {
 
     if (targetPath) {
       await copyFile(sourcePath, targetPath);
-      customMessage.success("文件已下载成功");
+      showFileSaved(targetPath, "文件已下载");
       logger.info("文件下载成功", { taskId: task.id, targetPath });
     }
   } catch (err) {

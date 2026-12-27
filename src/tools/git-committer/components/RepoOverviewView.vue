@@ -697,7 +697,6 @@ const handleDropStash = (index: number) => {
 .overview-header-card {
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
   border-radius: 8px;
   padding: 16px;
   display: flex;
@@ -813,7 +812,6 @@ const handleDropStash = (index: number) => {
 .panel-card {
   background: var(--card-bg);
   border: var(--border-width) solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
   border-radius: 8px;
   padding: 14px 16px;
   display: flex;

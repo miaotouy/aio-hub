@@ -5,7 +5,7 @@
     <div class="picker-heading">
       <strong>{{ pipeline ? "消息角色" : "消息范围" }}</strong>
       <span v-if="!pipeline" class="count" aria-live="polite"
-        >已选 <b>{{ selected.length }}</b> / {{ candidates.length }} 条</span
+        >已选 <b>{{ selectedCount }}</b> / {{ candidates.length }} 条</span
       >
       <span v-else class="count">范围由上下文管道决定</span>
       <button class="action" type="button" @click="selectAll">全选</button>
@@ -43,7 +43,7 @@
           :max="range[1] || candidates.length"
           :precision="0"
           controls-position="right"
-          @change="(v) => v && selection.selectRange([v, range[1] || v])"
+          @change="(v) => v && setRange([v, range[1] || v])"
         />
         <el-slider
           v-if="candidates.length > 1"
@@ -51,7 +51,8 @@
           range
           :min="1"
           :max="candidates.length"
-          :class="{ empty: !selected.length }"
+          :class="{ empty: !selectedCount }"
+          @update:model-value="previewRange"
           @change="setRange"
         />
         <span v-else class="single">至</span>
@@ -63,7 +64,7 @@
           :max="candidates.length"
           :precision="0"
           controls-position="right"
-          @change="(v) => v && selection.selectRange([range[0] || v, v])"
+          @change="(v) => v && setRange([range[0] || v, v])"
         />
       </div>
       <div v-else class="empty-state">当前筛选下没有消息</div>
@@ -95,13 +96,23 @@
         </button>
       </div>
       <div v-if="expanded" class="details">
-        <el-input
-          v-model="search"
-          clearable
-          size="small"
-          :prefix-icon="Search"
-          placeholder="搜索消息内容"
-        />
+        <div class="search-row">
+          <el-input
+            v-model="search"
+            clearable
+            size="small"
+            :prefix-icon="Search"
+            placeholder="搜索消息或工具名"
+          />
+          <button
+            v-if="skipped"
+            class="action"
+            type="button"
+            @click="selection.fillRange"
+          >
+            补齐区间
+          </button>
+        </div>
         <div v-if="!matches.length" class="empty-state">没有匹配的消息</div>
         <div v-else v-bind="containerProps" class="messages">
           <div v-bind="wrapperProps">
@@ -109,12 +120,12 @@
               v-for="{ data } in list"
               :key="data.message.id"
               class="message"
-              :class="{ checked: !picked || picked.has(data.message.id) }"
+              :class="{ checked: isChecked(data.message.id) }"
               :title="summary(data.message).slice(0, 500)"
             >
               <input
                 type="checkbox"
-                :checked="!picked || picked.has(data.message.id)"
+                :checked="isChecked(data.message.id)"
                 @change="selection.toggle(data.message.id)"
               />
               <span class="number">{{ data.number }}</span>
@@ -134,6 +145,7 @@ import { useVirtualList } from "@vueuse/core";
 import { ElInput, ElInputNumber, ElSlider } from "element-plus";
 import { Check, ChevronDown, Search } from "lucide-vue-next";
 import { getMessageText, getMessageReasoning } from "@/shared/chat/content";
+import { toolCalls } from "@/shared/chat/message-steps";
 import { EXPORT_MESSAGE_ROLES } from "@/shared/chat/export-roles";
 import type { MessageRole } from "@/shared/chat/types/common";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -145,8 +157,7 @@ const props = defineProps<{
   pipeline?: boolean;
   bodyOnly?: boolean;
 }>();
-const { messages, roles, candidates, selected, picked, range } =
-  props.selection;
+const { messages, roles, candidates, selected, picked } = props.selection;
 const labels = {
   user: "用户",
   assistant: "助手",
@@ -172,27 +183,56 @@ function selectAll() {
     roles.value = [...EXPORT_MESSAGE_ROLES];
   if (!props.pipeline) picked.value = undefined;
 }
-function setRange(value: number | number[]) {
-  if (Array.isArray(value)) props.selection.selectRange(value);
+// 拖动时给滑块回传实时值，松手后再触发后台导出预览或长图排版。
+const draft = ref<[number, number]>();
+const range = computed(() => draft.value ?? props.selection.range.value);
+const draftIds = computed(
+  () => draft.value && props.selection.rangeIds(draft.value)
+);
+const selectedCount = computed(
+  () => draftIds.value?.size ?? selected.value.length
+);
+function isChecked(id: string) {
+  return (draftIds.value ?? picked.value)?.has(id) ?? true;
 }
+function followHandle([start, end]: number[]) {
+  if (!expanded.value || search.value.trim()) return;
+  const [previousStart, previousEnd] = range.value;
+  if (start !== previousStart) scrollTo(Math.max(0, start - 2));
+  else if (end !== previousEnd) scrollTo(Math.max(0, end - 5));
+}
+function previewRange(value: number | number[]) {
+  if (!Array.isArray(value)) return;
+  followHandle(value);
+  draft.value = [value[0], value[1]];
+}
+function setRange(value: number | number[]) {
+  if (!Array.isArray(value)) return;
+  followHandle(value);
+  draft.value = undefined;
+  props.selection.selectRange(value);
+}
+watch(candidates, () => {
+  draft.value = undefined;
+});
 const skipped = computed(() =>
-  selected.value.length
-    ? range.value[1] - range.value[0] + 1 - selected.value.length
+  selectedCount.value
+    ? range.value[1] - range.value[0] + 1 - selectedCount.value
     : 0
 );
 const expanded = ref(false);
 const search = ref("");
 function summary(m: ChatMessageNode) {
-  return (
+  const names = (m.metadata?.toolCallsRequested ?? toolCalls(m))
+    .map((call) => call.toolName)
+    .join("、");
+  const content =
     getMessageText(m).trim() ||
     m.attachments?.map((a) => a.name).join("、") ||
-    (getMessageReasoning(m)
-      ? "思考内容"
-      : m.metadata?.error ||
-        m.metadata?.toolCallsRequested
-          ?.map((call) => call.toolName)
-          .join("、") ||
-        (m.role === "tool" ? "工具结果" : "空消息"))
+    (getMessageReasoning(m) ? "思考内容" : m.metadata?.error);
+  return (
+    [names, content].filter(Boolean).join(" · ") ||
+    (m.role === "tool" ? "工具结果" : "空消息")
   );
 }
 const matches = computed(() => {
@@ -239,6 +279,7 @@ watch([expanded, candidates, search], async () => {
   border-radius: 0;
 }
 .picker-heading,
+.search-row,
 .filters,
 .interval,
 .shortcuts,
@@ -276,6 +317,7 @@ button {
 }
 .action {
   font-size: 12px;
+  white-space: nowrap;
   gap: 4px;
   padding: 3px;
   border-radius: 4px;

@@ -185,11 +185,7 @@ const emit = defineEmits<Emits>();
 /** 转发到父级: 关闭导出弹窗, 让父级打开截图分享弹窗 */
 const handleShareScreenshot = () => {
   localVisible.value = false;
-  emit("screenshot", {
-    messages: selection.messages.value,
-    roles: [...selection.roles.value],
-    ids: selection.selected.value.map((m) => m.id),
-  });
+  emit("screenshot", selection.snapshot());
 };
 
 const { currentAgentId } = useLlmChatUiState();

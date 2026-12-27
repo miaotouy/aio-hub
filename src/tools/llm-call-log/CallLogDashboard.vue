@@ -18,6 +18,11 @@ const emit = defineEmits<{
   time: [from: number, to: number];
   group: [key: "toolId" | "modelId" | "profileId", id: string];
 }>();
+const distributions = [
+  { kind: "tools", filter: "toolId", title: "来源分布" },
+  { kind: "models", filter: "modelId", title: "请求模型分布" },
+  { kind: "channels", filter: "profileId", title: "实际渠道分布" },
+] as const;
 const volume = computed(
   () =>
     props.stats &&
@@ -91,7 +96,7 @@ const completed = computed(
         </button>
       </div>
     </section>
-    <section class="pair" aria-label="趋势">
+    <section class="panel-grid" aria-label="趋势">
       <article class="panel">
         <div class="panel-head">
           <h2>调用趋势</h2>
@@ -123,32 +128,40 @@ const completed = computed(
         </div>
       </article>
     </section>
-    <section class="pair" aria-label="调用分组">
+    <section class="panel-grid" aria-label="调用分组">
       <article
-        v-for="kind in ['tools', 'models'] as const"
+        v-for="{ kind, filter, title } in distributions"
         :key="kind"
         class="panel"
       >
         <div class="panel-head">
-          <h2>{{ kind === "tools" ? "来源分布" : "请求模型分布" }}</h2>
-          <small>按调用次数</small>
+          <h2>{{ title }}</h2>
+          <small>{{ kind === "channels" ? "按尝试次数" : "按调用次数" }}</small>
         </div>
         <div v-if="stats?.[kind].length" class="groups">
           <button
             v-for="group in stats[kind]"
             :key="group.id"
-            @click="
-              emit('group', kind === 'tools' ? 'toolId' : 'modelId', group.id)
-            "
+            @click="emit('group', filter, group.id)"
           >
-            <span :title="group.id">{{
-              kind === "tools" ? toolLabel(group.id) : (group.label ?? group.id)
-            }}</span
+            <span
+              :title="
+                kind === 'tools'
+                  ? toolLabel(group.id)
+                  : (group.label ?? group.id)
+              "
+              >{{
+                kind === "tools"
+                  ? toolLabel(group.id)
+                  : (group.label ?? group.id)
+              }}</span
             ><b>{{ number(group.count) }}</b
             ><i :style="{ width: ratio(group.count, stats[kind][0].count) }" />
           </button>
         </div>
-        <p v-else class="quiet">暂无分组数据</p>
+        <p v-else class="quiet">
+          {{ kind === "channels" ? "暂无渠道尝试" : "暂无分组数据" }}
+        </p>
       </article>
     </section>
     <section class="panel cache" aria-label="缓存覆盖">
@@ -287,7 +300,7 @@ const completed = computed(
   font-size: 14px;
   font-weight: 650;
 }
-.pair {
+.panel-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 12px;
@@ -385,6 +398,8 @@ const completed = computed(
 }
 .groups {
   display: grid;
+  max-height: 320px;
+  overflow-y: auto;
   gap: 7px;
 }
 .groups button {

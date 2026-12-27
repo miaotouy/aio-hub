@@ -16,6 +16,9 @@ import type { MethodMetadata } from "@/services/types";
 import type { ParsedToolRequest, ToolExecutionResult } from "./types";
 
 export interface ToolDefinitionInput {
+  factoryId?: string;
+  /** Approved local sub-agent summaries for native ask only. */
+  nativeDelegates?: { id: string; name: string; description: string }[];
   toolId: string;
   toolName: string;
   toolDescription?: string;

@@ -577,6 +577,7 @@ export function createProcessTool(
         completionBound: true,
         metadata: {
           name: sessionShellMethod,
+          nativeDirectory: { group: "shell_session", delivery: "deferred" },
           displayName: "会话 Shell",
           agentCallable: true,
           approval: "always",

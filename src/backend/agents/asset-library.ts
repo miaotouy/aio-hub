@@ -139,6 +139,14 @@ async function queryAssets(
   let group = args.group === undefined ? undefined : text(args.group, "group");
   const name =
     args.name === undefined ? "" : text(args.name, "name").toLowerCase();
+  if (
+    args.names !== undefined &&
+    (!Array.isArray(args.names) || !args.names.length)
+  )
+    invalid("names 请传入至少一个完整素材名");
+  const names = Array.isArray(args.names)
+    ? new Set(args.names.map((value) => text(value, "names")))
+    : undefined;
   const description =
     args.description === undefined
       ? ""
@@ -197,6 +205,7 @@ async function queryAssets(
     groups.add(current);
     if (group && current !== group) return false;
     return (
+      (!names || names.has(asset.id)) &&
       asset.id.toLowerCase().includes(name) &&
       (asset.description ?? "").toLowerCase().includes(description)
     );
@@ -816,6 +825,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         name,
         displayName,
         description: summary,
+        nativeDirectory: {
+          group: "assets",
+          keywords: ["素材管理", "整理素材分组", "图库"],
+        },
         agentCallable: true,
         parameters,
         returnType: "object",
@@ -987,6 +1000,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "restore_assets",
+          nativeDirectory: {
+            group: "assets",
+            keywords: ["素材管理", "整理素材分组", "图库"],
+          },
           displayName: "恢复已删除素材",
           description:
             "按删除或换图回执的批次恢复，传 item_ids 只恢复指定项，省略时恢复剩余整批。",
@@ -1033,6 +1050,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         kind: "query",
         metadata: {
           name: "query_assets",
+          nativeDirectory: {
+            group: "assets",
+            keywords: ["素材管理", "整理素材分组", "图库"],
+          },
           displayName: "查询素材",
           agentCallable: true,
           description:
@@ -1044,6 +1065,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
               "仅筛选某组时填分组 ID，未分组用 default。列出所有分组时省略此参数"
             ),
             field("name", "名称包含的文字"),
+            field("names", "已知多个完整名称时精确匹配", false, "string[]"),
             field("description", "描述包含的文字"),
             field("offset", "起始位置，默认 0", false, "number"),
             field("limit", "每页 1–100 条，默认 20", false, "number"),
@@ -1057,6 +1079,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "create_asset_group",
+          nativeDirectory: {
+            group: "assets",
+            keywords: ["素材管理", "整理素材分组", "图库"],
+          },
           displayName: "创建素材分组",
           agentCallable: true,
           description:
@@ -1081,6 +1107,10 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         completionBound: true,
         metadata: {
           name: "collect_asset",
+          nativeDirectory: {
+            group: "assets",
+            keywords: ["素材管理", "整理素材分组", "图库"],
+          },
           displayName: "收藏图片到素材库",
           agentCallable: true,
           description:

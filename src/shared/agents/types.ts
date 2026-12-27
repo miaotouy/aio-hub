@@ -160,6 +160,8 @@ export interface ToolCallConfig {
   formatMode?: import("../chat/tool-delivery").ChatToolFormatMode;
   /** Share a search vocabulary across enabled native methods. */
   semanticSearch?: boolean;
+  /** Allow isolated scripts to coordinate already delivered native functions. */
+  nativeOrchestration?: boolean;
   enabled: boolean;
   skillAccess?: import("../skills/agent-access").AgentSkillAccess;
   /**
@@ -174,6 +176,8 @@ export interface ToolCallConfig {
   toolToggles: Record<string, boolean>;
   /** 方法启用状态 (key: toolId_methodName) */
   methodToggles?: Record<string, boolean>;
+  /** Native delivery preferences only. Authorization stays with methodToggles. */
+  methodDelivery?: Record<string, "always" | "deferred">;
   /** 允许自动批准的工具列表 */
   autoApproveTools: Record<string, boolean>;
   /** 方法自动批准状态 (key: toolId_methodName) */
@@ -333,6 +337,16 @@ export function createNewAgentToolConfig(): ToolCallConfig {
   return {
     ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
     toolSettings: { "agent-assets": { allLibraries: true } },
+    // Defaults for new roles only. Saved roles keep their delivery choices.
+    methodDelivery: {
+      "agent-assets_create_asset_group": "deferred",
+      "agent-assets_update_asset_group": "deferred",
+      "agent-assets_delete_asset_group": "deferred",
+      "agent-assets_delete_assets": "deferred",
+      "agent-assets_restore_assets": "deferred",
+      "sub-agent_list_available_agents": "deferred",
+      comfyui_publish_workflow: "deferred",
+    },
     formatMode: "auto",
     autoInjectIfMacroMissing: true,
   };

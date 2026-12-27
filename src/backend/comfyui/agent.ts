@@ -375,6 +375,14 @@ export function workflowMethods(
     ([name, [displayName, description, parameters]]) => ({
       metadata: {
         name,
+        nativeDirectory: {
+          group: "workflows",
+          delivery:
+            name === "list_workflows" || name === "get_workflow_parameters"
+              ? "deferred"
+              : "always",
+          keywords: ["工作流", "ComfyUI"],
+        },
         displayName,
         description,
         parameters,

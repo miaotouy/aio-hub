@@ -31,7 +31,13 @@ export interface SearchBinding {
   scope?: string;
   hint: string;
 }
+export interface NativeDirectoryEntry {
+  group: string;
+  delivery?: "always" | "deferred";
+  keywords?: string[];
+}
 export interface ToolMethodDescriptor {
+  nativeDirectory?: NativeDirectoryEntry;
   searchBinding?: SearchBinding;
   name: string;
   displayName?: string;

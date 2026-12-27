@@ -272,6 +272,10 @@ export function createAgentManagementTool(ports: Ports): ToolService {
     ...(query ? { kind: "query" as const } : { completionBound: true }),
     metadata: {
       name,
+      nativeDirectory: {
+        group: "agent-manager",
+        keywords: ["智能体", "角色卡", "人设", "制作角色"],
+      },
       displayName,
       description,
       parameters,

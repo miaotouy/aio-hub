@@ -603,6 +603,14 @@ it("queries a selected short code using only the current grants and returns usab
       items: [{ ref }],
     },
   });
+  expect(
+    await run("query_assets", {
+      library: shortId,
+      names: ["开心", "疑", "隐藏"],
+    })
+  ).toMatchObject({
+    result: { total: 1, items: [{ ref }] },
+  });
   expect(resolveOwnedAssetRef(ref, viewer, [savedSource])?.owner.id).toBe(
     source.id
   );

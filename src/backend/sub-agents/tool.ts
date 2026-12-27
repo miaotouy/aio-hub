@@ -87,6 +87,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
       {
         metadata: {
           name: "get_task_status",
+          nativeDirectory: { group: "tasks", delivery: "deferred" },
           displayName: "查询子任务状态",
           agentCallable: true,
           parameters: [
@@ -117,6 +118,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
       {
         metadata: {
           name: "get_task_activity",
+          nativeDirectory: { group: "tasks", delivery: "deferred" },
           displayName: "查询子任务活动",
           agentCallable: true,
           parameters: [task, { name: "limit", type: "number" }],
@@ -140,6 +142,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
         timeoutPolicy: "domain" as const,
         metadata: {
           name: "send_task_message",
+          nativeDirectory: { group: "tasks", delivery: "deferred" },
           displayName: "追加指导",
           description:
             "内置子智能体等当前轮次完成后保存指导，下次 ask 使用。外部执行者把消息加入下轮队列并返回新任务句柄。",
@@ -180,6 +183,7 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
       {
         metadata: {
           name: "cancel_task",
+          nativeDirectory: { group: "tasks", delivery: "deferred" },
           displayName: "取消子任务",
           agentCallable: true,
           parameters: [task, { name: "reason", type: "string" }],

@@ -527,6 +527,7 @@ function buildMethods(
       kind: "query",
       metadata: {
         name: "list_models",
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询可用模型",
         description: "列出各类型的模型、渠道和默认项。",
         agentCallable: true,
@@ -539,6 +540,7 @@ function buildMethods(
       kind: "query",
       metadata: {
         name: "get_model_parameters",
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询模型参数",
         description:
           "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
@@ -728,6 +730,7 @@ function buildMethods(
     {
       metadata: {
         name: MEDIA_TASK_STATUS,
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询生成任务",
         description:
           "查当前会话本角色的进度、资产 ID、路径和导出结果。指定任务 ID 取回成品，省略 ID 列最近 20 项。",

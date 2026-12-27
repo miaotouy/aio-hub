@@ -23,6 +23,8 @@ import type { ToolCallConfig } from "../../shared/agents/types";
 import { stringifyToolResult } from "../../utils/toolResult";
 
 export interface ExecutorOptions {
+  /** Only native composition needs the unformatted JSON of each child. */
+  captureResult?: boolean;
   config: ToolCallConfig;
   agent?: ToolContext["agent"];
   /** Explicit user action in the tool tester; chat always supplies a saved Agent. */
@@ -98,7 +100,7 @@ function present(
   task: ToolTaskSnapshot,
   request: ParsedToolRequest,
   started: number,
-  caller: ExecutorOptions["caller"]
+  { caller, captureResult }: ExecutorOptions
 ): ToolExecutionResult {
   const output =
     caller !== "user" &&
@@ -156,6 +158,7 @@ function present(
     toolName: request.toolName,
     status: failed ? "error" : "success",
     result: output?.text ?? stringifyToolResult(value),
+    ...(captureResult ? { structuredResult: value } : {}),
     durationMs: Date.now() - started,
     ...(localMedia?.length ? { localMedia } : {}),
     metadata: {
@@ -273,7 +276,7 @@ async function executeSingle(
           }
         : {}),
     });
-    const result = present(task, request, started, options.caller);
+    const result = present(task, request, started, options);
     options.onStatusChange?.(
       request.requestId,
       result.status === "success" ? "completed" : "error",

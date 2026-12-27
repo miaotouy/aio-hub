@@ -154,13 +154,15 @@ beforeEach(() => {
     timestamp: 1,
   });
 });
-it("clears only the captured submitted draft after acceptance and waits for backend observation without writing generated trees", async () => {
+it("clears the captured draft on acceptance even while session sync is pending and waits for backend observation", async () => {
   const f = fixture(),
     accepted = deferred<ChatGenerationReceipt>(),
+    synced = deferred<void>(),
     finished = deferred<ChatGenerationSnapshot>();
   f.client.submit.mockReturnValueOnce(accepted.promise);
   f.observer.watch.mockReturnValue(finished.promise);
   f.storage.applyRuntimeSession.mockImplementationOnce(async () => {
+    await synced.promise;
     f.detail.nodes.answer = f.node("answer", "user", "assistant");
     return true;
   });
@@ -178,8 +180,9 @@ it("clears only the captured submitted draft after acceptance and waits for back
   await vi.waitFor(() =>
     expect(draft.clearSubmittedDraft).toHaveBeenCalledWith("session", original)
   );
+  synced.resolve();
+  await vi.waitFor(() => expect(draft.flushDrafts).toHaveBeenCalledOnce());
   expect(f.storage.persistSession).toHaveBeenCalledTimes(1);
-  expect(draft.flushDrafts).toHaveBeenCalledOnce();
   finished.resolve(completed);
   await sending;
   expect(f.detail.activeLeafId).toBe("answer");

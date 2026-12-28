@@ -45,6 +45,7 @@
           @update:model-value="updateForm"
           :profile-id="editor.draft.id"
           :initial-section="initialSection"
+          :autofocus-description="!initialSection"
           embedded-header
         />
       </div>

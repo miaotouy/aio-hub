@@ -32,6 +32,61 @@ vi.mock("@/platform/native/fs", async (load) => ({
   stat: vi.fn(),
 }));
 
+it("returns focus and the selected text to the description after editing or resizing", async () => {
+  const wrapper = shallowMount(UserProfileForm, {
+    attachTo: document.body,
+    props: {
+      modelValue: {
+        ...createDefaultUserProfileConfig(),
+        content: "first second",
+      },
+    },
+    global: {
+      plugins: [ElementPlus],
+      renderStubDefaultSlot: true,
+      stubs: {
+        ElInput: false,
+        ElButton: false,
+        ElTabs: { template: "<div><slot /></div>" },
+        ElTabPane: { template: "<div><slot /></div>" },
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    const field = wrapper.get<HTMLTextAreaElement>(
+      ".description textarea"
+    ).element;
+    const [preview, expand] = wrapper.findAll<HTMLButtonElement>(
+      ".description-toolbar button"
+    );
+    expect(
+      wrapper.get<HTMLLabelElement>(".description-toolbar label").element
+        .control
+    ).toBe(field);
+    expect(field.autofocus).toBe(false);
+    field.focus();
+    field.setSelectionRange(1, 4);
+    async function click(button: typeof preview) {
+      button.element.focus();
+      await button.trigger("click");
+      await nextTick();
+    }
+    await click(preview);
+    expect(document.activeElement).not.toBe(field);
+    await click(expand);
+    expect(document.activeElement).not.toBe(field);
+    for (const button of [preview, expand, expand]) {
+      await click(button);
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
+    }
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it("keeps draft edits across tabs and resolves a draft portrait by entry after a library update", async () => {
   const oldImage = {
     entryId: "art",

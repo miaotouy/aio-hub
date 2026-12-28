@@ -31,13 +31,13 @@
 
 ### 2.2 左侧 `.agent-model-info`（智能体 + 模型）
 
-- **智能体切换与编辑**：点击头像打开 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue)，可切换智能体，也可从菜单进入当前智能体的编辑器。
+- **智能体切换与编辑**：轻触或点击头像、名称直接编辑。两个身份按钮共用 [`useIdentityTrigger`](../../components/useIdentityTrigger.ts)，右键、触摸长按或键盘 ↓ / Shift+F10 打开锚定按钮的菜单。智能体菜单的「切换智能体」打开 [`QuickAgentSwitch`](../../../agent-manager/components/selectors/QuickAgentSwitch.vue)，「另开会话」复用 `beginNewSession`。
 - **模型点击**：触发 context 中的 [`handleSelectModel`](../../composables/useChatAreaContext.ts) → `useModelSelectDialog().open()` 弹出**全局模型选择器**，由 `@/composables/useModelSelectDialog` 提供独立 Dialog。选择后通过 `useChatParameterActions.updateAgent` 等待后台接受，并更新上游 Agent 投影；分离组件使用同一参数客户端代理。
 - **模型失效降级**: 当 `currentModel` 找不到时（profile 被删 / model id 改了），显示 `AlertCircle` 警告图标 + "未选择模型"占位文案 + 黄色虚线边框（`.model-info.model-invalid` 样式 [`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)），点击同样进入模型选择器但提示"模型未选择或已失效，点击重新选择"。
 
 ### 2.3 用户档案与右侧操作区
 
-- **用户档案点击**: 触发 context 中的 [`handleEditUserProfile`](../../composables/useChatAreaContext.ts) → 打开 [`EditUserProfileDialog`](../../../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)（[`ChatArea.vue`](../../components/ChatArea.vue)），显示的是 `getEffectiveProfile(agent.userProfileId)` 计算出的"智能体绑定优先于全局默认"的生效档案。
+- **用户档案点击**: 触发 context 中的 [`handleEditUserProfile`](../../composables/useChatAreaContext.ts) → 打开 [`EditUserProfileDialog`](../../../user-profile-manager/components/user-profile/EditUserProfileDialog.vue)（[`ChatArea.vue`](../../components/ChatArea.vue)），显示的是 `getEffectiveProfile(agent.userProfileId)` 计算出的"智能体绑定优先于全局默认"的生效档案。右键或长按打开 [`ChatProfileMenu`](../../components/ChatProfileMenu.vue)，可直接进「我的资产」。绑定与跟随全局通过 `useChatParameterActions.updateAgent` 修改该智能体的 `userProfileId`；全局选择单独走 `selectGlobalProfile`。
 - **视图切换器 (`ViewModeSwitcher`) 的持久化字段**: 状态字段为 [`LlmChatUiState.viewMode: "linear" | "force-graph"`](../../composables/ui/useLlmChatUiState.ts)，持久化到 `{appConfigDir}/llm-chat/ui-state.json`，由 [`createConfigManager`](../../../../utils/configManager.ts) 管理，**防抖 300ms** 自动保存（[`useLlmChatUiState.ts`](../../composables/ui/useLlmChatUiState.ts)），与侧边栏宽度、功能区宽度和展开状态、参数面板折叠态等 UI 偏好共用同一份 JSON。`viewMode === "linear"` 时渲染 `MessageList`，`"force-graph"` 时渲染 `FlowTreeGraph`。
 - **设置按钮**: 打开 [`ChatSettingsDialog`](../../components/settings/ChatSettingsDialog.vue) 全局聊天设置弹窗（[`ChatArea.vue`](../../components/ChatArea.vue)）。
 - **功能区**：打开右侧功能区，从起始页选择「后台任务」可查看列表并进入任务中心。输入框工具栏提供「搜索聊天记录」和「Agent 参数」；搜索也可通过 `Ctrl+F` 开关。

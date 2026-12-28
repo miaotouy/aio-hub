@@ -55,7 +55,8 @@ export interface ChatAreaContext {
     options?: { silent?: boolean; agentId?: string }
   ) => Promise<void>;
   handleQuickSwitchAgent: (agentId: string) => Promise<void>;
-  handleEditUserProfile: () => void;
+  profileSection: Ref<"assets" | undefined>;
+  handleEditUserProfile: (section?: "assets") => void;
 }
 
 const CHAT_AREA_CONTEXT_KEY = Symbol("ChatAreaContext");
@@ -190,11 +191,13 @@ export function provideChatAreaContext(options: {
     }
   };
 
-  const handleEditUserProfile = () => {
+  const profileSection = ref<"assets">();
+  const handleEditUserProfile = (section?: "assets") => {
     if (effectiveUserProfile.value) {
       logger.info("打开用户档案编辑对话框", {
         profileId: effectiveUserProfile.value.id,
       });
+      profileSection.value = section;
       showEditProfileDialog.value = true;
     } else {
       logger.warn("无法编辑用户档案：未找到有效的用户档案");
@@ -230,6 +233,7 @@ export function provideChatAreaContext(options: {
     showEditAgentDialog,
     initialEditLocation,
     showEditProfileDialog,
+    profileSection,
     showQuickActionManager,
     showChatSettings,
     showSearchPanel,

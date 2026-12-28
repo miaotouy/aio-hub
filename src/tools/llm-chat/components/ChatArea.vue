@@ -174,6 +174,7 @@ const {
   showEditAgentDialog,
   initialEditLocation,
   showEditProfileDialog,
+  profileSection,
   showQuickActionManager,
   showChatSettings,
   showSearchPanel,
@@ -607,6 +608,7 @@ defineExpose({
     <!-- 编辑用户档案对话框 -->
     <EditUserProfileDialog
       :visible="showEditProfileDialog"
+      :initial-section="profileSection"
       :profile="effectiveUserProfile || null"
       @update:visible="showEditProfileDialog = $event"
     />

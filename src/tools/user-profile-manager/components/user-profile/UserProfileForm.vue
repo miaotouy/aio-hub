@@ -107,13 +107,13 @@
           </aside>
           <section class="description">
             <div class="description-toolbar">
-              <strong>身份描述</strong>
+              <label :for="preview ? undefined : descriptionId">身份描述</label>
               <el-button
                 text
                 size="small"
                 :icon="preview ? Pencil : Eye"
                 :aria-pressed="preview"
-                @click="preview = !preview"
+                @click="toggleDescription('preview')"
                 >{{ preview ? "编辑" : "预览" }}</el-button
               >
               <el-button
@@ -122,11 +122,14 @@
                 :icon="expanded ? Shrink : Expand"
                 :aria-label="expanded ? '还原编辑区' : '展开编辑区'"
                 :title="expanded ? '还原编辑区' : '展开编辑区'"
-                @click="expanded = !expanded"
+                @click="toggleDescription('expanded')"
               />
             </div>
             <el-input
               v-show="!preview"
+              :id="descriptionId"
+              ref="descriptionInput"
+              :autofocus="autofocusDescription"
               class="description-input"
               aria-label="身份描述"
               :model-value="formData.content"
@@ -278,6 +281,8 @@ import {
 import {
   computed,
   defineAsyncComponent,
+  nextTick,
+  useId,
   onMounted,
   onScopeDispose,
   ref,
@@ -290,6 +295,7 @@ import {
   listenImageLibraryChanges,
   type Material,
 } from "@/services/imageLibrary";
+import type { InputInstance } from "element-plus";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useImageViewer } from "@/composables/useImageViewer";
 import { invoke, getBasename } from "@/platform";
@@ -318,6 +324,7 @@ const props = withDefaults(
     modelValue: FormData;
     profileId?: string;
     descriptionRows?: number;
+    autofocusDescription?: boolean;
     embeddedHeader?: boolean;
     initialSection?: Section;
     saveState?: string;
@@ -337,6 +344,15 @@ const tab = ref<Section>(props.initialSection);
 const formData = computed(() => props.modelValue);
 const expanded = ref(false);
 const preview = ref(false);
+const descriptionId = useId();
+const descriptionInput = ref<InputInstance>();
+async function toggleDescription(action: "preview" | "expanded") {
+  if (action === "preview") preview.value = !preview.value;
+  else expanded.value = !expanded.value;
+  if (preview.value) return;
+  await nextTick();
+  descriptionInput.value?.focus();
+}
 const previewText = computed(() =>
   (formData.value.content || "").replace(
     /\{\{user\}\}/gi,
@@ -752,7 +768,7 @@ async function saveCroppedAvatar(blob: Blob, crop: ProfileAvatarCrop) {
   font-size: 14px;
 }
 .portrait-heading span,
-.description-toolbar strong {
+.description-toolbar label {
   margin-right: auto;
 }
 .portrait .el-button,
@@ -796,7 +812,10 @@ async function saveCroppedAvatar(blob: Blob, crop: ProfileAvatarCrop) {
   gap: 12px;
   min-height: 230px;
 }
-.description-toolbar strong {
+.description-toolbar label[for] {
+  cursor: text;
+}
+.description-toolbar label {
   font-size: 16px;
   font-weight: 600;
 }

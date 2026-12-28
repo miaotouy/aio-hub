@@ -24,7 +24,7 @@ export default {
     group(
       "editor",
       "智能体编辑器",
-      "在「智能体大厅 → 模板库」点击「使用此模板」或「从空白创建」，也可点击已有卡片的「编辑」；在「LLM 对话」点击顶栏智能体头像或名称，再点「编辑当前」。",
+      "在「智能体大厅 → 模板库」点击「使用此模板」或「从空白创建」，也可点击已有卡片的「编辑」；在「LLM 对话」点击顶栏智能体头像或名称即可编辑。",
       [editing, identity, model, skills, knowledge, tools, extensions],
       {
         kind: "workspace",

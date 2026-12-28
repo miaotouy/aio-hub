@@ -16,7 +16,15 @@
 
 <script setup lang="ts">
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
-import { computed, inject, nextTick, ref, shallowRef } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  inject,
+  nextTick,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
 import {
   ElTooltip,
   ElIcon,
@@ -28,8 +36,12 @@ import {
   Check,
   UserRoundPlus,
   AlertCircle,
-  ChevronDown,
+  UsersRound,
+  MessageCirclePlus,
 } from "lucide-vue-next";
+import { useIdentityTrigger } from "./useIdentityTrigger";
+import ChatProfileMenu from "./ChatProfileMenu.vue";
+import { useLlmChatStore } from "../stores/llmChatStore";
 import CreateUserProfileDialog from "@/tools/user-profile-manager/components/user-profile/CreateUserProfileDialog.vue";
 import { useChatTopbarLayout } from "../composables/ui/useChatAreaLayout";
 import ComponentHeader from "@/components/ComponentHeader.vue";
@@ -86,6 +98,8 @@ const {
   agentAvatarSrc,
   userProfileAvatarSrc,
   sortedAgents,
+  showEditAgentDialog,
+  showEditProfileDialog,
   showChatSettings,
   handleEditAgent,
   handleSelectModel,
@@ -93,6 +107,12 @@ const {
   handleEditUserProfile,
 } = context;
 
+const chat = useLlmChatStore();
+const ProfileManagerDialog = defineAsyncComponent(
+  () =>
+    import("@/tools/user-profile-manager/components/UserProfileManagerDialog.vue")
+);
+const managingProfiles = ref(false);
 const creatingProfile = ref(false);
 const profileSource = computed(() =>
   effectiveUserProfile.value?.id === currentAgent.value?.userProfileId
@@ -106,7 +126,7 @@ const agentSwitchPosition = ref({ x: 0, y: 0 });
 
 const { updates: presetUpdates } = useAgentPresetUpdates();
 const agentActions = ref<InstanceType<typeof ChatAgentActionDialogs>>();
-const agentMenu = ref<DropdownInstance>();
+const menu = ref<DropdownInstance>();
 const { selectAppearance } = useChatParameterActions();
 const errors = createModuleErrorHandler("ChatAreaHeader");
 const appearances = computed(() => {
@@ -116,10 +136,30 @@ const appearances = computed(() => {
     : [];
 });
 async function menuAction(
-  command: AgentManagementAction | "edit-appearance" | { profileId: string }
+  command:
+    | AgentManagementAction
+    | "pick"
+    | "new-chat"
+    | "edit-appearance"
+    | { profileId: string }
 ) {
   const agent = currentAgent.value;
   if (!agent) return;
+  if (command === "pick") {
+    const rect = agentInfoRef.value?.getBoundingClientRect();
+    if (!rect) return;
+    agentSwitchPosition.value = { x: rect.left, y: rect.bottom + 8 };
+    isAgentSwitchVisible.value = true;
+    return;
+  }
+  if (command === "new-chat") {
+    try {
+      await chat.beginNewSession(agent.id);
+    } catch (error) {
+      errors.error(error, "新建会话失败");
+    }
+    return;
+  }
   if (command === "edit-appearance")
     return handleEditAgent({ sectionId: "interaction.appearance" });
   if (typeof command === "string")
@@ -131,35 +171,47 @@ async function menuAction(
     errors.error(error, "切换外观失败");
   }
 }
+type Side = "agent" | "profile";
 const menuTarget = shallowRef<{
-  id: string;
+  side: Side;
   getBoundingClientRect: () => DOMRect;
 }>();
-async function openAgentMenu({ clientX, clientY }: MouseEvent) {
-  if (!currentAgent.value) return;
+function closeMenu() {
+  menuTarget.value = undefined;
+}
+function closePopups() {
+  closeMenu();
+  isAgentSwitchVisible.value = false;
+}
+watch(
+  [() => currentAgent.value?.id, () => effectiveUserProfile.value?.id],
+  closePopups
+);
+async function openMenu(side: Side, button: HTMLElement) {
+  if (!button.isConnected || menuTarget.value?.side === side) return;
   isAgentSwitchVisible.value = false;
   menuTarget.value = {
-    id: currentAgent.value.id,
-    getBoundingClientRect: () => new DOMRect(clientX, clientY, 0, 0),
+    side,
+    getBoundingClientRect: () => button.getBoundingClientRect(),
   };
   await nextTick();
-  agentMenu.value?.handleOpen();
+  menu.value?.handleOpen();
 }
-
-const handleAgentInfoClick = (e: MouseEvent) => {
-  agentMenu.value?.handleClose();
-  const rect = agentInfoRef.value?.getBoundingClientRect();
-  if (rect) {
-    agentSwitchPosition.value = {
-      x: rect.left,
-      y: rect.bottom + 8,
-    };
-  } else {
-    agentSwitchPosition.value = { x: e.clientX, y: e.clientY };
-  }
-
-  isAgentSwitchVisible.value = true;
-};
+const agentTrigger = useIdentityTrigger(
+  () => {
+    closePopups();
+    handleEditAgent();
+  },
+  (button) => openMenu("agent", button)
+);
+const profileTrigger = useIdentityTrigger(
+  () => {
+    closePopups();
+    if (effectiveUserProfile.value) handleEditUserProfile();
+    else creatingProfile.value = true;
+  },
+  (button) => openMenu("profile", button)
+);
 
 const handleAgentSwitchSelect = async (agentId: string) => {
   isAgentSwitchVisible.value = false;
@@ -202,8 +254,11 @@ defineExpose({ headerRef });
       <Teleport :to="target || 'body'" :disabled="!inTitle">
         <el-tooltip
           v-if="currentAgent"
-          content="点击切换智能体，右键管理"
-          :disabled="!!menuTarget || isAgentSwitchVisible"
+          content="点击编辑智能体，右键或长按打开菜单"
+          :trigger-keys="[]"
+          :disabled="
+            !!menuTarget || isAgentSwitchVisible || showEditAgentDialog
+          "
           placement="bottom"
           :show-after="500"
         >
@@ -212,8 +267,12 @@ defineExpose({ headerRef });
             ref="agentInfoRef"
             class="agent-info clickable chat-topbar-agent"
             :data-location="inTitle ? 'title' : 'chat'"
-            @click.capture="handleAgentInfoClick"
-            @contextmenu.prevent.stop="openAgentMenu"
+            aria-haspopup="menu"
+            :aria-expanded="menuTarget?.side === 'agent'"
+            :aria-label="
+              '智能体：' + (currentAgent.displayName || currentAgent.name)
+            "
+            v-on="agentTrigger"
           >
             <Avatar
               class="chat-topbar-agent-avatar"
@@ -226,22 +285,21 @@ defineExpose({ headerRef });
             <span class="agent-name chat-topbar-agent-name">
               {{ currentAgent.displayName || currentAgent.name }}
             </span>
-            <el-icon class="dropdown-icon" :size="12">
-              <ChevronDown />
-            </el-icon>
           </button>
         </el-tooltip>
       </Teleport>
       <ElDropdown
-        v-if="currentAgent && menuTarget?.id === currentAgent.id"
-        ref="agentMenu"
+        v-if="currentAgent && menuTarget?.side === 'agent'"
+        ref="menu"
         virtual-triggering
         :virtual-ref="menuTarget"
-        trigger="contextmenu"
+        :trigger="[]"
+        :trigger-keys="[]"
+        max-height="calc(100vh - 96px)"
         popper-class="chat-menu chat-topbar-agent-menu"
         placement="bottom-start"
         :show-arrow="false"
-        @visible-change="!$event && (menuTarget = undefined)"
+        @visible-change="!$event && closeMenu()"
         @command="menuAction"
       >
         <template #dropdown>
@@ -251,6 +309,13 @@ defineExpose({ headerRef });
             "
             :has-update="presetUpdates.has(currentAgent.id)"
           >
+            <el-dropdown-item command="pick"
+              ><el-icon><UsersRound /></el-icon>切换智能体…</el-dropdown-item
+            >
+            <el-dropdown-item command="new-chat"
+              ><el-icon><MessageCirclePlus /></el-icon
+              >另开会话</el-dropdown-item
+            >
             <el-dropdown-item command="edit-appearance"
               ><el-icon><Palette /></el-icon>编辑聊天外观…</el-dropdown-item
             >
@@ -327,21 +392,41 @@ defineExpose({ headerRef });
         </el-tooltip>
       </Teleport>
       <el-tooltip
-        v-if="effectiveUserProfile"
-        :content="profileSource + ' · 点击编辑用户档案'"
+        :content="
+          (effectiveUserProfile
+            ? profileSource + ' · 点击编辑用户档案'
+            : '点击新建用户档案') + '，右键或长按打开菜单'
+        "
+        :trigger-keys="[]"
+        :disabled="
+          !!menuTarget ||
+          showEditProfileDialog ||
+          creatingProfile ||
+          managingProfiles
+        "
         placement="bottom"
         :show-after="500"
       >
         <button
           type="button"
           class="user-profile-info chat-topbar-profile"
-          :aria-label="profileSource + '：' + effectiveUserProfile.name"
-          @click="handleEditUserProfile"
+          :aria-label="
+            effectiveUserProfile
+              ? profileSource + '：' + effectiveUserProfile.name
+              : '新建用户档案'
+          "
+          aria-haspopup="menu"
+          :aria-expanded="menuTarget?.side === 'profile'"
+          v-on="profileTrigger"
         >
-          <span class="profile-name chat-topbar-profile-name">
-            {{ effectiveUserProfile.displayName || effectiveUserProfile.name }}
-          </span>
+          <UserRoundPlus v-if="!effectiveUserProfile" :size="17" />
+          <span class="profile-name chat-topbar-profile-name">{{
+            effectiveUserProfile?.displayName ||
+            effectiveUserProfile?.name ||
+            "新建档案"
+          }}</span>
           <Avatar
+            v-if="effectiveUserProfile"
             class="chat-topbar-profile-avatar"
             :src="userProfileAvatarSrc || ''"
             :alt="effectiveUserProfile.displayName || effectiveUserProfile.name"
@@ -351,19 +436,30 @@ defineExpose({ headerRef });
           />
         </button>
       </el-tooltip>
-      <button
-        v-else
-        class="user-profile-info chat-topbar-profile"
-        type="button"
-        aria-label="新建用户档案"
-        title="新建用户档案"
-        @click="creatingProfile = true"
+      <ElDropdown
+        v-if="menuTarget?.side === 'profile'"
+        ref="menu"
+        virtual-triggering
+        :virtual-ref="menuTarget"
+        :trigger="[]"
+        :trigger-keys="[]"
+        max-height="calc(100vh - 96px)"
+        popper-class="chat-menu chat-topbar-profile-menu"
+        placement="bottom-end"
+        :show-arrow="false"
+        @visible-change="!$event && closeMenu()"
       >
-        <UserRoundPlus :size="17" /><span
-          class="profile-name chat-topbar-profile-name"
-          >新建档案</span
-        >
-      </button>
+        <template #dropdown>
+          <ChatProfileMenu
+            @create="creatingProfile = true"
+            @manage="managingProfiles = true"
+          />
+        </template>
+      </ElDropdown>
+      <ProfileManagerDialog
+        v-if="managingProfiles"
+        v-model:visible="managingProfiles"
+      />
       <CreateUserProfileDialog
         v-if="creatingProfile"
         v-model:visible="creatingProfile"

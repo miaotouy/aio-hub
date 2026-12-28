@@ -133,11 +133,20 @@ export async function addMaterial(
   name: string,
   bytes: Uint8Array,
   group?: string,
-  options?: Pick<LibraryAddition, "renameOnConflict">
+  options?: Pick<
+    LibraryAddition,
+    "renameOnConflict" | "description" | "preserveEntry"
+  >
 ): Promise<Material> {
   const { entry, ref } = await edit(
     owner,
-    { action: "add", name: await basename(name), group, ...options },
+    {
+      action: "add",
+      // 档案包携带的是图库名称。磁盘文件名由后台生成。
+      name: options?.preserveEntry ? name : await basename(name),
+      group,
+      ...options,
+    },
     new Blob([new Uint8Array(bytes)])
   );
   if (!entry) throw Error("未能取得已收藏图片");

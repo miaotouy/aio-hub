@@ -347,7 +347,7 @@ export class ImageLibraries {
     if (!kind || !imagePattern.test("." + kind.ext))
       fail("请选择支持的图片格式");
     const digest = createHash("sha256").update(bytes).digest("hex");
-    if (command) {
+    if (command && command.preserveEntry !== true) {
       for (const a of assets) {
         if (!cache.has(a.path)) {
           const file = await libraryFile(this.root, id, a.path);
@@ -364,6 +364,8 @@ export class ImageLibraries {
         }
         if (stored.digest === digest) return a;
       }
+    }
+    if (command) {
       ensureGroup(lib, group);
       if (command.renameOnConflict) {
         const used = new Set(

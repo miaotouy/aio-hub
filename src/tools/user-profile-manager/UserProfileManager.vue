@@ -63,6 +63,14 @@
         @add="handleAddClick"
         @toggle="handleToggle"
       >
+        <template #header-actions
+          ><el-button
+            size="small"
+            :loading="transferring"
+            @click="transfer('import')"
+            >导入档案</el-button
+          ></template
+        >
         <template #item="{ profile }">
           <Avatar
             :src="getAvatarSrc(profile) || ''"
@@ -96,6 +104,27 @@
         @delete="handleDelete"
       >
         <template #extra-actions>
+          <el-button
+            size="small"
+            :loading="transferring"
+            :disabled="!!activeConflict || !editForm.name.trim()"
+            @click="transfer('export')"
+            >导出档案</el-button
+          >
+          <el-button
+            size="small"
+            :disabled="
+              transferring ||
+              selectedProfile.enabled === false ||
+              userProfileStore.globalProfileId === editForm.id
+            "
+            @click="makeGlobal"
+            >{{
+              userProfileStore.globalProfileId === editForm.id
+                ? "全局默认"
+                : "设为全局"
+            }}</el-button
+          >
           <el-button
             size="small"
             :disabled="!!activeConflict || !editForm.name.trim()"
@@ -161,6 +190,15 @@ import {
   listMaterials,
   recycleDeletedProfileImages,
 } from "@/services/imageLibrary";
+import { open, save } from "@/platform/native/dialog";
+import { writeFile } from "@/platform/native/fs";
+import { BundleError, parseBundle } from "./utils/profileBundle";
+import { editorCopy } from "@/utils/editorConflict";
+import {
+  readLimited,
+  exportProfile,
+  importProfile,
+} from "./utils/profileTransfer";
 import { ElMessageBox } from "element-plus";
 import { RefreshLeft, FolderOpened } from "@element-plus/icons-vue";
 import { invoke } from "@/platform/native/core";
@@ -286,6 +324,77 @@ function reviewFile(id: string) {
 }
 
 // 新建档案 - 显示创建对话框
+const transferring = ref(false);
+async function makeGlobal() {
+  const id = editForm.value.id;
+  try {
+    await ElMessageBox.confirm(
+      "未单独指定用户的角色将使用「" +
+        (editForm.value.displayName || editForm.value.name) +
+        "」。",
+      "设为全局默认",
+      { lockScroll: false }
+    );
+    await userProfileStore.selectGlobalProfile(id);
+    customMessage.success("全局用户已更新");
+  } catch (e) {
+    if (e !== "cancel" && e !== "close")
+      errorHandler.error(e, "设置失败，请刷新后再试");
+  }
+}
+async function transfer(mode: "import" | "export") {
+  if (transferring.value) return;
+  transferring.value = true;
+  const filters = [{ name: "用户档案包", extensions: ["json"] }];
+  try {
+    if (mode === "import") {
+      const path = await open({ filters, multiple: false });
+      if (typeof path !== "string") return;
+      const pkg = await parseBundle(await readLimited(path));
+      await ElMessageBox.confirm(
+        "「" +
+          (pkg.profile.displayName || pkg.profile.name) +
+          "」 · " +
+          pkg.images.length +
+          " 张图片 · " +
+          pkg.packs.length +
+          " 组表情。新建独立副本，保留当前全局选择。请只导入信任的档案。",
+        "导入用户档案",
+        { confirmButtonText: "新建副本", lockScroll: false }
+      );
+      selectProfile(await importProfile(pkg, userProfileStore));
+      customMessage.success("已导入用户档案");
+    } else {
+      const draft = editorCopy(editForm.value);
+      await ElMessageBox.confirm(
+        "导出「" +
+          (draft.displayName || draft.name) +
+          "」当前草稿的称呼、正文、头像、全部个人图库、立绘与自有表情。文件未加密。历史头像、外部图库、样式、正则、世界书与快捷操作关联留在本机。",
+        "导出用户档案",
+        { confirmButtonText: "选择位置", lockScroll: false }
+      );
+      const path = await save({ filters, defaultPath: "user.profile.json" });
+      if (!path) return;
+      // 固定和选封面单独写入 Store，选完位置再按原档案 ID 取最新回执。
+      const current = userProfileStore.getProfileById(draft.id);
+      if (!current) throw new BundleError("档案已移除，请重新选择");
+      draft.stickerPacks = editorCopy(current.stickerPacks ?? []);
+      await writeFile(path, await exportProfile(draft), { createNew: true });
+      customMessage.success("已导出用户档案");
+    }
+  } catch (e) {
+    if (e !== "cancel" && e !== "close")
+      customMessage.error(
+        e instanceof BundleError
+          ? e.message
+          : mode === "import"
+            ? "导入失败，请检查档案包与图片格式"
+            : "导出失败，请检查图片和路径，使用新文件名"
+      );
+  } finally {
+    transferring.value = false;
+  }
+}
 const handleAddClick = () => {
   showCreateDialog.value = true;
 };

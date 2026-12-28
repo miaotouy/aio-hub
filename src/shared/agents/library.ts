@@ -52,6 +52,8 @@ export interface LibraryAddition {
   group?: string;
   description?: string;
   renameOnConflict?: boolean;
+  /** 档案还原时逐条新建，保留同内容图片各自的引用和分组。 */
+  preserveEntry?: boolean;
 }
 export interface LibraryEdit {
   action:

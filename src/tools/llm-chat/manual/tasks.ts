@@ -27,11 +27,11 @@ export const toolCalling = group(
     action(
       "tools.approval-settings",
       "设置工具审批模式",
-      "在标题栏选择手动、规则自动或不审批。点击工具或方法旁的闪电可预设放行规则。点「执行设置」可调整 AI 审批、迭代和超时。",
+      "在标题栏选择手动、规则自动或不审批。点击工具或方法旁的闪电可预设放行规则。点问号左侧的「执行设置」可调整 JS 工具编排、工具投递、AI 审批、迭代和超时。也可搜「JS」直接定位编排。",
       "手动模式逐次确认，规则自动使用放行规则与角色的 AI 审批配置，不审批会跳过人工与 AI 确认。三档均保留底层拒绝规则。",
       {
         persistence:
-          "快捷面板改动自动保存。编辑器内的角色设置点击「保存修改」，公共审批模型在其独立弹窗保存。",
+          "快捷面板改动自动保存。编辑已有角色时关闭编辑器保存，公共审批模型在独立弹窗保存。",
         sources: [
           `${input}/MiniToolCallingSettings.vue`,
           "src/tools/agent-manager/components/agent-editor/sections/ExecutionSection.vue",

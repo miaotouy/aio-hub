@@ -1,6 +1,6 @@
 # 桌面端计划总览
 
-最近整理：2026-12-27。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
+最近整理：2026-12-28。这里维护仍有开发待办的专项与候选方案。真实宿主、候选安装包、Android 真机和 iOS 的验收统一见[设备待验证清单](./device-validation-pending.md)。桌面版本以[根 package.json](../../package.json)为准，发布流程见[应用内更新指南](../guide/release-updater.md)。
 
 ## 1. 设备验收入口
 
@@ -13,13 +13,14 @@
 | [虚拟渠道](./llm-virtual-channel-investigation.md) | 主备、成员探测、工具自检和媒体回退已接通。后续统一重试预算和异步任务归属。 |
 | [模型元数据](./model-metadata-system-optimization-plan.md) | 共享物化、内置目录更新及桌面来源管理已有实现，继续移动端目录管理。设备验收见集中清单。 |
 | [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 与 Claude Code 已验证 Chat 派工回传。Antigravity 已验证兼容端点首轮与续聊。剩余为商店版 Codex 会话接管、Antigravity 云端模型与 IDE 会话可见性，见[设备验收](./device-validation-pending.md#桌面端)。 |
-| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 本地媒体任务支持先回执再取回。后续核对存量角色的退役工具绑定和媒体权限，处理 VCP 接续。[文件编辑、按需发现与原生工具编排](./agent-tool-surface-cleanup.md#文件编辑按需发现与原生工具编排)待排期。[AIO 内置工具](./agent-tool-surface-cleanup.md#aio-内置工具的常驻目录与入口合并)先试角色级按需目录，再逐项验证入口合并。 |
+| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 本地媒体任务支持先回执再取回。后续核对存量角色的退役工具绑定和媒体权限，处理 VCP 接续。[文件编辑、按需发现与原生工具编排](./agent-tool-surface-cleanup.md#文件编辑按需发现与原生工具编排)已落地。 |
 | [真实渠道项目实测](./desktop-agent-live-projects.md) | 原生改图、后台失败回执和网页局部核读已复验，双来源报告仍需取得 PNG 正式原文并完成交付。 |
 
 ## 3. 产品与平台计划
 
 | 专项 | 当前下一步 |
 | --- | --- |
+| [能力与执行](./agent-abilities-and-execution.md) | 聊天面板直接开关 JS 编排；重排角色编辑器的投递、审批、工具、技能、子智能体与环境感知。 |
 | [用户档案与统一资产库 · 维护](./user-profiles-and-asset-libraries.md) | dev 按现有功能修复同名档案选择、导入绑定、删除关联和跨窗回执问题。 |
 | [输入框上方面板与工具开关](./chat-input-panels-and-tool-settings.md) | 已实施面板自适应、放大还原、工具来源分组、投递预配、三档审批和按需发现。 |
 | [聊天体验候选](./user-profiles-and-asset-libraries.md#聊天体验候选) | [角色库三轮实验](./role-library-experiment.md)已归档。沿用用户档案和 Agent 分工，按需复查找人、跨窗同步、草稿与历史、图片预览和失败重试。 |

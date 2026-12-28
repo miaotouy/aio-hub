@@ -41,7 +41,8 @@
 
 ### 合并 AIO 工具调用与文本说明开关
 
-- 角色只用 `toolCallConfig.enabled` 控制 AIO 工具调用。读取、导入、导出和保存时清理旧工具字段 `autoInjectIfMacroMissing`。旧值为 `false` 的角色启用工具后同样自动补齐说明。保留方法选择、审批配置和 Recall 的独立注入选项。
+- 角色只用 `toolCallConfig.enabled` 控制 AIO 工具调用。读取、导入、导出和保存时清理旧工具字段 `autoInjectIfMacroMissing`。旧值为 `false` 的角色启用工具后同样自动补齐说明。保留方法选择和审批配置。
+- 技能目录随读取权限与绑定生效，思绪按集合的触发条件召回。预设可以指定位置。角色迁移同时清理 `toolCallConfig.skillAccess.autoInject` 和 `recallConfig.autoInjectIfMacroMissing`，保留思绪默认位置。
 - 文本投递和自动回退文本共用一份工具定义与调用格式。工具说明锚点由预设管理，移除或关闭后仍尊重预设选择。普通消息按本轮生效的分组、条件和组合选项判断，已有工具宏、手写 VCP 定义或请求示例时沿用预设。`{{tools::chat-runtime}}` 可单独选择已开启的压缩和回读方法。
 - 隔离 Electron 实例核对了新建角色的投递页与编辑提示词跳转。通过空预设组装本地文本请求，`deepseek-flash` 收到一份协议说明，搜索一次、阅读两次，正确引用两条用户原话。共 4 次请求，5,407 Token。
 

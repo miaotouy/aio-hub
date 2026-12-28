@@ -85,7 +85,7 @@ agents:
 
 需要技能时，在「技能」页绑定已安装技能。配置字段为 `toolCallConfig.skillAccess.bindings`，以技能名称记录 `enabled` 与读取说明的 `autoApprove` 设置。技能读取使用 `skill:system`，脚本执行另有方法开关与审批。工具总开关、工具和方法开关共同影响可用性。
 
-`toolCallConfig.enabled` 控制 AIO 工具调用。文本投递默认补齐工具说明，预设可通过工具说明锚点、工具宏或手写 VCP 定义和示例自行安排。旧字段 `toolCallConfig.autoInjectIfMacroMissing` 随角色保存移除。使用文件工具读取资料时，还需要在文件交互工具中允许访问相应目录。具体入口和审批规则见 [工具调用](../tool-calling/index.md)。
+`toolCallConfig.enabled` 控制 AIO 工具调用。文本投递默认补齐工具说明，预设可通过工具说明锚点、工具宏或手写 VCP 定义和示例自行安排。技能目录按绑定与读取权限生成，思绪按已启用集合的触发条件召回。保存角色时会移除工具和思绪的旧字段 `autoInjectIfMacroMissing` 及 `toolCallConfig.skillAccess.autoInject`。使用文件工具读取资料时，还需要在文件交互工具中允许访问相应目录。具体入口和审批规则见 [工具调用](../tool-calling/index.md)。
 
 ## 调整已有配置
 

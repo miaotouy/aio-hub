@@ -17,16 +17,16 @@
 | 导航顺序 | 首屏操作 | 展开或选中后 |
 | --- | --- | --- |
 | 工具与方法 | AIO 工具调用、来源、搜索、工具及方法开关、放行 | 方法投递、展示方式、说明覆盖、权限、声明预览 |
-| 投递与编排 | 工具投递、JS 工具编排、合并搜索 | VCP 文本的角色转换、保底注入和宏缺失修复 |
+| 投递与编排 | 工具投递、JS 工具编排、合并搜索 | VCP 文本的角色转换 |
 | 审批与限制 | 审批模式、AI 自动审批、全局审批模型入口、迭代与超时 | 策略、阈值、试验、限速起算方式 |
-| 技能 | 已绑定与可选技能、读取说明免审批、自动添加目录 | 共享技能维护、旧授权复核、移除不可用绑定 |
+| 技能 | 已绑定与可选技能、读取说明免审批、目录位置说明 | 共享技能维护、旧授权复核、移除不可用绑定 |
 | 子智能体 | 调用其他角色、允许被调用、主聊天列表可见性 | 接收任务的模型偏好与深度 |
 | 环境感知 | 环境增强、来源列表、默认启用新插件 | 来源详情、失效绑定处理 |
 
 ### 先接导航，再搬控件
 
 - [x] 在 [分区类型](../../src/presentation/agent-editor.ts)、[分区及搜索索引](../../src/tools/agent-manager/components/agent-editor/agentEditConfig.ts)、[页面注册与定位](../../src/tools/agent-manager/components/agent-editor/AgentEditor.vue) 增加 `abilities.delivery`。`abilities.execution` 保留给「审批与限制」。沿用现有编辑器的草稿、撤销与重做、切人和关闭保存。标题与本页主操作同行，收回重复面包屑、二次标题和独占的「工具调用已启用」行占用的高度。
-- [x] `toolDeliveryMode`、`execution.nativeOrchestration`、`execution.semanticSearch` 连同原 `data-setting-id` 移至新页；给角色转换和保底注入补搜索定位。审批模式、`decisionArbitration`、迭代、超时和频率继续在 `abilities.execution`。更新 `open-advanced`、`initialLocation`、页内 `navigateTo` 的调用方。全局审批模型搜索结果仍打开独立弹窗。定位折叠内容时展开对应组并聚焦。
+- [x] `toolDeliveryMode`、`execution.nativeOrchestration`、`execution.semanticSearch` 连同原 `data-setting-id` 移至新页；给角色转换补搜索定位。审批模式、`decisionArbitration`、迭代、超时和频率继续在 `abilities.execution`。更新 `open-advanced`、`initialLocation`、页内 `navigateTo` 的调用方。全局审批模型搜索结果仍打开独立弹窗。定位折叠内容时展开对应组并聚焦。
 - [x] 「工具与方法」页首直接放「投递与编排」「审批与限制」两个链接，替换笼统的「执行设置」。跨页复用同一份草稿，返回时保留原工具、筛选和滚动位置。聊天面板的即时保存与编辑器关闭保存各走原路径；已有编辑草稿时沿用现有冲突处理，避免旧值覆盖快捷开关。
 
 ### 工具与方法

@@ -39,7 +39,8 @@
 - Windows 原生文件/目录选择、另存为和取消优先复用现有 helper，资源管理器文件操作先评估 Shell/UIA 定向方式；操作前阅读 [Windows UI Automation 说明](tests/windows-ui-automation/README.md)中的输入占用边界。通用桌面接管须有明确覆盖缺口。
 - Tauri 单测、真实窗口 E2E、原生文件对话框和 Windows UI Automation 的边界与运行方式见[工具测试指南](docs/guide/tool-testing-guide.md)、[Tauri E2E 说明](tests/tauri-e2e/README.md)和[Windows UI Automation 说明](tests/windows-ui-automation/README.md)。
 - 默认仅运行与当前改动相关的测试用例，保持执行高效。
-- 测试由回归风险和可稳定验证的行为驱动。新增测试需明确其防护的具体回归点；断言应面向目标行为契约，避免机械镜像实现细节。迁移旧测试时以当前目标契约为验证依据。 保存、重试、清理与跨库迁移的历史故障见[回归测试反例](docs/guide/regression-counterexamples.md)。
+- 新增和迁移测试时，先判断它能抓住哪个具体回归。断言面向用户行为或公开契约，允许内部实现重构。保存、重试、清理与跨库迁移的历史故障见[回归测试反例](docs/guide/regression-counterexamples.md)。
+- 验收时也审查相关测试。假设功能已经坏了，现有用例还会全绿吗？重点看跳过的用例、被模拟掉的关键步骤和断言遗漏的结果。按风险选取反例验证，顺手合并重复场景、清理失去用途的测试。取舍见[工具测试指南](docs/guide/tool-testing-guide.md#review-tests)。
 - UI 自动化承担可确定验证的交互状态、数据写入边界和关键可访问性契约。视觉质量、信息层级、响应式布局与交互体验在真实运行态中走查；展示性 UI 通过类型检查、生产构建和界面走查验收。
 
 ### 真实渠道测试与额度使用

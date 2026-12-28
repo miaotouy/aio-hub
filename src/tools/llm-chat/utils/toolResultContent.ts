@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NativeToolExchange } from "@/shared/chat/types/message";
 import { findVcpToolBatch } from "@/utils/vcpToolBatch";
+import { SCRIPT_CALL_OPTIONS } from "@/shared/tool-calling/native-directory";
 
 /** Cheap normalization shared by live output, summaries and completed formatting. */
 export function normalizeToolResult(content: string): string {
@@ -34,7 +35,10 @@ export function previewToolError(reason: unknown): string | undefined {
   if (typeof reason === "string") {
     const text = reason.trim();
     if (!text) return;
-    if (!text.startsWith("{")) return previewToolResult(text);
+    if (!text.startsWith("{")) {
+      const details = text.startsWith("编排停止") ? text.indexOf(SCRIPT_CALL_OPTIONS) : -1;
+      return previewToolResult(details < 0 ? text : text.slice(0, details));
+    }
     try {
       reason = JSON.parse(text);
     } catch {

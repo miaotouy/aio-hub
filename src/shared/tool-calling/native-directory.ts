@@ -9,6 +9,8 @@ import { isNativeToolMethod } from "./native-declarations";
 export const LOAD_TOOLS = "load_tools";
 export const PATCH = "apply_patch";
 export const ORCHESTRATE = "orchestrate";
+/** Keep exact function names in the model receipt and expanded details. */
+export const SCRIPT_CALL_OPTIONS = "\n本轮函数名：";
 export const SCRIPT_LIMITS = {
   calls: 256,
   concurrency: 3,
@@ -76,7 +78,7 @@ export function nativeBatchTools(
   if (
     config?.nativeOrchestration === true &&
     primary.some((tool) =>
-      tool.methods.some((m) => supportsMethodDelivery(tool, m))
+      tool.methods.some((m) => supportsScriptCall(tool, m))
     )
   ) {
     methods.push({
@@ -85,7 +87,7 @@ export function nativeBatchTools(
       agentCallable: true,
       returnType: "object",
       description:
-        "隔离 JS 串联已加载的 AIO 工具。await call('函数名',参数对象) 得到原始 JSON。原样使用工具声明中的完整函数名，或使用唯一的方法短名。无宿主、文件或网络 API。显式 return 最终数据。" +
+        "隔离 JS 仅串联已加载的 AIO 内置工具。VCP 桥接（vcp_ 开头）、外部插件和聊天运行时方法请在脚本外直接调用。await call('函数名',参数对象) 得到原始 JSON。使用完整函数名或唯一的方法短名。无宿主、文件或网络 API。显式 return 最终数据。" +
         `最多 ${SCRIPT_LIMITS.calls} 次子调用，remainingCalls() 查剩余额度。每段计算 ${SCRIPT_LIMITS.computeMs}ms，内存 ${SCRIPT_LIMITS.memoryMiB} MiB，栈 ${SCRIPT_LIMITS.stackKiB} KiB。工具各自计时，审批等待单独处理。`,
       parameters: [
         {
@@ -117,10 +119,7 @@ export function methodDelivery(
   return method.nativeDirectory?.delivery ?? "always";
 }
 
-export function supportsMethodDelivery(
-  tool: ToolDefinitionInput,
-  method: MethodMetadata
-) {
+function isBuiltinMethod(tool: ToolDefinitionInput, method: MethodMetadata) {
   return (
     tool.toolId !== "chat-runtime" &&
     !tool.toolId.startsWith("vcp:") &&
@@ -128,6 +127,15 @@ export function supportsMethodDelivery(
     !tool.factoryId?.startsWith("plugin:") &&
     method.bridgeNative === undefined
   );
+}
+
+export const supportsMethodDelivery = isBuiltinMethod;
+
+export function supportsScriptCall(
+  tool: ToolDefinitionInput,
+  method: MethodMetadata
+) {
+  return isBuiltinMethod(tool, method) && isNativeToolMethod(method);
 }
 
 /** Input contains only the caller's enabled methods. Delivery never grants access. */
@@ -208,7 +216,8 @@ export function nativeDirectory(
         agentCallable: true,
         returnType: "object",
         description:
-          "按组、方法名或具体用途发现工具。候选项用 methods 确认，调用时使用声明中的函数名。" + guide,
+          "按组、方法名或具体用途发现工具。候选项用 methods 确认，调用时使用声明中的函数名。" +
+          guide,
         parameters: [
           { name: "group", type: "string", description: "组名" },
           { name: "groups", type: "string[]", description: "多个组名" },

@@ -32,7 +32,8 @@ import {
   PATCH,
   ORCHESTRATE,
   nativeBatchTools,
-  supportsMethodDelivery,
+  supportsScriptCall,
+  SCRIPT_CALL_OPTIONS,
   nativeDirectory,
 } from "../../../shared/tool-calling/native-directory";
 import {
@@ -120,7 +121,11 @@ export function createNativeToolPlan(
         authorization,
       });
   }
-  const children = new Map<string, string[]>();
+  // Direct-only declarations also participate in short-name disambiguation.
+  const children = new Map<
+    string,
+    { name: string; script: boolean; label: string }[]
+  >();
   if (search.targets.size) {
     declarations.push(
       searchDeclaration(search.targets, adapterId === "openai-responses")
@@ -181,18 +186,21 @@ export function createNativeToolPlan(
         for (const original of route.methods.values())
           routedNames.set(original.name, name);
       } else routedNames.set(method.name, name);
-      if (supportsMethodDelivery(tool, method)) {
-        for (const key of new Set([
-          method.name,
-          tool.toolId + ":" + method.name,
-          name,
-        ])) {
-          const names = children.get(key) ?? [];
-          names.push(name);
-          children.set(key, names);
-        }
-      }
       const label = `${tool.toolName} / ${method.displayName || method.name}`;
+      const candidate = {
+        name,
+        label,
+        script: supportsScriptCall(tool, method),
+      };
+      for (const key of new Set([
+        method.name,
+        tool.toolId + ":" + method.name,
+        name,
+      ])) {
+        const matches = children.get(key) ?? [];
+        matches.push(candidate);
+        children.set(key, matches);
+      }
       targets.set(name, { toolId: tool.toolId, label, method });
       methodSources.push(nativeMethodSource(tool, method, name));
       declarations.push(
@@ -246,14 +254,31 @@ export function createNativeToolPlan(
     },
     loadGroup,
     async bindChild(name, args) {
-      const functions = children.get(name);
-      const fn =
-        name === SEARCH_FUNCTION && search.targets.size
-          ? SEARCH_FUNCTION
-          : functions?.length === 1
-            ? functions[0]
-            : undefined;
-      if (!fn) throw new Error("请使用已加载且唯一的 AIO 方法名：" + name);
+      let fn = SEARCH_FUNCTION;
+      if (name !== SEARCH_FUNCTION || !search.targets.size) {
+        const matches = children.get(name);
+        if (!matches?.length)
+          throw new Error("本轮未声明该方法，请核对已提供的工具或先按需加载。");
+        if (matches.length > 1)
+          throw new Error(
+            "多个工具使用了相同的方法名，请按来源选择完整函数名。" +
+              SCRIPT_CALL_OPTIONS +
+              matches
+                .map(
+                  (m) =>
+                    `${m.label}（${m.script ? "可编排" : "仅脚本外直调"}）${m.name}`
+                )
+                .join("\n")
+          );
+        const [match] = matches;
+        if (!match.script)
+          throw new Error(
+            `${match.label} 仅支持在编排脚本外直接调用，请单独发起原生工具请求。` +
+              SCRIPT_CALL_OPTIONS +
+              match.name
+          );
+        fn = match.name;
+      }
       const [request] = await this.parseCalls([
         {
           id: crypto.randomUUID(),

@@ -137,9 +137,9 @@ const orchestrationPreview = computed(() => {
         }}</span>
       </div>
       <p>
-        模型可用 JavaScript 串联已加载的 AIO
-        方法，每次调用沿用各自的审批规则。首轮或按需加载后有支持编排的方法时，才会提供
-        <code>orchestrate</code>。仅有桥接方法时无法使用。
+        模型可用 JavaScript 串联已加载的 AIO 内置工具，每次调用沿用各自的审批规则。
+        加载可编排的方法后，模型就能使用 <code>orchestrate</code>。
+        VCP 桥接和外部插件由模型在脚本外直接调用。
       </p>
       <div class="option" data-setting-id="execution.semanticSearch">
         <strong>合并搜索</strong>

@@ -83,6 +83,85 @@ async function scriptRequest(code: string) {
   return { plan, request };
 }
 
+it("routes bridge calls outside QuickJS and disambiguates local methods with the same name", async () => {
+  const method = {
+    name: "BilibiliSearch",
+    parameters: [],
+    agentCallable: true,
+    returnType: "object",
+  };
+  const bridge = {
+    toolId: "vcp:BilibiliFetch",
+    toolName: "BilibiliFetch",
+    factoryId: "vcp-bridge",
+    methods: [{ ...method, bridgeNative: { description: "Search" } }],
+  };
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    nativeOrchestration: true,
+  };
+  const mixed = (name: string) =>
+    createNativeToolPlan(
+      "openai-responses",
+      [
+        bridge,
+        { toolId: "local", toolName: "Local", methods: [{ ...method, name }] },
+      ],
+      config
+    );
+  const plan = mixed("lookup");
+  const direct = plan.methodSources!.find(
+    (source) => source.toolId === bridge.toolId
+  )!.name;
+  const dispatch = vi.fn();
+  for (const name of [method.name, direct, bridge.toolId + ":" + method.name]) {
+    const [request] = await plan.parseCalls([
+      {
+        id: "parent",
+        type: "function",
+        function: {
+          name: "orchestrate",
+          arguments: JSON.stringify({
+            code: `return await call("${name}", {})`,
+          }),
+        },
+      },
+    ]);
+    const result = await runNativeBatch(
+      request,
+      plan,
+      dispatch,
+      new AbortController().signal,
+      config
+    );
+    expect(result.status).toBe("error");
+    const suggested = result.result.match(/vcp_[a-zA-Z0-9_-]+/)?.[0];
+    expect(suggested).toBe(direct);
+    expect(
+      await plan.parseCalls([
+        {
+          id: "retry",
+          type: "function",
+          function: { name: suggested!, arguments: "{}" },
+        },
+      ])
+    ).toMatchObject([
+      { toolId: bridge.toolId, methodName: method.name, nativeArgs: {} },
+    ]);
+  }
+  expect(dispatch).not.toHaveBeenCalled();
+  const overlap = mixed(method.name);
+  const local = overlap.methodSources!.find(
+    (source) => source.toolId === "local"
+  )!.name;
+  await expect(overlap.bindChild!(method.name, {})).rejects.toThrow(local);
+  expect(await overlap.bindChild!(local, {})).toMatchObject({
+    toolId: "local",
+    methodName: method.name,
+  });
+});
+
 const batch = '[1,2,3,4,5,6].map(id => call("save", {id}))';
 it.each([
   {

@@ -372,7 +372,9 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 [多文件补丁与工具编排](../../backend/chat/execution/native-batch.ts)由聊天循环拆为独立任务，复用当前会话身份、授权、审批和取消。每步保存原方法、任务号、状态与审批来源。`apply_patch` 逐文件执行，见[文件工具](../aio-file-operator/ARCHITECTURE.md#52-写入与覆盖策略)。
 
-角色开启 `nativeOrchestration` 后可使用 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，通过 `await call(方法名, 参数对象)` 交换 JSON。方法名可直接复制声明中的完整函数名，也可用唯一的短名或 `工具ID:方法名`。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。
+角色开启 `nativeOrchestration` 且当轮已加载可编排的 AIO 内置方法时，原生目录提供 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，通过 `await call(方法名, 参数对象)` 交换 JSON。方法名可用声明中的完整函数名、唯一短名或 `工具ID:方法名`。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。
+
+VCP 桥接、外部插件和聊天运行时方法由模型在脚本外直接发起原生调用。[当轮方法绑定](../../backend/chat/execution/native-tools.ts)也用这些声明判断短名是否重名。误用直调方法时，回执给出当轮原生函数名。短名冲突时，回执按来源列出完整函数名和调用方式，合并搜索仍优先使用已声明的 `search`。模型可核对已派发步骤后继续。
 
 每次最多 256 个子调用，入队时扣减，`remainingCalls()` 返回剩余额度。唯一工作流的自动详情查询也计一次。逐次 `await` 保持顺序，独立请求可用 `Promise.all` 或 `Promise.allSettled`，最多三路并发，有空位即补。脚本内存上限 64 MiB，栈 512 KiB，每段计算限 500 毫秒。工具沿用各自的执行时限，等待审批时暂停工具计时，父任务可随时取消。
 

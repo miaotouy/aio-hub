@@ -5,6 +5,7 @@ import { getCurrentWindow } from "@/platform/native/window";
 import router from "@/router";
 import { useAppInitStore } from "@/stores/appInitStore";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { messageControl, clearShot } from "./message-shot";
 import { ControlDom } from "./dom";
 import { LayoutRecorder } from "./recorder";
 import { redactOutput } from "./redact";
@@ -50,6 +51,8 @@ async function execute(
       viewport: { width: innerWidth, height: innerHeight },
       recording: recorder.read().running,
     };
+  if (["messages", "message-shot", "shot-page"].includes(c.op))
+    return messageControl(c, signal, expiresAt);
   if (c.op === "diagnostics") return recorder.read();
   if (c.op === "mark") return recorder.mark();
   if (c.op === "observe")
@@ -261,6 +264,12 @@ function cSafeMessage(code: string) {
     TARGET_REQUIRED: "需要 ref 与 snapshotId，或唯一 css。",
     COMMAND_TIMEOUT: "指令超时；请先观察当前状态，避免重复执行。",
     APP_NOT_READY: "应用仍在初始化。",
+    CHAT_REQUIRED: "请打开一个空闲的线性聊天视图，并保持在同一会话。",
+    BAD_SELECTION: "请用 messages 核对当前分支的起止消息 ID，最多连续 20 条。",
+    SHOT_EXPIRED: "截图已失效，请重新生成。",
+    SHOT_SIZE: "截图过长，请减小 --scale 或缩短选区。",
+    BAD_SIZE: "宽度应为 480–1280 整数，倍率为 1、2 或 3。",
+    SHOT_PRIVATE: "选区包含敏感控件或疑似密钥，无法截图。",
     UNSUPPORTED_TARGET:
       "该控件请使用 click 或 fill；Element Plus 下拉框先 click 打开，再 observe 点击选项。",
   };
@@ -271,6 +280,7 @@ function applyStatus(status: ControlStatus) {
   if (enabled) recorder.start();
   else {
     active?.abort();
+    clearShot();
     dom.reset();
     recorder.stop();
   }

@@ -52,6 +52,8 @@ import EditAgentDialog from "@/tools/agent-manager/components/management/EditAge
 import ChatSettingsDialog from "./settings/ChatSettingsDialog.vue";
 import FlowTreeGraph from "./conversation-tree-graph/flow/FlowTreeGraph.vue";
 import ChatSearchPanel from "./search/ChatSearchPanel.vue";
+import { useControlShot } from "./screenshot/useControlShot";
+import ScreenshotRenderer from "./screenshot/ScreenshotRenderer.vue";
 import ShareScreenshotDialog from "./screenshot/ShareScreenshotDialog.vue";
 // 获取智能体和模型信息
 import { useChatContentWidth } from "../composables/ui/useChatAreaLayout";
@@ -153,6 +155,21 @@ const { loadSettings, settings } = useChatSettings();
 // ChatArea 现在是一个纯粹的视图组件，只负责接收 props 和发出 emits
 // 所有分离逻辑都由 DetachedComponentContainer 通过适配器注入
 const finalMessages = useTaskReceiptMessages(() => props.messages);
+const {
+  chatRoot,
+  controlRenderer,
+  shot,
+  padding: shotPadding,
+} = useControlShot(
+  () =>
+    viewMode.value === "linear" &&
+    !props.isSending &&
+    messageListRef.value &&
+    llmChatStore.currentSessionDetail?.id === llmChatStore.currentSession?.id
+      ? llmChatStore.currentSession?.id
+      : undefined,
+  finalMessages
+);
 const finalIsSending = toRef(props, "isSending");
 const screenshotDefaultFileName = computed(() => {
   const session = llmChatStore.currentSession;
@@ -463,6 +480,7 @@ defineExpose({
 <template>
   <div
     v-if="isReady"
+    ref="chatRoot"
     class="chat-area-container chat-area"
     :data-view="viewMode"
     :data-detached="props.isDetached"
@@ -634,6 +652,33 @@ defineExpose({
     />
 
     <!-- 消息截图分享弹窗 -->
+    <div
+      v-if="shot && shot.session === llmChatStore.currentSession?.id"
+      inert
+      aria-hidden="true"
+      data-control-ignore
+      style="
+        position: fixed;
+        inset: 0 auto auto 0;
+        opacity: 0;
+        pointer-events: none;
+        z-index: -1;
+      "
+    >
+      <ScreenshotRenderer
+        ref="controlRenderer"
+        :messages="shot.messages"
+        :width="shot.width"
+        :padding="shotPadding"
+        enable-decoration
+        collapse-strategy="override-collapse"
+        :session-index="llmChatStore.currentSession"
+        :session-detail="llmChatStore.currentSessionDetail"
+        :llm-think-rules="stableLlmThinkRules"
+        :rich-text-style-options="stableMessageStyleOptions"
+        :user-rich-text-style-options="stableUserRichTextStyleOptions"
+      />
+    </div>
     <ShareScreenshotDialog
       v-model:visible="screenshotDialogVisible"
       :messages="screenshotMessages"

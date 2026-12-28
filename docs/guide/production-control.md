@@ -42,7 +42,7 @@ node C:\Tools\aiohubctl.mjs observe --pid 12345
 
 安装版关闭设置中的开关会停止采样、清理当前窗口的临时记录，并断开 CLI；dev 的接管保持开启。已经提交到业务工具的任务沿用各自的取消入口；执行超时时，应先观察当前状态，再决定是否重试。
 
-需要独立数据实例、PNG 截图、批量指令或页面脚本求值时，使用[开发界面控制](dev-control.md)中的 `--agent` 启动方式和 `bun scripts/dev-control/cli.ts`。该 CLI 的 `instances` 只列出独立开发实例；日常运行实例由本页的 `bun run control -- instances` 发现。
+需要独立数据实例、窗口 PNG 截图、批量指令或页面脚本求值时，使用[开发界面控制](dev-control.md)中的 `--agent` 启动方式和 `bun scripts/dev-control/cli.ts`。该 CLI 的 `instances` 只列出独立开发实例；日常运行实例由本页的 `bun run control -- instances` 发现。
 
 ## 发生跳动、滚动条异常时
 
@@ -122,6 +122,20 @@ bun run control -- click --snapshot <snapshotId> --ref a2 --pid 12345
 ```
 
 `press` 发送页面键盘事件，支持 Enter、Escape、方向键、Home、End 和空格。需要系统原生输入的操作可使用项目已有的原生输入通道。
+
+## 当前聊天消息长图
+
+在目标窗口打开线性聊天，待生成结束后执行（替换 PID）：
+
+```sh
+aiohubctl messages --pid 1234 --limit 10
+aiohubctl message-shot --pid 1234 --message assistant --out reply.png
+aiohubctl message-shot --pid 1234 --message START_ID --through END_ID --width 720 --scale 2 --out range.png
+```
+
+`messages` 只列用户和助手 ID、角色，从末尾向前分页（`--offset` 跳过条数，`--limit` 默认 50，上限 500）。`--message` 默认 last，可用 user、assistant 选择对应角色最后一条，或指定当前分支消息 ID。`--through` 含终点，最多 20 条，跳过独立工具及系统节点。宽度 480–1280 CSS px，倍率 1、2、3。过长请调低倍率或分段。
+
+复用分享截图渲染器，折叠过程，保留当前主题和壁纸。屏幕外正文也会入图。仅写新 PNG 文件，控制回复在内存分页传输，切换会话、过期或关闭接管后需重试。敏感控件与命中脱敏规则的文本会阻止输出；图片内容与背景未经识别，请在分享前检查。
 
 ## 工具动作
 

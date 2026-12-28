@@ -19,6 +19,10 @@ export interface ControlRequest {
 }
 export interface ControlCommand {
   op: string;
+  message?: string;
+  through?: string;
+  width?: number;
+  scale?: number;
   snapshotId?: string;
   ref?: string;
   css?: string;

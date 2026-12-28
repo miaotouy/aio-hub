@@ -125,6 +125,9 @@ aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|
   --delta-y <像素> --delta-x <像素>  scroll
   --path /llm-chat           navigate
   --tool <id> --method <名称> --args '<JSON对象>'  action
+  messages [--limit 50] [--offset 0]  从末尾列出当前分支用户/助手消息 ID 与角色
+  message-shot --out <新文件.png> [--message last|assistant|user|ID] [--through ID]
+                             消息长图，默认最后一条；--width 720 --scale 2
   --out <文件路径>           export 保存当前观察和滚动/布局记录
   --stdin                    从标准输入读取 JSON 指令，可避免内容进入 shell 历史
 示例：
@@ -158,6 +161,8 @@ export async function main(argv: string[]) {
     "diagnostics",
     "mark",
     "export",
+    "messages",
+    "message-shot",
     "actions",
     "action",
   ]);
@@ -184,6 +189,10 @@ export async function main(argv: string[]) {
     "--method",
     "--args",
     "--out",
+    "--message",
+    "--through",
+    "--width",
+    "--scale",
     "--stdin",
   ]);
   for (let i = 0; i < options.length; i++) {
@@ -260,6 +269,8 @@ export async function main(argv: string[]) {
     if (command.op !== op) throw new CliError("标准输入 op 需要与命令一致。");
   } else {
     const mapping: Record<string, keyof ControlCommand> = {
+      "--message": "message",
+      "--through": "through",
       "--ref": "ref",
       "--snapshot": "snapshotId",
       "--css": "css",
@@ -276,6 +287,8 @@ export async function main(argv: string[]) {
     for (const [flag, key] of [
       ["--delta-y", "deltaY"],
       ["--delta-x", "deltaX"],
+      ["--width", "width"],
+      ["--scale", "scale"],
       ["--limit", "limit"],
       ["--offset", "offset"],
       ["--timeout", "timeoutMs"],
@@ -323,6 +336,60 @@ export async function main(argv: string[]) {
       { flag: "wx" }
     );
     console.log(JSON.stringify({ saved: out }));
+    return;
+  }
+  if (op === "message-shot") {
+    const out = flags.get("--out");
+    if (!out || !out.toLowerCase().endsWith(".png"))
+      throw new CliError("message-shot 需要 --out 指定新 PNG 文件。");
+    type ShotPage = {
+      id: string;
+      chunks: string[];
+      next: number | null;
+      width: number;
+      height: number;
+      ids: string[];
+    };
+    const read = async (cmd: ControlCommand) => {
+      const reply = await send(target, cmd, window);
+      if (!reply.ok)
+        throw new CliError(reply.error.code + "：" + reply.error.message);
+      return reply.result as ShotPage;
+    };
+    const first = await read(command);
+    const parts = [...first.chunks];
+    let next = first.next;
+    while (next !== null) {
+      const part = await read({ op: "shot-page", ref: first.id, offset: next });
+      if (
+        part.id !== first.id ||
+        (part.next !== null &&
+          (!(part.next > next) || part.next > 64 * 1024 * 1024))
+      )
+        throw new CliError("图片传输失败。");
+      parts.push(...part.chunks);
+      next = part.next;
+    }
+    const bytes = Buffer.from(parts.join(""), "base64");
+    const saved = path.resolve(out);
+    try {
+      await fs.writeFile(saved, bytes, { flag: "wx", mode: 0o600 });
+    } catch (e) {
+      throw new CliError(
+        (e as NodeJS.ErrnoException).code === "EEXIST"
+          ? "输出已存在，请换一个文件名。"
+          : "写入失败，请检查输出目录。"
+      );
+    }
+    console.log(
+      JSON.stringify({
+        saved,
+        width: first.width,
+        height: first.height,
+        ids: first.ids,
+        bytes: bytes.length,
+      })
+    );
     return;
   }
   const reply = await send(target, command, window);

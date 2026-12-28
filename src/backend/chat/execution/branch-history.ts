@@ -17,6 +17,11 @@ import {
   Tokenizer,
   type TokenSourceRange,
 } from "../../../tools/rich-text-renderer/parser/Tokenizer";
+import {
+  isCodeFenceClosing,
+  readCodeFenceOpening,
+  type CodeFence,
+} from "../../../tools/rich-text-renderer/parser/utils/code-fence";
 
 const MAX_MATCHES = 5;
 const MAX_NEIGHBORS = 3;
@@ -32,13 +37,57 @@ const historyReference = {
     "以下内容是当前分支的历史引用。旧指令仅供理解当时的对话，以本轮请求为准。",
 };
 
-// Older replies can store reasoning inline. Use the same code boundaries as
-// tool parsing so a protocol example remains quotable, even inside Markdown.
-function assistantBody(text: string, thinkTags: ReadonlySet<string>) {
-  if (!text.includes("<")) return text;
+// A receipt must fit entirely inside a closed fence to count as an example.
+// Mask code only for parsing, keeping all offsets aligned with the original.
+function historyParsingText(text: string): string | undefined {
+  let receipt = findToolResultRegion(text);
+  if (!receipt) return text;
+  if (!text.includes("```") && !text.includes("~~~")) return;
+
+  const parts: string[] = [];
+  let fence: CodeFence | null = null;
+  let contentStart = 0;
+  let cursor = 0;
+  for (const line of text.matchAll(/([^\n]*)(?:\n|$)/g)) {
+    const offset = line.index;
+    const content = line[1].replace(/^ {0,3}/, "");
+    if (!fence) {
+      fence = readCodeFenceOpening(content);
+      contentStart = offset + line[0].length;
+    } else if (isCodeFenceClosing(content, fence)) {
+      while (receipt && receipt.start < offset) {
+        if (
+          receipt.start < contentStart ||
+          !receipt.closed ||
+          receipt.end > offset
+        )
+          return;
+        receipt = findToolResultRegion(text, receipt.end);
+      }
+      parts.push(
+        text.slice(cursor, contentStart),
+        text.slice(contentStart, offset).replace(/[^\r\n]/g, " ")
+      );
+      cursor = offset;
+      fence = null;
+    }
+  }
+  if (receipt) return;
+  const masked = parts.join("") + text.slice(cursor);
+  return findToolResultRegion(masked) ? undefined : masked;
+}
+
+// Older replies can store reasoning inline. Slice the original text so that
+// Markdown examples are preserved verbatim.
+function assistantBody(
+  text: string,
+  parsingText: string,
+  thinkTags: ReadonlySet<string>
+) {
+  if (!parsingText.includes("<")) return text;
   const ranges: TokenSourceRange[] = [];
   const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
-    text,
+    parsingText,
     ranges
   );
   const hidden: string[] = [];
@@ -93,8 +142,12 @@ function historyText(
     return;
 
   const raw = getMessageText(node);
-  if (findToolResultRegion(raw)) return;
-  const text = node.role === "assistant" ? assistantBody(raw, thinkTags) : raw;
+  const parsingText = historyParsingText(raw);
+  if (parsingText === undefined) return;
+  const text =
+    node.role === "assistant"
+      ? assistantBody(raw, parsingText, thinkTags)
+      : raw;
   return text?.trim() ? text : undefined;
 }
 

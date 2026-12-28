@@ -229,6 +229,65 @@ it("quotes fenced examples and visible answers without exposing inline reasoning
   ).toEqual(["  原文\n结束", example, "开头"]);
 });
 
+it("reads and searches fenced receipt examples while excluding tool receipts", () => {
+  const batch = wrapToolResultBatch("回执示例 <think>示范标签</think>");
+  const legacy = "[[VCP调用结果信息汇总:回执示例 VCP调用结果结束]]";
+  const assistant = [
+    "上文",
+    "````text",
+    batch,
+    "```",
+    legacy,
+    "````",
+    "下文",
+  ].join("\n");
+  const user = ["~~~text", legacy, "~~~"].join("\r\n");
+  const path = [
+    node("answer", "<think>隐藏过程</think>" + assistant, {
+      role: "assistant",
+    }),
+    node("question", user),
+    node("tool-node", assistant, { role: "tool" }),
+    node("tool-origin", user, {
+      metadata: { origin: { kind: "tool", channel: "main_chat" } },
+    }),
+    node("vcp-origin", user, {
+      metadata: { vcpResponse: { kind: "tool", requestId: "remote" } },
+    }),
+    node("raw-receipt", assistant + "\n" + legacy),
+    node("partial-receipt", ["```text", batch].join("\n")),
+    node(
+      "crossing-receipt",
+      "```text\n" + wrapToolResultBatch("回执示例\n```")
+    ),
+  ];
+
+  const search = branchHistoryResult(
+    request("search_sessions", { query: "回执示例" }),
+    path
+  );
+  expect(JSON.parse(search.result).matches).toMatchObject([
+    { nodeId: "question", matchOffset: user.indexOf("回执示例") },
+    { nodeId: "answer", matchOffset: assistant.indexOf("回执示例") },
+  ]);
+  for (const [nodeId, text] of [
+    ["answer", assistant],
+    ["question", user],
+  ]) {
+    const read = branchHistoryResult(
+      request("read_session", { nodeId, before: 0, after: 0 }),
+      path
+    );
+    expect(read.status).toBe("success");
+    expect(JSON.parse(read.result).messages).toMatchObject([{ nodeId, text }]);
+  }
+  for (const { id: nodeId } of path.slice(2)) {
+    expect(
+      branchHistoryResult(request("read_session", { nodeId }), path).status
+    ).toBe("error");
+  }
+});
+
 it("caps context and continues an anchor at the exact next position", () => {
   const body = "首😀".repeat(3700) + "最后一行\n";
   const path = Array.from({ length: 9 }, (_, index) =>

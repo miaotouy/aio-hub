@@ -17,14 +17,16 @@ import { readDir, readFile, readTextFile } from "@/platform/native/fs";
 import { createModuleLogger } from "@/utils/logger";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
-import { getPureModelId } from "@/utils/modelIdUtils";
 import type {
   AgentImportModelRecommendation,
   AgentImportSourceMeta,
   ExportableAgent,
   ParsedAgentImportBundle,
 } from "../types/agentImportExport";
-import type { LlmProfile } from "@/types/llm-profiles";
+import {
+  createAgentImportModelCatalog,
+  findAgentImportModel,
+} from "../utils/agentImportModels";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatRegexRule } from "@/shared/chat/chat-regex";
 import type { LlmParameters } from "@/shared/chat/llm";
@@ -546,61 +548,52 @@ export function recommendVcpChatModel(
   const { enabledProfiles } = useLlmProfiles();
   const vcpStore = useVcpStore();
   const wsUrl = vcpStore.config.wsUrl;
+  const catalog = createAgentImportModelCatalog(enabledProfiles.value);
 
   if (wsUrl) {
-    const vcpProfile = enabledProfiles.value.find(
-      (profile) => profile.baseUrl && isSameHost(profile.baseUrl, wsUrl)
+    const localProfiles = new Set(
+      enabledProfiles.value
+        .filter(
+          (profile) => profile.baseUrl && isSameHost(profile.baseUrl, wsUrl)
+        )
+        .map((profile) => profile.id)
     );
-    if (vcpProfile) {
-      return recommendModelFromVcpProfile(vcpProfile, modelId);
-    }
-  }
-
-  if (modelId) {
-    const targetModelId = getPureModelId(modelId);
-    const matchedProfile = enabledProfiles.value.find((profile) =>
-      profile.models.some((model) => model.id === targetModelId)
+    const hostModels = catalog.models.filter((model) =>
+      localProfiles.has(model.profileId)
     );
-    if (matchedProfile) {
+    const first = hostModels[0];
+    if (first) {
+      const matched =
+        findAgentImportModel({ ...catalog, models: hostModels }, modelId) ??
+        hostModels.find((model) => model.name === modelId);
+      const selected = matched ?? first;
       return {
-        profileId: matchedProfile.id,
-        modelId: targetModelId,
-        reason: "exact-model",
-        note: "按模型名精确匹配。",
+        profileId: selected.profileId,
+        modelId: selected.modelId,
+        reason: "vcp-host",
+        note: matched
+          ? "已按 VCP 连接推荐，并匹配原模型。"
+          : "VCP 同主机渠道中未找到原模型，已推荐其他可用模型。",
       };
     }
   }
 
-  const firstProfile = enabledProfiles.value[0];
+  const matched = findAgentImportModel(catalog, modelId);
+  if (matched) {
+    return {
+      profileId: matched.profileId,
+      modelId: matched.modelId,
+      reason: "exact-model",
+      note: "按模型名精确匹配。",
+    };
+  }
+
+  const first = catalog.models[0];
   return {
-    profileId: firstProfile?.id,
-    modelId: firstProfile?.models[0]?.id || modelId,
+    profileId: first?.profileId,
+    modelId: first?.modelId,
     reason: "fallback",
-    note: "未找到 VCP 或同名模型，已回退到第一个可用模型。",
-  };
-}
-
-function recommendModelFromVcpProfile(
-  vcpProfile: LlmProfile,
-  modelId?: string
-): AgentImportModelRecommendation {
-  const targetModelId = getPureModelId(modelId);
-  const matched = targetModelId
-    ? vcpProfile.models.find(
-        (model) => model.id === targetModelId || model.name === targetModelId
-      )
-    : undefined;
-  const fallback = vcpProfile.models[0];
-
-  return {
-    profileId: vcpProfile.id,
-    modelId: matched?.id || fallback?.id,
-    reason: "vcp-host",
-    note: matched
-      ? "已按 VCP 连接推荐，并匹配原模型。"
-      : fallback
-        ? "已按 VCP 连接推荐，原模型不在该渠道中，已使用该渠道的其他模型。"
-        : "已按 VCP 连接推荐，但该渠道暂无可用模型。",
+    note: first ? "已推荐第一个可用模型。" : undefined,
   };
 }
 

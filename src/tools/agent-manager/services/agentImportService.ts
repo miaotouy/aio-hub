@@ -50,6 +50,12 @@ import {
   type AgentImportInput,
 } from "./agentImportClient";
 import type { JsonValue } from "@/shared/runtime/tools";
+import {
+  createAgentImportModelCatalog,
+  findAgentImportModel,
+  inheritsAgentImportModel,
+  type AgentImportProfile,
+} from "../utils/agentImportModels";
 
 const logger = createModuleLogger("llm-chat/agentImportService");
 const errorHandler = createModuleErrorHandler("llm-chat/agentImportService");
@@ -58,7 +64,7 @@ export interface PreflightContext {
   /** 更新已有智能体时保留导入名称；新增导入默认自动避让重名。 */
   mode?: "create" | "update";
   existingAgentNames: string[];
-  availableModelIds: string[];
+  availableProfiles: readonly AgentImportProfile[];
 }
 
 async function createPreflightResultFromBundle(
@@ -88,7 +94,7 @@ async function createPreflightResultFromBundle(
     });
   }
 
-  const { availableModelIds } = context;
+  const modelCatalog = createAgentImportModelCatalog(context.availableProfiles);
   const nameConflicts: AgentImportPreflightResult["nameConflicts"] = [];
   const unmatchedModels: AgentImportPreflightResult["unmatchedModels"] = [];
   const worldbookConflicts: NonNullable<
@@ -159,27 +165,8 @@ async function createPreflightResultFromBundle(
     const recommendation = agent.id
       ? bundle.modelRecommendations?.[agent.id]
       : undefined;
-    if (
-      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
-      !agent.modelId
-    )
-      return;
-    let isMatched = false;
-    if (recommendation?.profileId && recommendation.modelId) {
-      isMatched = true;
-    } else if (agent.modelId) {
-      if (availableModelIds.includes(agent.modelId)) {
-        isMatched = true;
-      } else if (agent.modelId.includes(":")) {
-        const pureModelId = agent.modelId.substring(
-          agent.modelId.indexOf(":") + 1
-        );
-        if (pureModelId && availableModelIds.includes(pureModelId)) {
-          isMatched = true;
-        }
-      }
-    }
-    if (!isMatched) {
+    if (inheritsAgentImportModel(agent)) return;
+    if (!findAgentImportModel(modelCatalog, agent.modelId, recommendation)) {
       unmatchedModels.push({
         agentIndex: index,
         agentName: agent.name,

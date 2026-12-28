@@ -6,13 +6,20 @@ import { beforeEach, expect, it, vi } from "vitest";
 import ElementPlus, { ElSelect } from "element-plus";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import type { LlmProfile, ModelCapabilities } from "@/types/llm-profiles";
 import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
 import ImportAgentDialog from "../ImportAgentDialog.vue";
-const channel = (ids = ["model"]) => ({
+const channel = (
+  ids = ["model"],
+  capabilities: Record<string, Partial<ModelCapabilities>> = {}
+): LlmProfile => ({
   id: "channel",
   name: "Channel",
   type: "openai",
-  models: ids.map((id) => ({ id, name: id })),
+  baseUrl: "http://localhost",
+  apiKeys: [],
+  enabled: true,
+  models: ids.map((id) => ({ id, name: id, capabilities: capabilities[id] })),
 });
 const profiles = ref([channel()]);
 beforeEach(() => {
@@ -50,17 +57,20 @@ vi.mock("../AgentPresetPreview.vue", () => ({
 vi.mock("../AgentImportResources.vue", () => ({
   default: { template: "<div />" },
 }));
-function openDialog(approveAll = [true, true]) {
-  const agents = ["Left", "Right"].map((name, i) => ({
-    id: name,
-    name,
-    modelId: "model",
-    parameters: {},
-    toolCallConfig: {
-      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
-      approveAll: approveAll[i],
-    },
-  }));
+function openDialog(approveAll = [true, true], modelIds = ["model", "model"]) {
+  const agents = modelIds.map((modelId, i) => {
+    const name = ["Left", "Right"][i] ?? `Role ${i}`;
+    return {
+      id: name,
+      name,
+      modelId,
+      parameters: {},
+      toolCallConfig: {
+        ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+        approveAll: approveAll[i],
+      },
+    };
+  });
   const w = mount(ImportAgentDialog, {
     attachTo: document.body,
     props: {
@@ -103,7 +113,7 @@ it("keeps the role and input focus when a rename resolves its only issue", async
   }
 });
 
-it("discards a removed batch model before applying it to valid roles", async () => {
+it("discards a batch model whose capabilities changed before applying it", async () => {
   profiles.value = [channel(["model", "other"])];
   const { w } = openDialog();
   try {
@@ -112,13 +122,65 @@ it("discards a removed batch model before applying it to valid roles", async () 
     await nextTick();
     const apply = w.get(".batch-tools button");
     expect(apply.attributes("disabled")).toBeUndefined();
-    profiles.value = [channel()];
+    profiles.value[0].models[1].capabilities = { rerank: true };
     await nextTick();
     expect(apply.attributes("disabled")).toBeDefined();
     await w.get(".actions button:last-child").trigger("click");
     expect(w.emitted("confirm")?.[0][0]).toMatchObject([
       { finalModelId: "model" },
       { finalModelId: "model" },
+    ]);
+  } finally {
+    w.unmount();
+  }
+});
+
+it("keeps complete IDs and defaults to the first eligible model after empty channels", async () => {
+  profiles.value = [
+    { ...channel([]), id: "empty" },
+    channel(["embed", "rank", "judge", "chat", "latest", "llama3:latest"], {
+      embed: { embedding: true },
+      rank: { rerank: true },
+      judge: { decision: true },
+    }),
+  ];
+  const { w } = openDialog(
+    [],
+    ["llama3:latest", "embed", "chat", "", "rank", "judge"]
+  );
+  try {
+    await w.get(".actions button:last-child").trigger("click");
+    expect(w.emitted("confirm")?.[0][0]).toMatchObject(
+      ["llama3:latest", "chat", "chat", "chat", "chat", "chat"].map(
+        (finalModelId) => ({ finalProfileId: "channel", finalModelId })
+      )
+    );
+  } finally {
+    w.unmount();
+  }
+});
+
+it("requires a new choice when the same model ID becomes ineligible and keeps other edits", async () => {
+  profiles.value = [channel(["model", "other", "valid"])];
+  const { w } = openDialog([false, false]);
+  try {
+    const confirm = w.get(".actions button:last-child");
+    const input = w.get('input[aria-label="显示名称"]');
+    const model = w.findAllComponents(LlmModelSelector)[1];
+    await input.setValue("Renamed");
+    model.getComponent(ElSelect).vm.$emit("update:modelValue", "channel:other");
+    await nextTick();
+    profiles.value[0].models[1].capabilities = { embedding: true };
+    await nextTick();
+    expect(confirm.attributes("disabled")).toBeDefined();
+    expect(model.props("modelValue")).toBe("");
+    expect((input.element as HTMLInputElement).value).toBe("Renamed");
+    model.getComponent(ElSelect).vm.$emit("update:modelValue", "channel:valid");
+    await nextTick();
+    await confirm.trigger("click");
+    expect(w.emitted("confirm")?.[0][0]).toMatchObject([
+      { displayName: "Renamed", finalModelId: "valid" },
+      { name: "Right", finalModelId: "model" },
     ]);
   } finally {
     w.unmount();

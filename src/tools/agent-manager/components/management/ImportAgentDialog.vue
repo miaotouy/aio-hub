@@ -23,7 +23,14 @@ import {
   type ResolvedAgentToImport,
 } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
-import { getPureModelId, parseModelCombo } from "@/utils/modelIdUtils";
+import { buildModelCombo } from "@/utils/modelIdUtils";
+import {
+  AGENT_IMPORT_MODEL_CAPABILITIES,
+  createAgentImportModelCatalog,
+  findAgentImportModel,
+  findRecommendedAgentImportModel,
+  inheritsAgentImportModel,
+} from "../../utils/agentImportModels";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
@@ -65,12 +72,12 @@ const store = useAgentStore();
 void users.loadProfiles();
 const showProblemsOnly = ref(false);
 const batchModelValue = ref("");
-const availableModels = computed(() => {
-  const models = new Set<string>();
-  for (const profile of enabledProfiles.value)
-    for (const model of profile.models) models.add(`${profile.id}:${model.id}`);
-  return models;
-});
+const modelCatalog = computed(() =>
+  createAgentImportModelCatalog(enabledProfiles.value)
+);
+const availableModels = computed(
+  () => new Map(modelCatalog.value.models.map((model) => [model.value, model]))
+);
 const avatarPreviewUrls = ref<Record<string, string>>({});
 
 const selectedIndex = ref(0);
@@ -128,64 +135,33 @@ const approvalNames = computed(() =>
   approveAllAgents.value.map((a) => a.displayName || a.name).join("、")
 );
 
+function defaultModelBinding(
+  result: AgentImportPreflightResult,
+  index: number
+) {
+  const agent = result.agents[index];
+  const catalog = modelCatalog.value;
+  const model = inheritsAgentImportModel(agent)
+    ? undefined
+    : (findAgentImportModel(
+        catalog,
+        agent.modelId,
+        result.modelRecommendations?.[agent.id || ""]
+      ) ?? catalog.models[0]);
+  return {
+    finalProfileId: model?.profileId ?? "",
+    finalModelId: model?.modelId ?? "",
+  };
+}
+
 // 仅复制会编辑的嵌套配置，预设、开局列表和二进制资源保持只读。
 function createDraft(result: AgentImportPreflightResult, index: number) {
   const agent = result.agents[index];
   const tempId = agent.id || "";
-  const recommendation = result.modelRecommendations?.[tempId];
-
-  // 尝试为不匹配的模型找一个可用的
-  let finalProfileId = "";
-  let finalModelId = agent.modelId || "";
-
-  const recommendedProfile = recommendation?.profileId
-    ? enabledProfiles.value.find((p) => p.id === recommendation.profileId)
-    : undefined;
-  const recommendedModel = recommendedProfile?.models.find(
-    (m) => m.id === recommendation?.modelId
-  );
-
-  if (
-    agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
-    !agent.modelId
-  ) {
-    finalModelId = "";
-  } else if (recommendedProfile && recommendation?.reason === "vcp-host") {
-    finalProfileId = recommendedProfile.id;
-    finalModelId =
-      recommendedModel?.id ||
-      recommendedProfile.models[0]?.id ||
-      getPureModelId(agent.modelId);
-  } else if (recommendedProfile && recommendedModel) {
-    finalProfileId = recommendedProfile.id;
-    finalModelId = recommendedModel.id;
-  } else {
-    // 处理 modelId 可能包含 profileId 前缀的情况
-    const targetModelId = getPureModelId(agent.modelId);
-
-    // 查找本地是否有匹配的模型（即使 modelId 相同，profileId 也可能不同，需要重新匹配）
-    const matchedProfile = enabledProfiles.value.find((p) =>
-      p.models.some((m) => m.id === targetModelId)
-    );
-
-    if (matchedProfile) {
-      finalProfileId = matchedProfile.id;
-      finalModelId = targetModelId; // 确保使用纯净的 modelId
-    } else {
-      // 找不到匹配的模型（无论是标记为 unmatched 还是单纯没找到），回退到默认第一个
-      const firstProfile = enabledProfiles.value[0];
-      if (firstProfile && firstProfile.models.length > 0) {
-        finalProfileId = firstProfile.id;
-        finalModelId = firstProfile.models[0].id;
-      }
-    }
-  }
-
   return {
     ...agent,
     toolCallConfig: agent.toolCallConfig && { ...agent.toolCallConfig },
-    finalProfileId,
-    finalModelId,
+    ...defaultModelBinding(result, index),
     overwriteExisting: false,
     importBundledWorldbooks: !!(
       result.bundledWorldbooks && result.bundledWorldbooks[tempId]
@@ -235,7 +211,6 @@ const displayName = (agent: ResolvedAgentToImport) =>
 const entries = computed(() => {
   const result = props.preflightResult;
   if (!result) return [];
-  const unmatched = new Set(result.unmatchedModels.map((m) => m.agentIndex));
   const names = new Set(store.agents.map((a) => a.displayName || a.name));
   const duplicates = new Set<string>();
   for (const agent of resolvedAgents.value) {
@@ -247,23 +222,27 @@ const entries = computed(() => {
     const id = agent.id || "";
     const source = result.sourceMeta?.[id];
     const checks = result.worldbookConflicts?.[id];
-    const inherited =
-      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
-      !agent.modelId;
+    const inherited = inheritsAgentImportModel(agent);
     const missingModel =
       !inherited &&
       !availableModels.value.has(
-        `${agent.finalProfileId}:${agent.finalModelId}`
+        buildModelCombo(agent.finalProfileId, agent.finalModelId)
       );
-    const recommendation = result.modelRecommendations?.[id];
+    const catalog = modelCatalog.value;
+    const suggested = result.modelRecommendations?.[id];
+    const recommendation = findRecommendedAgentImportModel(catalog, suggested)
+      ? suggested
+      : undefined;
+    const unmatched =
+      !inherited &&
+      !findAgentImportModel(catalog, agent.modelId, recommendation);
     const duplicate = duplicates.has(displayName(agent));
     const issues = [
       duplicate && "显示名称重复",
       agent.toolCallConfig?.approveAll && "不审批",
       missingModel
         ? "待选择模型"
-        : unmatched.has(index) &&
-          (agent.modelId ? "原模型未匹配" : "缺少原模型"),
+        : unmatched && (agent.modelId ? "原模型未匹配" : "缺少原模型"),
       source?.warnings?.length && "来源告警",
       dependencies.value[index] && "外部素材",
       (checks?.bundled.some(bookStatus) || bookStatus(checks?.embedded)) &&
@@ -292,7 +271,7 @@ const entries = computed(() => {
             "exact-model": "按模型名匹配",
             fallback: "推荐默认模型",
           }[recommendation.reason]),
-      unmatched: unmatched.has(index),
+      unmatched,
     };
   });
 });
@@ -345,7 +324,10 @@ watch(
 );
 
 function setModel(agent: ResolvedAgentToImport, value: string) {
-  [agent.finalProfileId, agent.finalModelId] = parseModelCombo(value);
+  const model = availableModels.value.get(value);
+  if (!model) return;
+  agent.finalProfileId = model.profileId;
+  agent.finalModelId = model.modelId;
 }
 function applyBatchModel() {
   if (!availableModels.value.has(batchModelValue.value)) return;
@@ -383,9 +365,10 @@ watch(availableModels, (models) => {
   resolvedAgents.value.forEach((agent, index) => {
     if (!agent.finalProfileId) {
       if (lostBindings.has(index)) return;
-      const { finalProfileId, finalModelId } = createDraft(result, index);
-      Object.assign(agent, { finalProfileId, finalModelId });
-    } else if (!models.has(`${agent.finalProfileId}:${agent.finalModelId}`)) {
+      Object.assign(agent, defaultModelBinding(result, index));
+    } else if (
+      !models.has(buildModelCombo(agent.finalProfileId, agent.finalModelId))
+    ) {
       lostBindings.add(index);
       agent.finalProfileId = agent.finalModelId = "";
     }
@@ -469,7 +452,7 @@ const handleCancel = () => {
         <LlmModelSelector
           v-model="batchModelValue"
           placeholder="批量选择模型"
-          :capabilities="{ embedding: false, rerank: false }"
+          :capabilities="AGENT_IMPORT_MODEL_CAPABILITIES"
           :disabled="!batchTargets.length"
         />
         <el-button
@@ -631,11 +614,12 @@ const handleCancel = () => {
                   <LlmModelSelector
                     :clearable="false"
                     :model-value="
-                      current.agent.finalProfileId
-                        ? `${current.agent.finalProfileId}:${current.agent.finalModelId}`
-                        : ''
+                      buildModelCombo(
+                        current.agent.finalProfileId,
+                        current.agent.finalModelId
+                      )
                     "
-                    :capabilities="{ embedding: false, rerank: false }"
+                    :capabilities="AGENT_IMPORT_MODEL_CAPABILITIES"
                     @update:model-value="setModel(current.agent, $event)"
                   />
                   <small
@@ -649,7 +633,7 @@ const handleCancel = () => {
                       <TriangleAlert :size="14" />
                       {{
                         current.agent.modelId
-                          ? `本地未找到原模型 ${current.agent.modelId}`
+                          ? `原模型 ${current.agent.modelId} 当前无法用于聊天`
                           : "原配置未指定模型"
                       }}
                     </template>
@@ -782,8 +766,11 @@ const handleCancel = () => {
             >请修改重复的显示名称</small
           >
           <small v-else-if="missingModels.length" role="status">
-            {{ missingModels.length }}
-            个智能体待选模型，请先在渠道管理中启用模型
+            {{
+              availableModels.size
+                ? `请为 ${missingModels.length} 个智能体选择聊天模型`
+                : "请先在渠道管理中启用聊天模型"
+            }}
           </small>
           <small v-else-if="batch">共导入 {{ entries.length }} 个智能体</small>
           <el-button @click="handleCancel" :disabled="loading">取消</el-button>

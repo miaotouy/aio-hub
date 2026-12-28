@@ -5,11 +5,17 @@ import JSZip from "jszip";
 import { embedAgentBundle } from "@/backend/agents/export-png";
 import { splitCharacterCards } from "@/tools/llm-chat/services/chatCharacterCards";
 import { readFileSync } from "node:fs";
+import type { LlmProfile } from "@/types/llm-profiles";
+import { DEFAULT_SUB_AGENT_CONFIG } from "@/shared/agents/types";
+const modelProfiles = (modelId = "model") => [
+  { id: "profile", models: [{ id: modelId, name: modelId }] },
+];
 const mocks = vi.hoisted(() => ({
   agents: [] as any[],
   submit: vi.fn(),
   loadAgents: vi.fn(),
   loadWorldbooks: vi.fn(),
+  profiles: [] as Pick<LlmProfile, "id" | "baseUrl" | "models">[],
 }));
 vi.mock("../agentImportClient", () => ({
   importAgentsInBackground: mocks.submit,
@@ -44,9 +50,11 @@ vi.mock("@/platform/native/fs", () => ({
     );
   },
 }));
-vi.mock("../vcpChatAgentImportService", () => ({
-  convertVcpChatConfigToImportBundle: vi.fn(),
-  isVcpChatConfig: () => false,
+vi.mock("@/composables/useLlmProfiles", () => ({
+  useLlmProfiles: () => ({ enabledProfiles: { value: mocks.profiles } }),
+}));
+vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
+  useVcpStore: () => ({ config: { wsUrl: "ws://vcp.local:3001" } }),
 }));
 import {
   commitImportAgents,
@@ -56,7 +64,57 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.agents.splice(0);
+  mocks.profiles.splice(0);
   mocks.submit.mockResolvedValue({ saved: [], failed: [] });
+});
+
+it("recommends an eligible VCP host model and preserves its complete ID", async () => {
+  mocks.profiles.push(
+    {
+      id: "empty-vcp",
+      baseUrl: "http://vcp.local",
+      models: [
+        { id: "embed", name: "Embedding", capabilities: { embedding: true } },
+      ],
+    },
+    {
+      id: "first",
+      baseUrl: "http://other.local",
+      models: modelProfiles("llama3:latest")[0].models,
+    },
+    {
+      id: "other-vcp",
+      baseUrl: "http://vcp.local",
+      models: modelProfiles("other")[0].models,
+    },
+    {
+      id: "vcp-chat",
+      baseUrl: "http://vcp.local",
+      models: [
+        { id: "wrong", name: "Other" },
+        { id: "latest", name: "Latest" },
+        ...modelProfiles("llama3:latest")[0].models,
+      ],
+    }
+  );
+  const file = new File(
+    [
+      JSON.stringify({
+        name: "VCP Role",
+        systemPrompt: "Guide",
+        model: "llama3:latest",
+      }),
+    ],
+    "config.json"
+  );
+  const preview = await preflightImportAgents(file, {
+    existingAgentNames: [],
+    availableProfiles: mocks.profiles,
+  });
+  expect(Object.values(preview.modelRecommendations ?? {})).toMatchObject([
+    { profileId: "vcp-chat", modelId: "llama3:latest", reason: "vcp-host" },
+  ]);
+  expect(preview.unmatchedModels).toEqual([]);
 });
 it("numbers collisions without renaming the parsed source on cancel or retry", async () => {
   const bundle = {
@@ -65,10 +123,92 @@ it("numbers collisions without renaming the parsed source on cancel or retry", a
   };
   const preview = await preflightParsedAgentImportBundle(bundle, {
     existingAgentNames: ["Self"],
-    availableModelIds: ["model"],
+    availableProfiles: modelProfiles(),
   });
   expect(preview.agents[0].displayName).toBe("Self (1)");
   expect(bundle.agents[0]).not.toHaveProperty("displayName");
+});
+
+it("checks chat capabilities, recommendation pairs and recognized legacy prefixes in both preflight paths", async () => {
+  const agents = [
+    ["Full ID", "llama3:latest"],
+    ["Known channel", "profile:llama3:latest"],
+    ["Old channel", "llm-profile-old:llama3:latest"],
+    ["Unrecognized prefix", "unknown:llama3:latest"],
+    ["Embedding", "embed"],
+    ["Rerank", "rank"],
+    ["Decision", "judge"],
+    ["Missing", ""],
+    ["Inherited", ""],
+  ].map(([name, modelId]) => ({
+    id: name,
+    name,
+    modelId,
+    parameters: {},
+    ...(name === "Inherited" && {
+      subAgentConfig: {
+        ...DEFAULT_SUB_AGENT_CONFIG,
+        modelBindingMode: "inherit_caller" as const,
+      },
+    }),
+  }));
+  const context = {
+    existingAgentNames: [],
+    availableProfiles: [
+      {
+        id: "profile",
+        models: [
+          { id: "embed", name: "embed", capabilities: { embedding: true } },
+          { id: "rank", name: "rank", capabilities: { rerank: true } },
+          { id: "judge", name: "judge", capabilities: { decision: true } },
+          ...modelProfiles("llama3:latest")[0].models,
+        ],
+      },
+    ],
+  };
+  const expected = [
+    "Unrecognized prefix",
+    "Embedding",
+    "Rerank",
+    "Decision",
+    "Missing",
+  ];
+  const file = new File(
+    [JSON.stringify({ type: "AIO_Agent_Export", version: 1, agents })],
+    "models.agent.json"
+  );
+  const preview = await preflightImportAgents(file, context);
+  expect(preview.unmatchedModels.map((agent) => agent.agentName)).toEqual(
+    expected
+  );
+
+  const parsed = await preflightParsedAgentImportBundle(
+    {
+      agents,
+      assets: {},
+      modelRecommendations: {
+        Embedding: {
+          profileId: "profile",
+          modelId: "embed",
+          reason: "vcp-host",
+        },
+        Decision: {
+          profileId: "missing-channel",
+          modelId: "llama3:latest",
+          reason: "exact-model",
+        },
+        Missing: {
+          profileId: "profile",
+          modelId: "llama3:latest",
+          reason: "fallback",
+        },
+      },
+    },
+    context
+  );
+  expect(parsed.unmatchedModels.map((agent) => agent.agentName)).toEqual(
+    expected.filter((name) => name !== "Missing")
+  );
 });
 const resolved = () =>
   ({
@@ -107,7 +247,7 @@ it("keeps mixed card sources and assets aligned from chat intake through hall pr
   expect(cards.map((card) => card.name)).toEqual(["Aster", "Nora"]);
   const result = await preflightImportAgents(
     cards.map((card) => card.file),
-    { existingAgentNames: [], availableModelIds: ["model"] }
+    { existingAgentNames: [], availableProfiles: modelProfiles() }
   );
   expect(result.agents.map((agent) => agent.name).sort()).toEqual([
     "Aster",
@@ -133,7 +273,7 @@ it("leaves unrelated and unreadable paths in order and accepts clipboard cards w
   const { cards } = await splitCharacterCards([clipboard]);
   const imported = await preflightImportAgents(cards[0].file, {
     existingAgentNames: [],
-    availableModelIds: [],
+    availableProfiles: [],
   });
   expect(imported.agents[0].name).toBe("Luna");
 });
@@ -148,7 +288,7 @@ it("accepts the guide's documented YAML through the real import preflight", asyn
     new File([yaml], "reading.agent.yaml"),
     {
       existingAgentNames: [],
-      availableModelIds: ["model"],
+      availableProfiles: modelProfiles(),
     }
   );
   expect(parsed.agents).toHaveLength(1);
@@ -169,6 +309,8 @@ it("submits captured raw configuration, package bytes and the explicit overwrite
   const files = { "assets/avatar.png": new Uint8Array([1]).buffer };
   const source = {
     ...resolved(),
+    modelId: "original:latest",
+    finalModelId: "replacement:latest",
     overwriteExisting: true,
     target: { id: "target", revision: 7 },
     icon: "avatar.png",
@@ -191,10 +333,11 @@ it("submits captured raw configuration, package bytes and the explicit overwrite
       target: { id: "target", revision: 7 },
       name: "Imported",
       profileId: "profile",
-      modelId: "model",
+      modelId: "replacement:latest",
       config: {
         id: "source",
         name: "Imported",
+        modelId: "original:latest",
         icon: "avatar.png",
         presetMessages: [{ id: "p", content: "<char> {{USER}}" }],
       },
@@ -266,7 +409,7 @@ it.each([
       {
         mode,
         existingAgentNames: ["咕咕 5", "咕咕 5 (1)"],
-        availableModelIds: ["model"],
+        availableProfiles: modelProfiles(),
       }
     );
     expect(parsed.agents[0].displayName).toBe(expected);
@@ -294,7 +437,7 @@ it("passes native preset bodies untouched while converting Tavern macros only at
       ],
       "native.json"
     ),
-    { existingAgentNames: [], availableModelIds: ["model"] }
+    { existingAgentNames: [], availableProfiles: modelProfiles() }
   );
   expect(parsed.agents[0].presetMessages![0].content).toBe(content);
   const tavern = await preflightImportAgents(
@@ -317,7 +460,7 @@ it("passes native preset bodies untouched while converting Tavern macros only at
       ],
       "card.json"
     ),
-    { existingAgentNames: [], availableModelIds: ["model"] }
+    { existingAgentNames: [], availableProfiles: modelProfiles() }
   );
   expect(
     tavern.agents[0].presetMessages!.some(
@@ -357,7 +500,10 @@ it("preflights an ordered export and rejects unsupported required features", asy
   };
   const file = (value: unknown) =>
     new File([JSON.stringify(value)], "ordered.agent.json");
-  const context = { existingAgentNames: [], availableModelIds: ["model"] };
+  const context = {
+    existingAgentNames: [],
+    availableProfiles: modelProfiles(),
+  };
   const parsed = await preflightImportAgents(file(payload), context);
   expect(parsed.agents[0].presetMessages![0].content).toEqual(parts);
   await expect(
@@ -462,7 +608,7 @@ it.each([
         exportType === "folder"
           ? { name: "pair", members }
           : await readPackage(),
-        { existingAgentNames: [], availableModelIds: ["m"] }
+        { existingAgentNames: [], availableProfiles: modelProfiles("m") }
       );
       expect(result.agents.map((a) => a.name).sort()).toEqual(ids);
       for (const agent of result.agents) {

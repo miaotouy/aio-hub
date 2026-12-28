@@ -1099,9 +1099,6 @@ export const useAgentStore = defineStore("llmChatAgent", {
       mode: "create" | "update" = "create"
     ) {
       const { enabledProfiles } = useLlmProfiles();
-      const availableModelIds = enabledProfiles.value.flatMap((p) =>
-        p.models.map((m) => m.id)
-      );
       // 收集所有现有的显示名称（用于冲突检测，避免 UI 上混淆）
       const existingDisplayNames = this.agents.map(
         (a) => a.displayName || a.name
@@ -1110,22 +1107,19 @@ export const useAgentStore = defineStore("llmChatAgent", {
       return await preflightImportAgents(files, {
         mode,
         existingAgentNames: existingDisplayNames, // 这里传递的是显示名称列表
-        availableModelIds,
+        availableProfiles: enabledProfiles.value,
       });
     },
 
     async preflightParsedAgentImportBundle(bundle: ParsedAgentImportBundle) {
       const { enabledProfiles } = useLlmProfiles();
-      const availableModelIds = enabledProfiles.value.flatMap((p) =>
-        p.models.map((m) => m.id)
-      );
       const existingDisplayNames = this.agents.map(
         (a) => a.displayName || a.name
       );
 
       return await preflightParsedAgentImportBundle(bundle, {
         existingAgentNames: existingDisplayNames,
-        availableModelIds,
+        availableProfiles: enabledProfiles.value,
       });
     },
 

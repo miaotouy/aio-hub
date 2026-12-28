@@ -19,19 +19,9 @@ import {
 } from "../../../../shared/chat/macros/definitions";
 import type { MacroDefinition } from "../../../../shared/chat/macros/definitions";
 import {
-  parseRecallPlaceholder,
-  serializeRecallPlaceholder,
-  type RecallPlaceholder,
+  buildRecallBindingPlaceholder,
+  parseRecallMacroArgs,
 } from "../../../../shared/chat/retrieval/recall-placeholder";
-
-function parseNamedArgs(
-  args: string[] | undefined
-): Omit<RecallPlaceholder, "raw" | "messageIndex"> {
-  if (!args?.length) return {};
-  const parsed = parseRecallPlaceholder(`【recall::${args.join("::")}】`, -1);
-  const { raw: _raw, messageIndex: _messageIndex, ...options } = parsed;
-  return options;
-}
 
 export function registerRecallMacros(registry: MacroRegistry): void {
   const macros: MacroDefinition[] = [
@@ -49,7 +39,7 @@ export function registerRecallMacros(registry: MacroRegistry): void {
       execute: (context, args) => {
         const config = context.agent?.recallConfig;
         if (!config?.enabled) return "";
-        const options = parseNamedArgs(args);
+        const options = parseRecallMacroArgs(args);
         const bindings = config.bindings.filter((binding) => binding.enabled);
         const selected = options.collection
           ? bindings.filter(
@@ -60,29 +50,10 @@ export function registerRecallMacros(registry: MacroRegistry): void {
           return `（未找到思绪集: ${options.collection}）`;
         }
         return selected
-          .map((binding) => {
-            const when = options.when ?? binding.when;
-            return serializeRecallPlaceholder({
-              collection: binding.recallId,
-              preset: options.preset ?? binding.presetId,
-              profile: options.profile ?? binding.profile,
-              limit: options.limit ?? binding.limit,
-              minScore: options.minScore ?? binding.minScore,
-              when,
-              gateTags:
-                when === "gate"
-                  ? (options.gateTags ?? binding.whenParams)
-                  : undefined,
-              everyTurns:
-                when === "turn"
-                  ? (options.everyTurns ?? Number(binding.whenParams?.[0]))
-                  : undefined,
-              entries:
-                when === "static"
-                  ? (options.entries ?? binding.whenParams)
-                  : undefined,
-            });
-          })
+          .map(
+            (binding) => buildRecallBindingPlaceholder(binding, options)?.raw
+          )
+          .filter(Boolean)
           .join("\n");
       },
     },
@@ -97,10 +68,9 @@ export function registerRecallMacros(registry: MacroRegistry): void {
       supported: true,
       contextFree: false,
       execute: (context) => {
-        const bindings =
-          context.agent?.recallConfig?.bindings.filter(
-            (binding) => binding.enabled
-          ) ?? [];
+        const config = context.agent?.recallConfig;
+        if (!config?.enabled) return "";
+        const bindings = config.bindings.filter((binding) => binding.enabled);
         if (!bindings.length) return "未启用任何思绪集。";
         return bindings
           .map(

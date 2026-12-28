@@ -54,6 +54,26 @@ describe("Recall static placeholder retrieval", () => {
     vi.clearAllMocks();
   });
 
+  it("only searches on a tag match or the configured turn", async () => {
+    mocks.searchWithCache.mockResolvedValue({ results: [], vector: null });
+    const run = (mode: "gate" | "turn", modeParams: string[], turnCount = 1) =>
+      resolvePlaceholderRetrieval(
+        request({
+          mode,
+          modeParams,
+          turnCount,
+          recentMessageTexts: ["render in 3D"],
+        })
+      );
+    expect((await run("gate", [])).activated).toBe(false);
+    expect((await run("gate", ["rust"])).activated).toBe(false);
+    expect((await run("turn", ["2"])).activated).toBe(false);
+    expect(mocks.searchWithCache).not.toHaveBeenCalled();
+    expect((await run("gate", ["3D"])).activated).toBe(true);
+    expect((await run("turn", ["2"], 2)).activated).toBe(true);
+    expect(mocks.searchWithCache).toHaveBeenCalledTimes(2);
+  });
+
   it("filters explicit entry IDs by enabled bindings and entry state", async () => {
     mocks.getEntries.mockResolvedValue([
       entry("allowed-entry", "allowed"),

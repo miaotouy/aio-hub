@@ -28,9 +28,9 @@ import type {
   RecallRetrievalResponse,
 } from "../../../../shared/recall/types/retrieval";
 import {
+  buildRecallBindingPlaceholder,
   parseRecallPlaceholder,
   RecallPlaceholderError,
-  serializeRecallPlaceholder,
   type RecallPlaceholder,
 } from "../../../../shared/chat/retrieval/recall-placeholder";
 import { scanRetrievalEnvelopes } from "../../../../shared/chat/retrieval/retrieval-envelope";
@@ -47,6 +47,19 @@ import {
 import { runContextOperation } from "../runContextOperation";
 import type { RecallProcessorPorts } from "../service-ports";
 
+interface LocatedRecallPlaceholder {
+  placeholder: RecallPlaceholder;
+  message: ProcessableMessage;
+  automatic?: boolean;
+}
+
+interface AutomaticRecallBlock {
+  destination: ProcessableMessage;
+  standalone: ProcessableMessage;
+  wrap: boolean;
+  contents: string[];
+}
+
 /** Original processor with execution-owned host services. */
 export function createRecallProcessors({
   resolvePlaceholderRetrieval,
@@ -59,47 +72,22 @@ export function createRecallProcessors({
     return raw.startsWith("【kb");
   }
 
-  function insertAutoPlaceholders(
+  function placeAutoMessage(
     messages: ProcessableMessage[],
-    raws: string[],
+    candidate: ProcessableMessage,
     position: "context_head" | "before_last_user",
     lastUserIndex: number
-  ) {
-    const content = raws.join("\n");
+  ): ProcessableMessage {
     const canAppend = (message: ProcessableMessage) =>
       message.role === "system" &&
       message.sourceType !== "session_history" &&
       !message._preserveMessageBoundary;
-    const appendToSystem = (message: ProcessableMessage) => {
-      const body = requestBody(message.content);
-      const end = body.trimEnd().length;
-      if (
-        Array.isArray(message.content) &&
-        !message.content.some((part) => part.type === "text")
-      ) {
-        message.content = joinedRequestContent(
-          [message.content, content],
-          "\n\n"
-        );
-      } else {
-        editRequestMessage(message, [
-          { start: end, end: body.length, text: "\n\n" + content },
-        ]);
-      }
-    };
     if (position === "before_last_user") {
       const previous =
         lastUserIndex > 0 ? messages[lastUserIndex - 1] : undefined;
-      if (previous && canAppend(previous)) {
-        appendToSystem(previous);
-        return;
-      }
-      messages.splice(Math.max(0, lastUserIndex), 0, {
-        role: "user",
-        content,
-        sourceType: "depth_injection",
-      });
-      return;
+      if (previous && canAppend(previous)) return previous;
+      messages.splice(Math.max(0, lastUserIndex), 0, candidate);
+      return candidate;
     }
 
     // A trailing system preset (e.g. VCP memory or a clock) belongs to the tail.
@@ -108,11 +96,31 @@ export function createRecallProcessors({
       if (message.sourceType === "session_history") break;
       if (canAppend(message)) system = message;
     }
-    if (system) {
-      appendToSystem(system);
-      return;
+    if (system) return system;
+    messages.unshift(candidate);
+    return candidate;
+  }
+
+  function appendAutoContent(message: ProcessableMessage, content: string) {
+    const body = requestBody(message.content);
+    const end = body.trimEnd().length;
+    if (
+      Array.isArray(message.content) &&
+      !message.content.some((part) => part.type === "text")
+    ) {
+      message.content = joinedRequestContent(
+        [message.content, content],
+        "\n\n"
+      );
+    } else {
+      editRequestMessage(message, [
+        {
+          start: end,
+          end: body.length,
+          text: end ? "\n\n" + content : content,
+        },
+      ]);
     }
-    messages.unshift({ role: "user", content, sourceType: "depth_injection" });
   }
 
   function turnQuery(messages: ProcessableMessage[], userIndex: number) {
@@ -140,10 +148,9 @@ export function createRecallProcessors({
   }
 
   function collectRecallPlaceholders(
-    context: PipelineContext,
-    reportErrors: boolean
-  ): RecallPlaceholder[] {
-    const placeholders: RecallPlaceholder[] = [];
+    context: PipelineContext
+  ): LocatedRecallPlaceholder[] {
+    const placeholders: LocatedRecallPlaceholder[] = [];
     for (const token of scanRetrievalEnvelopes(
       context.messages.map((message) => ({
         sourceType: message.sourceType,
@@ -152,12 +159,12 @@ export function createRecallProcessors({
       "recall"
     )) {
       try {
-        placeholders.push(
-          parseRecallPlaceholder(token.raw, token.messageIndex)
-        );
+        placeholders.push({
+          placeholder: parseRecallPlaceholder(token.raw, token.messageIndex),
+          message: context.messages[token.messageIndex],
+        });
       } catch (error) {
         if (!(error instanceof RecallPlaceholderError)) throw error;
-        if (!reportErrors) continue;
         context.logs.push({
           processorId: "primary:recall-processor",
           level: "warn",
@@ -171,6 +178,16 @@ export function createRecallProcessors({
       }
     }
     return placeholders;
+  }
+
+  function replacePlaceholder(
+    message: ProcessableMessage,
+    raw: string,
+    text: string
+  ) {
+    const start = requestBody(message.content).indexOf(raw);
+    if (start < 0) return;
+    editRequestMessage(message, [{ start, end: start + raw.length, text }]);
   }
 
   class RecallProcessor implements ContextProcessor {
@@ -200,7 +217,26 @@ export function createRecallProcessors({
           });
         }
       });
-      if (!config?.enabled) return;
+      const placeholders = collectRecallPlaceholders(context);
+      const explicitHosts = new Set(placeholders.map(({ message }) => message));
+      const removeEmptyHosts = () => {
+        if (!explicitHosts.size) return;
+        context.messages = context.messages.filter(
+          (message) =>
+            !explicitHosts.has(message) ||
+            message._attachments?.length ||
+            requestBody(message.content).trim() ||
+            (Array.isArray(message.content) &&
+              message.content.some((part) => part.type !== "text"))
+        );
+      };
+      if (!config?.enabled) {
+        for (const { message, placeholder } of placeholders) {
+          replacePlaceholder(message, placeholder.raw, "");
+        }
+        removeEmptyHosts();
+        return;
+      }
       ensureRuntimeInstructions(context);
       const cache = forContext?.(context);
       const { userIndex } = memoryTurnBoundary(
@@ -209,72 +245,76 @@ export function createRecallProcessors({
       );
       const user = context.messages[userIndex];
       let query: ReturnType<typeof turnQuery> | undefined;
-      let autoMessage: ProcessableMessage | undefined;
-      const autoRaws = new Set<string>();
-      let placeholders = collectRecallPlaceholders(context, true);
+      let automaticBlock: AutomaticRecallBlock | undefined;
       const enabledBindings = config.bindings.filter(
         (binding) => binding.enabled
       );
-      if (
-        config.autoInjectIfMacroMissing &&
-        !placeholders.some((item) => !item.collection)
-      ) {
+      if (!placeholders.some(({ placeholder }) => !placeholder.collection)) {
         const referenced = new Set(
-          placeholders.map((item) => item.collection).filter(Boolean)
+          placeholders.map(({ placeholder }) => placeholder.collection)
         );
-        const generated = enabledBindings.filter(
-          (binding) => !referenced.has(binding.recallId)
-        );
-        if (generated.length) {
-          const raw = generated.map((binding) =>
-            serializeRecallPlaceholder({
-              collection: binding.recallId,
-              preset: binding.presetId,
-              profile: binding.profile,
-              limit: binding.limit,
-              minScore: binding.minScore,
-              when: binding.when,
-              gateTags:
-                binding.when === "gate" ? binding.whenParams : undefined,
-              everyTurns:
-                binding.when === "turn"
-                  ? Number(binding.whenParams?.[0])
-                  : undefined,
-              entries:
-                binding.when === "static" ? binding.whenParams : undefined,
-            })
+        const generated = enabledBindings
+          .filter((binding) => !referenced.has(binding.recallId))
+          .map((binding) => buildRecallBindingPlaceholder(binding))
+          .filter(
+            (placeholder): placeholder is RecallPlaceholder =>
+              placeholder !== undefined
           );
-          raw.forEach((item) => autoRaws.add(item));
-          const candidate: ProcessableMessage = {
-            role: "user",
-            content: raw.join("\n"),
-            sourceType: "anchor_injection",
-            sourceId: "recall:auto",
-            _name: "自动召回",
-            _snapshotIdentity: { type: "recall", id: "recall:auto" },
-            _originalContent: raw.join("\n"),
-          };
-          if (
+        if (generated.length) {
+          const wrap = Boolean(
             context.agentConfig.parameters?.contextCacheOptimization?.enabled &&
             userIndex >= 0
-          ) {
-            candidate._summaryTransient = true;
+          );
+          const candidate: ProcessableMessage = {
+            role: "user",
+            content: "",
+            sourceType: "depth_injection",
+          };
+          let destination: ProcessableMessage;
+          if (wrap) {
+            Object.assign(candidate, {
+              sourceType: "anchor_injection",
+              sourceId: "recall:auto",
+              _name: "自动召回",
+              _snapshotIdentity: { type: "recall", id: "recall:auto" },
+              _originalContent: generated.map(({ raw }) => raw).join("\n"),
+              _summaryTransient: true,
+            } satisfies Partial<ProcessableMessage>);
             context.messages.splice(userIndex, 0, candidate);
-            autoMessage = candidate;
+            destination = candidate;
           } else {
-            insertAutoPlaceholders(
+            destination = placeAutoMessage(
               context.messages,
-              raw,
+              candidate,
               config.autoInjectPosition ?? "context_head",
               userIndex
             );
           }
-          placeholders = collectRecallPlaceholders(context, false);
+          automaticBlock = {
+            destination,
+            standalone: candidate,
+            wrap,
+            contents: [],
+          };
+          const automatic = generated.map((placeholder) => ({
+            placeholder,
+            message: destination,
+            automatic: true,
+          }));
+          const position = context.messages.indexOf(destination);
+          const next = placeholders.findIndex(
+            ({ message }) => context.messages.indexOf(message) > position
+          );
+          placeholders.splice(
+            next === -1 ? placeholders.length : next,
+            0,
+            ...automatic
+          );
         }
       }
       const results = new Map<string, RecallRetrievalResponse>();
       const bindingKey = JSON.stringify([enabledBindings, settings]);
-      for (const placeholder of placeholders) {
+      for (const { placeholder, message, automatic } of placeholders) {
         if (
           placeholder.collection &&
           !enabledBindings.some(
@@ -307,10 +347,13 @@ export function createRecallProcessors({
             minScore: placeholder.minScore,
             mode: placeholder.when ?? "always",
             modeParams:
-              placeholder.gateTags ??
-              (placeholder.everyTurns
-                ? [String(placeholder.everyTurns)]
-                : placeholder.entries),
+              placeholder.when === "gate"
+                ? placeholder.gateTags
+                : placeholder.when === "turn"
+                  ? [String(placeholder.everyTurns)]
+                  : placeholder.when === "static"
+                    ? placeholder.entries
+                    : undefined,
             presetId:
               placeholder.preset ??
               (placeholder.profile === "semantic" ||
@@ -342,42 +385,40 @@ export function createRecallProcessors({
           );
         }
         results.set(key, response);
-        const message = context.messages[placeholder.messageIndex];
-        if (message) {
-          const start = requestBody(message.content).indexOf(placeholder.raw);
-          if (start < 0) continue;
-          if (response.activated && response.content)
-            message._recallLength =
-              (message._recallLength ?? 0) + response.content.length;
-          if (context.traceProcessor) {
-            (message._snapshotFragments ??= []).push({
-              sourceType: "recall",
-              sourceId:
-                autoRaws.has(placeholder.raw) && message !== autoMessage
-                  ? "recall:auto"
-                  : placeholder.collection,
-              collection: placeholder.collection,
-              placeholder: placeholder.raw,
-              content: response.activated ? response.content : "",
-            });
-          }
-          editRequestMessage(message, [
-            {
-              start,
-              end: start + placeholder.raw.length,
-              text: response.activated ? response.content : "",
-            },
-          ]);
+        const content = response.activated ? response.content : "";
+        if (content)
+          message._recallLength = (message._recallLength ?? 0) + content.length;
+        if (context.traceProcessor) {
+          (message._snapshotFragments ??= []).push({
+            sourceType: "recall",
+            sourceId:
+              automatic && !automaticBlock?.wrap
+                ? "recall:auto"
+                : placeholder.collection,
+            collection: placeholder.collection,
+            placeholder: placeholder.raw,
+            content,
+          });
+        }
+        if (automatic) {
+          if (content.trim()) automaticBlock?.contents.push(content);
+        } else {
+          replacePlaceholder(message, placeholder.raw, content);
         }
       }
       if (results.size) cache?.remember(results);
-      if (autoMessage && typeof autoMessage.content === "string") {
-        if (autoMessage.content.trim()) {
-          autoMessage.content = wrapRuntimeContext(autoMessage.content);
+      if (automaticBlock) {
+        const { destination, standalone, wrap, contents } = automaticBlock;
+        const content = contents.join("\n");
+        if (destination !== standalone) {
+          if (content) appendAutoContent(destination, content);
+        } else if (content) {
+          destination.content = wrap ? wrapRuntimeContext(content) : content;
         } else {
-          context.messages.splice(context.messages.indexOf(autoMessage), 1);
+          context.messages.splice(context.messages.indexOf(destination), 1);
         }
       }
+      removeEmptyHosts();
     }
   }
 

@@ -1212,6 +1212,82 @@ function serveRecallEntry(read: () => string) {
   };
 }
 
+it("keeps the Recall directory separate from placement and follows the feature switch", async () => {
+  const { agents } = runtime.backend!;
+  const check = async (enabled: boolean) => {
+    const agent = (await agents.get("agent"))!;
+    agent.presetMessages![0].content = textMessageParts(
+      "Directory {{recall_list}}"
+    );
+    agent.recallConfig = {
+      enabled,
+      bindings: [
+        {
+          recallId: "allowed",
+          recallName: "Saved library",
+          enabled: true,
+          when: "static",
+          whenParams: ["all"],
+        },
+      ],
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return (await preview()).finalMessages.map((m) => m.content).join("\n");
+  };
+  const disabled = await check(false);
+  expect(disabled).not.toContain("Saved library");
+  serveRecallEntry(() => "Remembered detail");
+  const enabled = await check(true);
+  expect(enabled).toContain("Saved library");
+  expect(enabled.match(/Remembered detail/g)).toHaveLength(1);
+});
+
+it("omits paused Recall bindings and empty presets until a static scope is selected", async () => {
+  const { agents } = runtime.backend!;
+  const check = async (whenParams?: string[]) => {
+    const agent = (await agents.get("agent"))!;
+    agent.presetMessages![0].content = textMessageParts(
+      "{{recall::collection=allowed}}"
+    );
+    agent.recallConfig = {
+      enabled: true,
+      bindings: [
+        {
+          recallId: "allowed",
+          recallName: "Notes",
+          enabled: true,
+          when: "static",
+          whenParams,
+        },
+        { recallId: "empty", recallName: "Tags", enabled: true, when: "gate" },
+        {
+          recallId: "miss",
+          recallName: "Miss",
+          enabled: true,
+          when: "gate",
+          whenParams: ["rust"],
+        },
+      ],
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return (await preview()).finalMessages.map((m) => m.content);
+  };
+  expect(await check()).toEqual(["Saved history"]);
+  serveRecallEntry(() => "Explicit selection");
+  expect(await check(["entry"])).toEqual([
+    expect.stringContaining("Explicit selection"),
+    "Saved history",
+  ]);
+});
+
 it("expands saved Recall bindings and macros through the current backend preview command", async () => {
   const owner = runtime.backend!;
   const saved = await owner.agents.get("agent");
@@ -2869,7 +2945,6 @@ it("shares a user turn across Recall and VCP for tool recovery, branches and int
       ...agent,
       recallConfig: {
         enabled: true,
-        autoInjectIfMacroMissing: true,
         autoInjectPosition: "context_head",
         bindings: [
           {

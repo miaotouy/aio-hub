@@ -552,6 +552,7 @@ export function createInjectionAssembler({
       // Only placed, expanded presets count. Escaped macros and skipped anchors have no effect.
       const toolPrompts = new Set<string>();
       const skillCatalogs = new Set<string>();
+      const recallMacros = new Set<string>();
       const visualGuides = new Set<string>();
       const explicitThemes = new Set<string>();
       const expand = (
@@ -575,6 +576,7 @@ export function createInjectionAssembler({
                     observe ||
                     context.traceProcessor ||
                     text.includes("skill_list") ||
+                    text.includes("recall") ||
                     text.includes("visual_")
                       ? (execution) => {
                           observe?.(execution);
@@ -583,6 +585,11 @@ export function createInjectionAssembler({
                             execution.output.trim()
                           )
                             skillCatalogs.add(sourceId);
+                          if (
+                            execution.name === "recall" ||
+                            execution.name === "recall_list"
+                          )
+                            recallMacros.add(sourceId);
                           if (execution.name === "visual_guideline")
                             visualGuides.add(sourceId);
                           if (execution.name === "visual_theme")
@@ -668,11 +675,11 @@ export function createInjectionAssembler({
           const content = await expand(text, msg.id);
           processedContents.set(msg.id, content);
           if (
-            explicitThemes.has(msg.id) &&
             !content.trim() &&
-            !msg.presetAttachments?.length
+            !msg.presetAttachments?.length &&
+            (explicitThemes.has(msg.id) || recallMacros.has(msg.id))
           ) {
-            // A headless request may have no theme snapshot.
+            // A missing theme or an inactive Recall binding can empty the entire preset.
             presetMessages[presetMessages.indexOf(msg)] = {
               ...msg,
               isEnabled: false,

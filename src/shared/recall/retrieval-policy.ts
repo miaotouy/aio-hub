@@ -16,6 +16,12 @@ import type { RecallResult } from "./types/search";
 import type { RecallProfile } from "./types/search";
 import type { RecallRetrievalRequest } from "./types/retrieval";
 
+export function recallTurnInterval(value: string | undefined): number {
+  if (value === undefined || !/^\d+$/.test(value)) return 1;
+  const interval = Number(value);
+  return interval >= 1 && interval <= 1000 ? interval : 1;
+}
+
 /**
  * 检索策略核心纯函数
  * 零 IO、零 Store 依赖，易于单测
@@ -29,16 +35,16 @@ export function shouldActivate(req: RecallRetrievalRequest): boolean {
 
   switch (mode) {
     case "always":
-    case "static":
       return true;
+    case "static":
+      return modeParams?.some((entry) => !!entry.trim()) ?? false;
     case "turn": {
-      const interval = parseInt(modeParams?.[0] || "1");
+      const interval = recallTurnInterval(modeParams?.[0]);
       return turnCount > 0 && turnCount % interval === 0;
     }
     case "gate": {
-      const keywords = modeParams || [];
-      if (keywords.length === 0) return true;
-
+      const keywords = modeParams?.filter((keyword) => keyword.trim()) ?? [];
+      if (!keywords.length) return false;
       const scanDepth = settings.gateScanDepth || 3;
       const scanTexts = recentMessageTexts.slice(-scanDepth);
       return scanTexts.some((text) => keywords.some((kw) => text.includes(kw)));

@@ -4,6 +4,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PipelineContext } from "../../../../shared/chat/pipeline/types";
+import { shouldActivate } from "../../../../shared/recall/retrieval-policy";
+import type { RecallRetrievalRequest } from "../../../../shared/recall/types/retrieval";
 import { createRecallProcessors } from "./recall-processor";
 
 const resolvePlaceholderRetrieval = vi.fn();
@@ -45,10 +47,6 @@ describe("RecallProcessor", () => {
     const context = createContext([
       { role: "user", content: "query", sourceType: "session_history" },
     ]);
-    Object.assign(context.agentConfig.recallConfig!, {
-      autoInjectIfMacroMissing: true,
-      autoInjectPosition: "context_head",
-    });
     await new RecallProcessor().execute(context);
 
     expect(context.messages[0]).toMatchObject({
@@ -57,6 +55,55 @@ describe("RecallProcessor", () => {
       content: "retrieved",
     });
     expect(context.messages[1].content).toBe("query");
+  });
+
+  it("places only unreferenced enabled collections automatically and honors their triggers", async () => {
+    const ctx = createContext([
+      {
+        role: "system",
+        content: "Here: 【recall::collection=collection-1::limit=2】",
+      },
+      { role: "assistant", content: "history", sourceType: "session_history" },
+      { role: "user", content: "query", sourceType: "session_history" },
+    ]);
+    ctx.agentConfig.recallConfig!.autoInjectPosition = "before_last_user";
+    ctx.agentConfig.recallConfig!.bindings.push(
+      { ...binding, recallId: "second", when: "gate", whenParams: ["rust"] },
+      { ...binding, recallId: "disabled", enabled: false }
+    );
+    resolvePlaceholderRetrieval.mockImplementation(async ({ recallId }) => ({
+      activated: true,
+      content: recallId,
+      resultCount: 1,
+    }));
+    await new RecallProcessor().execute(ctx);
+    expect(ctx.messages.map((message) => message.content)).toEqual([
+      "Here: collection-1",
+      "history",
+      "second",
+      "query",
+    ]);
+    expect(resolvePlaceholderRetrieval).toHaveBeenCalledTimes(2);
+    expect(resolvePlaceholderRetrieval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recallId: "second",
+        mode: "gate",
+        modeParams: ["rust"],
+      })
+    );
+  });
+
+  it("leaves all collections to an explicit unnamed placeholder", async () => {
+    const ctx = createContext([
+      { role: "system", content: "Here: 【recall】" },
+      { role: "user", content: "query", sourceType: "session_history" },
+    ]);
+    await new RecallProcessor().execute(ctx);
+    expect(ctx.messages.map((m) => m.content)).toEqual([
+      "Here: retrieved",
+      "query",
+    ]);
+    expect(resolvePlaceholderRetrieval).toHaveBeenCalledTimes(1);
   });
 
   it("uses the history for gate evaluation and gives explicit legacy profiles precedence over global presets", async () => {
@@ -113,6 +160,104 @@ describe("RecallProcessor", () => {
       }),
     ]);
   });
+
+  it("skips incomplete bindings and gives old or missing turn intervals the one-turn default", async () => {
+    const context = createContext([
+      { role: "user", content: "query", sourceType: "session_history" },
+    ]);
+    context.agentConfig.recallConfig!.bindings = [
+      { ...binding, recallId: "gate", when: "gate", whenParams: [] },
+      { ...binding, recallId: "blank", when: "gate", whenParams: [" ", ""] },
+      { ...binding, recallId: "unset", when: "static" },
+      { ...binding, recallId: "empty", when: "static", whenParams: [] },
+      { ...binding, recallId: "turn", when: "turn" },
+      { ...binding, recallId: "legacy", when: "turn", whenParams: ["3D"] },
+      { ...binding, recallId: "all", when: "static", whenParams: ["all"] },
+      {
+        ...binding,
+        recallId: "entries",
+        when: "static",
+        whenParams: ["a", "b"],
+      },
+    ];
+    resolvePlaceholderRetrieval.mockImplementation(
+      async (request: RecallRetrievalRequest) => ({
+        activated: shouldActivate(request),
+        content: request.recallId,
+        resultCount: 1,
+      })
+    );
+
+    await new RecallProcessor().execute(context);
+
+    expect(context.messages.map(({ content }) => content)).toEqual([
+      "turn\nlegacy\nall\nentries",
+      "query",
+    ]);
+    expect(
+      resolvePlaceholderRetrieval.mock.calls.map(([request]) => [
+        request.recallId,
+        request.mode,
+        request.modeParams,
+      ])
+    ).toEqual([
+      ["turn", "turn", ["1"]],
+      ["legacy", "turn", ["1"]],
+      ["all", "static", ["all"]],
+      ["entries", "static", ["a", "b"]],
+    ]);
+    expect(context.logs).toEqual([]);
+  });
+
+  it("treats blank explicit gate tags as inactive", async () => {
+    const context = createContext([
+      {
+        role: "system",
+        content: "before【recall::when=gate::gate-tags=%20】after",
+      },
+      { role: "user", content: "two words", sourceType: "session_history" },
+    ]);
+    resolvePlaceholderRetrieval.mockImplementation(
+      async (request: RecallRetrievalRequest) => ({
+        activated: shouldActivate(request),
+        content: "retrieved",
+        resultCount: 1,
+      })
+    );
+
+    await new RecallProcessor().execute(context);
+
+    expect(context.messages[0].content).toBe("beforeafter");
+  });
+
+  it("strips valid preset placeholders when disabled and preserves literal history", async () => {
+    const raw = "【recall::collection=collection-1】";
+    const invalid = "【recall::when=turn::every-turns=3D】";
+    const context = createContext([
+      {
+        role: "system",
+        content: `before${raw}after ${invalid}`,
+        sourceType: "agent_preset",
+      },
+      { role: "system", content: raw, sourceType: "agent_preset" },
+      { role: "user", content: raw, sourceType: "session_history" },
+    ]);
+    context.agentConfig.recallConfig!.enabled = false;
+
+    await new RecallProcessor().execute(context);
+
+    expect(context.messages.map(({ content }) => content)).toEqual([
+      `beforeafter ${invalid}`,
+      raw,
+    ]);
+    expect(context.logs).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        details: expect.objectContaining({ raw: invalid, key: "every-turns" }),
+      })
+    );
+    expect(resolvePlaceholderRetrieval).not.toHaveBeenCalled();
+  });
 });
 
 // Protect automatic-vs-explicit placement, original tool roles and request-only lifecycle.
@@ -136,10 +281,7 @@ describe("cache-friendly automatic Recall", () => {
     ctx.agentConfig.parameters = {
       contextCacheOptimization: { enabled: true },
     };
-    Object.assign(ctx.agentConfig.recallConfig!, {
-      autoInjectIfMacroMissing: true,
-      autoInjectPosition: "context_head",
-    });
+    ctx.agentConfig.recallConfig!.autoInjectPosition = "context_head";
     return ctx;
   }
   beforeEach(() => {
@@ -265,4 +407,61 @@ describe("cache-friendly automatic Recall", () => {
       { role: "user", content: "query" },
     ]);
   });
+
+  it.each([true, false])(
+    "omits inactive auto blocks and separators beside active collections (optimization: %s)",
+    async (enabled) => {
+      const ctx = optimized();
+      ctx.agentConfig.parameters!.contextCacheOptimization!.enabled = enabled;
+      ctx.agentConfig.recallConfig!.bindings = [
+        { ...binding, recallId: "early", when: "gate", whenParams: ["rust"] },
+        { ...binding, recallId: "active" },
+        { ...binding, recallId: "late", when: "turn", whenParams: ["2"] },
+      ];
+      resolvePlaceholderRetrieval.mockImplementation(
+        async (request: RecallRetrievalRequest) => ({
+          activated: shouldActivate(request),
+          content: request.recallId,
+          resultCount: 1,
+        })
+      );
+
+      await new RecallProcessor().execute(ctx);
+
+      if (enabled) {
+        expect(ctx.messages.find((m) => m.sourceId === "base")?.content).toBe(
+          "fixed"
+        );
+        expect(
+          ctx.messages.find((m) => m.sourceId === "recall:auto")?.content
+        ).toBe("<runtime-context>\nactive\n</runtime-context>");
+      } else {
+        expect(ctx.messages.map(({ content }) => content)).toEqual([
+          "fixed\n\nactive",
+          "query",
+        ]);
+      }
+    }
+  );
+
+  it.each([true, false])(
+    "keeps an inactive non-cached block out of the request (preset System: %s)",
+    async (withSystem) => {
+      const ctx = optimized();
+      ctx.agentConfig.parameters!.contextCacheOptimization!.enabled = false;
+      if (withSystem) ctx.messages[0].content = "fixed \n\n";
+      else ctx.messages.shift();
+      resolvePlaceholderRetrieval.mockResolvedValue({
+        activated: false,
+        content: "",
+        resultCount: 0,
+      });
+
+      await new RecallProcessor().execute(ctx);
+
+      expect(ctx.messages.map(({ content }) => content)).toEqual(
+        withSystem ? ["fixed \n\n", "query"] : ["query"]
+      );
+    }
+  );
 });

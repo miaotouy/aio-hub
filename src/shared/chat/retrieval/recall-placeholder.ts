@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { RecallBinding } from "../../agents/types";
+import { recallTurnInterval } from "../../recall/retrieval-policy";
 import { scanRetrievalEnvelopes } from "./retrieval-envelope";
 
 export type RecallPlaceholderWhen = "always" | "gate" | "turn" | "static";
@@ -31,6 +33,8 @@ export interface RecallPlaceholder {
   everyTurns?: number;
   entries?: string[];
 }
+
+type RecallPlaceholderOptions = Omit<RecallPlaceholder, "raw" | "messageIndex">;
 
 export class RecallPlaceholderError extends Error {
   constructor(
@@ -95,6 +99,26 @@ function asPositiveInt(
 export function parseRecallPlaceholder(
   raw: string,
   messageIndex: number
+): RecallPlaceholder {
+  return parseRecallEnvelope(raw, messageIndex, true);
+}
+
+export function parseRecallMacroArgs(
+  args: string[] | undefined
+): RecallPlaceholderOptions {
+  if (!args?.length) return {};
+  const { raw, messageIndex, ...options } = parseRecallEnvelope(
+    `【recall::${args.join("::")}】`,
+    -1,
+    false
+  );
+  return options;
+}
+
+function parseRecallEnvelope(
+  raw: string,
+  messageIndex: number,
+  requireModeParams: boolean
 ): RecallPlaceholder {
   if (!raw.startsWith("【recall") || !raw.endsWith("】")) {
     return fail("不是 Recall 占位符", messageIndex, raw);
@@ -176,6 +200,7 @@ export function parseRecallPlaceholder(
         break;
     }
   }
+  if (!requireModeParams) return result;
   if (result.when === "gate" && !result.gateTags?.length) {
     fail("when=gate 必须提供 gate-tags", messageIndex, raw, "gate-tags");
   }
@@ -197,7 +222,7 @@ export function scanRecallPlaceholders(
 }
 
 export function serializeRecallPlaceholder(
-  placeholder: Omit<RecallPlaceholder, "raw" | "messageIndex">
+  placeholder: RecallPlaceholderOptions
 ) {
   const values: Record<string, string | undefined> = {
     collection: placeholder.collection,
@@ -215,4 +240,43 @@ export function serializeRecallPlaceholder(
     return value === undefined ? [] : [`${key}=${encodeURIComponent(value)}`];
   });
   return body.length ? `【recall::${body.join("::")}】` : "【recall】";
+}
+
+export function buildRecallBindingPlaceholder(
+  binding: RecallBinding,
+  options: RecallPlaceholderOptions = {}
+): RecallPlaceholder | undefined {
+  const when = options.when ?? binding.when;
+  const whenParams = when === binding.when ? binding.whenParams : undefined;
+  const resolved: RecallPlaceholderOptions = {
+    collection: binding.recallId,
+    when,
+  };
+  if (when !== "static") {
+    resolved.preset = options.preset ?? binding.presetId;
+    resolved.profile = options.profile ?? binding.profile;
+    resolved.limit = options.limit ?? binding.limit;
+    resolved.minScore = options.minScore ?? binding.minScore;
+  }
+  if (when === "turn") {
+    resolved.everyTurns =
+      options.everyTurns ?? recallTurnInterval(whenParams?.[0]);
+  } else if (when === "gate") {
+    resolved.gateTags = (options.gateTags ?? whenParams)?.filter((tag) =>
+      tag.trim()
+    );
+    if (!resolved.gateTags?.length) return;
+  } else if (when === "static") {
+    resolved.entries = (options.entries ?? whenParams)?.filter((entry) =>
+      entry.trim()
+    );
+    if (!resolved.entries?.length) return;
+  }
+  const raw = serializeRecallPlaceholder(resolved);
+  try {
+    return parseRecallPlaceholder(raw, -1);
+  } catch (error) {
+    if (!(error instanceof RecallPlaceholderError)) throw error;
+    return undefined;
+  }
 }

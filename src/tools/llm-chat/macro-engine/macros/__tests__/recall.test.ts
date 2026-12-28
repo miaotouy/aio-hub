@@ -64,4 +64,27 @@ describe("Recall macros", () => {
       "preset=algorithmic"
     );
   });
+
+  it("only inherits parameters from the selected trigger mode", () => {
+    registerRecallMacros(registry);
+    const macro = registry.getMacro("recall");
+    const ctx = context();
+    const [binding] = ctx.agent!.recallConfig!.bindings;
+    binding.when = "static";
+    binding.whenParams = ["all"];
+
+    expect(macro?.execute(ctx, ["when=gate"])).toBe("");
+    expect(macro?.execute(ctx, ["when=gate", "gate-tags=rust"])).toContain(
+      "::when=gate::gate-tags=rust】"
+    );
+    expect(macro?.execute(ctx, ["when=turn"])).toContain(
+      "::when=turn::every-turns=1】"
+    );
+    expect(macro?.execute(ctx, ["when=static"])).toContain(
+      "::when=static::entries=all】"
+    );
+    expect(macro?.execute(ctx, ["when=static", "entries=chosen"])).toContain(
+      "::when=static::entries=chosen】"
+    );
+  });
 });

@@ -18,7 +18,7 @@
 import { withAgentSettingMetadata } from "../agentEditConfig";
 import { useAgentEditorNavigation } from "../navigation";
 import { inject, computed, ref, onBeforeUnmount, onMounted, watch } from "vue";
-import { InfoFilled, Search, Plus } from "@element-plus/icons-vue";
+import { Search, Plus } from "@element-plus/icons-vue";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useRecallCollectionStore } from "@/tools/recall/stores/recallCollectionStore";
 import {
@@ -35,7 +35,6 @@ import type {
   RecallPresetSummary,
 } from "@/shared/recall/types/pipeline";
 import { profileDefaults } from "@/shared/recall/retrieval-policy";
-import { someEnabledPresetText } from "@/shared/chat/preset-content";
 import type { RecallBinding } from "@/shared/agents/types";
 import type { SettingItem } from "@/types/settings-renderer";
 import { getProfileId, getPureModelId } from "@/utils/modelIdUtils";
@@ -45,7 +44,7 @@ import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 
 // 宏示例常量
 const recallMacro = "{{recall}}";
-const recallNameMacro = "{{recall::<collection-id>}}";
+const recallNameMacro = "{{recall::collection=集合ID}}";
 const recallListMacro = "{{recall_list}}";
 
 const editForm = inject<any>("agent-edit-form");
@@ -66,7 +65,6 @@ const ensureConfig = () => {
       enabled: false,
       bindings: [],
       groups: [],
-      autoInjectIfMacroMissing: true,
       autoInjectPosition: "context_head",
     };
   }
@@ -83,6 +81,15 @@ ensureConfig();
 
 const presetSummaries = ref<RecallPresetSummary[]>([]);
 const presetLoadError = ref("");
+const staticOnly = computed(() => {
+  const enabled = editForm.recallConfig.bindings.filter(
+    (binding: RecallBinding) => binding.enabled
+  );
+  return (
+    enabled.length > 0 &&
+    enabled.every((binding: RecallBinding) => binding.when === "static")
+  );
+});
 const preflightStatus = ref<"idle" | "compiling" | "failed">("idle");
 const preflightCompilation = ref<RecallPipelineCompileResult | null>(null);
 const preflightError = ref("");
@@ -144,7 +151,8 @@ async function loadPresetSummaries() {
 async function refreshCapabilityPreflight() {
   const presetId = editForm.recallSettings.defaultPresetId as
     RecallPresetId | undefined;
-  if (!presetId) {
+  if (!presetId || staticOnly.value) {
+    preflightRequestId++;
     preflightCompilation.value = null;
     preflightStatus.value = "idle";
     return;
@@ -176,20 +184,6 @@ function scheduleCapabilityPreflight() {
     void refreshCapabilityPreflight();
   }, 150);
 }
-
-// 宏检查
-const isRecallMacroMissing = computed(() => {
-  if (!editForm.recallConfig?.enabled) return false;
-  return !someEnabledPresetText(
-    editForm.presetMessages ?? [],
-    editForm.presetGroups ?? [],
-    (content) =>
-      content.includes("{{recall}}") ||
-      content.includes("{{recall::") ||
-      content.includes("{{recall_list}}") ||
-      content.includes("【recall")
-  );
-});
 
 const switchToPersonality = () =>
   navigateTo({ sectionId: "character.prompts", settingId: "presetMessages" });
@@ -386,7 +380,12 @@ const recallAdvancedSettings = computed<SettingItem[]>(() =>
         title: "思绪高级设置",
       },
     },
-  ])
+  ]).filter(
+    (item) =>
+      !staticOnly.value ||
+      item.id === "recallResultTemplate" ||
+      item.id === "recallEmptyText"
+  )
 );
 
 const handleAdvancedSettingsUpdate = (newSettings: any) => {
@@ -397,6 +396,7 @@ watch(
   () => [
     editForm.recallSettings.defaultPresetId,
     editForm.recallSettings.defaultLimit,
+    staticOnly.value,
   ],
   scheduleCapabilityPreflight
 );
@@ -428,112 +428,46 @@ onBeforeUnmount(() => {
         />
       </div>
       <div class="form-hint">
-        关联思绪集后，智能体可在对话中按 Recall 规则召回相关思绪。通过
-        <code style="color: var(--el-color-primary)">{{ recallMacro }}</code>
-        注入所有已启用思绪集的 Recall 结果，或使用
-        <code style="color: var(--el-color-primary)">{{
-          recallNameMacro
-        }}</code>
-        精确指定，还可通过
-        <code style="color: var(--el-color-primary)">{{
-          recallListMacro
-        }}</code>
-        让 LLM 感知可用思绪源。
+        启用后，各思绪集按各自的触发条件召回。可在提示词中用
+        <code>{{ recallMacro }}</code> 指定全部结果的位置，或用
+        <code>{{ recallNameMacro }}</code>
+        单独安排一个集合。其余结果放在默认位置。
+        <code>{{ recallListMacro }}</code> 只列出集合。
+        <el-button
+          link
+          type="primary"
+          size="small"
+          @click="switchToPersonality"
+        >
+          前往编辑提示词
+        </el-button>
       </div>
 
-      <!-- 宏缺失警告 -->
-      <transition name="el-zoom-in-top">
-        <div v-if="isRecallMacroMissing" class="macro-warning-alert">
-          <el-alert
-            :type="
-              editForm.recallConfig.autoInjectIfMacroMissing
-                ? 'info'
-                : 'warning'
-            "
-            :closable="false"
-            show-icon
-          >
-            <template #title>
-              <div class="alert-title-content">
-                <span v-if="editForm.recallConfig.autoInjectIfMacroMissing">
-                  自动注入已启用
-                </span>
-                <span v-else>
-                  提示词中未发现 <code>{{ recallMacro }}</code> 宏
-                </span>
-                <div class="alert-actions">
-                  <el-button
-                    v-if="!editForm.recallConfig.autoInjectIfMacroMissing"
-                    type="primary"
-                    size="small"
-                    @click="
-                      editForm.recallConfig.autoInjectIfMacroMissing = true
-                    "
-                  >
-                    立即开启保底注入
-                  </el-button>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    @click="switchToPersonality"
-                  >
-                    前往编辑提示词
-                  </el-button>
-                </div>
-              </div>
-            </template>
-            <template #default>
-              <span v-if="editForm.recallConfig.autoInjectIfMacroMissing">
-                检索结果将自动注入到对话历史之前。你也可以在"提示词与开场"中手动添加
-                <code>{{ recallMacro }}</code> 宏以精确控制注入位置。
-              </span>
-              <span v-else>
-                智能体需要此宏来获取 Recall
-                结果。你可以开启"自动注入"，或在"提示词与开场"中手动添加此宏。
-              </span>
-            </template>
-          </el-alert>
-        </div>
-      </transition>
-
-      <div class="recall-workbench">
+      <div class="recall-workbench" :class="{ 'static-only': staticOnly }">
         <div class="recall-configuration">
           <h3>召回与注入</h3>
           <template v-if="editForm.recallConfig?.enabled">
-            <!-- 全局配置 -->
-            <div class="kb-config-grid">
-              <el-form-item label="保底注入">
-                <template #label>
-                  <el-tooltip
-                    content="开启后，如果已启用的思绪集没有对应的 {{recall}} 宏或【recall::collection=集合ID】占位符，系统会自动将检索结果注入到指定位置。"
-                    placement="top"
-                    :show-after="300"
-                  >
-                    <div style="display: flex; align-items: center; gap: 4px">
-                      <span>保底注入</span>
-                      <el-icon :size="14"><InfoFilled /></el-icon>
-                    </div>
-                  </el-tooltip>
-                </template>
-                <el-switch
-                  v-model="editForm.recallConfig.autoInjectIfMacroMissing"
-                />
-              </el-form-item>
-
-              <el-form-item label="注入位置">
-                <el-select
-                  v-model="editForm.recallConfig.autoInjectPosition"
-                  size="small"
-                >
-                  <el-option label="上下文最前方" value="context_head" />
-                  <el-option
-                    label="最后用户消息之前"
-                    value="before_last_user"
-                  />
-                </el-select>
-              </el-form-item>
-            </div>
+            <el-form-item label="默认注入位置">
+              <span
+                v-if="editForm.parameters?.contextCacheOptimization?.enabled"
+              >
+                本轮用户消息之前（已开启自动上下文动静分离）
+              </span>
+              <el-select
+                v-else
+                :model-value="
+                  editForm.recallConfig.autoInjectPosition ?? 'context_head'
+                "
+                @update:model-value="
+                  editForm.recallConfig.autoInjectPosition = $event
+                "
+                size="small"
+                style="max-width: 240px"
+              >
+                <el-option label="对话历史之前" value="context_head" />
+                <el-option label="本轮用户消息之前" value="before_last_user" />
+              </el-select>
+            </el-form-item>
 
             <!-- Recall 思绪集列表 -->
             <div class="kb-list-box">
@@ -667,6 +601,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div
+          v-if="!staticOnly"
           class="pipeline-preflight"
           data-setting-id="recallPreview"
           aria-live="polite"
@@ -765,7 +700,7 @@ onBeforeUnmount(() => {
   margin: 8px 0 16px;
 }
 @container (min-width: 1150px) {
-  .recall-workbench {
+  .recall-workbench:not(.static-only) {
     grid-template-columns: minmax(0, 1fr) 300px;
   }
   .pipeline-preflight {
@@ -798,47 +733,9 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
 }
 
-.macro-warning-alert {
-  margin-bottom: 16px;
-}
-
-.alert-title-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 12px;
-}
-
-.alert-title-content code {
+.form-hint code {
   color: var(--el-color-primary);
-  font-weight: bold;
-  margin: 0 4px;
-}
-
-.alert-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.kb-config-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 8px 24px;
-  margin-bottom: 16px;
-  padding: 16px;
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-}
-
-.kb-config-grid :deep(.el-form-item) {
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .pipeline-preflight {
@@ -898,17 +795,6 @@ onBeforeUnmount(() => {
 .pipeline-capability-message {
   color: var(--el-text-color-secondary);
   text-align: right;
-}
-
-.kb-config-grid :deep(.el-form-item__label) {
-  margin-bottom: 0;
-  flex-shrink: 0;
-}
-
-.kb-config-grid :deep(.el-form-item__content) {
-  margin-left: 0 !important;
-  display: flex;
-  align-items: center;
 }
 
 .kb-list-box {

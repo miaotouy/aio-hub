@@ -68,7 +68,6 @@ export function createAgentMigrator(
       icon?: string;
       sortOrder?: number;
     }>;
-    autoInjectIfMacroMissing?: boolean;
     autoInjectPosition?: "context_head" | "before_last_user";
   }
 
@@ -341,7 +340,6 @@ export function createAgentMigrator(
           group: binding.group,
         })),
         groups: legacyConfig?.groups,
-        autoInjectIfMacroMissing: legacyConfig?.autoInjectIfMacroMissing,
         autoInjectPosition: legacyConfig?.autoInjectPosition,
       };
       changed = true;

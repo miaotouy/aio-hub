@@ -135,7 +135,6 @@ export interface AgentRecallConfig {
   enabled: boolean;
   bindings: RecallBinding[];
   groups?: RetrievalBindingGroup[];
-  autoInjectIfMacroMissing?: boolean;
   autoInjectPosition?: "context_head" | "before_last_user";
 }
 

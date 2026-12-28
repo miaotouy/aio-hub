@@ -145,7 +145,7 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "recall",
         label: "思绪设置",
-        keywords: "recall 思绪 召回 记忆",
+        keywords: "recall 思绪 召回 记忆 默认注入位置",
       },
       {
         id: "recallDefaultPreset",

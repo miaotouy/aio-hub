@@ -286,7 +286,6 @@ export const useAgentStore = defineStore("llmChatAgent", {
           enabled: false,
           bindings: [],
           groups: [],
-          autoInjectIfMacroMissing: true,
           autoInjectPosition: "context_head",
         },
         subAgentConfig:

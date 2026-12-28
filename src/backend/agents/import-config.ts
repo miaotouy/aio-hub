@@ -151,7 +151,6 @@ export function sanitizeImportedAgent(agent: Partial<ChatAgent>): ChatAgent {
       enabled: false,
       bindings: [],
       groups: [],
-      autoInjectIfMacroMissing: true,
       autoInjectPosition: "context_head",
     },
     recallSettings: source.recallSettings ?? {

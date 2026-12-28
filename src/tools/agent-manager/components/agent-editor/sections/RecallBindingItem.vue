@@ -15,16 +15,19 @@
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { Delete } from "@element-plus/icons-vue";
 import { ChevronDown, ChevronRight } from "lucide-vue-next";
 import { RecallIcon } from "@aiohub/tool-icons";
 import { getIntegerOverrideBounds } from "@/tools/recall/core/retrievalPresetCapabilities";
+import { loadBaseMeta } from "@/tools/recall/services/api";
 import type {
   RecallPresetId,
   RecallPresetSummary,
 } from "@/shared/recall/types/pipeline";
 import type { RecallBinding } from "@/shared/agents/types";
+import { recallTurnInterval } from "@/shared/recall/retrieval-policy";
+import type { RecallEntryIndexItem } from "@/shared/recall/types/recall-collection";
 
 const props = defineProps<{
   binding: RecallBinding;
@@ -54,7 +57,41 @@ const modeLabel = computed(() => {
   }
 });
 
-const macroRef = computed(() => `{{recall::${props.binding.recallId}}}`);
+const macroRef = computed(
+  () => `{{recall::collection=${encodeURIComponent(props.binding.recallId)}}}`
+);
+const isStatic = computed(() => props.binding.when === "static");
+const staticRange = computed(() => {
+  const params = props.binding.whenParams;
+  if (!params) return undefined;
+  return params.length === 1 && params[0].toLowerCase() === "all"
+    ? "all"
+    : "entries";
+});
+const staticEntries = ref<RecallEntryIndexItem[] | null>();
+
+watch(
+  () =>
+    props.expanded && isStatic.value && staticRange.value === "entries"
+      ? props.binding.recallId
+      : undefined,
+  async (recallId, _, onCleanup) => {
+    staticEntries.value = undefined;
+    if (!recallId) return;
+
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    const meta = await loadBaseMeta(recallId);
+    if (active) {
+      staticEntries.value = meta
+        ? meta.entries.filter((entry) => entry.enabled)
+        : null;
+    }
+  },
+  { immediate: true }
+);
 const effectivePresetSummary = computed(() =>
   props.presetSummaries.find(
     (summary) =>
@@ -78,6 +115,16 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
   props.binding.presetId = presetId;
   delete props.binding.profile;
 };
+
+const setMode = (when: RecallBinding["when"]) => {
+  if (when === props.binding.when) return;
+  props.binding.when = when;
+  props.binding.whenParams = when === "turn" ? ["1"] : undefined;
+};
+
+const setStaticRange = (range: string | number | boolean | undefined) => {
+  props.binding.whenParams = range === "all" ? ["all"] : [];
+};
 </script>
 
 <template>
@@ -98,7 +145,7 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
         <div class="kb-info">
           <span class="kb-name">{{ binding.recallName }}</span>
           <span class="kb-mode-tag">{{ modeLabel }}</span>
-          <span class="kb-mode-tag">{{ presetLabel }}</span>
+          <span v-if="!isStatic" class="kb-mode-tag">{{ presetLabel }}</span>
         </div>
       </div>
       <div class="kb-item-right" @click.stop>
@@ -118,7 +165,11 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
       <div v-if="expanded" class="kb-item-config">
         <el-form label-width="80px" label-position="left" size="small">
           <el-form-item label="激活模式">
-            <el-select v-model="binding.when" style="width: 100%">
+            <el-select
+              :model-value="binding.when ?? 'always'"
+              style="width: 100%"
+              @update:model-value="setMode"
+            >
               <el-option label="总是检索 (always)" value="always" />
               <el-option label="标签门控 (gate)" value="gate" />
               <el-option label="轮次常驻 (turn)" value="turn" />
@@ -126,7 +177,7 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
             </el-select>
           </el-form-item>
 
-          <el-form-item label="检索预设">
+          <el-form-item v-if="!isStatic" label="检索预设">
             <el-select
               :model-value="binding.presetId"
               clearable
@@ -157,22 +208,78 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
               placeholder="输入标签并回车"
               style="width: 100%"
             />
+            <span
+              v-if="!binding.whenParams?.some((tag) => tag.trim())"
+              class="binding-hint"
+              role="status"
+            >
+              选择触发标签后启用门控召回
+            </span>
           </el-form-item>
 
           <!-- turn 模式参数 -->
           <el-form-item v-if="binding.when === 'turn'" label="轮次间隔">
             <el-input-number
-              :model-value="
-                binding.whenParams?.[0] ? parseInt(binding.whenParams[0]) : 1
-              "
+              :model-value="recallTurnInterval(binding.whenParams?.[0])"
               :min="1"
-              :max="100"
+              :max="1000"
+              :precision="0"
               controls-position="right"
               @change="binding.whenParams = [$event?.toString() || '1']"
             />
           </el-form-item>
 
-          <el-form-item label="召回上限">
+          <el-form-item v-if="isStatic" label="注入范围">
+            <el-radio-group
+              :model-value="staticRange"
+              aria-label="注入范围"
+              @update:model-value="setStaticRange"
+            >
+              <el-radio value="all">全部启用条目</el-radio>
+              <el-radio value="entries">指定条目</el-radio>
+            </el-radio-group>
+            <el-select
+              v-if="staticRange === 'entries'"
+              v-model="binding.whenParams"
+              aria-label="指定注入条目"
+              :loading="staticEntries === undefined"
+              multiple
+              filterable
+              clearable
+              placeholder="选择启用的条目"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="entry in staticEntries ?? []"
+                :key="entry.id"
+                :label="entry.key"
+                :value="entry.id"
+              />
+            </el-select>
+            <span
+              v-if="staticEntries === null"
+              class="binding-hint"
+              role="alert"
+            >
+              条目加载失败，可重新展开关联后重试
+            </span>
+            <span class="binding-hint">
+              静态注入会完整加载选中的启用条目，大量内容会占用对话上下文。
+            </span>
+            <span
+              v-if="!binding.whenParams?.length"
+              class="binding-hint"
+              role="status"
+            >
+              {{
+                staticRange === "entries"
+                  ? "选中条目后启用静态注入"
+                  : "选择范围后启用静态注入"
+              }}
+            </span>
+          </el-form-item>
+
+          <el-form-item v-if="!isStatic" label="召回上限">
             <el-input-number
               v-model="binding.limit"
               :min="limitOverride.minimum"
@@ -183,7 +290,7 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
             <span class="unit-hint">留空使用全局默认</span>
           </el-form-item>
 
-          <el-form-item label="最低分数阈值">
+          <el-form-item v-if="!isStatic" label="最低分数阈值">
             <el-input-number
               v-model="binding.minScore"
               :min="0"
@@ -303,6 +410,12 @@ const setPreset = (presetId: RecallBinding["presetId"] | undefined) => {
   color: var(--el-text-color-secondary);
   margin-left: 8px;
   white-space: nowrap;
+}
+
+.binding-hint {
+  width: 100%;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 
 .macro-ref-hint {

@@ -71,7 +71,12 @@
 
       <!-- 激活模式 -->
       <el-form-item label="激活模式">
-        <el-select v-model="form.when" class="full-width">
+        <el-select
+          v-model="form.when"
+          aria-label="激活模式"
+          class="full-width"
+          @change="resetModeParams"
+        >
           <el-option label="总是检索 (always)" value="always" />
           <el-option label="标签门控 (gate)" value="gate" />
           <el-option label="轮次常驻 (turn)" value="turn" />
@@ -105,7 +110,8 @@
         <el-input-number
           v-model="turnInterval"
           :min="1"
-          :max="100"
+          :max="1000"
+          :precision="0"
           controls-position="right"
         />
         <span class="unit">轮</span>
@@ -116,14 +122,14 @@
       <template v-if="form.when === 'static'">
         <el-form-item label="注入范围">
           <el-radio-group v-model="staticType">
-            <el-radio value="all">全部条目</el-radio>
+            <el-radio value="all">全部启用条目</el-radio>
             <el-radio value="select">指定条目</el-radio>
           </el-radio-group>
           <div class="item-tip">
             {{
               staticType === "all"
-                ? "注入所选知识库的全部已启用条目（不执行相似度检索）"
-                : "从知识库中选择要注入的条目"
+                ? "完整加载所选思绪集的全部启用条目，内容会占用对话上下文"
+                : "从思绪集中选择要注入的条目"
             }}
           </div>
         </el-form-item>
@@ -133,7 +139,7 @@
           <!-- 知识库选择 (用于加载条目列表) -->
           <el-select
             v-model="staticRecallId"
-            placeholder="先选择一个知识库"
+            placeholder="先选择一个思绪集"
             filterable
             class="full-width"
             @change="loadRecallEntries"
@@ -182,7 +188,7 @@
             "
             class="item-tip"
           >
-            该知识库暂无条目
+            该思绪集暂无启用条目
           </div>
 
           <!-- 高级: 手动输入 ID -->
@@ -202,13 +208,20 @@
       <!-- 预览 -->
       <div class="preview-section">
         <div class="preview-label">预览语法：</div>
-        <code class="preview-code">{{ generatedPlaceholder }}</code>
+        <span v-if="missingParameter" role="status">{{
+          missingParameter
+        }}</span>
+        <code v-else class="preview-code">{{ generatedPlaceholder }}</code>
       </div>
 
       <!-- 操作 -->
       <div class="actions">
         <el-button @click="$emit('cancel')">取消</el-button>
-        <el-button type="primary" @click="handleInsert">
+        <el-button
+          type="primary"
+          :disabled="!!missingParameter"
+          @click="handleInsert"
+        >
           {{ isEdit ? "确认修改" : "插入占位符" }}
         </el-button>
       </div>
@@ -264,6 +277,16 @@ const manualIds = ref("");
 const loadingEntries = ref(false);
 const entryFilterText = ref("");
 
+function resetModeParams() {
+  form.value.gateTags = [];
+  turnInterval.value = 1;
+  staticType.value = "select";
+  staticRecallId.value = "";
+  selectedEntryIds.value = [];
+  staticRecallEntries.value = [];
+  manualIds.value = "";
+}
+
 const isEdit = computed(() => !!props.value);
 
 // 获取所有已知标签用于建议
@@ -292,8 +315,9 @@ const filterEntries = (val: string) => {
  * 加载指定知识库的条目列表
  */
 const loadRecallEntries = async (recallId: string) => {
+  selectedEntryIds.value = [];
+  staticRecallEntries.value = [];
   if (!recallId) {
-    staticRecallEntries.value = [];
     return;
   }
 
@@ -301,7 +325,9 @@ const loadRecallEntries = async (recallId: string) => {
   try {
     form.value.collection = recallId;
     const meta = await loadBaseMeta(recallId);
-    staticRecallEntries.value = (meta?.entries as RecallEntryIndexItem[]) || [];
+    if (staticRecallId.value !== recallId) return;
+    staticRecallEntries.value =
+      meta?.entries.filter((entry) => entry.enabled) ?? [];
     entryFilterText.value = "";
   } catch {
     staticRecallEntries.value = [];
@@ -381,16 +407,25 @@ const resolvedStaticParams = computed<string[]>(() => {
   return merged;
 });
 
-/**
- * 生成占位符字符串
- * 从末尾开始省略等于默认值的参数，避免产生多余的 ::
- */
+const missingParameter = computed(() => {
+  if (
+    form.value.when === "gate" &&
+    !form.value.gateTags?.some((tag) => tag.trim())
+  )
+    return "请填写触发标签";
+  if (form.value.when === "static" && !resolvedStaticParams.value.length)
+    return "请选择要注入的条目或填写条目 ID";
+  if (form.value.when === "turn" && !turnInterval.value)
+    return "请填写轮次间隔";
+  return "";
+});
+
 const generatedPlaceholder = computed(() => {
   const when = form.value.when || DEFAULT_MODE;
   return serializeRecallPlaceholder({
     collection: form.value.collection || undefined,
-    limit: form.value.limit,
-    minScore: form.value.minScore,
+    limit: when === "static" ? undefined : form.value.limit,
+    minScore: when === "static" ? undefined : form.value.minScore,
     when,
     gateTags: when === "gate" ? form.value.gateTags : undefined,
     everyTurns: when === "turn" ? turnInterval.value : undefined,

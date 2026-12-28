@@ -129,7 +129,6 @@ export interface RecallFixtureAgent {
       profile: "semantic";
     }>;
     groups: [];
-    autoInjectIfMacroMissing: boolean;
     autoInjectPosition: "context_head";
   };
   recallSettings: {
@@ -400,7 +399,6 @@ export function buildRecallWorkflowManifest(
         },
       ],
       groups: [],
-      autoInjectIfMacroMissing: false,
       autoInjectPosition: "context_head",
     },
     recallSettings: {

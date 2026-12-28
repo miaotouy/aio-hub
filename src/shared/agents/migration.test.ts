@@ -82,12 +82,6 @@ describe("agent core detail migration", () => {
       agent.toolCallConfig as Partial<NonNullable<ChatAgent["toolCallConfig"]>>
     ).defaultAutoApprove;
     agent.toolCallConfig!.autoApproveTools = { kept: true, manual: false };
-    Object.assign(agent.toolCallConfig!, { autoInjectIfMacroMissing: false });
-    agent.recallConfig = {
-      enabled: true,
-      bindings: [],
-      autoInjectIfMacroMissing: false,
-    };
     expect(migrateAgent(agent)).toBe(true);
     expect(agent.toolCallConfig).toMatchObject({
       enabled: true,
@@ -97,11 +91,33 @@ describe("agent core detail migration", () => {
       autoApproveTools: { kept: true, manual: false },
     });
     expect(migrateAgent(agent)).toBe(false);
-    expect(agent.toolCallConfig).not.toHaveProperty("autoInjectIfMacroMissing");
-    expect(agent.recallConfig?.autoInjectIfMacroMissing).toBe(false);
     agent.toolCallConfig!.defaultAutoApprove = true;
     migrateAgent(agent);
     expect(agent.toolCallConfig!.defaultAutoApprove).toBe(true);
+  });
+
+  it("retires injection flags on current agents while preserving placement and grants", () => {
+    const agent = legacyAgent();
+    migrateAgent(agent);
+    const bindings = { demo: { enabled: true, autoApprove: true } };
+    Object.assign(agent.toolCallConfig!, {
+      autoInjectIfMacroMissing: false,
+      skillAccess: { autoInject: false, bindings: structuredClone(bindings) },
+    });
+    Object.assign(agent.recallConfig!, {
+      autoInjectIfMacroMissing: false,
+      autoInjectPosition: "before_last_user",
+    });
+    expect(migrateAgent(agent)).toBe(true);
+    expect(agent.toolCallConfig).not.toHaveProperty("autoInjectIfMacroMissing");
+    expect(agent.toolCallConfig?.skillAccess).toEqual({ bindings });
+    expect(agent.recallConfig).not.toHaveProperty("autoInjectIfMacroMissing");
+    expect(agent.recallConfig).toMatchObject({
+      enabled: true,
+      bindings: [{ recallId: "collection-1", enabled: true }],
+      autoInjectPosition: "before_last_user",
+    });
+    expect(migrateAgent(agent)).toBe(false);
   });
 
   it("fills fields missing from legacy agent files so they can be persisted", () => {

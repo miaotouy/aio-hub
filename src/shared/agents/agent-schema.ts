@@ -40,20 +40,27 @@ export function readAgentSchemaVersion(value: object): number {
 /** Upgrade a caller-owned draft. The author's agentVersion is independent. */
 export function migrateAgentSchema(agent: {
   toolDisplay?: ToolDisplayPreferences;
-  toolCallConfig?: object;
+  toolCallConfig?: { skillAccess?: object };
+  recallConfig?: object;
   defaultToolCallCollapsed?: boolean;
   agentSchemaVersion?: number;
   presetMessages?: { content: MessagePart[]; metadata?: object }[];
 }): boolean {
   const version = readAgentSchemaVersion(agent);
   let changed = version < AGENT_SCHEMA_VERSION;
-  const tools = agent.toolCallConfig;
-  if (
-    tools &&
-    typeof tools === "object" &&
-    "autoInjectIfMacroMissing" in tools
-  ) {
-    delete tools.autoInjectIfMacroMissing;
+  for (const config of [agent.toolCallConfig, agent.recallConfig]) {
+    if (
+      config &&
+      typeof config === "object" &&
+      "autoInjectIfMacroMissing" in config
+    ) {
+      delete config.autoInjectIfMacroMissing;
+      changed = true;
+    }
+  }
+  const skills = agent.toolCallConfig?.skillAccess;
+  if (skills && typeof skills === "object" && "autoInject" in skills) {
+    delete skills.autoInject;
     changed = true;
   }
   if ("defaultToolCallCollapsed" in agent) {

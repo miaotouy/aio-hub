@@ -266,14 +266,19 @@ export const extensions = group(
     action(
       "extensions.recall",
       "绑定思绪",
-      "选择「知识与记忆 → 思绪与记忆」，启用后添加集合与绑定，按需设置保底注入和注入位置。",
-      "配置记忆召回与注入方式。",
+      "选择「知识与记忆 → 思绪与记忆」，启用思绪并添加集合，按需选择默认注入位置。",
+      "空标签或待选范围的集合暂停召回。轮次间隔默认是 1。静态注入会完整加载范围内的启用条目。",
       {
-        sources: [section("RecallSection")],
+        sources: [section("RecallSection"), section("RecallBindingItem")],
         inputs: [
-          field("保底注入"),
-          field("注入位置", undefined, {
-            options: ["上下文最前方", "最后用户消息之前"],
+          field("激活模式", "切换模式时清空上一种模式的参数。", {
+            options: ["总是检索", "标签门控", "轮次常驻", "静态注入"],
+          }),
+          field("注入范围", "静态注入时选择。", {
+            options: ["全部启用条目", "指定条目"],
+          }),
+          field("默认注入位置", undefined, {
+            options: ["对话历史之前", "本轮用户消息之前"],
           }),
         ],
       }

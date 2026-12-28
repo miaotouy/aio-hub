@@ -169,7 +169,6 @@ const defaultFormState = {
     enabled: false,
     bindings: [],
     groups: [],
-    autoInjectIfMacroMissing: true,
     autoInjectPosition: "context_head",
   },
   recallSettings: { defaultProfile: "semantic" },

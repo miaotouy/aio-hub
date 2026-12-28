@@ -73,7 +73,6 @@ export function buildDecisionArbitrationAgent(
       enabled: false,
       bindings: [],
       groups: [],
-      autoInjectIfMacroMissing: false,
       autoInjectPosition: "context_head",
     },
     recallSettings: {

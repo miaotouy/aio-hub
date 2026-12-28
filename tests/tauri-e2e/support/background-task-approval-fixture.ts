@@ -76,7 +76,6 @@ function buildAgent(options: BuildAgentOptions): Record<string, unknown> {
       enabled: false,
       bindings: [],
       groups: [],
-      autoInjectIfMacroMissing: false,
       autoInjectPosition: "context_head",
     },
     recallSettings: {

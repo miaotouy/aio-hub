@@ -226,7 +226,6 @@ export function buildPerfFixture(options: PerfFixtureOptions = {}): {
       enabled: false,
       bindings: [],
       groups: [],
-      autoInjectIfMacroMissing: false,
       autoInjectPosition: "context_head",
     },
     recallSettings: {

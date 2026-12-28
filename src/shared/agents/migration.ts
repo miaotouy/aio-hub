@@ -27,6 +27,7 @@ import {
   DEFAULT_TOOL_CALL_CONFIG,
 } from "./types";
 import type { ChatMessageNode } from "../chat/types/message";
+import { normalizeStaticRecallEntries } from "../recall/static-entries";
 import { migrateSkillAgentConfig } from "../skills/agent-access";
 import { migrateDistilleryAgentConfig } from "../web-distillery/agent-migration";
 import { normalizeAgentKnowledgeAccess } from "./knowledge-access";
@@ -334,7 +335,10 @@ export function createAgentMigrator(
           recallName: binding.kbName,
           enabled: binding.enabled,
           when: binding.mode,
-          whenParams: binding.modeParams,
+          whenParams:
+            binding.mode === "static" && binding.modeParams !== undefined
+              ? normalizeStaticRecallEntries(binding.modeParams)
+              : binding.modeParams,
           limit: binding.limit,
           minScore: binding.minScore,
           group: binding.group,

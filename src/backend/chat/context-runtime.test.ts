@@ -1188,14 +1188,19 @@ it("uses persisted transcription metadata and text without starting a transcript
   ).toMatchObject({ ok: false, error: { code: "CONTEXT_DEPENDENCY_FAILED" } });
 });
 
+const recallEntryId = "959555b4-8590-43a9-bd60-b0898a28995b";
 function serveRecallEntry(read: () => string) {
-  recall = async <T>(command: string) => {
+  recall = async <T>(command: string, args?: Record<string, unknown>) => {
     if (command === "recall_load_base_meta")
-      return { entries: [{ id: "entry", enabled: true }] } as T;
-    if (command === "recall_get_entries")
+      return { entries: [{ id: recallEntryId, enabled: true }] } as T;
+    if (
+      command === "recall_get_entries" &&
+      Array.isArray(args?.ids) &&
+      args.ids.includes(recallEntryId)
+    )
       return [
         {
-          id: "entry",
+          id: recallEntryId,
           key: "Saved fact",
           content: read(),
           recallId: "allowed",
@@ -1282,7 +1287,7 @@ it("omits paused Recall bindings and empty presets until a static scope is selec
   };
   expect(await check()).toEqual(["Saved history"]);
   serveRecallEntry(() => "Explicit selection");
-  expect(await check(["entry"])).toEqual([
+  expect(await check([recallEntryId])).toEqual([
     expect.stringContaining("Explicit selection"),
     "Saved history",
   ]);

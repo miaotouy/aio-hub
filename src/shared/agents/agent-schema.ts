@@ -8,6 +8,7 @@ import {
   toolDisplayPreferences,
   type ToolDisplayPreferences,
 } from "../chat/tool-display";
+import { normalizeStaticRecallEntries } from "../recall/static-entries";
 
 // Earlier clients set version 2/3 at creation and 4 only when migrating Recall.
 // All three can contain either strings or parts, so inspect the actual bodies.
@@ -56,6 +57,18 @@ export function migrateAgentSchema(agent: {
     ) {
       delete config.autoInjectIfMacroMissing;
       changed = true;
+    }
+  }
+  const recall = agent.recallConfig;
+  if (recall && "bindings" in recall && Array.isArray(recall.bindings)) {
+    for (const binding of recall.bindings) {
+      if (binding?.when !== "static" || !Array.isArray(binding.whenParams))
+        continue;
+      const entries = normalizeStaticRecallEntries(binding.whenParams);
+      if (entries.length !== binding.whenParams.length) {
+        binding.whenParams = entries;
+        changed = true;
+      }
     }
   }
   const skills = agent.toolCallConfig?.skillAccess;

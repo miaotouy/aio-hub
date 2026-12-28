@@ -63,7 +63,11 @@ describe("RecallProcessor", () => {
         role: "system",
         content: "Here: 【recall::collection=collection-1::limit=2】",
       },
-      { role: "assistant", content: "history", sourceType: "session_history" },
+      {
+        role: "assistant",
+        content: "rust history",
+        sourceType: "session_history",
+      },
       { role: "user", content: "query", sourceType: "session_history" },
     ]);
     ctx.agentConfig.recallConfig!.autoInjectPosition = "before_last_user";
@@ -71,15 +75,17 @@ describe("RecallProcessor", () => {
       { ...binding, recallId: "second", when: "gate", whenParams: ["rust"] },
       { ...binding, recallId: "disabled", enabled: false }
     );
-    resolvePlaceholderRetrieval.mockImplementation(async ({ recallId }) => ({
-      activated: true,
-      content: recallId,
-      resultCount: 1,
-    }));
+    resolvePlaceholderRetrieval.mockImplementation(
+      async (request: RecallRetrievalRequest) => ({
+        activated: shouldActivate(request),
+        content: request.recallId,
+        resultCount: 1,
+      })
+    );
     await new RecallProcessor().execute(ctx);
     expect(ctx.messages.map((message) => message.content)).toEqual([
       "Here: collection-1",
-      "history",
+      "rust history",
       "second",
       "query",
     ]);
@@ -162,6 +168,7 @@ describe("RecallProcessor", () => {
   });
 
   it("skips incomplete bindings and gives old or missing turn intervals the one-turn default", async () => {
+    const entries = [crypto.randomUUID(), crypto.randomUUID()];
     const context = createContext([
       { role: "user", content: "query", sourceType: "session_history" },
     ]);
@@ -177,7 +184,7 @@ describe("RecallProcessor", () => {
         ...binding,
         recallId: "entries",
         when: "static",
-        whenParams: ["a", "b"],
+        whenParams: [...entries],
       },
     ];
     resolvePlaceholderRetrieval.mockImplementation(
@@ -204,7 +211,7 @@ describe("RecallProcessor", () => {
       ["turn", "turn", ["1"]],
       ["legacy", "turn", ["1"]],
       ["all", "static", ["all"]],
-      ["entries", "static", ["a", "b"]],
+      ["entries", "static", entries],
     ]);
     expect(context.logs).toEqual([]);
   });

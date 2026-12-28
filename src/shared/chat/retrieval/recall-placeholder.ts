@@ -14,7 +14,10 @@
 
 import type { RecallBinding } from "../../agents/types";
 import { recallTurnInterval } from "../../recall/retrieval-policy";
+import { normalizeStaticRecallEntries } from "../../recall/static-entries";
 import { scanRetrievalEnvelopes } from "./retrieval-envelope";
+
+export const RECALL_PLACEHOLDER_MAX_LIMIT = 100;
 
 export type RecallPlaceholderWhen = "always" | "gate" | "turn" | "static";
 export type RecallPlaceholderProfile = "semantic" | "associative";
@@ -56,6 +59,7 @@ const CANONICAL_KEYS = [
   "min-score",
   "when",
   "gate-tags",
+  "gate-tags-json",
   "every-turns",
   "entries",
 ] as const;
@@ -148,6 +152,10 @@ function parseRecallEnvelope(
     );
   }
 
+  if (values.has("gate-tags") && values.has("gate-tags-json")) {
+    fail("Recall 占位符重复指定触发标签", messageIndex, raw, "gate-tags-json");
+  }
+
   const result: RecallPlaceholder = { raw, messageIndex };
   for (const [key, value] of values) {
     switch (key) {
@@ -167,7 +175,13 @@ function parseRecallEnvelope(
         result.profile = value;
         break;
       case "limit":
-        result.limit = asPositiveInt(value, messageIndex, raw, key, 50);
+        result.limit = asPositiveInt(
+          value,
+          messageIndex,
+          raw,
+          key,
+          RECALL_PLACEHOLDER_MAX_LIMIT
+        );
         break;
       case "min-score": {
         const score = Number(value);
@@ -190,12 +204,29 @@ function parseRecallEnvelope(
         if (!result.gateTags.length)
           fail("Recall gate-tags 不能为空", messageIndex, raw, key);
         break;
+      case "gate-tags-json": {
+        let tags: unknown;
+        try {
+          tags = JSON.parse(value);
+        } catch {
+          fail("Recall gate-tags-json 必须是标签数组", messageIndex, raw, key);
+        }
+        if (
+          !Array.isArray(tags) ||
+          !tags.length ||
+          !tags.every((tag) => typeof tag === "string" && tag.trim())
+        ) {
+          fail("Recall gate-tags-json 必须是标签数组", messageIndex, raw, key);
+        }
+        result.gateTags = tags;
+        break;
+      }
       case "every-turns":
         result.everyTurns = asPositiveInt(value, messageIndex, raw, key, 1000);
         break;
       case "entries":
-        result.entries = value.split(",").filter(Boolean);
-        if (!result.entries.length)
+        result.entries = value.split(",");
+        if (!result.entries.some(Boolean))
           fail("Recall entries 不能为空", messageIndex, raw, key);
         break;
     }
@@ -224,6 +255,8 @@ export function scanRecallPlaceholders(
 export function serializeRecallPlaceholder(
   placeholder: RecallPlaceholderOptions
 ) {
+  const gateTags = placeholder.gateTags;
+  const encodeTagArray = gateTags?.some((tag) => tag.includes(","));
   const values: Record<string, string | undefined> = {
     collection: placeholder.collection,
     preset: placeholder.preset,
@@ -231,7 +264,8 @@ export function serializeRecallPlaceholder(
     limit: placeholder.limit?.toString(),
     "min-score": placeholder.minScore?.toString(),
     when: placeholder.when,
-    "gate-tags": placeholder.gateTags?.join(","),
+    "gate-tags": encodeTagArray ? undefined : gateTags?.join(","),
+    "gate-tags-json": encodeTagArray ? JSON.stringify(gateTags) : undefined,
     "every-turns": placeholder.everyTurns?.toString(),
     entries: placeholder.entries?.join(","),
   };
@@ -267,10 +301,10 @@ export function buildRecallBindingPlaceholder(
     );
     if (!resolved.gateTags?.length) return;
   } else if (when === "static") {
-    resolved.entries = (options.entries ?? whenParams)?.filter((entry) =>
-      entry.trim()
+    resolved.entries = normalizeStaticRecallEntries(
+      options.entries ?? whenParams
     );
-    if (!resolved.entries?.length) return;
+    if (!resolved.entries.length) return;
   }
   const raw = serializeRecallPlaceholder(resolved);
   try {

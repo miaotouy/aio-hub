@@ -17,6 +17,7 @@ import {
   applyCharLimit,
   formatResults,
 } from "../../shared/recall/retrieval-policy";
+import { normalizeStaticRecallEntries } from "../../shared/recall/static-entries";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import type { ContextLogger } from "../../shared/chat/pipeline/ports";
 export function createPlaceholderRetrieval(ports: {
@@ -34,6 +35,12 @@ export function createPlaceholderRetrieval(ports: {
   async function resolvePlaceholderRetrieval(
     req: RecallRetrievalRequest
   ): Promise<RecallRetrievalResponse> {
+    if (req.mode === "static") {
+      req = {
+        ...req,
+        modeParams: normalizeStaticRecallEntries(req.modeParams),
+      };
+    }
     // 1. 检查激活模式
     if (!shouldActivate(req)) {
       return {
@@ -109,7 +116,6 @@ export function createPlaceholderRetrieval(ports: {
     req: RecallRetrievalRequest
   ): Promise<RecallResult[]> {
     const entryIds = req.modeParams || [];
-    if (entryIds.length === 0) return [];
 
     const isAll = entryIds.length === 1 && entryIds[0].toLowerCase() === "all";
 

@@ -83,8 +83,9 @@ describe("Recall macros", () => {
     expect(macro?.execute(ctx, ["when=static"])).toContain(
       "::when=static::entries=all】"
     );
-    expect(macro?.execute(ctx, ["when=static", "entries=chosen"])).toContain(
-      "::when=static::entries=chosen】"
+    const chosen = crypto.randomUUID();
+    expect(macro?.execute(ctx, ["when=static", "entries=" + chosen])).toContain(
+      "::when=static::entries=" + chosen + "】"
     );
   });
 });

@@ -15,6 +15,8 @@
 import { describe, expect, it } from "vitest";
 import {
   RecallPlaceholderError,
+  buildRecallBindingPlaceholder,
+  parseRecallMacroArgs,
   parseRecallPlaceholder,
   scanRecallPlaceholders,
   serializeRecallPlaceholder,
@@ -52,6 +54,45 @@ describe("Recall placeholder protocol", () => {
       parseRecallPlaceholder("【recall::limit=3::limit=4】", 1)
     ).toThrow(RecallPlaceholderError);
     expect(() => parseRecallPlaceholder("【recall::when=gate】", 2)).toThrow(
+      RecallPlaceholderError
+    );
+  });
+
+  it("preserves commas inside a label and accepts legacy comma-separated labels", () => {
+    const gateTags = ["Saved, missing", 'JSON "quotes"', "Rust::类型】"];
+    const raw = serializeRecallPlaceholder({ when: "gate", gateTags });
+    const args = raw.slice("【recall::".length, -1).split("::");
+    expect(raw).toContain("::gate-tags-json=");
+    expect(parseRecallPlaceholder(raw, 0).gateTags).toEqual(gateTags);
+    expect(parseRecallMacroArgs(args).gateTags).toEqual(gateTags);
+    expect(
+      parseRecallPlaceholder("【recall::when=gate::gate-tags=rust%2Casync】", 0)
+        .gateTags
+    ).toEqual(["rust", "async"]);
+    expect(() =>
+      parseRecallPlaceholder("【recall::gate-tags-json=%5B1%5D】", 0)
+    ).toThrow(RecallPlaceholderError);
+    expect(() =>
+      parseRecallPlaceholder(
+        "【recall::gate-tags=rust::gate-tags-json=%5B%22rust%22%5D】",
+        0
+      )
+    ).toThrow(RecallPlaceholderError);
+  });
+
+  it.each([51, 100])("builds a binding with a recall limit of %i", (limit) => {
+    const binding = {
+      recallId: "notes",
+      recallName: "Notes",
+      enabled: true,
+    };
+    expect(buildRecallBindingPlaceholder({ ...binding, limit })?.limit).toBe(
+      limit
+    );
+    expect(parseRecallPlaceholder(`【recall::limit=${limit}】`, 0).limit).toBe(
+      limit
+    );
+    expect(() => parseRecallPlaceholder("【recall::limit=101】", 0)).toThrow(
       RecallPlaceholderError
     );
   });

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { describe, expect, it } from "vitest";
+import { AGENT_SCHEMA_VERSION, migrateAgentSchema } from "./agent-schema";
 import { migrateAgent } from "./migration";
 import type { ChatAgent } from "./types";
 
@@ -35,6 +36,13 @@ function legacyAgent(): ChatAgent {
           limit: 6,
           minScore: 0.35,
           group: "engineering",
+        },
+        {
+          kbId: "collection-2",
+          kbName: "Old static range",
+          enabled: true,
+          mode: "static",
+          modeParams: ["3"],
         },
       ],
     },
@@ -114,7 +122,10 @@ describe("agent core detail migration", () => {
     expect(agent.recallConfig).not.toHaveProperty("autoInjectIfMacroMissing");
     expect(agent.recallConfig).toMatchObject({
       enabled: true,
-      bindings: [{ recallId: "collection-1", enabled: true }],
+      bindings: [
+        { recallId: "collection-1", enabled: true },
+        { recallId: "collection-2", enabled: true, whenParams: [] },
+      ],
       autoInjectPosition: "before_last_user",
     });
     expect(migrateAgent(agent)).toBe(false);
@@ -152,6 +163,34 @@ describe("agent core detail migration", () => {
 });
 
 describe("agent recall migration", () => {
+  it("cleans stale static ranges on current agents while preserving explicit UUIDs", () => {
+    const normal = "9f43a621-be26-45f3-a15b-6a77dc506b5b";
+    const ids = [
+      normal,
+      "00000000000000000000000000000000",
+      `{${normal.toUpperCase()}}`,
+      `urn:uuid:${normal}`,
+    ];
+    const draft = {
+      agentSchemaVersion: AGENT_SCHEMA_VERSION,
+      recallConfig: {
+        bindings: [
+          { when: "static", whenParams: ["3"] },
+          { when: "static", whenParams: ["rust"] },
+          { when: "static", whenParams: ["all", "rust"] },
+          { when: "static", whenParams: ["ALL"] },
+          { when: "static", whenParams: ["3", ...ids, "all"] },
+          { when: "gate", whenParams: ["rust"] },
+        ],
+      },
+    };
+    expect(migrateAgentSchema(draft)).toBe(true);
+    expect(
+      draft.recallConfig.bindings.map(({ whenParams }) => whenParams)
+    ).toEqual([[], [], [], ["ALL"], ids, ["rust"]]);
+    expect(migrateAgentSchema(draft)).toBe(false);
+  });
+
   it("maps legacy bindings, profile and tool permissions once", () => {
     const agent = legacyAgent();
 
@@ -168,6 +207,11 @@ describe("agent recall migration", () => {
           limit: 6,
           minScore: 0.35,
           group: "engineering",
+        },
+        {
+          recallId: "collection-2",
+          when: "static",
+          whenParams: [],
         },
       ],
     });

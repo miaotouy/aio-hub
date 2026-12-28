@@ -6,11 +6,12 @@ import type { ChannelModelServices } from "../../llm-apis/execution/modelService
 import type { RecallRetrievalRequest } from "../../shared/recall/types/retrieval";
 import { createBackendRecallScope } from "./recall";
 const scopes: ReturnType<typeof createBackendRecallScope>[] = [];
+const entryId = "e1bbbb33-4b47-4661-ac6c-ffe3a83661eb";
 afterEach(async () => {
   for (const scope of scopes.splice(0)) await scope.dispose();
 });
 const entry = (recallId = "allowed", enabled = true) => ({
-  id: "entry",
+  id: entryId,
   key: "Facts",
   content: "Saved recall content",
   recallId,
@@ -77,9 +78,11 @@ function setup(
           ],
         };
       if (command === "recall_get_entries")
-        return [entry(), entry("other"), entry("allowed", false)];
+        return [entry(), entry("other"), entry("allowed", false)].filter(
+          ({ id }) => (args.ids as string[]).includes(id)
+        );
       if (command === "recall_load_base_meta")
-        return { entries: [{ id: "entry", enabled: true }] };
+        return { entries: [{ id: entryId, enabled: true }] };
       return null;
     }
   );
@@ -117,11 +120,13 @@ function setup(
 // Protects saved Recall orchestration contracts, independent of native algorithms and renderer Stores.
 it("loads static entries only from accepted bindings and observes editor changes on the next scope", async () => {
   let content = "first";
-  const native = async (command: string) => {
+  const native = async (command: string, args: Record<string, unknown>) => {
     if (command === "recall_get_library_stats")
       throw Error("tag statistics unavailable");
     return command === "recall_get_entries"
-      ? [{ ...entry(), content }, entry("other")]
+      ? [{ ...entry(), content }, entry("other")].filter(({ id }) =>
+          (args.ids as string[]).includes(id)
+        )
       : undefined;
   };
   const first = setup({ native });
@@ -135,7 +140,7 @@ it("loads static entries only from accepted bindings and observes editor changes
   content = "edited";
   const second = setup({ native });
   const result = await second.scope.resolvePlaceholderRetrieval(
-    request({ mode: "static", modeParams: ["entry"] })
+    request({ mode: "static", modeParams: [entryId] })
   );
   expect(result.resultCount).toBe(1);
   expect(result.content).toContain("edited");
@@ -238,7 +243,7 @@ it("returns actionable dependency errors instead of an empty successful recall",
   });
   await expect(
     failed.scope.resolvePlaceholderRetrieval(
-      request({ mode: "static", modeParams: ["entry"] })
+      request({ mode: "static", modeParams: [entryId] })
     )
   ).rejects.toMatchObject({ code: "CONTEXT_DEPENDENCY_FAILED" });
   const missing = setup();
@@ -259,7 +264,7 @@ it("cancels a waiting native read without affecting another assembly or acceptin
         : Promise.resolve(undefined),
   });
   const pending = blocked.scope.resolvePlaceholderRetrieval(
-    request({ mode: "static", modeParams: ["entry"] })
+    request({ mode: "static", modeParams: [entryId] })
   );
   const failure = expect(pending).rejects.toMatchObject({ name: "AbortError" });
   await vi.waitFor(() => expect(release).toBeTypeOf("function"));
@@ -275,7 +280,7 @@ it("cancels a waiting native read without affecting another assembly or acceptin
   expect(
     (
       await other.scope.resolvePlaceholderRetrieval(
-        request({ mode: "static", modeParams: ["entry"] })
+        request({ mode: "static", modeParams: [entryId] })
       )
     ).resultCount
   ).toBe(1);

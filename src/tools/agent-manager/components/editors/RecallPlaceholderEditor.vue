@@ -25,7 +25,7 @@
       <!-- 思绪集选择 -->
       <el-form-item label="思绪集">
         <el-select
-          v-model="form.collection"
+          v-model="collection"
           placeholder="选择思绪集 (可选)"
           clearable
           filterable
@@ -47,7 +47,8 @@
         <el-input-number
           v-model="form.limit"
           :min="1"
-          :max="50"
+          :max="RECALL_PLACEHOLDER_MAX_LIMIT"
+          :precision="0"
           placeholder="默认"
           controls-position="right"
         />
@@ -138,11 +139,10 @@
         <el-form-item v-if="staticType === 'select'" label="选择条目">
           <!-- 知识库选择 (用于加载条目列表) -->
           <el-select
-            v-model="staticRecallId"
+            v-model="collection"
             placeholder="先选择一个思绪集"
             filterable
             class="full-width"
-            @change="loadRecallEntries"
           >
             <el-option
               v-for="base in recallStore.bases"
@@ -154,7 +154,7 @@
 
           <!-- 条目多选列表 -->
           <el-select
-            v-if="staticRecallEntries.length > 0"
+            v-if="staticRecallEntries.length > 0 || selectedEntryIds.length > 0"
             v-model="selectedEntryIds"
             multiple
             filterable
@@ -177,14 +177,12 @@
             </el-option>
           </el-select>
 
-          <div v-if="staticRecallId && loadingEntries" class="item-tip">
+          <div v-if="collection && loadingEntries" class="item-tip">
             加载条目中...
           </div>
           <div
             v-if="
-              staticRecallId &&
-              !loadingEntries &&
-              staticRecallEntries.length === 0
+              collection && !loadingEntries && staticRecallEntries.length === 0
             "
             class="item-tip"
           >
@@ -235,9 +233,11 @@ import { useRecallCollectionStore } from "@/tools/recall/stores/recallCollection
 import { loadBaseMeta } from "@/tools/recall/services/api";
 import {
   parseRecallPlaceholder,
+  RECALL_PLACEHOLDER_MAX_LIMIT,
   serializeRecallPlaceholder,
   type RecallPlaceholder,
 } from "@/shared/chat/retrieval/recall-placeholder";
+import { normalizeStaticRecallEntries } from "@/shared/recall/static-entries";
 import type { RecallEntryIndexItem } from "@/shared/recall/types/recall-collection";
 
 const props = defineProps<{
@@ -270,20 +270,28 @@ const turnInterval = ref(1);
 
 // static 模式相关
 const staticType = ref<"all" | "select">("select");
-const staticRecallId = ref("");
 const staticRecallEntries = ref<RecallEntryIndexItem[]>([]);
 const selectedEntryIds = ref<string[]>([]);
 const manualIds = ref("");
 const loadingEntries = ref(false);
 const entryFilterText = ref("");
 
+const collection = computed({
+  get: () => form.value.collection || "",
+  set: (id: string | undefined) => {
+    const next = id || "";
+    if (next === collection.value) return;
+    selectedEntryIds.value = [];
+    manualIds.value = "";
+    form.value.collection = next;
+  },
+});
+
 function resetModeParams() {
   form.value.gateTags = [];
   turnInterval.value = 1;
   staticType.value = "select";
-  staticRecallId.value = "";
   selectedEntryIds.value = [];
-  staticRecallEntries.value = [];
   manualIds.value = "";
 }
 
@@ -311,30 +319,34 @@ const filterEntries = (val: string) => {
   entryFilterText.value = val;
 };
 
-/**
- * 加载指定知识库的条目列表
- */
-const loadRecallEntries = async (recallId: string) => {
-  selectedEntryIds.value = [];
-  staticRecallEntries.value = [];
-  if (!recallId) {
-    return;
-  }
-
-  loadingEntries.value = true;
-  try {
-    form.value.collection = recallId;
-    const meta = await loadBaseMeta(recallId);
-    if (staticRecallId.value !== recallId) return;
-    staticRecallEntries.value =
-      meta?.entries.filter((entry) => entry.enabled) ?? [];
-    entryFilterText.value = "";
-  } catch {
+watch(
+  () =>
+    form.value.when === "static" && staticType.value === "select"
+      ? collection.value
+      : "",
+  async (id, _, onCleanup) => {
     staticRecallEntries.value = [];
-  } finally {
-    loadingEntries.value = false;
+    entryFilterText.value = "";
+    loadingEntries.value = Boolean(id);
+    if (!id) return;
+
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+    });
+    try {
+      const meta = await loadBaseMeta(id);
+      if (!stale) {
+        staticRecallEntries.value =
+          meta?.entries.filter((entry) => entry.enabled) ?? [];
+      }
+    } catch {
+      if (!stale) staticRecallEntries.value = [];
+    } finally {
+      if (!stale) loadingEntries.value = false;
+    }
   }
-};
+);
 
 /**
  * 解析传入的占位符
@@ -346,6 +358,7 @@ const parseValue = (val: string) => {
 
   if (match) {
     const params = parseRecallPlaceholder(match[0], 0);
+    resetModeParams();
     form.value = {
       collection: params.collection || "",
       limit: params.limit,
@@ -365,9 +378,7 @@ const parseValue = (val: string) => {
         staticType.value = "all";
       } else {
         staticType.value = "select";
-        // 尝试匹配已有条目（如果有知识库选中的话）
-        selectedEntryIds.value = [...params.entries];
-        manualIds.value = "";
+        selectedEntryIds.value = normalizeStaticRecallEntries(params.entries);
       }
     }
   }
@@ -389,23 +400,18 @@ watch(
   }
 );
 
-/**
- * 收集 static 模式下的最终 ID 列表
- */
-const resolvedStaticParams = computed<string[]>(() => {
-  if (staticType.value === "all") return ["all"];
-
-  // 合并选择器选中的 + 手动输入的
-  const fromSelector = [...selectedEntryIds.value];
-  const fromManual = manualIds.value
+const manualEntryIds = computed(() =>
+  manualIds.value
     .split(/[\n,，]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+    .map((id) => id.trim())
+    .filter(Boolean)
+);
 
-  // 去重
-  const merged = [...new Set([...fromSelector, ...fromManual])];
-  return merged;
-});
+const resolvedStaticParams = computed(() =>
+  staticType.value === "all"
+    ? ["all"]
+    : [...new Set([...selectedEntryIds.value, ...manualEntryIds.value])]
+);
 
 const missingParameter = computed(() => {
   if (
@@ -413,8 +419,15 @@ const missingParameter = computed(() => {
     !form.value.gateTags?.some((tag) => tag.trim())
   )
     return "请填写触发标签";
-  if (form.value.when === "static" && !resolvedStaticParams.value.length)
-    return "请选择要注入的条目或填写条目 ID";
+  if (form.value.when === "static" && staticType.value === "select") {
+    const entries = resolvedStaticParams.value;
+    if (!entries.length) return "请选择要注入的条目或填写条目 ID";
+    if (
+      (entries.length === 1 && entries[0].toLowerCase() === "all") ||
+      normalizeStaticRecallEntries(entries).length !== entries.length
+    )
+      return "请检查填写的条目 ID";
+  }
   if (form.value.when === "turn" && !turnInterval.value)
     return "请填写轮次间隔";
   return "";
@@ -427,7 +440,10 @@ const generatedPlaceholder = computed(() => {
     limit: when === "static" ? undefined : form.value.limit,
     minScore: when === "static" ? undefined : form.value.minScore,
     when,
-    gateTags: when === "gate" ? form.value.gateTags : undefined,
+    gateTags:
+      when === "gate"
+        ? form.value.gateTags?.filter((tag) => tag.trim())
+        : undefined,
     everyTurns: when === "turn" ? turnInterval.value : undefined,
     entries: when === "static" ? resolvedStaticParams.value : undefined,
   });

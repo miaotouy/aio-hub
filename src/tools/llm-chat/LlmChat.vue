@@ -141,7 +141,11 @@ const isChatAreaDetached = computed(() => isDetached("llm-chat:chat-area"));
 const route = useRoute();
 const router = useRouter();
 const chatWorkspace = ref<InstanceType<typeof ChatWorkspace>>();
-const pendingSource = ref<{ sessionId: string; nodeId?: string }>();
+const pendingSource = ref<{
+  sessionId: string;
+  nodeId?: string;
+  externalTaskId?: string;
+}>();
 const active = ref(true);
 onActivated(() => {
   active.value = true;
@@ -162,12 +166,20 @@ if (isInDetachedToolWindow) {
   onUnmounted(() => sourceListener?.());
 }
 watch(
-  () => [route.path, route.query.sessionId, route.query.nodeId] as const,
-  ([path, sessionId, nodeId]) => {
+  () =>
+    [
+      route.path,
+      route.query.sessionId,
+      route.query.nodeId,
+      route.query.externalTaskId,
+    ] as const,
+  ([path, sessionId, nodeId, externalTaskId]) => {
     if (path === "/llm-chat" && typeof sessionId === "string")
       pendingSource.value = {
         sessionId,
         nodeId: typeof nodeId === "string" ? nodeId : undefined,
+        externalTaskId:
+          typeof externalTaskId === "string" ? externalTaskId : undefined,
       };
   },
   { immediate: true }
@@ -188,8 +200,12 @@ watch(
         if (!store.currentActivePathWithPresets.some((node) => node.id === id))
           store.switchBranch(id, target.sessionId);
         await nextTick();
-        if (pendingSource.value === target)
-          chatWorkspace.value?.scrollToMessage(id);
+        if (pendingSource.value === target && active.value)
+          await chatWorkspace.value?.scrollToMessage(
+            id,
+            target.externalTaskId,
+            () => pendingSource.value === target && active.value
+          );
       }
     } catch (error) {
       errorHandler.error(error, "无法打开来源会话，请稍后重试");
@@ -200,7 +216,12 @@ watch(
           route.path === "/llm-chat" &&
           route.query.sessionId === target.sessionId
         ) {
-          const { sessionId: _session, nodeId: _node, ...query } = route.query;
+          const {
+            sessionId: _session,
+            nodeId: _node,
+            externalTaskId: _task,
+            ...query
+          } = route.query;
           void router.replace({ path: route.path, query });
         }
       }

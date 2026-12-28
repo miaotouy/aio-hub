@@ -455,7 +455,14 @@ onMounted(async () => {
 });
 defineExpose({
   headerRef: chatAreaHeaderRef,
-  scrollToMessage: handleSearchSelect,
+  scrollToMessage: (
+    id: string,
+    externalTaskId?: string,
+    isCurrent?: () => boolean
+  ) =>
+    externalTaskId && viewMode.value !== "force-graph"
+      ? messageListRef.value?.scrollToMessageId(id, externalTaskId, isCurrent)
+      : handleSearchSelect(id),
 });
 </script>
 

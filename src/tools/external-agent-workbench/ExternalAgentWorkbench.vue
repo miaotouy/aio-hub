@@ -9,21 +9,39 @@ const sendOperations = new Map<
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
+  useElementSize,
+  useResizeObserver,
+  useTextareaAutosize,
+} from "@vueuse/core";
+import {
   ArrowLeft,
+  CornerDownRight,
+  Folder,
   ExternalLink,
   FolderOpen,
-  List,
+  PanelLeft,
+  PanelRight,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
   Square,
+  X,
 } from "lucide-vue-next";
 import { ElMessageBox } from "element-plus";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import { useResizable } from "@/composables/useResizable";
 import { open as openDialog } from "@/platform/native/dialog";
 import { writeClipboardText } from "@/platform/modules/clipboard";
 import { openExternalUrl } from "@/platform/modules/opener";
@@ -44,6 +62,7 @@ import type {
   ExternalNativeState,
 } from "@/shared/runtime/external-agents";
 import ExternalAgentQuestionForm from "./ExternalAgentQuestionForm.vue";
+import ExternalAgentTimelineEvent from "./ExternalAgentTimelineEvent.vue";
 import {
   canChangeExternalQueue,
   DEFAULT_EXTERNAL_APPROVAL_SETTINGS,
@@ -56,9 +75,72 @@ const router = useRouter();
 const links = ref<ExternalAgentLink[]>([]);
 const selection = ref("");
 const projectFilter = ref("");
-const navigation = ref(true);
+const workbench = ref<HTMLElement>();
+const { width } = useElementSize(workbench);
+const navigationPreference = ref<boolean>();
+const compactNavigation = computed(() => width.value > 0 && width.value < 760);
+const navigation = computed(
+  () => navigationPreference.value ?? !compactNavigation.value
+);
+const detailsOpen = ref(false);
+const overlayDetails = computed(
+  () => width.value < (navigation.value ? 980 : 720)
+);
+const navigationToggle = ref<HTMLButtonElement>();
+const detailsToggle = ref<HTMLButtonElement>();
+const focusRequested = ref(false);
+const overlayOpen = computed(() =>
+  compactNavigation.value && navigation.value
+    ? "navigation"
+    : overlayDetails.value && detailsOpen.value
+      ? "details"
+      : undefined
+);
+const detailsClose = ref<HTMLButtonElement>();
+const navigator = ref<HTMLElement>();
+const navWidth = ref(240);
+const detailWidth = ref(278);
+const navMin = 176;
+const detailMin = 216;
+const navLimit = 300;
+const detailLimit = 360;
+const detailMax = computed(() =>
+  Math.max(
+    detailMin,
+    Math.min(
+      detailLimit,
+      width.value -
+        (navigation.value ? Math.min(navWidth.value, navLimit) : 0) -
+        440
+    )
+  )
+);
+const shownDetailWidth = computed(() =>
+  Math.min(detailWidth.value, detailMax.value)
+);
+const { startResize: startNavigationResize, isResizing: resizingNavigation } =
+  useResizable({
+    size: navWidth,
+    minSize: navMin,
+    maxSize: navLimit,
+    direction: "left",
+  });
+const { startResize: startDetailsResize, isResizing: resizingDetails } =
+  useResizable({
+    size: detailWidth,
+    minSize: detailMin,
+    maxSize: detailLimit,
+    direction: "right",
+  });
+watch(resizingDetails, (resizing) => {
+  if (!resizing) detailWidth.value = shownDetailWidth.value;
+});
 const error = ref("");
-const observationError = ref("");
+const observationErrors = ref<Record<string, string>>({});
+const observationError = computed(
+  () => observationErrors.value[selection.value] ?? ""
+);
+const loadedLinks = ref<Record<string, boolean>>({});
 const dialogError = ref("");
 const timelines = ref<Record<string, ExternalAgentEvent[]>>({});
 const receipts = ref<Record<string, ExternalAgentReceipt[]>>({});
@@ -74,10 +156,17 @@ const previews = ref<
 const cursors = new Map<string, number>();
 const unread = ref<Record<string, number>>({});
 const timeline = ref<HTMLElement>();
+const timelineContent = ref<HTMLElement>();
+let followingTimeline = true;
+useResizeObserver(timelineContent, () => {
+  if (followingTimeline && !focusRequested.value) scrollEnd();
+});
 const approvalsPanel = ref<HTMLElement>();
 const questionsPanel = ref<HTMLElement>();
-const answering = ref("");
+const receiptsPanel = ref<HTMLElement>();
+const answeringLinks = reactive(new Set<string>());
 const draft = ref("");
+const { textarea } = useTextareaAutosize({ input: draft });
 const sending = ref("");
 const mode = ref<"link" | "approval" | "">("");
 const dialogOpen = computed({
@@ -113,7 +202,7 @@ const thresholds = [
   { key: "confidenceThreshold", label: "置信度下限" },
 ] as const;
 const savingPolicy = ref(false);
-const deciding = ref("");
+const decidingLinks = reactive(new Set<string>());
 const loadingDialog = ref(false);
 const opening = ref(false);
 const stopping = ref("");
@@ -132,15 +221,30 @@ const capabilities = computed(() =>
 const terminalResumeCommand = computed(
   () => terminalResumeCommands.value[selection.value]
 );
+const attachCommand = computed(() => {
+  if (capabilities.value.native !== "attach") return;
+  const nativeId = selected.value?.session.nativeId;
+  return nativeId && /^[a-f0-9]{8}$/i.test(nativeId)
+    ? `claude attach ${nativeId}`
+    : undefined;
+});
+const codexSessionId = computed(() => {
+  if (capabilities.value.native !== "codex") return;
+  const id = selected.value?.session.id;
+  return id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+    ? id
+    : undefined;
+});
 const nativeActionLabel = computed(() => {
   switch (capabilities.value.native) {
     case "codex":
-      return "打开 Codex";
+      return codexSessionId.value ? "打开 Codex" : undefined;
     case "attach":
-      return "复制接管命令";
+      return attachCommand.value ? "复制接管命令" : undefined;
     case "resume":
       return terminalResumeCommand.value && "复制 AGY 续聊命令";
   }
+  return undefined;
 });
 const sessionCapability = computed(
   () => externalAgentCapabilities(runtime.value).session
@@ -156,9 +260,16 @@ const newSession = computed(
 const localQueue = computed(
   () => capabilities.value.nextMessage === "local-queue"
 );
-const selectedPreview = computed(() => previews.value[selection.value]);
 const canSend = computed(
   () => !!selected.value && capabilities.value.nextMessage !== "terminal"
+);
+const queueLabel = computed(() => {
+  if (capabilities.value.nextMessage === "local-queue") return "AIO 队列";
+  if (capabilities.value.nextMessage === "codex-queue") return "Codex 队列";
+  return "原生终端";
+});
+const selectedLinkLoaded = computed(
+  () => loadedLinks.value[selection.value] ?? false
 );
 const nativeCanStop = computed(
   () =>
@@ -167,12 +278,20 @@ const nativeCanStop = computed(
 );
 const runtimeLabels: Record<ExternalAgentRuntimeKind, string> = {
   codex: "Codex Desktop",
-  "claude-managed": "Claude Code · 新建文本会话",
-  "claude-background": "Claude Code · 关联原生后台",
-  "claude-acp": "Claude Code · ACP 会话",
-  "agy-acp": "Antigravity · ACP 会话",
-  "dsh-acp": "DSH · ACP 会话",
+  "claude-managed": "Claude Code · 文本",
+  "claude-background": "Claude Code · 原生后台",
+  "claude-acp": "Claude Code · ACP",
+  "agy-acp": "Antigravity · ACP",
+  "dsh-acp": "DSH · ACP",
 };
+function sessionRuntimeLabel(link: ExternalAgentLink) {
+  const runtime = runtimeLabels[link.runtime ?? "codex"];
+  const executor = link.executor;
+  return executor === runtime ||
+    executor === externalAgentRuntimeName(link.runtime)
+    ? runtime
+    : `${runtime} / ${executor}`;
+}
 const projects = computed(() => [
   ...new Set(links.value.map((item) => item.project)),
 ]);
@@ -181,25 +300,32 @@ const visibleLinks = computed(() =>
     (item) => !projectFilter.value || item.project === projectFilter.value
   )
 );
-const events = computed(() => timelines.value[selection.value] ?? []);
-const activeCodexTurn = computed(() => {
-  if (!codexControl.value[selection.value]) return;
-  const active = codexActiveTurns.value[selection.value];
-  if (active !== undefined) return active ?? undefined;
-  for (let index = events.value.length - 1; index >= 0; index--) {
-    const latest = events.value[index];
-    if (latest?.kind !== "start") continue;
-    if (
-      latest.turnId &&
-      !events.value.some(
-        (event) =>
-          event.turnId === latest.turnId &&
-          ["end", "cancel", "error"].includes(event.kind)
-      )
-    )
-      return latest.turnId;
-    return;
+const projectGroups = computed(() => {
+  const groups = new Map<string, ExternalAgentLink[]>();
+  for (const link of visibleLinks.value) {
+    const group = groups.get(link.project);
+    if (group) group.push(link);
+    else groups.set(link.project, [link]);
   }
+  return groups;
+});
+const events = computed(() => timelines.value[selection.value] ?? []);
+const visiblePreview = computed(() => {
+  const preview = previews.value[selection.value];
+  if (
+    preview?.taskId &&
+    events.value.some(
+      (event) => event.taskId === preview.taskId && event.kind === "assistant"
+    )
+  )
+    return;
+  return preview;
+});
+const activeCodexTurn = computed(() => {
+  const linkId = selection.value;
+  if (!linkId || observationError.value || !codexControl.value[linkId]) return;
+  const active = codexActiveTurns.value[linkId];
+  return typeof active === "string" && active ? active : undefined;
 });
 const timelineEvents = computed(() => {
   const replies = new Map<string, string>();
@@ -239,17 +365,25 @@ const timelineTurns = computed(() => {
       previous.push(event);
     else turns.push([event]);
   }
-  return turns;
+  return turns.map((turn) => {
+    const hasUser = turn.some((event) => event.kind === "user");
+    const hasReply = turn.some((event) => event.kind === "assistant");
+    return turn.filter(
+      (event) =>
+        !(event.kind === "start" && hasUser) &&
+        !(event.kind === "end" && hasReply && !event.text)
+    );
+  });
 });
 const taskFocus = computed(() =>
   typeof route.query.taskId === "string" ? route.query.taskId : ""
 );
-const focusedReceipt = computed(() =>
-  messages.value.find((item) => item.taskId === taskFocus.value)
+const taskReceipts = computed(
+  () => new Map(messages.value.map((receipt) => [receipt.taskId, receipt]))
 );
-const sourceChat = computed(
-  () => focusedReceipt.value?.sourceSessionId ?? selected.value?.sourceSessionId
-);
+const focusedReceipt = computed(() => taskReceipts.value.get(taskFocus.value));
+const focusTarget = ref<HTMLElement>();
+const sourceChat = computed(() => focusedReceipt.value?.sourceSessionId);
 const visibleReceipts = computed(() =>
   messages.value.filter(
     (item) =>
@@ -257,10 +391,25 @@ const visibleReceipts = computed(() =>
       item.taskId === taskFocus.value
   )
 );
+const sessionState = computed(() => selected.value && state(selected.value.id));
+const emptyConversation = computed(
+  () =>
+    !events.value.length &&
+    !visiblePreview.value &&
+    !visibleReceipts.value.length &&
+    !questions.value[selection.value]?.length &&
+    !approvals.value[selection.value]?.length
+);
+const taskSummary = computed(() => {
+  const counts = new Map<ExternalAgentReceipt["status"], number>();
+  for (const item of visibleReceipts.value)
+    counts.set(item.status, (counts.get(item.status) ?? 0) + 1);
+  return counts;
+});
 const stateLabels: Record<ExternalAgentReceipt["status"], string> = {
   sending: "正在发送",
   queued: "已入队",
-  running: "已被本轮接收",
+  running: "执行中",
   awaiting_approval: "等待审批",
   awaiting_input: "等待回答",
   stopping: "正在停止",
@@ -268,6 +417,58 @@ const stateLabels: Record<ExternalAgentReceipt["status"], string> = {
   cancelled: "本轮已停止",
   uncertain: "待核对",
   failed: "发送或执行失败",
+};
+const receiptLabel = (item: ExternalAgentReceipt) => {
+  if (localQueue.value && item.status === "queued")
+    return item.queuePosition ? `队列第 ${item.queuePosition} 位` : "等待发送";
+  if (
+    capabilities.value.nextMessage === "codex-queue" &&
+    item.status === "queued"
+  )
+    return "已入队 · Codex 队列";
+  return stateLabels[item.status];
+};
+const receiptTone = (status: ExternalAgentReceipt["status"]) => {
+  switch (status) {
+    case "awaiting_approval":
+    case "awaiting_input":
+    case "queued":
+      return "attention";
+    case "sending":
+    case "running":
+    case "stopping":
+      return "running";
+    case "uncertain":
+      return "uncertain";
+    case "failed":
+      return "error";
+    case "completed":
+      return "success";
+    default:
+      return "idle";
+  }
+};
+const stateTone = (id: string) => {
+  switch (state(id)) {
+    case "等待审批":
+    case "等待回答":
+    case "等待处理":
+    case "已入队":
+      return "attention";
+    case "执行中":
+    case "正在停止":
+    case "正在发送":
+      return "running";
+    case "待核对":
+    case "状态待核对":
+      return "uncertain";
+    case "执行失败":
+      return "error";
+    case "已完成":
+      return "success";
+    default:
+      return "idle";
+  }
 };
 const eventLabel = (event: ExternalAgentEvent) =>
   ({
@@ -291,6 +492,7 @@ const eventLabel = (event: ExternalAgentEvent) =>
     question: "提问",
   })[event.kind];
 const state = (id: string) => {
+  if (observationErrors.value[id]) return "状态待核对";
   if (approvals.value[id]?.length) return "等待审批";
   if (questions.value[id]?.length) return "等待回答";
   const native = nativeStates.value[id];
@@ -302,7 +504,8 @@ const state = (id: string) => {
       stopped: "已停止",
       unknown: "状态待核对",
     }[native];
-  if (receipts.value[id]?.some((receipt) => receipt.status === "stopping"))
+  const historyReceipts = receipts.value[id] ?? [];
+  if (historyReceipts.some((receipt) => receipt.status === "stopping"))
     return "正在停止";
   const history = timelines.value[id] ?? [];
   let latest: ExternalAgentEvent | undefined;
@@ -313,17 +516,20 @@ const state = (id: string) => {
     }
   }
   const active =
-    !!codexActiveTurns.value[id] ||
-    (codexActiveTurns.value[id] !== null && latest?.kind === "start") ||
-    receipts.value[id]?.some((receipt) => receipt.status === "running");
+    typeof codexActiveTurns.value[id] === "string" ||
+    (codexActiveTurns.value[id] === undefined && latest?.kind === "start") ||
+    historyReceipts.some((receipt) => receipt.status === "running");
   if (active) return "执行中";
-  if (
-    receipts.value[id]?.some((receipt) =>
-      ["sending", "queued"].includes(receipt.status)
-    )
-  )
-    return "有待接收消息";
-  return latest ? "空闲" : "等待活动";
+  if (historyReceipts.some((receipt) => receipt.status === "sending"))
+    return "正在发送";
+  if (historyReceipts.some((receipt) => receipt.status === "queued"))
+    return "已入队";
+  if (historyReceipts.some((receipt) => receipt.status === "uncertain"))
+    return "待核对";
+  if (latest?.kind === "error") return "执行失败";
+  if (latest?.kind === "cancel") return "已停止";
+  if (latest?.kind === "end") return "已完成";
+  return "等待活动";
 };
 const basename = (value: string) =>
   value.split(/[\\/]/).filter(Boolean).pop() ?? value;
@@ -336,6 +542,82 @@ const formatTime = (value: string) =>
     : "";
 const messageOf = (value: unknown) =>
   value instanceof Error ? value.message : "操作未完成，请重试。";
+const errorCodeOf = (value: unknown) =>
+  value &&
+  typeof value === "object" &&
+  "code" in value &&
+  typeof value.code === "string"
+    ? value.code
+    : "";
+
+function setNavigation(open: boolean) {
+  navigationPreference.value =
+    open === !compactNavigation.value ? undefined : open;
+  if (open && compactNavigation.value) {
+    detailsOpen.value = false;
+    void nextTick(() => navigator.value?.focus({ preventScroll: true }));
+  } else if (!open && navigator.value?.contains(document.activeElement)) {
+    navigationToggle.value?.focus();
+  }
+}
+
+function setDetails(open: boolean, restoreFocus = true) {
+  detailsOpen.value = open;
+  if (open && overlayDetails.value) {
+    if (compactNavigation.value) setNavigation(false);
+    void nextTick(() => detailsClose.value?.focus({ preventScroll: true }));
+  } else if (!open && restoreFocus) {
+    detailsToggle.value?.focus();
+  }
+}
+
+async function focusSelectedTask() {
+  if (overlayDetails.value) setDetails(false, false);
+  await nextTick();
+  focusTask(true);
+}
+
+async function openReceipts() {
+  if (overlayDetails.value) setDetails(false, false);
+  await nextTick();
+  showPending(receiptsPanel.value);
+}
+
+function beginDetailsResize(event: MouseEvent) {
+  detailWidth.value = shownDetailWidth.value;
+  startDetailsResize(event);
+}
+
+function resizePane(event: KeyboardEvent, pane: "navigation" | "details") {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const isNav = pane === "navigation";
+  const size = isNav ? navWidth : detailWidth;
+  const min = isNav ? navMin : detailMin;
+  const max = isNav ? navLimit : detailMax.value;
+  if (event.key === "Home") size.value = min;
+  else if (event.key === "End") size.value = max;
+  else {
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const current = isNav ? navWidth.value : shownDetailWidth.value;
+    size.value = Math.min(
+      max,
+      Math.max(min, current + direction * (isNav ? 16 : -16))
+    );
+  }
+}
+
+function handleComposerKeydown(event: KeyboardEvent) {
+  if (
+    event.key !== "Enter" ||
+    (!event.ctrlKey && !event.metaKey) ||
+    event.isComposing ||
+    event.keyCode === 229
+  )
+    return;
+  event.preventDefault();
+  if (!event.repeat) void send();
+}
 
 async function refreshLinks() {
   try {
@@ -357,6 +639,7 @@ async function refreshLinks() {
 }
 
 function scrollEnd() {
+  followingTimeline = true;
   if (timeline.value) timeline.value.scrollTop = timeline.value.scrollHeight;
   unread.value[selection.value] = 0;
 }
@@ -374,31 +657,84 @@ function nearTimelineEnd() {
   );
 }
 
-function showPending(panel?: HTMLElement) {
-  panel?.scrollIntoView({ block: "nearest" });
-  panel?.focus({ preventScroll: true });
+function updateReadingPosition() {
+  followingTimeline = nearTimelineEnd();
+  if (followingTimeline) unread.value[selection.value] = 0;
 }
 
-function focusTask() {
-  if (!taskFocus.value) return false;
-  const target = [
-    ...(timeline.value?.querySelectorAll<HTMLElement>("[data-task]") ?? []),
-  ].find((item) => item.dataset.task === taskFocus.value);
+function showPending(panel?: HTMLElement) {
+  if (!panel) return;
+  followingTimeline = false;
+  panel.scrollIntoView({ block: "nearest" });
+  panel.focus({ preventScroll: true });
+}
+
+function focusTask(allowReceipt = false) {
+  if (!taskFocus.value || !timeline.value) return false;
+  const taskSelector = `[data-task="${CSS.escape(taskFocus.value)}"]`;
+  const turnId = focusedReceipt.value?.turnId;
+  const selector = turnId
+    ? `${taskSelector}, [data-turn="${CSS.escape(turnId)}"]:not([data-task])`
+    : taskSelector;
+  const targets = Array.from(
+    timeline.value.querySelectorAll<HTMLElement>(selector)
+  );
+  targets.reverse();
+  const pending = targets.find((item) => item.matches("[data-task-pending]"));
+  const result = targets.find((item) =>
+    item.matches(
+      ".event-assistant:not(.streaming), .event-error, .event-cancel"
+    )
+  );
+  const receipt = targets.find((item) => item.matches(".receipt"));
+  const activity = targets.find((item) => item.matches(".timeline-event"));
+  const waiting = ["awaiting_approval", "awaiting_input"].includes(
+    focusedReceipt.value?.status ?? ""
+  );
+  const completed = focusedReceipt.value?.status === "completed";
+  const target = waiting
+    ? (pending ?? (allowReceipt ? receipt : undefined))
+    : (pending ??
+      result ??
+      (allowReceipt || !completed ? activity : undefined) ??
+      (allowReceipt ? receipt : undefined));
   if (!target) return false;
-  target.scrollIntoView({ block: "nearest" });
+  focusTarget.value?.classList.remove("task-highlight");
+  focusTarget.value = target;
+  target.classList.add("task-highlight");
+  showPending(target);
   return true;
+}
+
+function clearTaskHighlight() {
+  focusTarget.value?.classList.remove("task-highlight");
+  focusTarget.value = undefined;
+}
+
+function returnToSource() {
+  const receipt = focusedReceipt.value;
+  if (!receipt?.sourceSessionId) return;
+  void router.push({
+    path: "/llm-chat",
+    query: {
+      sessionId: receipt.sourceSessionId,
+      nodeId: receipt.sourceNodeId,
+      externalTaskId: receipt.sourceNodeId ? receipt.taskId : undefined,
+    },
+  });
 }
 
 async function read(linkId: string) {
   if (!linkId || watching.has(linkId) || disposed) return;
+  const requestedForSelection = linkId === selection.value;
+  const requestedTask = requestedForSelection ? taskFocus.value : "";
   watching.add(linkId);
   try {
     const page = await callExternalAgent("externalAgents.read", {
       linkId,
       after: cursors.get(linkId),
-      watchApprovals: linkId === selection.value,
-      taskId:
-        linkId === selection.value ? taskFocus.value || undefined : undefined,
+      watchApprovals: requestedForSelection,
+      taskId: requestedTask || undefined,
     });
     if (disposed) return;
     const current = linkId === selection.value;
@@ -412,13 +748,23 @@ async function read(linkId: string) {
     cursors.set(linkId, page.next);
     receipts.value[linkId] = page.receipts;
     terminalResumeCommands.value[linkId] = page.terminalResumeCommand;
-    approvals.value[linkId] = page.approvals ?? [];
-    questions.value[linkId] = page.questions ?? [];
+    const linkRuntime = links.value.find((link) => link.id === linkId)?.runtime;
+    if (
+      externalAgentCapabilities(linkRuntime).stop === "codex" &&
+      page.codexControlAvailable === false
+    )
+      approvals.value[linkId] = [];
+    else if (page.approvals !== undefined || !page.observationError)
+      approvals.value[linkId] = page.approvals ?? [];
+    if (page.questions !== undefined || !page.observationError)
+      questions.value[linkId] = page.questions ?? [];
     codexControl.value[linkId] = page.codexControlAvailable ?? false;
     codexActiveTurns.value[linkId] = page.codexActiveTurnId;
     if (page.nativeState) nativeStates.value[linkId] = page.nativeState;
     previews.value[linkId] = page.preview;
-    if (current) observationError.value = page.observationError ?? "";
+    if (page.observationError)
+      observationErrors.value[linkId] = page.observationError;
+    else delete observationErrors.value[linkId];
     if (page.events.length) {
       timelines.value[linkId] = [
         ...(timelines.value[linkId] ?? []),
@@ -427,27 +773,45 @@ async function read(linkId: string) {
       if (!current || (!atBottom && !firstRead))
         unread.value[linkId] = (unread.value[linkId] ?? 0) + page.events.length;
     }
-    if (current) {
+    if (current && requestedForSelection) {
       await nextTick();
-      if (
-        linkId === selection.value &&
-        (atBottom || firstRead) &&
-        !(firstRead && focusTask())
-      )
+      if (linkId !== selection.value) return;
+      if (taskFocus.value && taskFocus.value !== requestedTask) return;
+      if (focusRequested.value) {
+        if (focusTask(page.events.length < 60)) {
+          focusRequested.value = false;
+        } else if (!page.observationError && !focusedReceipt.value) {
+          focusRequested.value = false;
+        }
+      } else if (atBottom || firstRead) {
         scrollEnd();
+      }
       if (
         focusedPanel &&
         linkId === selection.value &&
-        document.activeElement === document.body
+        document.activeElement === document.body &&
+        !focusTask(true)
       )
         (focusedPanel.isConnected ? focusedPanel : timeline.value)?.focus({
           preventScroll: true,
         });
     }
   } catch (cause) {
-    if (linkId === selection.value) observationError.value = messageOf(cause);
+    observationErrors.value[linkId] = messageOf(cause);
+    codexControl.value[linkId] = false;
+    codexActiveTurns.value[linkId] = undefined;
+    terminalResumeCommands.value[linkId] = undefined;
+    previews.value[linkId] = undefined;
   } finally {
+    loadedLinks.value[linkId] = true;
     watching.delete(linkId);
+    if (
+      !disposed &&
+      linkId === selection.value &&
+      (!requestedForSelection ||
+        (!!taskFocus.value && taskFocus.value !== requestedTask))
+    )
+      void read(linkId);
   }
 }
 
@@ -460,6 +824,7 @@ function refreshActivities() {
 
 async function select(linkId: string) {
   selection.value = linkId;
+  if (compactNavigation.value) setNavigation(false);
   await router.replace({ path: route.path, query: { linkId } });
 }
 
@@ -475,19 +840,30 @@ watch(projectFilter, (value) => {
   if (value && selected.value?.project !== value && visibleLinks.value[0])
     void select(visibleLinks.value[0].id);
 });
-watch(taskFocus, async () => {
-  await nextTick();
-  focusTask();
-});
+watch(
+  [taskFocus, selection],
+  async ([taskId, linkId]) => {
+    clearTaskHighlight();
+    focusRequested.value = !!taskId;
+    if (!taskId || linkId !== route.query.linkId) return;
+    setDetails(false, false);
+    if (compactNavigation.value) setNavigation(false);
+    await nextTick();
+    if (focusRequested.value && focusedReceipt.value && focusTask()) {
+      focusRequested.value = false;
+    }
+    void read(linkId);
+  },
+  { immediate: true }
+);
 watch(selection, async (id) => {
   if (projectFilter.value && selected.value?.project !== projectFilter.value)
     projectFilter.value = "";
   error.value = "";
-  observationError.value = "";
   notice.value = "";
   draft.value = drafts.get(id) ?? "";
   await nextTick();
-  if (!focusTask()) scrollEnd();
+  if (!taskFocus.value) scrollEnd();
   void read(id);
 });
 
@@ -610,6 +986,7 @@ async function attach() {
 
 async function openApproval() {
   const hasCallbacks = capabilities.value.approval === "workbench";
+  const canAuthorize = capabilities.value.nextMessage !== "terminal";
   permissionChat.value = selected.value?.sourceSessionId ?? "";
   permissionAgent.value = selected.value?.dispatchAgentId ?? "";
   mode.value = "approval";
@@ -617,8 +994,8 @@ async function openApproval() {
   loadingDialog.value = true;
   try {
     const [chat, savedAgents, policy, channel] = await Promise.all([
-      backendSessionsClient.list(),
-      backendAgentsClient.list(),
+      canAuthorize ? backendSessionsClient.list() : undefined,
+      canAuthorize ? backendAgentsClient.list() : undefined,
       hasCallbacks
         ? callExternalAgent("externalAgents.approvalPolicy", {})
         : undefined,
@@ -626,11 +1003,12 @@ async function openApproval() {
         ? approvalSettingsClient.read().catch(() => undefined)
         : undefined,
     ]);
-    conversations.value = chat.sessions;
-    agents.value = savedAgents.agents.map((agent) => ({
-      id: agent.id,
-      name: agent.displayName || agent.name,
-    }));
+    conversations.value = chat?.sessions ?? [];
+    agents.value =
+      savedAgents?.agents.map((agent) => ({
+        id: agent.id,
+        name: agent.displayName || agent.name,
+      })) ?? [];
     if (policy) approvalPolicy.value = policy;
     approvalEngine.value =
       channel?.config.profileId && channel.config.model
@@ -667,11 +1045,11 @@ async function decide(
   decision: "approve" | "deny"
 ) {
   const linkId = selection.value;
-  if (!linkId || deciding.value) return;
+  if (!linkId || decidingLinks.has(linkId) || observationError.value) return;
   error.value = "";
   if (approvalsPanel.value?.contains(document.activeElement))
     approvalsPanel.value.focus({ preventScroll: true });
-  deciding.value = approval.id;
+  decidingLinks.add(linkId);
   try {
     await callExternalAgent("externalAgents.decide", {
       linkId,
@@ -680,9 +1058,9 @@ async function decide(
     });
     void read(linkId);
   } catch (cause) {
-    error.value = messageOf(cause);
+    if (linkId === selection.value) error.value = messageOf(cause);
   } finally {
-    deciding.value = "";
+    decidingLinks.delete(linkId);
   }
 }
 
@@ -691,11 +1069,11 @@ async function answerQuestion(
   answers?: ExternalAgentAnswers
 ) {
   const linkId = selection.value;
-  if (!linkId || answering.value) return;
+  if (!linkId || answeringLinks.has(linkId) || observationError.value) return;
   error.value = "";
   if (questionsPanel.value?.contains(document.activeElement))
     questionsPanel.value.focus({ preventScroll: true });
-  answering.value = question.id;
+  answeringLinks.add(linkId);
   try {
     await callExternalAgent("externalAgents.answer", {
       linkId,
@@ -706,7 +1084,7 @@ async function answerQuestion(
   } catch (cause) {
     if (linkId === selection.value) error.value = messageOf(cause);
   } finally {
-    answering.value = "";
+    answeringLinks.delete(linkId);
   }
 }
 
@@ -806,6 +1184,13 @@ async function send(afterStopping?: string) {
       if (link.id === selection.value) scrollEnd();
     }
   } catch (cause) {
+    const code = errorCodeOf(cause);
+    if (
+      afterStopping &&
+      code === "EXTERNAL_TURN_CHANGED" &&
+      externalAgentCapabilities(link.runtime).nextMessage === "codex-queue"
+    )
+      codexActiveTurns.value[link.id] = null;
     if (link.id === selection.value) error.value = messageOf(cause);
   } finally {
     sending.value = "";
@@ -855,13 +1240,8 @@ async function openNative() {
   if (!link) return;
   const { native } = externalAgentCapabilities(link.runtime);
   if (native === "attach" || native === "resume") {
-    const nativeId = link.session.nativeId;
     const command =
-      native === "resume"
-        ? terminalResumeCommand.value
-        : nativeId && /^[a-f0-9]{8}$/i.test(nativeId)
-          ? `claude attach ${nativeId}`
-          : undefined;
+      native === "resume" ? terminalResumeCommand.value : attachCommand.value;
     if (!command) return;
     error.value = "";
     try {
@@ -873,8 +1253,8 @@ async function openNative() {
     return;
   }
   if (native !== "codex") return;
-  const id = link.session.id;
-  if (!id || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return;
+  const id = codexSessionId.value;
+  if (!id) return;
   error.value = "";
   opening.value = true;
   try {
@@ -914,11 +1294,16 @@ async function stop(taskId?: string, queuedOnly = false) {
       link.id === selection.value
     )
       notice.value = "已撤回消息。";
-    if (!taskId && result.status !== "stopped" && result.status !== "idle")
+    if (
+      link.id === selection.value &&
+      !taskId &&
+      result.status !== "stopped" &&
+      result.status !== "idle"
+    )
       error.value = "Claude Code 尚未确认停止，请在原生会话核对。";
     void read(link.id);
   } catch (cause) {
-    error.value = messageOf(cause);
+    if (link.id === selection.value) error.value = messageOf(cause);
   } finally {
     stopping.value = "";
   }
@@ -946,6 +1331,8 @@ async function controlCodex(action: "stop" | "steer") {
     if (link.id === selection.value)
       notice.value = action === "steer" ? "已发送到当前轮" : "已请求停止本轮";
   } catch (cause) {
+    if (errorCodeOf(cause) === "EXTERNAL_TURN_CHANGED")
+      codexActiveTurns.value[link.id] = null;
     if (link.id === selection.value) error.value = messageOf(cause);
   } finally {
     if (action === "steer") sending.value = "";
@@ -968,42 +1355,58 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="agent-workbench" :class="{ 'navigation-hidden': !navigation }">
+  <div
+    ref="workbench"
+    class="agent-workbench"
+    :class="{
+      'navigation-overlay': compactNavigation,
+      'details-overlay': overlayDetails,
+      'resizing-pane': resizingDetails || resizingNavigation,
+    }"
+    :style="{
+      '--nav-track': navigation && !compactNavigation ? `${navWidth}px` : '0px',
+      '--details-track':
+        selected && detailsOpen && !overlayDetails
+          ? `${shownDetailWidth}px`
+          : '0px',
+    }"
+  >
     <header class="workbench-toolbar">
-      <el-button
-        text
-        :icon="List"
+      <button
+        ref="navigationToggle"
+        type="button"
+        class="workbench-icon"
         aria-label="切换会话导航"
+        title="会话导航"
+        aria-controls="external-agent-navigation"
         :aria-expanded="navigation"
-        @click="navigation = !navigation"
-      />
+        @click="setNavigation(!navigation)"
+      >
+        <PanelLeft :size="17" />
+      </button>
       <div class="workbench-title">
         <strong>{{ selected?.session.title ?? "智能体工作台" }}</strong>
-        <small v-if="selected" :title="selected.project"
-          >{{ basename(selected.project) }} · {{ selected.executor }}</small
-        >
+        <small v-if="selected" :title="selected.project">
+          {{ basename(selected.project) }} / {{ sessionRuntimeLabel(selected) }}
+        </small>
       </div>
-      <span v-if="selected" class="session-state">{{
-        state(selected.id)
-      }}</span>
+      <span
+        v-if="sessionState"
+        class="session-state"
+        :data-tone="stateTone(selection)"
+      >
+        <i class="status-dot" aria-hidden="true" />{{ sessionState }}
+      </span>
       <div class="toolbar-actions">
         <el-button
           v-if="sourceChat"
           text
           :icon="ArrowLeft"
-          @click="
-            router.push({
-              path: '/llm-chat',
-              query: {
-                sessionId: sourceChat,
-                nodeId: focusedReceipt?.sourceNodeId,
-              },
-            })
-          "
+          @click="returnToSource"
           >来源 Chat</el-button
         >
         <el-button
-          v-if="nativeActionLabel"
+          v-if="nativeActionLabel && capabilities.nextMessage !== 'terminal'"
           text
           :icon="ExternalLink"
           :disabled="!selected || opening"
@@ -1011,378 +1414,653 @@ onUnmounted(() => {
           >{{ nativeActionLabel }}</el-button
         >
         <el-button
-          v-if="nativeCanStop"
-          text
-          :icon="Square"
-          :loading="stopping === selection"
-          @click="stop()"
-          >停止会话</el-button
+          v-if="!navigation || compactNavigation"
+          :icon="Plus"
+          @click="beginLink"
+          >{{ compactNavigation ? "添加" : "添加会话" }}</el-button
         >
-        <el-button v-if="canSend" text :icon="ShieldCheck" @click="openApproval"
-          >执行审批</el-button
+        <button
+          v-if="selected"
+          ref="detailsToggle"
+          type="button"
+          class="workbench-icon"
+          aria-label="切换会话详情"
+          title="会话详情"
+          aria-controls="external-agent-details"
+          :aria-expanded="detailsOpen"
+          @click="setDetails(!detailsOpen)"
         >
-        <el-button :icon="Plus" type="primary" @click="beginLink"
-          >添加会话</el-button
-        >
+          <PanelRight :size="17" />
+        </button>
       </div>
     </header>
 
-    <aside v-show="navigation" class="workbench-nav" aria-label="会话导航">
-      <div class="project-filter">
-        <el-select
-          v-model="projectFilter"
-          aria-label="项目"
-          placeholder="所有项目"
-        >
-          <el-option label="所有项目" value="" />
-          <el-option
-            v-for="item in projects"
-            :key="item"
-            :label="basename(item)"
-            :value="item"
-            :title="item"
-          />
-        </el-select>
-        <el-button
-          text
-          :icon="RefreshCw"
-          aria-label="刷新会话列表"
-          @click="refreshLinks"
+    <div class="workbench-body">
+      <aside
+        v-show="navigation"
+        id="external-agent-navigation"
+        ref="navigator"
+        class="workbench-nav"
+        aria-label="会话导航"
+        :inert="overlayOpen === 'details'"
+        tabindex="-1"
+        @keydown.esc="setNavigation(false)"
+      >
+        <div
+          v-if="!compactNavigation"
+          class="pane-resize nav-resize"
+          role="separator"
+          aria-label="调整会话导航宽度"
+          aria-orientation="vertical"
+          :aria-valuemin="navMin"
+          :aria-valuemax="navLimit"
+          :aria-valuenow="navWidth"
+          tabindex="0"
+          @mousedown.left="startNavigationResize"
+          @keydown="resizePane($event, 'navigation')"
         />
-      </div>
-      <div class="session-list">
-        <button
-          v-for="link in visibleLinks"
-          :key="link.id"
-          class="session-row"
-          :class="{ selected: link.id === selection }"
-          :aria-current="link.id === selection ? 'true' : undefined"
-          @click="select(link.id)"
-        >
-          <span class="session-name">{{ link.session.title }}</span>
-          <small>{{ basename(link.project) }} · {{ state(link.id) }}</small>
-          <span
-            v-if="unread[link.id]"
-            class="unread-count"
-            :aria-label="`${unread[link.id]} 条新活动`"
-            >{{ unread[link.id] }}</span
+        <div class="panel-heading">
+          <h2>会话</h2>
+          <button
+            v-if="compactNavigation"
+            type="button"
+            class="workbench-icon"
+            aria-label="关闭会话导航"
+            title="关闭会话导航"
+            @click="setNavigation(false)"
           >
-        </button>
-        <p v-if="!visibleLinks.length" class="empty-hint">
-          添加会话后，可在这里按项目切换。
-        </p>
-      </div>
-    </aside>
-
-    <main class="workbench-main">
-      <div
-        v-if="error || observationError"
-        class="workbench-error"
-        role="status"
-      >
-        {{ error || observationError }}
-      </div>
-      <p v-else-if="notice" class="empty-hint" role="status">{{ notice }}</p>
-      <div
-        ref="timeline"
-        class="timeline"
-        aria-label="会话时间线"
-        tabindex="0"
-        @scroll.passive="nearTimelineEnd() && (unread[selection] = 0)"
-      >
-        <p v-if="!events.length" class="empty-hint">
-          {{
-            selected
-              ? "会话有新消息或活动时，会显示在这里。"
-              : "从左侧选择会话，或添加外部会话。"
-          }}
-        </p>
-        <section
-          v-for="turn in timelineTurns"
-          :key="turn[0].position"
-          :class="{
-            'timeline-turn': turn[0].turnId || turn[0].origin === 'native',
-          }"
-          :aria-label="
-            turn[0].turnId || turn[0].origin === 'native'
-              ? '会话轮次'
-              : undefined
-          "
+            <X :size="16" />
+          </button>
+        </div>
+        <el-button
+          v-if="!compactNavigation"
+          class="add-session"
+          :icon="Plus"
+          @click="beginLink"
+          >添加会话</el-button
         >
-          <article
-            v-for="event in turn"
-            :key="event.position"
-            class="timeline-event"
-            :class="[
-              { focused: event.taskId && event.taskId === taskFocus },
-              `event-${event.kind}`,
-            ]"
-            :data-task="event.taskId"
+        <div class="project-filter">
+          <el-select
+            v-model="projectFilter"
+            aria-label="项目"
+            placeholder="所有项目"
           >
-            <header>
-              <strong>{{ eventLabel(event) }}</strong
-              ><time :datetime="event.at">{{ formatTime(event.at) }}</time>
-            </header>
-            <details v-if="event.text.length > 1200 || event.kind === 'tool'">
-              <summary>
-                {{ event.text.slice(0, 120)
-                }}{{ event.text.length > 120 ? "…" : "" }}
-              </summary>
-              <div class="event-text">{{ event.text }}</div>
-            </details>
-            <div v-else-if="event.text" class="event-text">
-              {{ event.text }}
-            </div>
-          </article>
-        </section>
-        <article
-          v-if="
-            selectedPreview &&
-            (!selectedPreview.taskId ||
-              !events.some(
-                (event) =>
-                  event.taskId === selectedPreview?.taskId &&
-                  event.kind === 'assistant'
-              ))
-          "
-          class="timeline-event event-assistant"
-          :data-task="selectedPreview.taskId"
-        >
-          <header>
-            <strong>{{ selected?.executor }} · 正在回复</strong>
-          </header>
-          <div class="event-text">{{ selectedPreview.text }}</div>
-        </article>
-        <section
-          v-if="questions[selection]?.length"
-          ref="questionsPanel"
-          class="receipts question-list"
-          aria-label="待回答"
-          tabindex="-1"
-        >
-          <ExternalAgentQuestionForm
-            v-for="question in questions[selection]"
-            :key="question.id"
-            :question="question"
-            :busy="!!answering"
-            @answer="answerQuestion(question, $event)"
+            <el-option label="所有项目" value="" />
+            <el-option
+              v-for="item in projects"
+              :key="item"
+              :label="basename(item)"
+              :value="item"
+              :title="item"
+            />
+          </el-select>
+          <el-button
+            text
+            :icon="RefreshCw"
+            aria-label="刷新会话列表"
+            @click="refreshLinks"
           />
-        </section>
-        <section
-          v-if="approvals[selection]?.length"
-          ref="approvalsPanel"
-          class="receipts"
-          aria-label="待审批"
-          tabindex="-1"
-        >
-          <article
-            v-for="approval in approvals[selection]"
-            :key="approval.id"
-            class="receipt"
-            :data-task="approval.taskId"
+        </div>
+        <div class="session-list">
+          <section
+            v-for="[folder, group] in projectGroups"
+            :key="folder"
+            class="session-group"
           >
-            <strong>{{ approval.title }}</strong>
-            <div v-if="approval.reviewReason" class="event-text">
-              {{ approval.reviewReason }}
-            </div>
-            <div v-for="path in approval.paths" :key="path" class="event-text">
-              {{ path }}
-            </div>
-            <div v-if="approval.command" class="event-text">
-              {{ approval.command }}
-            </div>
-            <details v-if="approval.change">
-              <summary>请求修改的内容</summary>
-              <div class="event-text">{{ approval.change }}</div>
-            </details>
+            <h3 :title="folder">
+              <Folder :size="14" aria-hidden="true" />
+              <span>{{ basename(folder) }}</span>
+            </h3>
+            <button
+              v-for="link in group"
+              :key="link.id"
+              class="session-row"
+              :class="{ selected: link.id === selection }"
+              :aria-current="link.id === selection ? 'true' : undefined"
+              @click="select(link.id)"
+            >
+              <i
+                class="status-dot"
+                :data-tone="stateTone(link.id)"
+                aria-hidden="true"
+              />
+              <span class="session-name" :title="link.session.title">{{
+                link.session.title
+              }}</span>
+              <span
+                class="session-runtime"
+                :title="sessionRuntimeLabel(link)"
+                >{{ sessionRuntimeLabel(link) }}</span
+              >
+              <span class="session-meta">
+                <span
+                  v-if="unread[link.id]"
+                  class="unread-count"
+                  :aria-label="`${unread[link.id]} 条新活动`"
+                  >{{ unread[link.id] }}</span
+                >
+                <small :data-tone="stateTone(link.id)">{{
+                  state(link.id)
+                }}</small>
+              </span>
+            </button>
+          </section>
+          <p v-if="!visibleLinks.length" class="empty-hint">暂无会话</p>
+        </div>
+      </aside>
+
+      <button
+        v-if="overlayOpen"
+        class="pane-scrim"
+        type="button"
+        tabindex="-1"
+        aria-hidden="true"
+        @click="
+          overlayOpen === 'navigation'
+            ? setNavigation(false)
+            : setDetails(false)
+        "
+      />
+      <main
+        class="workbench-main"
+        :class="{ 'conversation-empty': emptyConversation }"
+        :inert="!!overlayOpen"
+      >
+        <div
+          v-if="error || observationError"
+          class="workbench-error"
+          role="status"
+        >
+          {{ error || observationError }}
+        </div>
+        <p v-else-if="notice" class="empty-hint" role="status">{{ notice }}</p>
+        <div
+          ref="timeline"
+          class="timeline"
+          aria-label="会话时间线"
+          tabindex="0"
+          @scroll.passive="updateReadingPosition"
+        >
+          <div ref="timelineContent" class="timeline-content">
+            <section
+              v-for="turn in timelineTurns"
+              :key="turn[0].position"
+              :class="{
+                'timeline-turn': turn[0].turnId || turn[0].origin === 'native',
+              }"
+              :aria-label="
+                turn[0].turnId || turn[0].origin === 'native'
+                  ? '会话轮次'
+                  : undefined
+              "
+            >
+              <div
+                v-if="
+                  turn[0].taskId &&
+                  taskReceipts.get(turn[0].taskId)?.origin === 'chat'
+                "
+                class="dispatch-divider"
+              >
+                <CornerDownRight :size="14" aria-hidden="true" />
+                <strong>Chat 派工</strong>
+                <time :datetime="turn[0].at">{{ formatTime(turn[0].at) }}</time>
+              </div>
+              <ExternalAgentTimelineEvent
+                v-for="event in turn"
+                :key="event.position"
+                :data-task="event.taskId"
+                :data-turn="event.turnId"
+                :tabindex="event.taskId || event.turnId ? -1 : undefined"
+                :kind="event.kind"
+                :label="eventLabel(event)"
+                :text="event.text"
+                :time="formatTime(event.at)"
+                :datetime="event.at"
+              />
+            </section>
+            <ExternalAgentTimelineEvent
+              v-if="visiblePreview"
+              kind="assistant"
+              :label="`${selected?.executor ?? '智能体'} · 正在回复`"
+              :text="visiblePreview.text"
+              :data-task="visiblePreview.taskId"
+              :tabindex="visiblePreview.taskId ? -1 : undefined"
+              class="streaming"
+              streaming
+            />
+            <section
+              v-if="
+                questions[selection]?.length || approvals[selection]?.length
+              "
+              class="pending-group"
+              aria-label="待处理"
+            >
+              <section
+                v-if="questions[selection]?.length"
+                ref="questionsPanel"
+                class="receipts question-list"
+                aria-label="待回答"
+                tabindex="-1"
+              >
+                <ExternalAgentQuestionForm
+                  v-for="question in questions[selection]"
+                  :key="`${selection}:${question.taskId}:${question.id}`"
+                  :question="question"
+                  :busy="answeringLinks.has(selection) || !!observationError"
+                  @answer="answerQuestion(question, $event)"
+                />
+              </section>
+              <section
+                v-if="approvals[selection]?.length"
+                ref="approvalsPanel"
+                class="receipts"
+                aria-label="待审批"
+                tabindex="-1"
+              >
+                <article
+                  v-for="approval in approvals[selection]"
+                  :key="approval.id"
+                  class="approval-card"
+                  :data-task="approval.taskId"
+                  data-task-pending
+                  tabindex="-1"
+                >
+                  <div class="approval-status">
+                    <ShieldCheck :size="14" aria-hidden="true" /> 等待审批
+                  </div>
+                  <div class="approval-body">
+                    <strong>{{ approval.title }}</strong>
+                    <div v-if="approval.reviewReason" class="event-text">
+                      {{ approval.reviewReason }}
+                    </div>
+                    <ul
+                      v-if="approval.paths.length"
+                      class="approval-paths"
+                      aria-label="涉及路径"
+                    >
+                      <li v-for="path in approval.paths" :key="path">
+                        {{ path }}
+                      </li>
+                    </ul>
+                    <pre v-if="approval.command" class="approval-command">{{
+                      approval.command
+                    }}</pre>
+                    <details v-if="approval.change">
+                      <summary>请求修改的内容</summary>
+                      <div class="event-text">{{ approval.change }}</div>
+                    </details>
+                    <div class="approval-actions">
+                      <el-button
+                        size="small"
+                        :disabled="
+                          decidingLinks.has(selection) || !!observationError
+                        "
+                        @click="decide(approval, 'deny')"
+                        >{{ approval.denyLabel ?? "拒绝" }}</el-button
+                      >
+                      <el-button
+                        v-if="approval.canApprove"
+                        type="primary"
+                        size="small"
+                        :disabled="
+                          decidingLinks.has(selection) || !!observationError
+                        "
+                        @click="decide(approval, 'approve')"
+                        >允许一次</el-button
+                      >
+                    </div>
+                  </div>
+                </article>
+              </section>
+            </section>
+            <section
+              v-if="visibleReceipts.length"
+              ref="receiptsPanel"
+              class="receipts"
+              aria-label="发送回执"
+              tabindex="-1"
+            >
+              <div
+                v-for="item in visibleReceipts"
+                :key="item.taskId"
+                class="receipt"
+                :data-task="item.taskId"
+                tabindex="-1"
+              >
+                <strong>{{ receiptLabel(item) }}</strong>
+                <small
+                  >{{ item.origin === "chat" ? "来源 Chat" : "你 · 工作台" }} ·
+                  {{ formatTime(item.createdAt) }}</small
+                >
+                <span class="receipt-message" :title="item.message">{{
+                  item.message
+                }}</span>
+                <small v-if="item.observationError">{{
+                  item.observationError
+                }}</small>
+                <el-button
+                  v-else-if="
+                    item.needsNativeOpen &&
+                    item.status === 'queued' &&
+                    nativeActionLabel
+                  "
+                  text
+                  size="small"
+                  @click="openNative"
+                  >到 Codex 继续</el-button
+                >
+                <small v-if="item.resultDelivery === 'unavailable'"
+                  >来源 Chat 已变化，请在这里查看结果。</small
+                >
+                <el-button
+                  v-if="
+                    canChangeExternalQueue(selected?.runtime, item) &&
+                    item.origin === 'workbench'
+                  "
+                  text
+                  size="small"
+                  :disabled="!!editing || stopping === item.taskId"
+                  @click="editQueued(item)"
+                  >编辑</el-button
+                >
+                <el-button
+                  v-if="
+                    canChangeExternalQueue(selected?.runtime, item) ||
+                    (capabilities.stop === 'turn' &&
+                      item.taskId !== activeManagedTurn?.taskId &&
+                      [
+                        'sending',
+                        'running',
+                        'awaiting_approval',
+                        'awaiting_input',
+                      ].includes(item.status))
+                  "
+                  text
+                  size="small"
+                  :loading="stopping === item.taskId"
+                  :disabled="!!sending || editing === item.taskId"
+                  @click="stop(item.taskId, item.status === 'queued')"
+                  >{{
+                    item.status === "queued" ? "撤回" : "停止本轮"
+                  }}</el-button
+                >
+              </div>
+            </section>
+          </div>
+        </div>
+        <div
+          v-if="
+            questions[selection]?.length ||
+            approvals[selection]?.length ||
+            unread[selection]
+          "
+          class="new-activity"
+          role="status"
+        >
+          <span
+            v-if="questions[selection]?.length || approvals[selection]?.length"
+            class="pending-actions"
+            role="group"
+            aria-label="待处理"
+          >
+            <el-button
+              v-if="questions[selection]?.length"
+              size="small"
+              @click="showPending(questionsPanel)"
+            >
+              {{ questions[selection].length }} 项待回答
+            </el-button>
+            <el-button
+              v-if="approvals[selection]?.length"
+              size="small"
+              @click="showPending(approvalsPanel)"
+            >
+              {{ approvals[selection].length }} 项待审批
+            </el-button>
+          </span>
+          <el-button
+            v-if="unread[selection]"
+            size="small"
+            @click="showLatestActivity"
+          >
+            {{ unread[selection] }} 条新活动
+          </el-button>
+        </div>
+        <form
+          v-if="capabilities.nextMessage !== 'terminal'"
+          class="composer"
+          @submit.prevent="send()"
+        >
+          <div v-if="emptyConversation" class="composer-heading">
+            <strong>{{ selected ? "开始对话" : "选择或添加会话" }}</strong>
+            <span v-if="selected" :title="selected.project">
+              <FolderOpen :size="14" aria-hidden="true" />
+              {{ basename(selected.project) }} /
+              {{ sessionRuntimeLabel(selected) }}
+            </span>
+          </div>
+          <div class="composer-input">
+            <textarea
+              ref="textarea"
+              :aria-label="selected ? `发给 ${selected.executor}` : '发送消息'"
+              :value="draft"
+              :disabled="!selected"
+              maxlength="12000"
+              rows="2"
+              :placeholder="
+                emptyConversation ? '描述要完成的任务…' : '输入下一轮要求…'
+              "
+              @input="editDraft(($event.target as HTMLTextAreaElement).value)"
+              @keydown="handleComposerKeydown"
+            />
             <div class="composer-actions">
+              <div class="composer-context">
+                <el-button
+                  v-if="canSend"
+                  text
+                  :icon="ShieldCheck"
+                  @click="openApproval"
+                  >会话权限</el-button
+                >
+                <small
+                  v-if="selected"
+                  :title="`发给 ${selected.executor} / ${queueLabel}`"
+                >
+                  发给 {{ selected.executor }} / {{ queueLabel }}
+                  <template v-if="activeManagedTurn"> · 排队发送</template>
+                </small>
+                <small v-else>选择会话后可发送</small>
+              </div>
+              <div class="composer-buttons">
+                <el-button
+                  v-if="interruptibleTurn && draft.trim()"
+                  :disabled="!!sending || !!stopping"
+                  @click="send(interruptibleTurn)"
+                  >中断后发送</el-button
+                >
+                <el-button
+                  v-if="activeManagedTurn"
+                  :icon="Square"
+                  :disabled="!!sending || !!stopping"
+                  @click="stop(activeManagedTurn.taskId)"
+                  >停止本轮</el-button
+                >
+                <template v-if="activeCodexTurn">
+                  <el-button
+                    :disabled="!!sending || !!stopping"
+                    @click="controlCodex('stop')"
+                    >停止本轮</el-button
+                  >
+                  <el-button
+                    :disabled="!draft.trim() || !!sending || !!stopping"
+                    @click="controlCodex('steer')"
+                    >插话本轮</el-button
+                  >
+                </template>
+                <el-button
+                  native-type="submit"
+                  :loading="sending === selection && !!sending"
+                  :disabled="!selected || !draft.trim() || !!sending"
+                  :icon="Send"
+                  type="primary"
+                  title="Ctrl+Enter 或 ⌘+Enter"
+                  >发送</el-button
+                >
+              </div>
+            </div>
+          </div>
+        </form>
+        <section v-else class="composer handoff-composer" aria-label="终端接管">
+          <div class="handoff">
+            <div class="handoff-copy">
+              <strong>在 Claude Code 终端继续</strong>
+              <p>在项目终端输入或处理审批，工作台会显示后续活动。</p>
+              <p v-if="!nativeActionLabel" class="handoff-note">
+                此会话暂无有效的接管命令，请在原生终端查看。
+              </p>
+            </div>
+            <div class="handoff-actions">
               <el-button
-                size="small"
-                :disabled="!!deciding"
-                @click="decide(approval, 'deny')"
-                >{{ approval.denyLabel ?? "拒绝" }}</el-button
+                v-if="nativeCanStop"
+                :icon="Square"
+                :loading="stopping === selection"
+                :disabled="!!stopping"
+                @click="stop()"
+                >停止会话</el-button
               >
               <el-button
-                v-if="approval.canApprove"
-                type="primary"
-                size="small"
-                :disabled="!!deciding"
-                @click="decide(approval, 'approve')"
-                >允许一次</el-button
+                v-if="nativeActionLabel"
+                :icon="ExternalLink"
+                :disabled="!selected || opening"
+                @click="openNative"
+                >{{ nativeActionLabel }}</el-button
+              >
+              <el-button :icon="ShieldCheck" @click="openApproval"
+                >会话权限</el-button
               >
             </div>
-          </article>
-        </section>
-        <section
-          v-if="visibleReceipts.length"
-          class="receipts"
-          aria-label="发送回执"
-        >
-          <div
-            v-for="item in visibleReceipts"
-            :key="item.taskId"
-            class="receipt"
-            :class="{ focused: item.taskId === taskFocus }"
-            :data-task="item.taskId"
-          >
-            <strong>{{
-              localQueue && item.status === "queued"
-                ? item.queuePosition
-                  ? `队列第 ${item.queuePosition} 位`
-                  : "等待发送"
-                : stateLabels[item.status]
-            }}</strong>
-            <small
-              >{{ item.origin === "chat" ? "来源 Chat" : "你 · 工作台" }} ·
-              {{ formatTime(item.createdAt) }}</small
-            >
-            <span class="receipt-message" :title="item.message">{{
-              item.message
-            }}</span>
-            <small v-if="item.observationError">{{
-              item.observationError
-            }}</small>
-            <el-button
-              v-else-if="item.needsNativeOpen && item.status === 'queued'"
-              text
-              size="small"
-              @click="openNative"
-              >到 Codex 继续</el-button
-            >
-            <small v-if="item.resultDelivery === 'unavailable'"
-              >来源 Chat 已变化，请在这里查看结果。</small
-            >
-            <el-button
-              v-if="
-                canChangeExternalQueue(selected?.runtime, item) &&
-                item.origin === 'workbench'
-              "
-              text
-              size="small"
-              :disabled="!!editing || stopping === item.taskId"
-              @click="editQueued(item)"
-              >编辑</el-button
-            >
-            <el-button
-              v-if="
-                canChangeExternalQueue(selected?.runtime, item) ||
-                (capabilities.stop === 'turn' &&
-                  [
-                    'sending',
-                    'running',
-                    'awaiting_approval',
-                    'awaiting_input',
-                  ].includes(item.status))
-              "
-              text
-              size="small"
-              :loading="stopping === item.taskId"
-              :disabled="!!sending || editing === item.taskId"
-              @click="stop(item.taskId, item.status === 'queued')"
-              >{{ item.status === "queued" ? "撤回" : "停止本轮" }}</el-button
-            >
           </div>
         </section>
-      </div>
-      <div
-        v-if="
-          questions[selection]?.length ||
-          approvals[selection]?.length ||
-          unread[selection]
-        "
-        class="new-activity"
-        role="status"
+      </main>
+      <aside
+        v-if="selected"
+        v-show="detailsOpen"
+        id="external-agent-details"
+        class="workbench-details"
+        aria-label="会话详情"
+        @keydown.esc.stop="setDetails(false)"
       >
-        <el-button
-          v-if="questions[selection]?.length"
-          size="small"
-          @click="showPending(questionsPanel)"
-        >
-          {{ questions[selection].length }} 项待回答
-        </el-button>
-        <el-button
-          v-if="approvals[selection]?.length"
-          size="small"
-          @click="showPending(approvalsPanel)"
-        >
-          {{ approvals[selection].length }} 项待审批
-        </el-button>
-        <el-button
-          v-if="unread[selection]"
-          size="small"
-          @click="showLatestActivity"
-        >
-          {{ unread[selection] }} 条新活动
-        </el-button>
-      </div>
-      <form
-        v-if="capabilities.nextMessage !== 'terminal'"
-        class="composer"
-        @submit.prevent="send()"
-      >
-        <label for="external-agent-message">{{
-          selected ? `发给 ${selected.executor}` : "发送消息"
-        }}</label>
-        <textarea
-          id="external-agent-message"
-          :value="draft"
-          :disabled="!selected"
-          maxlength="12000"
-          rows="3"
-          placeholder="输入下一轮要求"
-          @input="editDraft(($event.target as HTMLTextAreaElement).value)"
-          @keydown.ctrl.enter.prevent="send()"
+        <div
+          v-if="!overlayDetails"
+          class="pane-resize details-resize"
+          role="separator"
+          aria-label="调整会话详情宽度"
+          aria-orientation="vertical"
+          :aria-valuemin="detailMin"
+          :aria-valuemax="detailMax"
+          :aria-valuenow="shownDetailWidth"
+          tabindex="0"
+          @mousedown.left="beginDetailsResize"
+          @keydown="resizePane($event, 'details')"
         />
-        <div class="composer-actions">
-          <small>{{
-            selected
-              ? localQueue
-                ? "下一轮发送 · 由 AIO Hub 排队"
-                : "下一轮发送 · 由 Codex 接收"
-              : "选择会话后可发送"
-          }}</small>
-          <el-button
-            v-if="interruptibleTurn"
-            :disabled="!draft.trim() || !!sending || !!stopping"
-            @click="send(interruptibleTurn)"
-            >中断后发送</el-button
+        <div class="panel-heading">
+          <h2>会话详情</h2>
+          <button
+            ref="detailsClose"
+            type="button"
+            class="workbench-icon"
+            aria-label="关闭会话详情"
+            title="关闭会话详情"
+            @click="setDetails(false)"
           >
-          <template v-if="activeCodexTurn">
-            <el-button
-              :disabled="!!sending || !!stopping"
-              @click="controlCodex('stop')"
-              >停止本轮</el-button
-            >
-            <el-button
-              :disabled="!draft.trim() || !!sending || !!stopping"
-              @click="controlCodex('steer')"
-              >插话本轮</el-button
-            >
-          </template>
-          <el-button
-            native-type="submit"
-            :loading="sending === selection && !!sending"
-            :disabled="!selected || !draft.trim() || !!sending"
-            :icon="Send"
-            type="primary"
-            >发送</el-button
-          >
+            <X :size="16" />
+          </button>
         </div>
-      </form>
-      <div v-else class="composer">
-        在 Claude Code 终端继续对话，新的活动会显示在这里。
-      </div>
-    </main>
+        <div class="details-content">
+          <section class="detail-group">
+            <h3>会话环境</h3>
+            <dl class="data-block">
+              <div>
+                <dt>执行器</dt>
+                <dd>{{ selected.executor }}</dd>
+              </div>
+              <div>
+                <dt>接入方式</dt>
+                <dd>{{ runtimeLabels[selected.runtime ?? "codex"] }}</dd>
+              </div>
+              <div>
+                <dt>工作目录</dt>
+                <dd class="workspace-path">{{ selected.project }}</dd>
+              </div>
+            </dl>
+          </section>
+          <section v-if="focusedReceipt" class="details-tasks">
+            <h3>任务回执</h3>
+            <p class="detail-task-message">{{ focusedReceipt.message }}</p>
+            <span
+              class="receipt-state"
+              :data-tone="receiptTone(focusedReceipt.status)"
+            >
+              <i class="status-dot" aria-hidden="true" />
+              {{ stateLabels[focusedReceipt.status] }}
+            </span>
+            <dl class="data-block detail-task-source">
+              <div>
+                <dt>任务来源</dt>
+                <dd v-if="focusedReceipt.origin === 'workbench'">
+                  工作台直接发送
+                </dd>
+                <dd v-else-if="focusedReceipt.sourceSessionId">
+                  <el-button link type="primary" @click="returnToSource"
+                    >来源 Chat</el-button
+                  >
+                </dd>
+                <dd v-else class="detail-muted">未记录（旧任务）</dd>
+              </div>
+            </dl>
+            <el-button text :icon="ArrowLeft" @click="focusSelectedTask"
+              >在对话中查看</el-button
+            >
+          </section>
+          <template v-else>
+            <section v-if="taskFocus" class="details-tasks">
+              <h3>任务回执</h3>
+              <p class="detail-task-status">
+                {{
+                  observationError
+                    ? "当前无法读取最新回执，已保留已知记录。"
+                    : selectedLinkLoaded
+                      ? "未找到该任务回执，可能来自旧记录或已归档。"
+                      : "正在读取任务回执…"
+                }}
+              </p>
+            </section>
+            <section v-if="taskSummary.size" class="details-tasks">
+              <h3>发送回执</h3>
+              <dl class="data-block receipt-summary">
+                <div v-for="[status, count] in taskSummary" :key="status">
+                  <dt>{{ stateLabels[status] }}</dt>
+                  <dd>{{ count }}</dd>
+                </div>
+              </dl>
+              <el-button text :icon="ArrowLeft" @click="openReceipts"
+                >在对话中查看</el-button
+              >
+            </section>
+          </template>
+        </div>
+      </aside>
+    </div>
   </div>
 
   <BaseDialog
     v-model="dialogOpen"
-    :title="mode === 'link' ? '添加外部会话' : '执行审批'"
+    :title="mode === 'link' ? '添加外部会话' : '会话权限'"
     width="480px"
   >
     <div v-if="mode === 'link'" class="workbench-dialog">
       <label
-        >执行方式
+        >接入方式
         <el-select
           v-model="runtime"
           :disabled="loadingDialog"
@@ -1489,84 +2167,111 @@ onUnmounted(() => {
       </label>
     </div>
     <div v-else class="workbench-dialog">
-      <p v-if="capabilities.approval === 'none'">此会话仅处理文本消息。</p>
-      <p v-else-if="selected && codexControl[selected.id]">
-        Codex 发到工作台的命令审批逐项确认。其他审批可在 Codex 处理。
-      </p>
-      <template v-else-if="capabilities.approval === 'workbench'">
-        <p>
-          Claude Code、Antigravity 和 DSH
-          共用此策略，适用于发到工作台的权限请求。
+      <section class="dialog-section">
+        <h3>Chat 派工授权</h3>
+        <p class="dialog-note">
+          允许指定来源 Chat
+          和智能体向此会话派工。此授权只决定派工对象，不代表任务来源或执行审批。
         </p>
-        <label
-          >下游默认策略
-          <el-select v-model="approvalPolicy.policy" :disabled="savingPolicy">
-            <el-option value="manual" label="逐项确认" />
-            <el-option value="deny" label="拒绝所有请求" />
-            <el-option
-              value="workspace-read"
-              label="允许项目内读取，其余逐项确认"
-            />
-            <el-option value="model" label="模型审核" />
-          </el-select>
-        </label>
-        <template v-if="approvalPolicy.policy === 'model'">
-          <el-checkbox v-model="approvalPolicy.autoApprove"
-            >允许模型自动批准</el-checkbox
-          >
-          <div v-if="approvalEngine === 'jev'" class="policy-thresholds">
-            <label v-for="{ key, label } in thresholds" :key="key">
-              {{ label }}（JEV）
-              <el-input-number
-                v-model="approvalPolicy[key]"
-                :min="0"
-                :max="1"
-                :step="0.05"
-                :precision="2"
+        <p v-if="!canSend" class="dialog-note">
+          原生后台会话通过 Claude Code
+          终端收发消息，工作台只读跟踪，不代管派工授权。
+        </p>
+        <template v-else-if="selected">
+          <label
+            >来源 Chat
+            <el-select
+              v-model="permissionChat"
+              filterable
+              placeholder="选择会话"
+            >
+              <el-option
+                v-for="item in conversations"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
               />
-            </label>
-          </div>
-          <p v-else-if="approvalEngine === 'llm'">
-            普通 LLM 建议拒绝时，交由你确认。
-          </p>
-          <p v-else>审批模型尚未就绪，请在审批模型设置中检查渠道。</p>
+            </el-select>
+          </label>
+          <label
+            >智能体
+            <el-select
+              v-model="permissionAgent"
+              filterable
+              placeholder="选择智能体"
+            >
+              <el-option
+                v-for="item in agents"
+                :key="item.id"
+                :label="item.name"
+                :value="item.id"
+              />
+            </el-select>
+          </label>
         </template>
-        <el-button
-          :loading="savingPolicy"
-          :disabled="loadingDialog"
-          @click="saveApprovalPolicy"
-          >保存下游策略</el-button
-        >
-      </template>
-      <p v-else>执行审批由原生会话处理。需要确认时，请打开对应会话操作。</p>
-      <template v-if="selected">
-        <label
-          >允许派工的来源 Chat
-          <el-select v-model="permissionChat" filterable placeholder="选择会话">
-            <el-option
-              v-for="item in conversations"
-              :key="item.id"
-              :label="item.name"
-              :value="item.id"
-            />
-          </el-select>
-        </label>
-        <label
-          >允许派工的智能体
-          <el-select
-            v-model="permissionAgent"
-            filterable
-            placeholder="选择智能体"
+      </section>
+      <section class="dialog-section">
+        <h3>执行审批</h3>
+        <p v-if="capabilities.approval === 'none'">
+          此会话仅处理文本消息，不向工作台发送审批请求。
+        </p>
+        <p v-else-if="selected && codexControl[selected.id]">
+          共享服务发到工作台的命令审批可在工作台逐项确认，其余请求在 Codex
+          处理。
+        </p>
+        <template v-else-if="capabilities.approval === 'workbench'">
+          <p>
+            Claude Code、Antigravity 和 DSH
+            共用此策略，适用于发到工作台的权限请求。
+          </p>
+          <label
+            >下游默认策略
+            <el-select v-model="approvalPolicy.policy" :disabled="savingPolicy">
+              <el-option value="manual" label="逐项确认" />
+              <el-option value="deny" label="拒绝所有请求" />
+              <el-option
+                value="workspace-read"
+                label="允许项目内读取，其余逐项确认"
+              />
+              <el-option value="model" label="模型审核" />
+            </el-select>
+          </label>
+          <template v-if="approvalPolicy.policy === 'model'">
+            <el-checkbox v-model="approvalPolicy.autoApprove"
+              >允许模型自动批准</el-checkbox
+            >
+            <div v-if="approvalEngine === 'jev'" class="policy-thresholds">
+              <label v-for="{ key, label } in thresholds" :key="key">
+                {{ label }}（JEV）
+                <el-input-number
+                  v-model="approvalPolicy[key]"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  :precision="2"
+                />
+              </label>
+            </div>
+            <p v-else-if="approvalEngine === 'llm'">
+              普通 LLM 建议拒绝时，交由你确认。
+            </p>
+            <p v-else>审批模型尚未就绪，请在审批模型设置中检查渠道。</p>
+          </template>
+          <el-button
+            :loading="savingPolicy"
+            :disabled="loadingDialog"
+            @click="saveApprovalPolicy"
+            >保存下游策略</el-button
           >
-            <el-option
-              v-for="item in agents"
-              :key="item.id"
-              :label="item.name"
-              :value="item.id"
-            />
-          </el-select>
-        </label>
-      </template>
+        </template>
+        <p v-else-if="capabilities.nextMessage === 'terminal'">
+          执行审批由 Claude Code 原生终端处理。需要确认时，请在终端操作。
+        </p>
+        <p v-else-if="capabilities.native === 'codex'">
+          执行审批由 Codex 处理。需要确认时，请打开 Codex。
+        </p>
+        <p v-else>执行审批由原生会话处理。需要确认时，请到对应客户端操作。</p>
+      </section>
     </div>
     <p v-if="dialogError" class="workbench-error" role="alert">
       {{ dialogError }}
@@ -1584,7 +2289,7 @@ onUnmounted(() => {
         @click="attach"
         >{{ newSession ? "新建" : "关联" }}</el-button
       >
-      <template v-else-if="selected">
+      <template v-else-if="selected && canSend">
         <el-button
           v-if="selected.sourceSessionId"
           :disabled="loadingDialog"
@@ -1598,229 +2303,770 @@ onUnmounted(() => {
           >允许派工</el-button
         >
       </template>
+      <el-button v-else-if="selected" @click="mode = ''">关闭</el-button>
     </template>
   </BaseDialog>
 </template>
 
 <style scoped>
 .agent-workbench {
-  display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(175px, 245px) minmax(0, 1fr);
+  --conversation-width: 720px;
+  --workspace-gutter: 24px;
+  --reading-bg: var(--container-bg);
+  --warning-ink: color-mix(
+    in srgb,
+    var(--warning-color) 46%,
+    var(--text-color)
+  );
+  --status-ink: var(--text-color-secondary);
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-height: 0;
   color: var(--text-color);
 }
-.agent-workbench.navigation-hidden {
-  grid-template-columns: 0 minmax(0, 1fr);
-}
 .workbench-toolbar {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  min-height: 63px;
   border-bottom: 1px solid var(--border-color);
   background: var(--container-bg);
-  flex-wrap: wrap;
 }
 .workbench-title {
+  flex: 1 1 140px;
   min-width: 0;
   display: grid;
-  gap: 3px;
-  flex: 1;
+  gap: 2px;
+}
+.workbench-title strong {
+  font-size: 17px;
+  line-height: 1.35;
+}
+.workbench-title small {
+  font-size: 12px;
 }
 .workbench-title strong,
 .workbench-title small,
 .session-name,
+.session-runtime,
 .receipt-message {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 small,
-.empty-hint,
-time {
+.empty-hint {
   color: var(--text-color-secondary);
 }
 .toolbar-actions {
   display: flex;
-  gap: 5px;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 5px;
 }
-.toolbar-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
+.toolbar-actions :deep(.el-button + .el-button),
+.approval-actions :deep(.el-button + .el-button),
+.composer-buttons :deep(.el-button + .el-button),
+.handoff-actions :deep(.el-button + .el-button),
+.pending-actions :deep(.el-button + .el-button) {
+  margin-inline-start: 0;
+}
+.workbench-toolbar :deep(.el-button),
+.composer :deep(.el-button),
+.new-activity :deep(.el-button),
+.handoff :deep(.el-button) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.workbench-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-color-secondary);
+  cursor: pointer;
+}
+.workbench-icon:hover,
+.workbench-icon[aria-expanded="true"] {
+  color: var(--primary-color);
+  background: var(--hover-bg);
+}
+.workbench-icon:focus-visible,
+.session-row:focus-visible,
+.pane-resize:focus-visible,
+.timeline:focus-visible,
+.receipts:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
+}
+[data-tone="attention"] {
+  --status-dot: var(--warning-color);
+  --status-ink: var(--warning-ink);
+}
+[data-tone="uncertain"] {
+  --status-dot: var(--warning-color);
+  --status-ink: var(--text-color-secondary);
+}
+[data-tone="running"] {
+  --status-dot: var(--primary-color);
+  --status-ink: color-mix(in srgb, var(--primary-color) 46%, var(--text-color));
+}
+[data-tone="error"] {
+  --status-dot: var(--danger-color);
+  --status-ink: color-mix(in srgb, var(--danger-color) 46%, var(--text-color));
+}
+[data-tone="success"] {
+  --status-dot: var(--success-color, var(--el-color-success));
+  --status-ink: color-mix(
+    in srgb,
+    var(--success-color, var(--el-color-success)) 46%,
+    var(--text-color)
+  );
+}
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--status-dot, var(--text-color-secondary));
 }
 .session-state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
   font-size: 12px;
-  color: var(--text-color-secondary);
+  color: var(--status-ink);
+  background: color-mix(in srgb, var(--text-color-secondary) 10%, transparent);
   white-space: nowrap;
 }
-.workbench-nav {
+.session-state[data-tone="attention"] {
+  background: color-mix(in srgb, var(--warning-color) 13%, transparent);
+}
+.session-state[data-tone="running"] {
+  background: color-mix(in srgb, var(--primary-color) 11%, transparent);
+}
+.session-state[data-tone="success"] {
+  background: color-mix(in srgb, var(--success-color) 12%, transparent);
+}
+.session-state[data-tone="error"] {
+  background: color-mix(in srgb, var(--danger-color) 12%, transparent);
+}
+.session-state[data-tone="uncertain"] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warning-color) 50%, transparent);
+}
+.workbench-body {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: var(--nav-track) minmax(0, 1fr) var(--details-track);
+  flex: 1;
+  min-height: 0;
+}
+.workbench-nav,
+.workbench-details {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-right: 1px solid var(--border-color);
+  min-height: 0;
   background: var(--sidebar-bg);
+}
+.workbench-nav {
+  grid-column: 1;
+  border-inline-end: 1px solid var(--border-color);
+}
+.workbench-details {
+  grid-column: 3;
+  border-inline-start: 1px solid var(--border-color);
+}
+.navigation-overlay .workbench-nav,
+.details-overlay .workbench-details {
+  position: absolute;
+  grid-column: auto;
+  z-index: 2;
+  inset-block: 0;
+  box-sizing: border-box;
+  background-color: var(--sidebar-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  box-shadow: var(--el-box-shadow-light);
+}
+.navigation-overlay .workbench-nav {
+  inset-inline-start: 0;
+  width: min(270px, 85%);
+}
+.details-overlay .workbench-details {
+  inset-inline-end: 0;
+  width: min(290px, 85%);
+  background-color: var(--card-bg);
+}
+.pane-scrim {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / 16%);
+}
+.pane-resize {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+.pane-resize:hover,
+.pane-resize:focus-visible {
+  background: color-mix(in srgb, var(--primary-color) 40%, transparent);
+}
+.nav-resize {
+  inset-inline-end: -3px;
+}
+.details-resize {
+  inset-inline-start: -3px;
+}
+.resizing-pane {
+  cursor: col-resize;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 63px;
+  padding: 13px 14px;
+  gap: 4px;
+}
+.panel-heading h2 {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0;
+}
+.add-session {
+  align-self: stretch;
+  margin: 0 14px 12px;
+  justify-content: center;
 }
 .project-filter {
   display: flex;
-  padding: 10px;
-  gap: 4px;
+  padding: 0 14px 14px;
+  gap: 6px;
 }
-.session-list {
+.project-filter :deep(.el-select) {
+  flex: 1;
+  min-width: 0;
+}
+.session-list,
+.details-content {
+  min-height: 0;
   overflow: auto;
-  padding: 0 8px 12px;
+  padding: 0 9px 16px;
+}
+.session-group + .session-group {
+  margin-top: 16px;
+}
+.session-group h3 {
+  margin: 0 8px 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.session-group h3 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-group h3 svg {
+  flex: none;
+  color: var(--primary-color);
 }
 .session-row {
   position: relative;
   display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 1px;
   width: 100%;
   min-width: 0;
-  gap: 4px;
-  padding: 10px 25px 10px 10px;
+  min-height: 46px;
+  padding: 7px 9px;
   color: var(--text-color);
-  text-align: left;
+  text-align: start;
   font: inherit;
+  font-size: 13px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
 }
-.session-row:hover,
-.session-row.selected {
-  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+.session-row > .status-dot {
+  grid-row: 1 / 3;
+  align-self: center;
 }
-.session-row.selected,
-.focused {
-  border-color: var(--primary-color);
+.session-row:hover {
+  background: var(--hover-bg);
+}
+.session-row.selected {
+  box-shadow: inset 2px 0 var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 11%, transparent);
 }
 .session-name {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
   font-weight: 600;
 }
+.session-runtime {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  color: var(--text-color-secondary);
+  font-size: 11px;
+}
+.session-meta {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
+  white-space: nowrap;
+}
+.session-meta small {
+  flex: none;
+  color: var(--status-ink);
+  font-size: 11px;
+}
 .unread-count {
-  position: absolute;
-  right: 8px;
-  top: 10px;
+  flex: none;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
   font-size: 11px;
   color: var(--primary-color);
 }
+.details-content {
+  padding: 0 15px 14px;
+  background: var(--card-bg);
+  font-size: 13px;
+}
+.detail-group {
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.details-content h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.data-block {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.data-block > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+.data-block dt {
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+.data-block dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-path {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--text-color-secondary);
+  font-family: var(--font-family-mono, monospace);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.detail-task-message {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0 0 7px;
+}
+.detail-task-status {
+  margin: 0 0 4px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+.details-tasks {
+  border-bottom: 1px solid var(--border-color);
+  padding: 13px 0;
+}
+.details-tasks h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.receipt-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-color-secondary) 10%, transparent);
+  color: var(--status-ink);
+  font-size: 12px;
+}
+.receipt-state[data-tone="attention"] {
+  background: color-mix(in srgb, var(--warning-color) 14%, transparent);
+}
+.receipt-state[data-tone="running"] {
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+}
+.receipt-state[data-tone="success"] {
+  background: color-mix(in srgb, var(--success-color) 12%, transparent);
+}
+.receipt-state[data-tone="error"] {
+  background: color-mix(in srgb, var(--danger-color) 12%, transparent);
+}
+.receipt-state[data-tone="uncertain"] {
+  background: color-mix(in srgb, var(--warning-color) 8%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--warning-color) 50%, transparent);
+  color: var(--text-color-secondary);
+}
+.detail-task-source {
+  margin-top: 10px;
+}
+.detail-muted {
+  color: var(--text-color-secondary);
+}
+.details-tasks :deep(.el-button) {
+  margin-top: 10px;
+}
+.receipt-summary > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
 .workbench-main {
+  grid-column: 2;
+  background: var(--reading-bg);
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
 }
 .timeline {
   min-height: 0;
   overflow: auto;
   flex: 1;
-  padding: 16px clamp(12px, 3vw, 38px);
+  padding: 23px var(--workspace-gutter) 14px;
+  scrollbar-gutter: stable both-edges;
 }
-.timeline-event,
-.timeline-turn,
-.receipts {
-  max-width: 850px;
-  margin: 0 auto 8px;
-}
-.question-list {
-  display: grid;
-  gap: 8px;
+.timeline-content {
+  max-width: var(--conversation-width);
+  min-width: 0;
+  margin-inline: auto;
 }
 .timeline-turn {
-  border-inline-start: 1px solid var(--border-color);
-  padding-inline-start: 8px;
-  margin-bottom: 18px;
+  display: grid;
+  gap: 6px;
+  margin-bottom: 15px;
 }
-.timeline-event {
-  border: 1px solid transparent;
-  padding: 8px 12px;
-  border-radius: 8px;
-}
-.timeline-event.focused,
-.receipt.focused {
-  border-color: var(--primary-color);
-}
-.event-user,
-.event-assistant {
-  background: var(--card-bg);
-}
-.event-tool,
-.event-files,
-.event-plan {
-  border-left-color: var(--border-color);
-}
-.timeline-event header,
-.receipt {
+.dispatch-divider {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  margin: 3px 0 6px;
 }
-.timeline-event strong,
-.receipt strong {
-  font-size: 13px;
+.dispatch-divider svg {
+  color: var(--primary-color);
 }
-.timeline-event time {
-  font-size: 11px;
+.dispatch-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border-color);
+}
+.timeline-content > .timeline-event {
+  margin-bottom: 6px;
+}
+.pending-group {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+.pending-group > .receipts {
+  margin-block: 0;
+}
+.receipts {
+  display: grid;
+  gap: 6px;
+  margin-block: 8px;
 }
 .event-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-top: 4px;
 }
-summary {
+.approval-card,
+.receipt {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--card-bg);
+}
+.approval-card {
+  padding: 0;
+  border-color: color-mix(
+    in srgb,
+    var(--warning-color) 55%,
+    var(--border-color)
+  );
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.approval-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 7px 7px 0 0;
+  background: color-mix(in srgb, var(--warning-color) 14%, transparent);
+  color: var(--text-color);
+  font-size: 12px;
+  font-weight: 600;
+}
+.approval-body {
+  padding: 9px 11px 10px;
+}
+.approval-status svg {
+  color: var(--warning-color);
+}
+.approval-paths {
+  margin: 6px 0;
+  padding-inline-start: 17px;
+}
+.approval-command {
+  margin: 6px 0;
+  padding: 8px 9px;
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 5px;
+  background: var(--input-bg);
+  font-size: 12px;
+}
+.approval-card summary {
   cursor: pointer;
   color: var(--text-color-secondary);
 }
 .receipt {
-  margin: 4px 0;
-  padding: 6px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--container-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.timeline :deep([data-task]:focus-visible),
+.timeline :deep(.task-highlight) {
+  outline: 1px solid var(--primary-color);
+  outline-offset: -1px;
+  scroll-margin-block: 9px;
 }
 .receipt-message {
   min-width: 100px;
   flex: 1;
 }
+.approval-actions,
+.composer-actions,
+.composer-buttons,
+.new-activity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.approval-actions {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.pending-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pending-actions :deep(.el-button) {
+  border-color: color-mix(
+    in srgb,
+    var(--warning-color) 42%,
+    var(--border-color)
+  );
+  background: color-mix(in srgb, var(--warning-color) 10%, transparent);
+  color: var(--warning-ink);
+}
+.new-activity {
+  justify-content: center;
+  padding: 3px var(--workspace-gutter);
+}
+.new-activity :deep(.el-button + .el-button) {
+  margin-inline-start: 0;
+}
 .composer {
-  display: grid;
-  gap: 8px;
-  padding: 12px clamp(12px, 3vw, 38px);
-  border-top: 1px solid var(--border-color);
-  background: var(--container-bg);
+  flex: none;
+  width: 100%;
+  max-width: calc(var(--conversation-width) + 2 * var(--workspace-gutter));
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 8px var(--workspace-gutter) 13px;
+}
+.conversation-empty .timeline {
+  display: none;
+}
+.conversation-empty .composer {
+  margin-block: auto;
+}
+.composer-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 4px 8px;
+}
+.composer-heading strong {
+  font-size: 14px;
+}
+.composer-heading span {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  overflow-wrap: anywhere;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+.composer-heading svg {
+  flex: none;
+}
+.composer-input {
+  padding: 7px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--input-bg);
+}
+.composer-input:focus-within {
+  border-color: var(--primary-color);
 }
 .composer textarea {
+  display: block;
   width: 100%;
-  resize: vertical;
-  min-height: 62px;
-  max-height: 230px;
   box-sizing: border-box;
-  font: inherit;
+  min-height: 40px;
+  max-height: min(135px, 23vh);
+  padding: 4px 6px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
   color: var(--text-color);
-  background: var(--input-bg);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.composer textarea::placeholder {
+  color: var(--text-color-secondary);
 }
 .composer-actions {
+  justify-content: space-between;
+  padding-top: 5px;
+}
+.composer-context {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.composer-context > small {
+  padding-inline: 4px;
+}
+.composer-context :deep(.el-button) {
+  padding-inline: 6px;
+}
+.composer-buttons {
+  margin-inline-start: auto;
+}
+.handoff {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--card-bg);
 }
-.new-activity {
-  align-self: center;
-  margin: 4px;
+.handoff-copy {
+  min-width: 0;
+}
+.handoff-copy strong {
+  font-size: 14px;
+}
+.handoff-copy p {
+  margin: 4px 0 0;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.handoff-copy .handoff-note {
+  color: var(--warning-ink);
+}
+.handoff-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 .workbench-error {
   color: var(--danger-color);
   padding: 8px 14px;
+  overflow-wrap: anywhere;
 }
 .empty-hint {
-  margin: 10px;
+  margin: 8px;
+  font-size: 13px;
 }
 .workbench-dialog {
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 .workbench-dialog label {
   display: grid;
@@ -1828,6 +3074,23 @@ summary {
 }
 .workbench-dialog p {
   margin: 0;
+}
+.dialog-section {
+  display: grid;
+  gap: 8px;
+}
+.dialog-section + .dialog-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+.dialog-section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.dialog-note {
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .project-path,
 .session-lookup {
@@ -1840,12 +3103,40 @@ summary {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
-@media (max-width: 720px) {
+@media (max-width: 759px) {
   .agent-workbench {
-    grid-template-columns: minmax(128px, 31%) minmax(0, 1fr);
+    --workspace-gutter: 10px;
+  }
+  .workbench-toolbar {
+    gap: 7px;
+    min-height: 56px;
+    padding: 8px 10px;
+  }
+  .workbench-title strong {
+    font-size: 15px;
+  }
+  .panel-heading {
+    min-height: 54px;
+    padding: 10px 12px;
+  }
+  .timeline {
+    padding-top: 16px;
+  }
+  .composer {
+    padding-bottom: 10px;
+  }
+}
+@media (max-width: 620px) {
+  .workbench-toolbar {
+    align-items: center;
+    row-gap: 4px;
+  }
+  .workbench-title {
+    flex: 1 1 120px;
   }
   .toolbar-actions {
     flex-basis: 100%;
+    justify-content: flex-end;
   }
 }
 </style>

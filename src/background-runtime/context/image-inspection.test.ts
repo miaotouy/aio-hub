@@ -152,6 +152,26 @@ describe.skipIf(!process.versions.bun)("packaged image inspection", () => {
     });
   });
 
+  it("uses a larger auto pair for comparing wide scenes without cropping either edge", async () => {
+    const scene = solid("#112233", 1600, 900);
+    const ctx = scene.getContext("2d");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 50, 900);
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(1550, 0, 50, 900);
+    const bytes = scene.toBuffer("image/png");
+    const pair = await inspectImages(root, [bytes, bytes], "auto", signal);
+    const preview = await decodePreview(pair.preview);
+    expect(preview.image.width).toBe(1328);
+    expect(preview.image.height).toBe(516);
+    for (const x of [16, 672]) {
+      const pixel = (dx: number) =>
+        Array.from(preview.ctx.getImageData(x + dx, 276, 1, 1).data);
+      expect(pixel(5)).toEqual([255, 0, 0, 255]);
+      expect(pixel(634)).toEqual([0, 0, 255, 255]);
+    }
+  });
+
   it("keeps input order across rows in a full sheet", async () => {
     const colors = Array.from({ length: 12 }, (_, i) => [20 * i, 80, 220]);
     const inputs = colors.map((rgb) =>

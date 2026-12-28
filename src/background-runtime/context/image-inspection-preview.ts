@@ -9,7 +9,6 @@ import {
 export const MAX_SINGLE_PREVIEW_EDGE = 2048;
 export const MAX_ORIGINAL_PREVIEW_BYTES = 4 * 1024 ** 2;
 const margin = 16;
-const panelHeight = 224;
 const labelHeight = 36;
 const light = "#f5f5f5";
 const dark = "#20242b";
@@ -53,6 +52,7 @@ function drawPanel(
   x: number,
   y: number,
   width: number,
+  panelHeight: number,
   background: "light" | "dark" | "checker"
 ) {
   ctx.fillStyle = background === "dark" ? dark : light;
@@ -77,7 +77,10 @@ function drawPanel(
 }
 
 export function createInspectionSheet(count: number, contrast: boolean) {
-  const panelWidth = contrast ? 320 : 288;
+  // Give a pair enough room to compare details within the full sheet's pixel budget.
+  const pair = !contrast && count === 2;
+  const panelWidth = pair ? 640 : contrast ? 320 : 288;
+  const panelHeight = pair ? 448 : 224;
   const pairGap = 8;
   const cellWidth = contrast ? 2 * panelWidth + pairGap : panelWidth;
   const cellHeight = labelHeight + panelHeight;
@@ -101,6 +104,7 @@ export function createInspectionSheet(count: number, contrast: boolean) {
         x,
         y + labelHeight,
         panelWidth,
+        panelHeight,
         contrast ? "light" : "checker"
       );
       if (contrast)
@@ -110,6 +114,7 @@ export function createInspectionSheet(count: number, contrast: boolean) {
           x + panelWidth + pairGap,
           y + labelHeight,
           panelWidth,
+          panelHeight,
           "dark"
         );
     },

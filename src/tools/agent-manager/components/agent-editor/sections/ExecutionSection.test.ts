@@ -3,7 +3,6 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { reactive, ref } from "vue";
 import ElementPlus, {
-  ElCollapse,
   ElInputNumber,
   ElMessageBox,
   ElSelect,
@@ -16,25 +15,9 @@ import {
 } from "@/shared/agents/types";
 import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
 import { DEFAULT_DECISION_ARBITRATION_CONFIG } from "@/services/decision-arbiter/types";
-vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
-  useToolCalling: () => ({ getDiscoveredMethods: () => [] }),
-}));
-vi.mock("@/services/tool-catalog", () => ({
-  toolCatalog: {
-    error: { value: "" },
-    isReady: () => true,
-    refresh: async () => {},
-  },
-}));
 vi.mock("@/services/decision-arbiter/channelConfig", () => ({
   getDecisionChannelSettings: () => ({ engine: "jev" }),
   useDecisionChannelSettings: () => ref({ engine: "jev" }),
-}));
-vi.mock("@/presentation/tools", () => ({
-  toolPresentationRegistry: { get: () => undefined },
-}));
-vi.mock("@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue", () => ({
-  default: { template: "<div />" },
 }));
 vi.mock("@/tools/tool-calling/components/ApprovalModelSettings.vue", () => ({
   default: { template: "<div />" },
@@ -70,7 +53,7 @@ it("keeps the inactive AI draft editable while cycling approval modes", async ()
       "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
     );
   try {
-    wrapper.getComponent(ElCollapse).vm.$emit("update:modelValue", ["policy"]);
+    await wrapper.get("summary").trigger("click");
     const slider = wrapper.findAllComponents(ElSlider)[0];
     slider.vm.$emit("update:modelValue", 25);
     expect(form.toolCallConfig.decisionArbitration).toMatchObject({
@@ -98,42 +81,6 @@ it("keeps the inactive AI draft editable while cycling approval modes", async ()
     });
   } finally {
     confirm.mockRestore();
-    wrapper.unmount();
-  }
-});
-
-it("allows JS orchestration and merged search to be preconfigured with text delivery", async () => {
-  const form = reactive({
-    toolCallConfig: {
-      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
-      formatMode: "text",
-    },
-  });
-  const wrapper = mount(ExecutionSection, {
-    global: {
-      plugins: [ElementPlus],
-      provide: {
-        "agent-edit-form": form,
-        [agentEditorNavigationKey as symbol]: {
-          activeSection: ref("abilities.execution"),
-          navigateTo: vi.fn(),
-        },
-      },
-    },
-  });
-  try {
-    await wrapper
-      .get('[role="switch"][aria-label="工具编排"]')
-      .trigger("click");
-    await wrapper
-      .get('[role="switch"][aria-label="合并搜索"]')
-      .trigger("click");
-    expect(form.toolCallConfig).toMatchObject({
-      formatMode: "text",
-      nativeOrchestration: true,
-      semanticSearch: true,
-    });
-  } finally {
     wrapper.unmount();
   }
 });

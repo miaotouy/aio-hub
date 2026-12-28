@@ -1,6 +1,8 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { format } from "prettier";
+
 // The Markdown trees are the source of truth. Embed their data so the map
 // also works when opened directly from disk.
 const doc = new URL("../../docs/architecture/chat-agent-feature-tree.md", import.meta.url);
@@ -44,18 +46,17 @@ if (!chatHeader || settingsEntry === undefined || settingsEntry < 0) {
 }
 chatHeader.children[settingsEntry] = settings;
 
-const pattern = /(<script id="feature-tree-data" type="application\/json">)\r?\n[\s\S]*?\r?\n(<\/script>)/;
-if (!pattern.test(html)) throw new Error("放射图缺少数据区");
-function serialize(node: Node, depth = 0): string {
-  const indent = "  ".repeat(depth);
-  const name = JSON.stringify(node.label).replaceAll("<", "\\u003c");
-  if (!node.children.length) return `${indent}{"label":${name},"children":[]}`;
-  const children = node.children.map((child) => serialize(child, depth + 1)).join(",\n");
-  return `${indent}{"label":${name},"children":[\n${children}\n${indent}]}`;
-}
-const json = serialize(root);
+const pattern = /(<script id="feature-tree-data" type="application\/json">)\r?\n[\s\S]*?\r?\n([ \t]*)(<\/script>)/;
+const block = html.match(pattern);
+if (!block) throw new Error("放射图缺少数据区");
+const [, open, indent, close] = block;
+const padding = indent + "  ";
 const newline = html.includes("\r\n") ? "\r\n" : "\n";
-const updated = html.replace(pattern, (_, open, close) =>
-  [open, json, close].join(newline),
-);
+// Match Prettier's embedded JSON layout without reformatting the rest of the map.
+const json = await format(JSON.stringify(root), {
+  parser: "json",
+  printWidth: 80 - padding.length,
+});
+const data = json.trimEnd().replaceAll("<", "\\u003c").split("\n").map(line => padding + line);
+const updated = html.replace(pattern, () => [open, ...data, indent + close].join(newline));
 if (updated !== html) await Bun.write(map, updated);

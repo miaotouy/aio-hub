@@ -469,9 +469,6 @@ export function useLlmChatSync() {
       case "select-temporary-model":
         logger.info("主窗口收到临时模型选择请求，转发至 UI 命名空间");
         return bus.requestAction("llm-chat-ui:select-temporary-model", params);
-      case "open-agent-settings":
-        logger.info("主窗口收到打开智能体设置请求，转发至 UI 命名空间");
-        return bus.requestAction("llm-chat-ui:open-agent-settings", params);
       case "open-quick-action-manager":
         logger.info("主窗口收到打开快捷操作管理请求，转发至 UI 命名空间");
         return bus.requestAction(

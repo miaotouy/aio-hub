@@ -12,7 +12,7 @@ VCP 动态工厂及外部执行链已接后台持久任务，按后台审批命�
 
 ## 配置入口
 
-审批模式可在聊天工具面板标题栏或「智能体编辑器 → 能力与执行 → 执行与权限」中配置，智能体管理和 Chat 内的编辑入口共用该工作区。「审批模型设置」打开全局配置弹窗，模型配置组件归属 `tool-calling` 模块。
+审批模式可在聊天工具面板标题栏或「智能体编辑器 → 能力与执行 → 审批与限制」中配置。聊天面板的「审批与限制」跳到同一工作区。「审批模型（全局）」打开全局配置弹窗，模型配置组件归属 `tool-calling` 模块。
 
 全局弹窗通过「保存审批模型配置」保存模型配置。快捷面板直接保存。编辑器内的角色策略随关闭编辑器、切换角色或「立即创建」保存。
 
@@ -107,7 +107,8 @@ VCP 动态工厂及外部执行链已接后台持久任务，按后台审批命�
 - `src/tools/tool-calling/components/ApprovalModelSettings.vue`：版本化全局审批模型编辑 UI。
 - `src/backend/tools/approval-settings.ts`、`src/shared/runtime/approval-settings.ts`：共享保存态仓储、校验及命令。
 - `src/services/decision-arbiter/channelConfig.ts`：已保存设置观察与独立编辑投影。
-- `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：智能体管理与 Chat 共用的工具审批设置入口。
+- `src/tools/agent-manager/components/agent-editor/sections/ExecutionSection.vue`：智能体管理与 Chat 共用的审批与限制工作区。
+- `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：工具与方法的放行规则及专属权限入口。
 - `src/services/decision-arbiter/index.ts`：公共仲裁流程与引擎分流。
 - `src/services/decision-arbiter/llmApproval.ts`：普通 LLM 请求、解析与裁决。
 - `src/backend/tools/approval-policy.ts`：后台审批配置、渠道模型作用域及仲裁调用。

@@ -14,6 +14,18 @@
   limitations under the License.
 -->
 
+<script lang="ts">
+export interface ToolOverrideDraft {
+  id: string;
+  form: {
+    enabled: boolean;
+    displayName: string;
+    description: string;
+    example: string;
+  };
+}
+</script>
+
 <script setup lang="ts">
 import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
 import MethodDeliverySelect from "@/tools/tool-calling/components/MethodDeliverySelect.vue";
@@ -38,17 +50,13 @@ import {
   skillApprovalLocation,
 } from "@/tools/tool-calling/components/approvalPreferences";
 import { usesSkillPageApproval } from "@/shared/skills/agent-access";
-import {
-  isAgentMethodEnabled,
-  skillMethodAvailable,
-} from "@/shared/tool-calling/method-policy";
+import { isAgentMethodEnabled } from "@/shared/tool-calling/method-policy";
 import {
   SKILL_AGENT_TOOL_ID,
   type SkillCatalogEntry,
 } from "@/shared/runtime/skills";
 import NativeToolDeclarations from "@/tools/tool-calling/components/NativeToolDeclarations.vue";
 import {
-  applyToolMethodOverride,
   createNativeToolDeclaration,
   isNativeToolMethod,
   nativeFunctionName,
@@ -71,17 +79,15 @@ import {
   nativeDirectory,
 } from "@/shared/tool-calling/native-directory";
 import { projectNativeTool } from "@/shared/tool-calling/native-actions";
-import { visibleToolMethods } from "@/shared/tool-calling/native-parameters";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
 import type { ToolCallConfig } from "@/shared/agents/types";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { resolveNativeToolAdapter } from "@/shared/chat/native-tool-adapter";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
-import { computed, ref, markRaw, inject, watch } from "vue";
+import { computed, ref, inject, watch, type Component } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
-import { useToolsStore } from "@/stores/tools";
 import { toolPresentationRegistry } from "@/presentation/tools";
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
 import ToolSettingsEditor from "@/components/common/ToolSettingsEditor.vue";
@@ -91,16 +97,19 @@ import type { ToolArguments } from "@/shared/runtime/tools";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
+import { createToolPreview } from "../toolPreview";
 
 const props = defineProps<{
-  tool: ToolDefinitionInput;
+  tool: ToolDefinitionInput & { icon?: Component };
   catalog?: ToolDefinitionInput[];
   allowVisualPreview?: boolean;
   boundSkills?: SkillCatalogEntry[];
   deliveryMode: ChatToolFormatMode;
   expanded: boolean;
-  advanced: boolean;
+  detailTarget?: HTMLElement;
+  split?: boolean;
 }>();
+const draft = defineModel<ToolOverrideDraft>("draft");
 
 const emit = defineEmits<{
   (e: "toggle-expand"): void;
@@ -114,7 +123,6 @@ const editForm = inject<any>("agent-edit-form");
 const toolCallConfig = computed<ToolCallConfig | undefined>(
   () => editForm.toolCallConfig
 );
-const toolsStore = useToolsStore();
 const { navigateTo } = useAgentEditorNavigation();
 
 const display = computed<ToolDisplayPreferences>(
@@ -153,13 +161,19 @@ function setDisplayMode(
 }
 
 // 覆盖相关逻辑
-const editingOverrideId = ref<string | null>(null);
-const overrideForm = ref({
-  enabled: false,
-  displayName: "",
-  description: "",
-  example: "",
-});
+const editingOverrideId = computed(() => draft.value?.id);
+
+function selectTool(event: MouseEvent) {
+  const row = event.currentTarget as HTMLButtonElement;
+  const selection = row.ownerDocument.getSelection();
+  if (
+    event.detail > 0 &&
+    selection?.type === "Range" &&
+    row.contains(selection.anchorNode)
+  )
+    return;
+  emit("toggle-expand");
+}
 
 const ensureConfig = () => {
   if (!editForm.toolCallConfig) {
@@ -185,16 +199,11 @@ const getOverride = (id: string) => {
 };
 
 const startEditingOverride = (id: string, original: any) => {
-  if (editingOverrideId.value === id && props.expanded) {
-    editingOverrideId.value = null;
+  if (editingOverrideId.value === id) {
+    cancelOverride();
     return;
   }
 
-  if (!props.expanded) {
-    emit("toggle-expand");
-  }
-
-  editingOverrideId.value = id;
   const existing = getOverride(id);
 
   const originalDisplayName =
@@ -202,26 +211,27 @@ const startEditingOverride = (id: string, original: any) => {
   const originalDescription =
     original.description || original.toolDescription || "";
 
-  overrideForm.value = {
-    enabled: existing.enabled ?? true,
-    displayName: existing.displayName || originalDisplayName,
-    description: existing.description || originalDescription,
-    example: existing.example || original.example || "",
+  draft.value = {
+    id,
+    form: {
+      enabled: existing.enabled ?? true,
+      displayName: existing.displayName || originalDisplayName,
+      description: existing.description || originalDescription,
+      example: existing.example || original.example || "",
+    },
   };
 };
 
 const cancelOverride = () => {
-  editingOverrideId.value = null;
+  draft.value = undefined;
 };
 
 const saveOverride = () => {
-  if (!editingOverrideId.value) return;
+  if (!draft.value) return;
   ensureConfig();
-  editForm.toolCallConfig.overrides[editingOverrideId.value] = {
-    ...overrideForm.value,
-  };
+  editForm.toolCallConfig.overrides[draft.value.id] = { ...draft.value.form };
   customMessage.success("覆盖配置已保存");
-  editingOverrideId.value = null;
+  cancelOverride();
 };
 
 const removeOverride = (id: string) => {
@@ -360,70 +370,18 @@ const updateToolSettings = (newSettings: any) => {
   editForm.toolCallConfig.toolSettings[props.tool.toolId] = newSettings;
 };
 
-const getToolIcon = () => {
-  const tool = toolsStore.tools.find((t) => t.path === `/${props.tool.toolId}`);
-  return tool?.icon || markRaw(Cpu);
-};
-
 // 提示词预览
 const vcpProtocol = new VcpToolCallingProtocol();
-const canSaveResult = computed(() => {
-  const config = toolCallConfig.value;
-  return (
-    !!config?.enabled &&
-    (config.toolToggles?.["aio-file-operator"] ?? config.defaultToolEnabled) &&
-    methodIsEnabled("aio-file-operator", "write") &&
-    (props.catalog ?? [props.tool]).some(
-      (t) =>
-        t.toolId === "aio-file-operator" &&
-        t.methods.some((m) => m.name === "write")
-    )
-  );
-});
-function authorizedDefinition(tool: ToolDefinitionInput): ToolDefinitionInput {
-  const config = toolCallConfig.value;
-  const { toolId } = tool;
-  const override = getOverride(toolId);
-  const toolDescription = override.enabled
-    ? override.description || tool.toolDescription
-    : tool.toolDescription;
-  const descriptionOverride =
-    toolDescription !== tool.toolDescription ? toolDescription : undefined;
-  const enabled =
-    config?.enabled &&
-    (config.toolToggles?.[toolId] ?? config.defaultToolEnabled);
-  const methods = enabled
-    ? tool.methods
-        .filter(
-          (method) =>
-            methodIsEnabled(toolId, method.name) &&
-            (!method.requiresVisualPreview || props.allowVisualPreview) &&
-            (toolId !== SKILL_AGENT_TOOL_ID ||
-              skillMethodAvailable(
-                method.name,
-                config.skillAccess,
-                props.boundSkills ?? []
-              ))
-        )
-        .map((method) =>
-          applyToolMethodOverride(
-            method,
-            getOverride(`${toolId}:${method.name}`),
-            descriptionOverride
-          )
-        )
-    : [];
-  return visibleToolMethods(
-    {
-      ...tool,
-      toolName: (override.enabled && override.displayName) || tool.toolName,
-      toolDescription,
-      methods,
-    },
-    config,
-    canSaveResult.value
-  );
-}
+const authorize = computed(() =>
+  createToolPreview(
+    props.catalog ?? [props.tool],
+    toolCallConfig.value,
+    props.allowVisualPreview,
+    props.boundSkills
+  )
+);
+const authorizedDefinition = (tool: ToolDefinitionInput) =>
+  authorize.value(tool);
 const previewDefinition = computed(() => authorizedDefinition(props.tool));
 const emptyPreviewText = computed(() => {
   if (!toolCallConfig.value?.enabled)
@@ -622,7 +580,7 @@ watch(
       deferredPreviews.value = loadedGroups;
     } catch {
       if (!stale)
-        nativePreviewError.value = "工具声明预览失败，请折叠后重新展开。";
+        nativePreviewError.value = "工具声明预览失败，请重新打开工具详情。";
     }
   },
   { immediate: true, deep: true }
@@ -654,175 +612,164 @@ const pasteToolSettings = async () => {
 
 <template>
   <div class="tool-item-wrapper">
-    <div
-      class="tool-item tool-item--expandable"
-      @click="$emit('toggle-expand')"
-    >
-      <div class="tool-info">
-        <div class="tool-name-row">
-          <el-icon>
-            <component :is="getToolIcon()" />
-          </el-icon>
-          <span class="tool-name">{{ tool.toolName }}</span>
-          <span v-if="advanced" class="tool-id">({{ tool.toolId }})</span>
-          <el-tag
-            v-if="!isToolEnabled || !toolCallConfig?.enabled"
-            size="small"
-            type="info"
-            effect="plain"
-          >
-            关闭
-          </el-tag>
-          <el-tag
-            size="small"
-            :type="
-              enabledMethodsCount.enabled === enabledMethodsCount.total
-                ? 'success'
-                : 'warning'
-            "
-            effect="plain"
-            class="methods-count-tag"
-          >
-            已配置 {{ enabledMethodsCount.enabled }}/{{
-              enabledMethodsCount.total
-            }}
-          </el-tag>
-        </div>
-        <div class="tool-methods">
-          <el-tag
-            v-for="method in tool.methods"
-            :key="method.name"
-            size="small"
-            type="info"
-            effect="plain"
-            class="method-tag"
-          >
-            {{ methodLabel(method) }}
-          </el-tag>
-        </div>
-      </div>
-      <div class="tool-action" @click.stop>
-        <label class="display-choice">
-          展示方式
-          <ToolDisplaySelect
-            :aria-label="`${tool.toolName}展示方式`"
-            size="small"
-            :kind="hasRecordMethods ? 'record' : 'tool'"
-            :model-value="toolDisplay?.mode"
-            inherit-label="跟随智能体"
-            @update:model-value="setDisplayMode($event)"
-          />
-        </label>
-        <template
-          v-if="
-            advanced &&
-            (toolSettingsSchema.length > 0 || toolSettingsFields.length > 0)
+    <div class="tool-item" :class="{ 'tool-item--selected': expanded }">
+      <button
+        type="button"
+        class="tool-select"
+        :data-tool-id="tool.toolId"
+        :aria-pressed="split ? expanded : undefined"
+        :aria-expanded="split ? undefined : expanded"
+        @click="selectTool"
+      >
+        <el-icon><component :is="tool.icon || Cpu" /></el-icon>
+        <span class="tool-name">{{ tool.toolName }}</span>
+        <el-tag
+          size="small"
+          effect="plain"
+          :type="
+            enabledMethodsCount.enabled === enabledMethodsCount.total
+              ? 'success'
+              : 'warning'
           "
         >
-          <el-tooltip content="复制配置" placement="top" :show-after="500">
-            <el-button link :icon="CopyDocument" @click="copyToolSettings" />
-          </el-tooltip>
-          <el-tooltip content="粘贴配置" placement="top" :show-after="500">
-            <el-button link :icon="Files" @click="pasteToolSettings" />
-          </el-tooltip>
-        </template>
-
+          已配置 {{ enabledMethodsCount.enabled }}/{{
+            enabledMethodsCount.total
+          }}
+        </el-tag>
+        <el-icon
+          v-if="!split"
+          class="expand-icon"
+          :class="{ 'expand-icon--open': expanded }"
+        >
+          <ArrowDown />
+        </el-icon>
+      </button>
+      <div class="tool-switch-group">
         <el-tooltip
-          :content="
-            getOverride(tool.toolId).enabled
-              ? '编辑工具覆盖'
-              : '点击配置工具覆盖'
-          "
+          v-if="hasToolApproval"
+          :content="toolApprovalHint"
           placement="top"
           :show-after="500"
         >
-          <div
-            role="button"
-            tabindex="0"
-            aria-label="编辑工具说明"
-            @keydown.enter.prevent="startEditingOverride(tool.toolId, tool)"
-            @keydown.space.prevent="startEditingOverride(tool.toolId, tool)"
-            class="icon-toggle icon-toggle--edit"
-            :class="{
-              active: editingOverrideId === tool.toolId,
-              'is-overridden': !!getOverride(tool.toolId).enabled,
-            }"
-            @click="startEditingOverride(tool.toolId, tool)"
+          <button
+            type="button"
+            :aria-label="`${tool.toolName}放行配置`"
+            :aria-pressed="isAutoApproveEnabled"
+            class="icon-toggle icon-toggle--auto"
+            :class="{ active: isAutoApproveEnabled }"
+            @click.stop="toggleAutoApprove"
           >
-            <Edit style="width: 14px; height: 14px" />
-          </div>
+            <Zap
+              :size="16"
+              class="toggle-icon"
+              :fill="isAutoApproveEnabled ? 'currentColor' : 'none'"
+            />
+          </button>
         </el-tooltip>
-
-        <el-icon class="expand-icon" :class="{ 'expand-icon--open': expanded }">
-          <ArrowDown />
-        </el-icon>
-        <div class="tool-switch-group">
-          <el-tooltip
-            v-if="hasToolApproval"
-            :content="toolApprovalHint"
-            placement="top"
-            :show-after="500"
+        <el-tooltip
+          :content="isToolEnabled ? '工具已启用' : '工具已禁用'"
+          placement="top"
+          :show-after="500"
+        >
+          <button
+            type="button"
+            role="switch"
+            :aria-label="tool.toolName"
+            :aria-checked="isToolEnabled"
+            class="icon-toggle icon-toggle--power"
+            :class="{ active: isToolEnabled }"
+            @click.stop="toggleTool"
           >
-            <button
-              type="button"
-              :aria-label="`${tool.toolName}放行配置`"
-              :aria-pressed="isAutoApproveEnabled"
-              class="icon-toggle icon-toggle--auto"
-              :class="{ active: isAutoApproveEnabled }"
-              @click.stop="toggleAutoApprove"
-            >
-              <Zap
-                :size="16"
-                class="toggle-icon"
-                :fill="isAutoApproveEnabled ? 'currentColor' : 'none'"
-              />
-            </button>
-          </el-tooltip>
-          <el-tooltip
-            :content="isToolEnabled ? '工具已启用' : '工具已禁用'"
-            placement="top"
-            :show-after="500"
-          >
-            <button
-              type="button"
-              role="switch"
-              :aria-label="tool.toolName"
-              :aria-checked="isToolEnabled"
-              class="icon-toggle icon-toggle--power"
-              :class="{ active: isToolEnabled }"
-              @click.stop="toggleTool"
-            >
-              <Power :size="16" class="toggle-icon" />
-            </button>
-          </el-tooltip>
-        </div>
+            <Power :size="16" class="toggle-icon" />
+          </button>
+        </el-tooltip>
       </div>
     </div>
 
-    <!-- 工具展开区域：方法列表 + 提示词预览 + 可选配置 -->
-    <el-collapse-transition>
+    <Teleport :to="detailTarget" :disabled="!split || !detailTarget">
       <div v-if="expanded" class="tool-settings-container">
+        <div class="tool-detail-header">
+          <h3 v-if="split">{{ tool.toolName }}</h3>
+          <div class="tool-detail-actions">
+            <label class="display-choice">
+              展示方式
+              <ToolDisplaySelect
+                :aria-label="`${tool.toolName}展示方式`"
+                size="small"
+                :kind="hasRecordMethods ? 'record' : 'tool'"
+                :model-value="toolDisplay?.mode"
+                inherit-label="跟随智能体"
+                @update:model-value="setDisplayMode($event)"
+              />
+            </label>
+            <template
+              v-if="
+                toolSettingsSchema.length > 0 || toolSettingsFields.length > 0
+              "
+            >
+              <el-tooltip content="复制配置" placement="top" :show-after="500">
+                <el-button
+                  link
+                  :icon="CopyDocument"
+                  aria-label="复制工具配置"
+                  @click="copyToolSettings"
+                />
+              </el-tooltip>
+              <el-tooltip content="粘贴配置" placement="top" :show-after="500">
+                <el-button
+                  link
+                  :icon="Files"
+                  aria-label="粘贴工具配置"
+                  @click="pasteToolSettings"
+                />
+              </el-tooltip>
+            </template>
+
+            <el-tooltip
+              :content="
+                getOverride(tool.toolId).enabled
+                  ? '编辑工具覆盖'
+                  : '点击配置工具覆盖'
+              "
+              placement="top"
+              :show-after="500"
+            >
+              <div
+                role="button"
+                tabindex="0"
+                aria-label="编辑工具说明"
+                @keydown.enter.prevent="startEditingOverride(tool.toolId, tool)"
+                @keydown.space.prevent="startEditingOverride(tool.toolId, tool)"
+                class="icon-toggle icon-toggle--edit"
+                :class="{
+                  active: editingOverrideId === tool.toolId,
+                  'is-overridden': !!getOverride(tool.toolId).enabled,
+                }"
+                @click="startEditingOverride(tool.toolId, tool)"
+              >
+                <Edit style="width: 14px; height: 14px" />
+              </div>
+            </el-tooltip>
+          </div>
+        </div>
         <!-- 工具级覆盖编辑表单 -->
         <el-collapse-transition>
-          <div
-            v-if="editingOverrideId === tool.toolId"
-            class="tool-override-form"
-          >
+          <div v-if="draft?.id === tool.toolId" class="tool-override-form">
             <div class="form-header">
               <span class="form-title">工具模块提示词覆盖</span>
               <div class="form-switch">
                 <span class="switch-label">{{
-                  overrideForm.enabled ? "已启用" : "已禁用"
+                  draft.form.enabled ? "已启用" : "已禁用"
                 }}</span>
-                <el-switch v-model="overrideForm.enabled" size="small" />
+                <el-switch v-model="draft.form.enabled" size="small" />
               </div>
             </div>
             <div class="form-row">
               <el-input
-                v-model="overrideForm.displayName"
+                v-model="draft.form.displayName"
                 placeholder="自定义工具显示名称"
                 size="small"
-                :disabled="!overrideForm.enabled"
+                :disabled="!draft.form.enabled"
               >
                 <template #prefix>
                   <el-icon><Edit /></el-icon>
@@ -831,12 +778,12 @@ const pasteToolSettings = async () => {
             </div>
             <div class="form-row">
               <el-input
-                v-model="overrideForm.description"
+                v-model="draft.form.description"
                 type="textarea"
                 :rows="4"
                 placeholder="自定义工具模块描述（优化模型对工具整体用途的理解）"
                 size="small"
-                :disabled="!overrideForm.enabled"
+                :disabled="!draft.form.enabled"
               />
             </div>
             <div class="form-actions">
@@ -1066,24 +1013,24 @@ const pasteToolSettings = async () => {
               <!-- 方法级覆盖编辑表单 -->
               <el-collapse-transition>
                 <div
-                  v-if="editingOverrideId === `${tool.toolId}:${method.name}`"
+                  v-if="draft?.id === `${tool.toolId}:${method.name}`"
                   class="method-override-form"
                 >
                   <div class="form-header">
                     <span class="form-title">方法提示词覆盖</span>
                     <div class="form-switch">
                       <span class="switch-label">{{
-                        overrideForm.enabled ? "已启用" : "已禁用"
+                        draft.form.enabled ? "已启用" : "已禁用"
                       }}</span>
-                      <el-switch v-model="overrideForm.enabled" size="small" />
+                      <el-switch v-model="draft.form.enabled" size="small" />
                     </div>
                   </div>
                   <div class="form-row">
                     <el-input
-                      v-model="overrideForm.displayName"
+                      v-model="draft.form.displayName"
                       placeholder="自定义方法显示名称"
                       size="small"
-                      :disabled="!overrideForm.enabled"
+                      :disabled="!draft.form.enabled"
                     >
                       <template #prefix>
                         <el-icon><Edit /></el-icon>
@@ -1092,22 +1039,22 @@ const pasteToolSettings = async () => {
                   </div>
                   <div class="form-row">
                     <el-input
-                      v-model="overrideForm.description"
+                      v-model="draft.form.description"
                       type="textarea"
                       :rows="5"
                       placeholder="自定义方法描述（优化模型理解）"
                       size="small"
-                      :disabled="!overrideForm.enabled"
+                      :disabled="!draft.form.enabled"
                     />
                   </div>
                   <div class="form-row">
                     <el-input
-                      v-model="overrideForm.example"
+                      v-model="draft.form.example"
                       type="textarea"
                       :rows="6"
                       placeholder="自定义方法调用示例（Few-shot，帮助模型学习如何调用）"
                       size="small"
-                      :disabled="!overrideForm.enabled"
+                      :disabled="!draft.form.enabled"
                     />
                   </div>
                   <div class="form-actions">
@@ -1206,7 +1153,7 @@ const pasteToolSettings = async () => {
           <el-divider style="margin: 8px 0" />
           <el-alert
             v-if="inheritedSettingsError"
-            title="全局配置读取失败，请折叠并重新展开此工具重试。"
+            title="全局配置读取失败，请重新打开工具详情重试。"
             type="warning"
             :closable="false"
           />
@@ -1229,7 +1176,7 @@ const pasteToolSettings = async () => {
           />
         </template>
       </div>
-    </el-collapse-transition>
+    </Teleport>
   </div>
 </template>
 
@@ -1239,70 +1186,66 @@ const pasteToolSettings = async () => {
 }
 .tool-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
   align-items: center;
-  padding: 12px;
+  gap: 4px;
+  padding: 3px 8px 3px 0;
   border-bottom: var(--border-width) solid var(--border-color);
-  transition: background-color 0.15s;
 }
-
-.tool-item-wrapper:last-child .tool-item {
-  border-bottom: none;
+.tool-item:hover,
+.tool-item--selected {
+  background: color-mix(in srgb, var(--el-color-primary) 7%, transparent);
 }
-
-.tool-item--expandable {
-  cursor: pointer;
+.tool-item--selected {
+  box-shadow: inset 2px 0 var(--el-color-primary);
 }
-
-.tool-item--expandable:hover {
-  background-color: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.05)
-  );
-}
-
-.tool-name-row {
+.tool-select {
   display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
+  padding: 7px 8px 7px 12px;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  user-select: text;
 }
-
+.tool-select:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -2px;
+}
+.tool-select :is(.el-icon, .el-tag) {
+  flex: none;
+}
 .tool-name {
+  flex: 1;
+  overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 500;
 }
-
-.tool-id {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.methods-count-tag {
-  font-size: 11px;
-  font-weight: 500;
-  margin-left: 4px;
-}
-
-.tool-methods {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.method-tag {
-  font-family: var(--el-font-family-mono);
-}
-
 .tool-settings-container {
+  min-width: 0;
   padding: 12px;
-  background: rgba(
-    var(--el-color-primary-rgb),
-    calc(var(--card-opacity) * 0.03)
-  );
-  border-bottom: var(--border-width) solid var(--border-color);
+  overflow-wrap: anywhere;
+}
+.tool-detail-header,
+.tool-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tool-detail-header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.tool-detail-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .prompt-preview-section {
@@ -1349,17 +1292,11 @@ const pasteToolSettings = async () => {
   overflow-y: auto;
 }
 
-.tool-action {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
 .tool-switch-group {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .icon-toggle {
@@ -1476,6 +1413,7 @@ button.icon-toggle {
   flex-direction: column;
   gap: 2px;
   flex: 1;
+  min-width: min(100%, 130px);
 }
 
 .method-name {
@@ -1500,9 +1438,9 @@ button.icon-toggle {
 
 .method-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .display-choice {
@@ -1553,6 +1491,7 @@ button.icon-toggle {
 
 .method-name-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

@@ -21,11 +21,14 @@ import { toolCatalog } from "@/services/tool-catalog";
 import { toolPresentationRegistry } from "@/presentation/tools";
 import { InfoFilled } from "@element-plus/icons-vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
-import { DEFAULT_AGENT_EXTENSION_CONFIG } from "@/shared/agents/types";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  type ChatAgent,
+} from "@/shared/agents/types";
 
 const toolContextMacro = "{{tool_context}}";
 
-const editForm = inject<any>("agent-edit-form");
+const editForm = inject<ChatAgent>("agent-edit-form")!;
 
 const { getDiscoveredExtensions } = useToolCalling();
 
@@ -37,8 +40,9 @@ const catalogError = toolCatalog.error;
 const refreshingCatalog = ref(false);
 const unavailableBindings = computed(() => {
   const available = toolCatalog.snapshot.value;
-  if (catalogError.value || !toolCatalog.isReady()) return [];
-  return Object.entries(editForm?.extensionConfig?.extensionToggles ?? {})
+  if (catalogError.value || refreshingCatalog.value || !toolCatalog.isReady())
+    return [];
+  return Object.entries(editForm.extensionConfig?.extensionToggles ?? {})
     .filter(
       ([id, enabled]) =>
         enabled === true &&
@@ -64,162 +68,162 @@ function disableUnavailableBindings() {
   for (const { id } of unavailableBindings.value) toggleExtension(id, false);
 }
 
-const ensureConfig = () => {
-  if (!editForm) return;
-  if (!editForm.extensionConfig) {
-    editForm.extensionConfig = JSON.parse(
-      JSON.stringify(DEFAULT_AGENT_EXTENSION_CONFIG)
-    );
-  }
-  if (!editForm.extensionConfig.extensionToggles) {
-    editForm.extensionConfig.extensionToggles = {};
-  }
-};
+function ensureConfig() {
+  const config = (editForm.extensionConfig ??= {
+    ...DEFAULT_AGENT_EXTENSION_CONFIG,
+    enabled: false,
+    extensionToggles: {},
+  });
+  config.extensionToggles ??= {};
+  return config;
+}
 
 onMounted(() => {
   void refreshCatalog();
 });
 
 const isEnabled = computed({
-  get: () => editForm?.extensionConfig?.enabled ?? false,
+  get: () => editForm.extensionConfig?.enabled ?? false,
   set: (val) => {
-    ensureConfig();
-    editForm.extensionConfig.enabled = val;
+    ensureConfig().enabled = val;
+  },
+});
+
+const defaultExtensionEnabled = computed({
+  get: () =>
+    editForm.extensionConfig?.defaultExtensionEnabled ??
+    DEFAULT_AGENT_EXTENSION_CONFIG.defaultExtensionEnabled,
+  set: (val) => {
+    ensureConfig().defaultExtensionEnabled = val;
   },
 });
 
 const toggleExtension = (id: string, enabled: boolean) => {
-  ensureConfig();
-  editForm.extensionConfig.extensionToggles[id] = enabled;
+  ensureConfig().extensionToggles[id] = enabled;
 };
 
 const isExtensionEnabled = (id: string) => {
-  if (!editForm?.extensionConfig?.extensionToggles)
-    return editForm?.extensionConfig?.defaultExtensionEnabled ?? true;
-  const toggle = editForm.extensionConfig.extensionToggles[id];
+  const toggle = editForm.extensionConfig?.extensionToggles?.[id];
   if (typeof toggle === "boolean") return toggle;
-  return editForm.extensionConfig.defaultExtensionEnabled;
+  return defaultExtensionEnabled.value;
 };
 </script>
 
 <template>
-  <div class="agent-section" v-if="editForm">
-    <div class="section-group" data-setting-id="environmentEnhancement">
-      <div class="section-header">
-        <div class="section-group-title">环境增强 (Context)</div>
-        <el-switch v-model="isEnabled" />
+  <div class="agent-section">
+    <div class="section-header" data-setting-id="environmentEnhancement">
+      <h2 class="section-group-title">环境感知</h2>
+      <div class="section-actions">
+        <el-switch
+          v-model="isEnabled"
+          active-text="环境增强"
+          aria-label="环境增强"
+        />
+        <el-popover trigger="click" :width="260">
+          <template #reference>
+            <el-button link type="primary">宏用法</el-button>
+          </template>
+          <span
+            >在提示词中放置 <code>{{ toolContextMacro }}</code
+            >，以插入已启用来源提供的上下文。</span
+          >
+        </el-popover>
       </div>
-      <div class="form-hint">
-        允许 Agent
-        感知当前的运行时环境、用户偏好或其他实时上下文。启用后，相关信息将通过
-        <code style="color: var(--el-color-primary)">{{
-          toolContextMacro
-        }}</code>
-        宏注入到提示词中。
-      </div>
+    </div>
+    <el-form-item label="默认启用新插件">
+      <el-switch
+        v-model="defaultExtensionEnabled"
+        aria-label="默认启用新插件"
+      />
+    </el-form-item>
 
-      <template v-if="editForm.extensionConfig?.enabled">
-        <div class="extension-config-grid">
-          <el-form-item label="默认启用新插件">
-            <el-switch
-              v-model="editForm.extensionConfig.defaultExtensionEnabled"
-            />
-          </el-form-item>
+    <div class="section-group">
+      <div v-if="catalogError" class="catalog-notice" role="alert">
+        <span>环境增强列表加载失败：{{ catalogError }}</span>
+        <el-button
+          size="small"
+          :loading="refreshingCatalog"
+          @click="refreshCatalog"
+          >重试</el-button
+        >
+      </div>
+      <div
+        v-else-if="unavailableBindings.length"
+        class="catalog-notice"
+        role="status"
+      >
+        <strong>部分已绑定环境增强当前不可用</strong>
+        <span>检查扩展安装和启用状态，或停用旧绑定后保存智能体。</span>
+        <div
+          v-for="binding in unavailableBindings"
+          :key="binding.id"
+          class="unavailable-binding"
+        >
+          <span>{{ binding.name }}</span>
+          <el-button size="small" @click="toggleExtension(binding.id, false)"
+            >停用绑定</el-button
+          >
         </div>
+        <div class="catalog-actions">
+          <el-button size="small" @click="disableUnavailableBindings"
+            >停用全部失效绑定</el-button
+          >
+        </div>
+      </div>
 
-        <div v-if="catalogError" class="catalog-notice" role="alert">
-          <span>环境增强列表加载失败：{{ catalogError }}</span>
+      <div class="extensions-box">
+        <div class="box-header">
+          <h3 class="box-title">环境来源</h3>
           <el-button
+            v-if="!catalogError"
             size="small"
+            text
             :loading="refreshingCatalog"
             @click="refreshCatalog"
-            >重试</el-button
+            >刷新</el-button
           >
         </div>
+
         <div
-          v-else-if="unavailableBindings.length"
-          class="catalog-notice"
-          role="status"
+          v-if="
+            !catalogError &&
+            !refreshingCatalog &&
+            toolCatalog.isReady() &&
+            discoveredExtensions.length === 0
+          "
+          class="empty-extensions"
         >
-          <strong>部分已绑定环境增强当前不可用</strong>
-          <span>检查扩展安装和启用状态，或停用旧绑定后保存智能体。</span>
-          <div
-            v-for="binding in unavailableBindings"
-            :key="binding.id"
-            class="unavailable-binding"
-          >
-            <span>{{ binding.name }}</span>
-            <el-button size="small" @click="toggleExtension(binding.id, false)"
-              >停用绑定</el-button
-            >
-          </div>
-          <div class="catalog-actions">
-            <el-button
-              size="small"
-              :loading="refreshingCatalog"
-              @click="refreshCatalog"
-              >刷新列表</el-button
-            >
-            <el-button size="small" @click="disableUnavailableBindings"
-              >停用全部失效绑定</el-button
-            >
-          </div>
+          <el-empty :image-size="40" description="未发现可用的环境增强插件" />
         </div>
 
-        <div class="extensions-box">
-          <div class="box-header">
-            <span class="box-title">可用环境增强插件</span>
-            <el-button
-              size="small"
-              text
-              :loading="refreshingCatalog"
-              @click="refreshCatalog"
-              >刷新</el-button
-            >
-          </div>
-
+        <div v-if="discoveredExtensions.length" class="extensions-list">
           <div
-            v-if="
-              !catalogError &&
-              !refreshingCatalog &&
-              toolCatalog.isReady() &&
-              discoveredExtensions.length === 0
-            "
-            class="empty-extensions"
+            v-for="ext in discoveredExtensions"
+            :key="ext.id"
+            class="extension-item"
           >
-            <el-empty :image-size="40" description="未发现可用的环境增强插件" />
-          </div>
-
-          <div v-if="discoveredExtensions.length" class="extensions-list">
-            <div
-              v-for="ext in discoveredExtensions"
-              :key="ext.id"
-              class="extension-item"
-            >
-              <div class="extension-info">
-                <div class="extension-icon">
-                  <el-icon v-if="ext.icon"
-                    ><component :is="ext.icon"
-                  /></el-icon>
-                  <el-icon v-else><InfoFilled /></el-icon>
-                </div>
-                <div class="extension-meta">
-                  <div class="extension-name">{{ ext.name }}</div>
-                  <div class="extension-desc">
-                    {{ ext.description || "提供额外的运行时上下文信息" }}
-                  </div>
+            <div class="extension-info">
+              <div class="extension-icon">
+                <el-icon v-if="ext.icon"><component :is="ext.icon" /></el-icon>
+                <el-icon v-else><InfoFilled /></el-icon>
+              </div>
+              <div class="extension-meta">
+                <div class="extension-name">{{ ext.name }}</div>
+                <div class="extension-desc">
+                  {{ ext.description }}
                 </div>
               </div>
-              <div class="extension-action">
-                <el-switch
-                  :model-value="isExtensionEnabled(ext.id)"
-                  @update:model-value="toggleExtension(ext.id, $event)"
-                />
-              </div>
+            </div>
+            <div class="extension-action">
+              <el-switch
+                :aria-label="ext.name"
+                :model-value="isExtensionEnabled(ext.id)"
+                @update:model-value="toggleExtension(ext.id, $event)"
+              />
             </div>
           </div>
         </div>
-      </template>
+      </div>
     </div>
   </div>
 </template>
@@ -263,38 +267,21 @@ const isExtensionEnabled = (id: string) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
-}
-
-.section-group-title {
-  font-size: 16px;
-  font-weight: bold;
-}
-
-.form-hint {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-top: 4px;
-  line-height: 1.6;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
-.extension-config-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 8px 24px;
-  margin-bottom: 16px;
-  padding: 16px;
-  background: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
+.section-group-title {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 0;
 }
 
-.extension-config-grid :deep(.el-form-item) {
-  margin-bottom: 0;
+.section-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .extensions-box {
@@ -311,7 +298,6 @@ const isExtensionEnabled = (id: string) => {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  background: var(--el-fill-color-light);
   border-bottom: var(--border-width) solid var(--border-color);
 }
 
@@ -319,6 +305,7 @@ const isExtensionEnabled = (id: string) => {
   font-size: 13px;
   font-weight: bold;
   color: var(--el-text-color-primary);
+  margin: 0;
 }
 
 .extensions-list {
@@ -330,6 +317,7 @@ const isExtensionEnabled = (id: string) => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   padding: 12px 16px;
   border-bottom: var(--border-width) solid var(--border-color);
 }
@@ -350,7 +338,11 @@ const isExtensionEnabled = (id: string) => {
   width: 32px;
   height: 32px;
   border-radius: 6px;
-  background-color: var(--el-fill-color);
+  background-color: color-mix(
+    in srgb,
+    var(--el-color-primary) 10%,
+    transparent
+  );
   display: flex;
   align-items: center;
   justify-content: center;
@@ -362,6 +354,7 @@ const isExtensionEnabled = (id: string) => {
 .extension-meta {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .extension-name {
@@ -374,9 +367,6 @@ const isExtensionEnabled = (id: string) => {
 .extension-desc {
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .empty-extensions {

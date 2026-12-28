@@ -24,6 +24,7 @@ const props = defineProps<{
 
 const toolsMacro = "{{tools}}";
 const toolsMacroWithArgs = "{{tools::toolId1::toolId2}}";
+const toolPromptMacro = "{{tool_prompt}}";
 const toolUsageMacro = "{{tool_usage}}";
 const toolContextMacro = "{{tool_context}}";
 const toolContextMacroWithArgs = "{{tool_context::toolId1}}";
@@ -40,7 +41,7 @@ const handleClose = () => {
 <template>
   <BaseDialog
     :model-value="props.modelValue"
-    title="工具调用 (Agent) 控制功能说明"
+    title="工具调用帮助"
     width="720px"
     @close="handleClose"
   >
@@ -48,32 +49,55 @@ const handleClose = () => {
       <div class="help-content">
         <div class="help-section">
           <div class="section-title">
-            <Cpu :size="16" class="title-icon" />
-            <span>核心控制维度</span>
+            <Info :size="16" class="title-icon info-icon" />
+            <span>从聊天配置当前角色</span>
           </div>
           <p class="section-desc">
-            工具调用包含两个完全独立的控制维度：<strong>启用状态 (电源)</strong>
-            与 <strong>自动批准 (闪电)</strong>。
+            点输入区的扳手，在面板标题栏开关工具调用、选择审批模式或切换「JS 编排」。这些设置直接保存到当前角色。点右上角的齿轮可进入以下设置：
           </p>
-
+          <div class="macro-info">
+            <div class="macro-item">
+              <strong>工具详情</strong>
+              <span>选择可用的工具和方法，设置放行、权限与说明。</span>
+            </div>
+            <div class="macro-item">
+              <strong>投递与编排</strong>
+              <span>
+                选择投递方式，配置原生函数的 JS 工具编排、合并搜索，或 VCP 文本的角色转换、保底注入。
+                使用原生投递且已加载支持编排的 AIO 方法时，模型可用 JavaScript 串联操作。
+              </span>
+            </div>
+            <div class="macro-item">
+              <strong>审批与限制</strong>
+              <span>
+                配置角色的 AI 审批、最大迭代、默认超时和请求间隔。「审批模型（全局）」单独保存各角色共用的模型配置。
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="help-section">
+          <div class="section-title">
+            <Cpu :size="16" class="title-icon" />
+            <span>方法开关与放行</span>
+          </div>
           <div class="dimension-cards">
             <div class="dimension-card">
               <div class="card-header">
                 <Power :size="14" class="power-icon" />
-                <span>启用状态 (Power)</span>
+                <span>启用状态（电源）</span>
               </div>
               <div class="card-body">
                 <p>
-                  控制工具或方法是否对智能体开放和提供工具说明。关闭时智能体无法绕开调用。
+                  控制角色可用的工具和方法。
                 </p>
                 <ul>
                   <li>
                     <strong>工具级：</strong>
-                    关闭后，该工具的所有方法被彻底拉闸，即使智能体尝试调用也会返回错误。
+                    关闭工具后，该工具的所有方法停用。
                   </li>
                   <li>
                     <strong>方法级：</strong>
-                    可单独拉闸工具内的某个特定方法，该方法的调用会被拦截。
+                    可单独关闭某个方法。
                   </li>
                 </ul>
               </div>
@@ -82,22 +106,22 @@ const handleClose = () => {
             <div class="dimension-card">
               <div class="card-header">
                 <Zap :size="14" class="zap-icon" />
-                <span>自动批准 (Zap)</span>
+                <span>放行（闪电）</span>
               </div>
               <div class="card-body">
-                <p>控制智能体调用工具时是否需要你手动点击同意。</p>
+                <p>在规则自动模式下放行工具或方法的通用审批。</p>
                 <ul>
                   <li>
-                    <strong>全局：</strong>
+                    <strong>手动模式：</strong>
                     手动模式逐次确认，已配置的闪电和 AI 审批会保留。
                   </li>
                   <li>
                     <strong>工具级：</strong>
-                    开启后，规则自动模式会放行该工具的通用审批。
+                    为整个工具设置放行。
                   </li>
                   <li>
                     <strong>方法级：</strong>
-                    可单独为高频/安全的方法开启自动批准。
+                    可单独为某个方法设置放行。
                   </li>
                 </ul>
               </div>
@@ -147,6 +171,10 @@ const handleClose = () => {
           </div>
           <div class="macro-info">
             <div class="macro-item">
+              <code>{{ toolPromptMacro }}</code>
+              <span>在预设的指定位置插入 VCP 文本工具说明。</span>
+            </div>
+            <div class="macro-item">
               <code>{{ toolsMacro }}</code>
               <span>
                 注入当前启用的工具和方法定义，让模型知道自己有哪些工具可用。
@@ -172,9 +200,7 @@ const handleClose = () => {
             <div class="macro-item">
               <strong>保底注入</strong>
               <span>
-                如果你的角色设定提示词中忘记添加
-                <code>{{ toolsMacro }}</code>
-                宏，开启保底注入后，系统会自动在对话历史前追加工具定义。
+                使用 VCP 文本且预设缺少工具说明时，开启后会在对话历史前补入工具提示。
               </span>
             </div>
           </div>

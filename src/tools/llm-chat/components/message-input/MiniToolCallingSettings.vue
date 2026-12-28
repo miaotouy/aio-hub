@@ -27,14 +27,20 @@ import {
 import { computed, ref } from "vue";
 import { useLocalStorage } from "@vueuse/core";
 import { toolCatalog } from "@/services/tool-catalog";
-import { ElSwitch, ElInput } from "element-plus";
+import {
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElInput,
+  ElSwitch,
+} from "element-plus";
 import {
   Cpu,
-  Settings2,
   Power,
   Zap,
   ChevronDown,
   Search,
+  Settings,
   HelpCircle,
   BookOpen,
   ListFilter,
@@ -92,23 +98,70 @@ refreshTools();
 const discoveredTools = computed(() => getDiscoveredMethods());
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 const query = computed(() => searchQuery.value.trim().toLowerCase());
+const editorSections = [
+  { label: "工具详情", sectionId: "abilities.tools" },
+  { label: "投递与编排", sectionId: "abilities.delivery" },
+  { label: "审批与限制", sectionId: "abilities.execution" },
+] satisfies (AgentEditorLocation & { label: string })[];
+const normalizeSettingQuery = (value: string) =>
+  value.toLowerCase().replace(/\s+/g, "");
 const shortcuts = [
-  [
-    "JS 工具编排",
-    "execution.nativeOrchestration",
-    "js quickjs 编排 orchestrate",
-  ],
-  ["工具投递", "toolDeliveryMode", "原生 文本 native"],
-  ["合并搜索", "execution.semanticSearch", "semantic search"],
-  ["AI 审批", "decisionArbitration", "模型 阈值 放行"],
-].map(([label, settingId, keywords]) => ({
-  label,
-  settingId,
-  keywords: label.toLowerCase() + " " + keywords,
-}));
-const matches = computed(() =>
-  query.value ? shortcuts.filter((x) => x.keywords.includes(query.value)) : []
-);
+  {
+    label: "JS 工具编排",
+    sectionId: "abilities.delivery",
+    settingId: "execution.nativeOrchestration",
+    keywords: ["JS 编排", "JavaScript", "QuickJS", "orchestrate"],
+  },
+  {
+    label: "工具投递",
+    sectionId: "abilities.delivery",
+    settingId: "toolDeliveryMode",
+    keywords: ["原生", "文本", "native"],
+  },
+  {
+    label: "合并搜索",
+    sectionId: "abilities.delivery",
+    settingId: "execution.semanticSearch",
+    keywords: ["semantic search"],
+  },
+  {
+    label: "角色转换",
+    sectionId: "abilities.delivery",
+    settingId: "delivery.convertRole",
+    keywords: ["VCP", "convertRole"],
+  },
+  {
+    label: "保底注入",
+    sectionId: "abilities.delivery",
+    settingId: "delivery.injectToolPrompt",
+    keywords: ["VCP", "工具提示", "injectToolPrompt"],
+  },
+  {
+    label: "AI 审批",
+    sectionId: "abilities.execution",
+    settingId: "decisionArbitration",
+    keywords: ["模型", "放行", "AI 自动审批"],
+  },
+  {
+    label: "审批策略与阈值",
+    sectionId: "abilities.execution",
+    settingId: "execution.policy",
+    keywords: ["JEV", "仲裁", "风险"],
+  },
+] satisfies (Required<AgentEditorLocation> & {
+  label: string;
+  keywords: string[];
+})[];
+const matches = computed(() => {
+  const settingQuery = normalizeSettingQuery(query.value);
+  return settingQuery
+    ? shortcuts.filter(({ label, keywords }) =>
+        [label, ...keywords].some((keyword) =>
+          normalizeSettingQuery(keyword).includes(settingQuery)
+        )
+      )
+    : [];
+});
 const sourceLabels = {
   内置: "AIO 原生",
   VCP: "VCP 桥接",
@@ -173,8 +226,9 @@ function toggleApproval(id: string, name?: string) {
     else (c.autoApproveTools ??= {})[id] = !toolApproval(id);
   });
 }
-function execution(settingId?: string) {
-  emit("open-advanced", { sectionId: "abilities.execution", settingId });
+function openAdvanced({ sectionId, settingId }: AgentEditorLocation) {
+  if (!currentAgent.value) return;
+  emit("open-advanced", settingId ? { sectionId, settingId } : { sectionId });
 }
 </script>
 
@@ -182,50 +236,84 @@ function execution(settingId?: string) {
   <div class="mini-tool-settings">
     <InputPanelHeader>
       <div class="settings-toolbar">
-        <el-switch
-          :model-value="config.enabled"
-          :disabled="!currentAgent"
-          aria-label="启用 AIO 工具调用"
-          size="small"
-          @update:model-value="(value) => update((c) => (c.enabled = !!value))"
-        />
-        <ToolApprovalModeSelect
-          :config="config"
-          :disabled="!currentAgent"
-          @change="(value) => update((c) => Object.assign(c, value))"
-        />
-        <el-input
-          v-model="searchQuery"
-          class="tool-search"
-          placeholder="搜索工具"
-          aria-label="搜索工具、方法或设置"
-          size="small"
-          clearable
-          :prefix-icon="Search"
-        />
-        <button
-          class="action"
-          type="button"
-          title="只看已开"
-          aria-label="只看已开"
-          :aria-pressed="onlyEnabled"
-          @click="onlyEnabled = !onlyEnabled"
-        >
-          <ListFilter :size="16" />
-        </button>
+        <div class="toolbar-switches">
+          <el-switch
+            :model-value="config.enabled"
+            :disabled="!currentAgent"
+            aria-label="启用 AIO 工具调用"
+            size="small"
+            @update:model-value="
+              (value) => update((c) => (c.enabled = !!value))
+            "
+          />
+          <ToolApprovalModeSelect
+            :key="currentAgent?.id"
+            :config="config"
+            :disabled="!currentAgent"
+            @change="(value) => update((c) => Object.assign(c, value))"
+          />
+          <el-switch
+            :model-value="config.nativeOrchestration ?? false"
+            :disabled="!currentAgent"
+            active-text="JS 编排"
+            aria-label="JS 编排"
+            size="small"
+            @update:model-value="
+              (value) => update((c) => (c.nativeOrchestration = !!value))
+            "
+          />
+        </div>
+        <div class="toolbar-search">
+          <el-input
+            v-model="searchQuery"
+            class="tool-search"
+            placeholder="搜索工具、方法或设置"
+            aria-label="搜索工具、方法或设置"
+            size="small"
+            clearable
+            :prefix-icon="Search"
+          />
+          <button
+            class="action"
+            type="button"
+            title="只看已开"
+            aria-label="只看已开"
+            :aria-pressed="onlyEnabled"
+            @click="onlyEnabled = !onlyEnabled"
+          >
+            <ListFilter :size="16" />
+          </button>
+        </div>
       </div>
     </InputPanelHeader>
     <InputPanelHeader actions>
-      <button
-        class="action"
-        type="button"
-        title="执行设置"
-        aria-label="执行设置"
+      <el-dropdown
+        trigger="click"
+        placement="bottom-end"
         :disabled="!currentAgent"
-        @click="execution()"
+        @command="openAdvanced"
       >
-        <Settings2 :size="16" />
-      </button>
+        <button
+          class="action"
+          type="button"
+          title="工具高级设置"
+          aria-label="工具高级设置"
+          :disabled="!currentAgent"
+        >
+          <Settings :size="16" />
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="section in editorSections"
+              :key="section.sectionId"
+              :command="section"
+            >
+              {{ section.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <button
         class="action"
         type="button"
@@ -238,22 +326,11 @@ function execution(settingId?: string) {
     </InputPanelHeader>
     <ToolCallingHelpDialog v-model="showHelpDialog" />
     <div class="tools-mini-list">
-      <div class="scope">
-        <template v-if="currentAgent"
-          ><span
-            >随角色「{{
-              currentAgent.displayName || currentAgent.name
-            }}」保存</span
-          >
-          <button
-            class="link"
-            type="button"
-            @click="emit('open-advanced', { sectionId: 'abilities.tools' })"
-          >
-            工具详情
-          </button>
-        </template>
-        <span v-else>请先选择角色</span>
+      <div
+        v-if="!currentAgent || catalogError || (props.isVcp ?? isVcpChannel)"
+        class="scope"
+      >
+        <span v-if="!currentAgent">请先选择角色</span>
         <span v-if="props.isVcp ?? isVcpChannel">VCP 预设工具由服务端执行</span>
         <button
           v-if="catalogError"
@@ -271,9 +348,9 @@ function execution(settingId?: string) {
         class="link shortcut"
         type="button"
         :disabled="!currentAgent"
-        @click="execution(item.settingId)"
+        @click="openAdvanced(item)"
       >
-        <Workflow :size="14" />执行设置 · {{ item.label }}
+        <Workflow :size="14" />{{ item.label }}
       </button>
       <div v-if="!groups.length && !matches.length" class="empty-hint">
         暂无匹配的工具
@@ -321,12 +398,6 @@ function execution(settingId?: string) {
                   tool.toolName
                 }}</span>
                 <span
-                  v-if="!config.enabled || !toolEnabled(tool.toolId)"
-                  class="off"
-                  >关闭</span
-                >
-                <span class="count-label">已配</span
-                ><span
                   class="methods-count"
                   :title="'已配置 ' + tool.count + ' 个方法'"
                   >{{ tool.count }}/{{ tool.methods.length }}</span
@@ -469,6 +540,8 @@ function execution(settingId?: string) {
   font-size: 12px;
 }
 .settings-toolbar,
+.toolbar-switches,
+.toolbar-search,
 .scope,
 .mini-tool-item,
 .tool-main,
@@ -482,13 +555,25 @@ function execution(settingId?: string) {
   gap: 6px;
   min-width: 0;
 }
+.toolbar-switches,
 .settings-toolbar,
 .scope {
   flex-wrap: wrap;
 }
+.settings-toolbar {
+  font-size: 12px;
+}
+.toolbar-switches {
+  flex: none;
+  max-width: 100%;
+  min-height: 26px;
+}
+.toolbar-search {
+  flex: 1 1 200px;
+}
 .tool-search {
-  flex: 1 1 112px;
-  min-width: 96px;
+  flex: 1;
+  min-width: 0;
 }
 .tools-mini-list {
   overflow: auto;
@@ -519,7 +604,15 @@ button:disabled {
   border-radius: 5px;
   color: var(--text-color-secondary);
 }
-.action:hover,
+.action:disabled {
+  opacity: 0.5;
+}
+.action:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 1px;
+}
+.action:enabled:hover,
+.action[aria-expanded="true"],
 .action[aria-pressed="true"],
 .mini-tool-item:hover,
 .method-subitem:hover,
@@ -530,8 +623,11 @@ button:disabled {
 .link {
   color: var(--primary-color);
 }
-.link:hover {
+.link:enabled:hover {
   text-decoration: underline;
+}
+.link:disabled {
+  color: var(--text-color-secondary);
 }
 .shortcut {
   padding: 6px;
@@ -579,14 +675,10 @@ button:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.count-label,
-.methods-count,
-.off {
+.methods-count {
   color: var(--text-color-secondary);
   font-size: 11px;
   white-space: nowrap;
-}
-.methods-count {
   font-variant-numeric: tabular-nums;
 }
 .icon-toggle--auto.active {

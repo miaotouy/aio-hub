@@ -56,7 +56,7 @@ it("edits mixed-tool display overrides independently of method bindings", async 
     toolDisplay: { failure: "summary" } as ToolDisplayPreferences,
   });
   const wrapper = mount(ToolCallingItem, {
-    props: { tool, deliveryMode: "text", expanded: true, advanced: false },
+    props: { tool, deliveryMode: "text", expanded: true },
     global: {
       plugins: [ElementPlus],
       provide: { ...navigation, "agent-edit-form": form },
@@ -114,7 +114,7 @@ it("keeps drafts editable while tool calling and the individual tool are off", a
     toolToggles: { preview: true },
   });
   const wrapper = mount(ToolCallingItem, {
-    props: { tool, deliveryMode: "text", expanded: true, advanced: false },
+    props: { tool, deliveryMode: "text", expanded: true },
     global: {
       plugins: [ElementPlus],
       provide: { ...navigation, "agent-edit-form": { toolCallConfig: config } },
@@ -175,7 +175,7 @@ it("previews only enabled methods with the production declaration format and exp
     },
   });
   const wrapper = mount(ToolCallingItem, {
-    props: { tool, deliveryMode: "native", expanded: true, advanced: false },
+    props: { tool, deliveryMode: "native", expanded: true },
     global: {
       plugins: [ElementPlus],
       provide: { ...navigation, "agent-edit-form": form },
@@ -287,7 +287,7 @@ it("keeps deferred methods in their loading group until the directory sends them
     },
   });
   const wrapper = mount(ToolCallingItem, {
-    props: { tool, deliveryMode: "native", expanded: true, advanced: false },
+    props: { tool, deliveryMode: "native", expanded: true },
     global: {
       plugins: [ElementPlus],
       provide: { ...navigation, "agent-edit-form": form },
@@ -349,7 +349,6 @@ it("limits the preview to bound skill actions and the selected model's visual su
       catalog: [files, skills],
       deliveryMode: "native",
       expanded: true,
-      advanced: false,
     },
     global: {
       plugins: [ElementPlus],

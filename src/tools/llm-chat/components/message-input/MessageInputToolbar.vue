@@ -220,11 +220,18 @@ const canvasBindingInfo = computed(() => {
   }
 });
 
-const handleOpenAdvanced = (location: AgentEditorLocation | undefined) => {
+const handleOpenAdvanced = async (
+  location: AgentEditorLocation | undefined
+) => {
   panel.close();
   if (props.isDetached) {
-    bus.requestAction("llm-chat:open-agent-settings", { location });
-    customMessage.info("正在主窗口中打开智能体设置...");
+    // ChatArea 和聊天同步服务通常同窗，总线会忽略本窗口转发的消息。
+    try {
+      await bus.requestAction("llm-chat-ui:open-agent-settings", { location });
+      customMessage.info("已在聊天窗口打开智能体设置");
+    } catch (error) {
+      toolbarErrorHandler.error(error, "打开智能体设置失败，请重试");
+    }
   } else {
     emit("open-agent-settings", location);
   }

@@ -25,9 +25,22 @@ export const toolCalling = group(
       }
     ),
     action(
+      "tools.orchestration",
+      "打开 JS 编排",
+      "在扳手面板标题栏打开「JS 编排」。在齿轮菜单选「投递与编排」查看角色投递方式和编排是否可用，也可搜索「JS 编排」或「QuickJS」定位。",
+      "使用原生投递且已加载支持编排的 AIO 方法时，模型可以用 JavaScript 串联这些方法。",
+      {
+        persistence: "扳手面板开关直接保存到当前智能体。",
+        sources: [
+          `${input}/MiniToolCallingSettings.vue`,
+          "src/tools/agent-manager/components/agent-editor/sections/DeliverySection.vue",
+        ],
+      }
+    ),
+    action(
       "tools.approval-settings",
       "设置工具审批模式",
-      "在标题栏选择手动、规则自动或不审批。点击工具或方法旁的闪电可预设放行规则。点问号左侧的「执行设置」可调整 JS 工具编排、工具投递、AI 审批、迭代和超时。也可搜「JS」直接定位编排。",
+      "在标题栏选择手动、规则自动或不审批。点击工具或方法旁的闪电可预设放行规则。齿轮菜单中的「工具详情」打开方法和权限设置，「审批与限制」打开 AI 审批、迭代、超时和请求间隔设置。",
       "手动模式逐次确认，规则自动使用放行规则与角色的 AI 审批配置，不审批会跳过人工与 AI 确认。三档均保留底层拒绝规则。",
       {
         persistence:

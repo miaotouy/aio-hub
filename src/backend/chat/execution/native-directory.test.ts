@@ -303,3 +303,43 @@ it("makes batch actions available only when their tools have been loaded, even i
       .methodName
   ).toBe("write");
 });
+
+it("adds orchestration only once an eligible local method is delivered alongside bridge calls", () => {
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    nativeOrchestration: true,
+  };
+  const method = {
+    name: "lookup",
+    parameters: [],
+    agentCallable: true,
+    returnType: "object",
+  };
+  const bridge = {
+    toolId: "vcp:notes",
+    toolName: "Notes",
+    factoryId: "vcp-bridge",
+    methods: [{ ...method, bridgeNative: { description: "Read notes" } }],
+  };
+  const local = { toolId: "notes", toolName: "Local notes", methods: [method] };
+  const names = (plan: ReturnType<typeof createNativeToolPlan>) =>
+    plan.declarations.map((d) => d.function.name);
+  const bridgeOnly = createNativeToolPlan("openai-responses", [bridge], config);
+  expect(names(bridgeOnly)).toHaveLength(1);
+  expect(names(bridgeOnly)).not.toContain("orchestrate");
+  const initial = createNativeToolPlan(
+    "openai-responses",
+    [bridge, local],
+    config
+  );
+  expect(names(initial)).toContain("orchestrate");
+  const later = createNativeToolPlan("openai-responses", [bridge, local], {
+    ...config,
+    methodDelivery: { notes_lookup: "deferred" },
+  });
+  expect(names(later)).toContain("load_tools");
+  expect(names(later)).not.toContain("orchestrate");
+  later.loadGroup!("notes");
+  expect(names(later)).toEqual(expect.arrayContaining(names(initial)));
+});

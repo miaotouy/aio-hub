@@ -76,6 +76,9 @@ const views = {
   "abilities.tools": sectionView(
     () => import("./sections/ToolCallingSection.vue")
   ),
+  "abilities.delivery": sectionView(
+    () => import("./sections/DeliverySection.vue")
+  ),
   "abilities.execution": sectionView(
     () => import("./sections/ExecutionSection.vue")
   ),
@@ -164,6 +167,7 @@ type SectionInstance = ComponentPublicInstance & {
 const sectionRefs = new Map<AgentEditorSectionId, SectionInstance>();
 const searchQuery = ref("");
 const approvalDialogVisible = ref(false);
+const targetToolId = ref<string>();
 let pendingLocation: AgentEditorLocation | undefined;
 let navigationVersion = 0;
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -194,7 +198,23 @@ async function revealPending() {
   if (!target) return;
   pendingLocation = undefined;
   clearHighlight();
-  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  const pane = target.closest<HTMLElement>(".editor-section-content");
+  target.scrollIntoView({
+    behavior: "smooth",
+    block: pane && target.offsetHeight > pane.clientHeight ? "start" : "center",
+  });
+  if (location.sectionId.startsWith("abilities.")) {
+    const control =
+      target.querySelector<HTMLElement>(":scope > summary") ??
+      target.querySelector<HTMLElement>(
+        'input:checked:not([disabled]), [role="switch"]:not([disabled])'
+      ) ??
+      target.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), button:not([disabled]), [tabindex="0"]'
+      );
+    if (!control) target.tabIndex = -1;
+    (control ?? target).focus({ preventScroll: true });
+  }
   highlightedElement = target;
   target.classList.add("setting-highlight");
   highlightTimer = setTimeout(clearHighlight, 2000);
@@ -204,6 +224,11 @@ async function navigateTo(location: AgentEditorLocation) {
   navigationVersion++;
   clearHighlight();
   activeSection.value = location.sectionId;
+  targetToolId.value =
+    location.sectionId === "abilities.tools" &&
+    location.settingId?.startsWith("tool.")
+      ? location.settingId.slice("tool.".length)
+      : undefined;
   if (location.sectionId === "character.prompts") {
     if (location.settingId === "greetings") promptTab.value = "greetings";
     if (
@@ -215,7 +240,7 @@ async function navigateTo(location: AgentEditorLocation) {
   }
   rememberedSections.set(activeWorkspace.value, location.sectionId);
   visitedSections.value.add(location.sectionId);
-  pendingLocation = location;
+  pendingLocation = targetToolId.value ? undefined : location;
   await nextTick();
   await revealPending();
 }
@@ -447,7 +472,7 @@ defineExpose({
         </div>
       </nav>
       <div class="editor-body">
-        <div class="section-heading">
+        <div v-if="activeWorkspace !== 'abilities'" class="section-heading">
           <span>{{
             agentEditWorkspaces.find((w) => w.id === activeWorkspace)?.label
           }}</span>
@@ -485,11 +510,13 @@ defineExpose({
               v-bind="
                 id === 'interaction.visual'
                   ? { modelValue: modelValue.visualGuideline }
-                  : id === 'character.prompts'
-                    ? { showGreetings: promptTab === 'greetings' }
-                    : id === 'model.generation' || id === 'model.context'
-                      ? { page: id }
-                      : {}
+                  : id === 'abilities.tools'
+                    ? { targetToolId }
+                    : id === 'character.prompts'
+                      ? { showGreetings: promptTab === 'greetings' }
+                      : id === 'model.generation' || id === 'model.context'
+                        ? { page: id }
+                        : {}
               "
               @update:model-value="
                 (value: string | undefined) => {
@@ -681,6 +708,9 @@ defineExpose({
   min-width: 0;
   overflow-y: auto;
   padding: 24px 28px;
+}
+.editor-section-content[data-active-section^="abilities."] {
+  padding: 16px 20px;
 }
 .editor-section-content[hidden] {
   display: none;

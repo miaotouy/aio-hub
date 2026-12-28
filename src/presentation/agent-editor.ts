@@ -10,6 +10,7 @@ export type AgentEditorSectionId =
   | "memory.knowledge"
   | "memory.recall"
   | "abilities.tools"
+  | "abilities.delivery"
   | "abilities.execution"
   | "abilities.skills"
   | "abilities.delegation"

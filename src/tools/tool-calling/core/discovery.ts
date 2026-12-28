@@ -16,6 +16,14 @@ import type { MethodMetadata } from "@/services/types";
 import { toolCatalog } from "@/services/tool-catalog";
 import { backendToolsClient } from "@/services/backend-tools-client";
 import { useToolsStore } from "@/stores/tools";
+import { Terminal, UsersRound } from "lucide-vue-next";
+import { AGENT_ASSET_TOOL } from "@/shared/runtime/agent-assets";
+import { MEDIA_AGENT_TOOL_ID } from "@/shared/runtime/media-generation";
+import {
+  SKILL_AGENT_TOOL_ID,
+  SKILL_MANAGEMENT_TOOL_ID,
+} from "@/shared/runtime/skills";
+import type { ToolConfig } from "@/presentation/tools";
 import { generateVcpUsageInstructions } from "../../../shared/tool-calling/vcp-definitions";
 import type { ToolMacroSelection } from "../../../backend/chat/macro-engine/macros/tools";
 
@@ -28,6 +36,32 @@ function getToolsStoreSafe() {
   } catch {
     return null;
   }
+}
+
+// 调用 ID 与桌面页面路径并非总是同名；只在展示层关联，保留原调用 ID。
+const pagePaths = new Map([
+  [AGENT_ASSET_TOOL, "/asset-manager"],
+  [SKILL_AGENT_TOOL_ID, "/" + SKILL_MANAGEMENT_TOOL_ID],
+  [MEDIA_AGENT_TOOL_ID, "/media-generator"],
+  ["recall-basic", "/recall"],
+  ["knowledge", "/knowledge-base"],
+]);
+
+function toolView(
+  tools: ToolConfig[] | undefined,
+  id: string,
+  factoryId?: string
+) {
+  const path = factoryId?.startsWith("plugin:")
+    ? "/plugin-" + factoryId.slice("plugin:".length)
+    : factoryId === "vcp-bridge"
+      ? "/vcp-connector"
+      : (pagePaths.get(id) ?? "/" + id);
+  const page = tools?.find((entry) => entry.path === path);
+  const icon =
+    page?.icon ??
+    (id === "process" ? Terminal : id === "sub-agent" ? UsersRound : undefined);
+  return { icon, version: page?.version };
 }
 
 type DiscoveredToolMethods = {
@@ -74,14 +108,12 @@ export function createToolDiscoveryService(): {
     return allTools
       .filter((ext) => ext.enabled && ext.hasContext)
       .map((ext) => {
-        const toolConfig = toolsStore?.tools?.find((t: any) =>
-          t.path.includes(ext.id)
-        );
+        const { icon } = toolView(toolsStore?.tools, ext.id, ext.factoryId);
         return {
           id: ext.id,
           name: ext.name || ext.id,
           description: ext.description,
-          icon: toolConfig?.icon,
+          icon,
           hasContext: true,
         };
       });
@@ -108,17 +140,18 @@ export function createToolDiscoveryService(): {
         continue;
       }
 
-      // 尝试从 toolsStore 获取图标
-      const toolConfig = toolsStore?.tools?.find((t: any) =>
-        t.path.includes(tool.id)
+      const { icon, version } = toolView(
+        toolsStore?.tools,
+        tool.id,
+        tool.factoryId
       );
 
       discovered.push({
         toolId: tool.id,
         toolName: tool.name || tool.id,
         toolDescription: tool.description,
-        version: toolConfig?.version,
-        icon: toolConfig?.icon,
+        version,
+        icon,
         factoryId: tool.factoryId,
         settingsFields: tool.settingsFields,
         methods: callableMethods.map((m) => ({

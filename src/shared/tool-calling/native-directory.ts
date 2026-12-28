@@ -208,7 +208,7 @@ export function nativeDirectory(
         agentCallable: true,
         returnType: "object",
         description:
-          "按组、方法名或具体用途加载。已声明的方法可直接调用。" + guide,
+          "按组、方法名或具体用途发现工具。候选项用 methods 确认，调用时使用声明中的函数名。" + guide,
         parameters: [
           { name: "group", type: "string", description: "组名" },
           { name: "groups", type: "string[]", description: "多个组名" },

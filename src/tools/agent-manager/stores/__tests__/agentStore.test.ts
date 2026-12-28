@@ -108,12 +108,10 @@ describe("agentStore migration loading", () => {
     expect(config).toMatchObject({
       enabled: false,
       formatMode: "auto",
-      autoInjectIfMacroMissing: true,
     });
     const legacy = {
       ...config,
       enabled: true,
-      autoInjectIfMacroMissing: false,
     };
     delete legacy.formatMode;
     const copy = store.createAgent(

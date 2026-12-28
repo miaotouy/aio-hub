@@ -362,7 +362,11 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 后台和角色编辑器共用[方法筛选](../../shared/tool-calling/native-parameters.ts)、[原生目录](../../shared/tool-calling/native-directory.ts)和[动作映射](../../shared/tool-calling/native-actions.ts)。方法先按角色、可见范围和原开关筛选，再按 `methodDelivery` 划分。方法元数据 `nativeDirectory` 提供组名、默认投递方式和检索词。沿用 `workspace`、`shell_session`、`tasks`、`workflows` 和 `models`。缺省按需方法少于三个、全部方法缺省按需或角色只允许调用一轮时，直接平铺。显式按需优先于小目录优化。自定义说明默认常驻。VCP 桥接和外部插件使用各自的声明。
 
-[`load_tools`](../../backend/chat/execution/native-directory.ts) 接受 `group`、`groups`、`methods` 和 `query`，中文显示名与方法短名须唯一，也可指定 `工具ID:方法名`。查询示例来自本轮可发现目录。精确标识和具体用途优先，通用动词或弱匹配返回未命中。已常驻的方法提示直接调用，按需方法按目录顺序追加，重选沿用已加载的声明。加载状态随本次生成结束。合并搜索只有一个来源时由当轮绑定补齐来源，已失效的显式来源会报错。按需单独加载的来源保留原方法。编排优先使用已声明的 `search`，同名的独立方法用 `工具ID:方法名`。
+[`load_tools`](../../backend/chat/execution/native-directory.ts) 接受 `group`、`groups`、`methods` 和 `query`。精确组名、唯一方法名、中文显示名、完整标识和明确的用途别称可选中方法。只有部分词语匹配或多个方法并列时，回执列出当前授权内的候选和 `工具ID:方法名`，可再用 `methods` 选择。已声明和新加载的回执都给出本轮原生函数名。按需声明按目录顺序追加，合并动作共用一个函数名，重复选择复用已有声明，加载状态随本次生成结束。
+
+一次选择同时包含明确方法和重名项时，目录先列出可调用的函数，再给出待确认的候选。只有处于当前授权范围内的条目才能参与匹配。显式指定未知方法时，整次选择仍按无效请求处理。
+
+聊天运行时先加入[整理上下文与原文回读](../../shared/tool-calling/chat-runtime.ts)，再划分首轮和按需目录。开启任意一项都会提供常驻方法，可能改变小目录的首轮回退结果。本地文本投递将这两项并入 `{{tool_prompt}}` 和 `{{tools}}`，共用调用格式。按 ID 选择工具时用 `{{tools::chat-runtime}}` 获取已开启的运行时方法。合并搜索只有一个来源时由当轮绑定补齐来源，已失效的显式来源会报错。按需单独加载的来源保留原方法。编排优先使用已声明的 `search`，同名的独立方法用 `工具ID:方法名`。
 
 同次投递且动作齐备时，素材保存、分组、删除与恢复、独立脚本、媒体模型查询和工作流查询按动作映射到原方法。局部授权、单独点名、说明覆盖或参数类型冲突时保留独立声明。历史原生调用按原方法和当前授权重新解析。合并入口拆开后，保留的动作仍可从历史重跑。工作流关键词唯一命中时，列表和参数查询各受理一次，执行工作流另行提交。
 
@@ -392,7 +396,7 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 Agent 可在原生投递时开启「合并搜索」（`toolCallConfig.semanticSearch`）。[搜索投影](../../shared/tool-calling/semantic-search.ts)按已选方法的 `searchBinding` 合并来源，保留自定义说明的独立入口。`search` 的 `query`、`limit` 映射到真实参数，`web`、`library` 只接受对应来源的高级选项。资料库名称通过授权目录解析，歧义和缺失范围在审批前返回错误。实际审批与执行沿用对应的业务方法，模型续轮和历史回放使用原函数、原始参数和调用 ID。详见[完整任务与多模型对照](../../../docs/Plan/semantic-tools-and-vcp-jev.md#跨工具的语义目录合并搜索已实施)。
 
-关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
+开启 AIO 工具调用后，文本投递默认在历史前补齐工具说明和运行环境，空预设也适用。工具说明锚点、有效预设里的工具宏、手写 VCP 定义或请求示例优先。关闭 AIO 工具调用会保留方法勾选，只使用 VCP 自有工具时可以直接关掉开关。经 VCP 的「自动」在没有启用方法时也交给上游。AIO 收起本地工具宏与声明，预设中的上游占位符照常发送。VCP Chat Completions 支持展示及回放服务端转发的托管调用，虚拟渠道要求候选成员均为支持该协议的 VCP 渠道。[VCPToolBox 原生调用说明](https://github.com/lioensky/VCPToolBox/blob/2b84ff3e/docs/NATIVE_FUNCTION_CALLING.md)
 
 VCP 记忆处理使用独立的 `isVcpRequestChannel` 请求路线判断。工具开关与执行归属继续决定工具投递；记忆由 VCP 服务端展开还是由 AIO 调用上下文桥，依据本轮请求经过的渠道确定。实际模型候选还将该判断传给自有 Responses 适配器，保留交错 system 消息位置。配置与实测记录见 [VCP 请求前记忆检索](../vcp-connector/ARCHITECTURE.md#aio-请求前记忆检索)。
 

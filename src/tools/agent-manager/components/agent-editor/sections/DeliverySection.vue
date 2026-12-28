@@ -6,26 +6,18 @@ import { useAgentToolConfig } from "../useAgentToolConfig";
 import { useAgentEditorNavigation } from "../navigation";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
+import { supportsVisualToolPreview } from "@/shared/chat/channel-tool-handling";
 import {
-  resolveChannelToolHandling,
-  supportsVisualToolPreview,
-} from "@/shared/chat/channel-tool-handling";
-import { nativeToolSupport } from "@/shared/chat/native-tool-adapter";
-import {
-  nativeDirectory,
   nativeBatchTools,
   ORCHESTRATE,
 } from "@/shared/tool-calling/native-directory";
-import { createToolPreview, usePreviewSkills } from "../toolPreview";
+import {
+  createNativeDirectoryPreview,
+  nativePreviewSupport,
+  usePreviewSkills,
+} from "../toolPreview";
 import { toolCatalog } from "@/services/tool-catalog";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
-import {
-  hasToolInstructions,
-  hasToolSourceSlot,
-  ownsPresetSource,
-  PRESET_SOURCE_ANCHORS,
-} from "@/shared/chat/anchors";
-import { someEnabledPresetText } from "@/shared/chat/preset-content";
 // 宏示例常量（避免格式化工具添加空格）
 const toolPromptMacro = "{{tool_prompt}}";
 const toolsParamMacro = "{{tools::id}}";
@@ -35,30 +27,6 @@ const { navigateTo } = useAgentEditorNavigation();
 
 const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
   () => editForm.toolCallConfig?.formatMode ?? "text"
-);
-
-const canUseTextToolPrompt = computed(
-  () => selectedToolDeliveryMode.value !== "native"
-);
-
-// 宏检查
-const isToolsMacroMissing = computed(() => {
-  if (!editForm.toolCallConfig?.enabled || !canUseTextToolPrompt.value)
-    return false;
-  return !someEnabledPresetText(
-    editForm.presetMessages ?? [],
-    editForm.presetGroups ?? [],
-    hasToolInstructions
-  );
-});
-const canInjectToolPrompt = computed(
-  () =>
-    !ownsPresetSource(editForm, PRESET_SOURCE_ANCHORS.TOOL) &&
-    !someEnabledPresetText(
-      editForm.presetMessages ?? [],
-      editForm.presetGroups ?? [],
-      (text) => hasToolSourceSlot(text, true)
-    )
 );
 
 const switchToPersonality = () =>
@@ -114,40 +82,19 @@ const orchestrationPreview = computed(() => {
   if (selectedToolDeliveryMode.value === "text") return "仅原生投递";
   if (!c.enabled) return "AIO 工具调用已关闭";
   const profile = profiles.value.find((p) => p.id === editForm.profileId);
-  if (!profile || !profile.models.some((m) => m.id === editForm.modelId))
-    return;
-  const { handling, isVcpTextChannel } = resolveChannelToolHandling(
-    profile,
-    vcp.config.wsUrl
-  );
-  if (
-    !isVcpTextChannel &&
-    (handling.callConsumer !== "aio" ||
-      !["transparent", "none"].includes(handling.upstreamProtocol))
-  )
-    return;
-  const support = nativeToolSupport(
+  const support = nativePreviewSupport(
     profile,
     editForm.modelId,
-    isVcpTextChannel
+    vcp.config.wsUrl
   );
-  if ("warning" in support)
-    return selectedToolDeliveryMode.value === "auto"
-      ? "当前模型无法使用原生编排"
-      : support.warning;
+  if ("warning" in support) return support.warning;
   if (toolCatalog.error.value || !toolCatalog.isReady() || !boundSkills.value)
     return;
-  const catalog = getDiscoveredMethods();
-  const authorize = createToolPreview(
-    catalog,
-    c,
+  const { primary, deferred } = createNativeDirectoryPreview(
+    getDiscoveredMethods(),
+    editForm,
     supportsVisualToolPreview(profile, editForm.modelId, vcp.config.wsUrl),
     boundSkills.value
-  );
-  const { primary, deferred } = nativeDirectory(
-    catalog.map(authorize).filter((t) => t.methods.length),
-    c,
-    editForm.knowledgeAccess
   );
   const includesOrchestration = (available: typeof primary) =>
     nativeBatchTools(available, c).some((tool) =>
@@ -203,6 +150,18 @@ const orchestrationPreview = computed(() => {
       </p>
     </section>
     <section>
+      <h3>对话历史</h3>
+      <div class="option" data-setting-id="delivery.branchHistory">
+        <strong>当前分支原文回读</strong>
+        <el-switch
+          :model-value="config.branchHistory === true"
+          aria-label="当前分支原文回读"
+          @update:model-value="config.branchHistory = $event === true"
+        />
+      </div>
+      <p>AIO 本地文本和原生工具可搜索、读取当前分支中已启用的历史消息原文。</p>
+    </section>
+    <section>
       <header>
         <h3>VCP 文本</h3>
         <el-button link type="primary" @click="switchToPersonality"
@@ -217,45 +176,11 @@ const orchestrationPreview = computed(() => {
         />
         <span>以用户身份发送工具结果</span>
       </div>
-      <div class="option" data-setting-id="delivery.injectToolPrompt">
-        <strong>保底注入</strong>
-        <el-switch
-          v-model="config.autoInjectIfMacroMissing"
-          :disabled="!canInjectToolPrompt"
-          aria-label="保底注入"
-        />
-        <span>{{
-          canInjectToolPrompt
-            ? "缺少工具宏时，在对话历史前补入工具提示"
-            : "预设自行管理工具提示"
-        }}</span>
-      </div>
       <p>
-        在预设中用 <code>{{ toolPromptMacro }}</code> 加入工具说明，或用
+        开启 AIO 工具调用后，文本投递会自动补齐工具说明。可在预设中用
+        <code>{{ toolPromptMacro }}</code> 指定位置，或用
         <code>{{ toolsParamMacro }}</code> 指定工具。
       </p>
-      <el-alert
-        v-if="
-          isToolsMacroMissing &&
-          (!canInjectToolPrompt || !config.autoInjectIfMacroMissing)
-        "
-        class="macro-warning-alert"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="VCP 文本缺少工具调用说明"
-      >
-        <el-button
-          v-if="canInjectToolPrompt"
-          size="small"
-          type="primary"
-          @click="config.autoInjectIfMacroMissing = true"
-          >立即开启保底注入</el-button
-        >
-        <el-button v-else link type="primary" @click="switchToPersonality"
-          >前往编辑提示词</el-button
-        >
-      </el-alert>
     </section>
   </section>
 </template>

@@ -45,7 +45,11 @@ import {
   nativeActionRoutes,
   bindAction,
 } from "../../../shared/tool-calling/native-actions";
-import { COMPACTION_TOOL_ID, COMPACTION_METHOD } from "./agent-compaction";
+import {
+  COMPACTION_TOOL_ID,
+  COMPACTION_METHOD,
+  isBranchHistoryMethod,
+} from "../../../shared/tool-calling/chat-runtime";
 
 type NativeCall = NonNullable<LlmResponse["toolCalls"]>[number];
 type NativeDefinitions = NonNullable<LlmRequestOptions["tools"]>;
@@ -71,7 +75,8 @@ export { resolveNativeToolAdapter } from "../../../shared/chat/native-tool-adapt
 function functionName(toolId: string, method: string): string {
   if (
     toolId === COMPACTION_TOOL_ID &&
-    [COMPACTION_METHOD, LOAD_TOOLS, PATCH, ORCHESTRATE].includes(method)
+    (isBranchHistoryMethod(method) ||
+      [COMPACTION_METHOD, LOAD_TOOLS, PATCH, ORCHESTRATE].includes(method))
   )
     return method;
   const hash = createHash("sha256")
@@ -174,8 +179,8 @@ export function createNativeToolPlan(
       if (route) {
         actionRoutes.set(name, { route, toolName: tool.toolName });
         for (const original of route.methods.values())
-          routedNames.set(original.name, method.name);
-      }
+          routedNames.set(original.name, name);
+      } else routedNames.set(method.name, name);
       if (supportsMethodDelivery(tool, method)) {
         for (const key of new Set([
           method.name,

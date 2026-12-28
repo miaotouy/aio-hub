@@ -53,7 +53,8 @@ const handleClose = () => {
             <span>从聊天配置当前角色</span>
           </div>
           <p class="section-desc">
-            点输入区的扳手，在面板标题栏开关工具调用、选择审批模式或切换「JS 编排」。这些设置直接保存到当前角色。点右上角的齿轮可进入以下设置：
+            点输入区的扳手，在面板标题栏开关工具调用、选择审批模式或切换「JS
+            编排」。这些设置直接保存到当前角色。点右上角的齿轮可进入以下设置：
           </p>
           <div class="macro-info">
             <div class="macro-item">
@@ -63,14 +64,16 @@ const handleClose = () => {
             <div class="macro-item">
               <strong>投递与编排</strong>
               <span>
-                选择投递方式，配置原生函数的 JS 工具编排、合并搜索，或 VCP 文本的角色转换、保底注入。
-                使用原生投递且已加载支持编排的 AIO 方法时，模型可用 JavaScript 串联操作。
+                选择投递方式，配置原生函数的 JS 工具编排、合并搜索，或 VCP
+                文本的角色转换。 使用原生投递且已加载支持编排的 AIO
+                方法时，模型可用 JavaScript 串联操作。
               </span>
             </div>
             <div class="macro-item">
               <strong>审批与限制</strong>
               <span>
-                配置角色的 AI 审批、最大迭代、默认超时和请求间隔。「审批模型（全局）」单独保存各角色共用的模型配置。
+                配置角色的 AI
+                审批、最大迭代、默认超时和请求间隔。「审批模型（全局）」单独保存各角色共用的模型配置。
               </span>
             </div>
           </div>
@@ -87,9 +90,7 @@ const handleClose = () => {
                 <span>启用状态（电源）</span>
               </div>
               <div class="card-body">
-                <p>
-                  控制角色可用的工具和方法。
-                </p>
+                <p>控制角色可用的工具和方法。</p>
                 <ul>
                   <li>
                     <strong>工具级：</strong>
@@ -198,9 +199,10 @@ const handleClose = () => {
               </span>
             </div>
             <div class="macro-item">
-              <strong>保底注入</strong>
+              <strong>自动补齐工具说明</strong>
               <span>
-                使用 VCP 文本且预设缺少工具说明时，开启后会在对话历史前补入工具提示。
+                开启 AIO
+                工具调用后，文本投递会在对话历史前补齐工具说明。预设中的工具说明锚点、工具宏和手写调用示例优先。
               </span>
             </div>
           </div>

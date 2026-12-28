@@ -20,7 +20,29 @@ import { useElementSize } from "@vueuse/core";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
 import { supportsVisualToolPreview } from "@/shared/chat/channel-tool-handling";
-import { usePreviewSkills } from "../toolPreview";
+import {
+  createNativeDirectoryPreview,
+  nativePreviewSupport,
+  usePreviewSkills,
+} from "../toolPreview";
+import { chatRuntimeAvailability } from "../../../utils/compactionAvailability";
+
+import {
+  LOAD_TOOLS,
+  nativeBatchTools,
+  ORCHESTRATE,
+  PATCH,
+} from "@/shared/tool-calling/native-directory";
+import {
+  COMPACTION_METHOD,
+  READ_HISTORY,
+  SEARCH_HISTORY,
+} from "@/shared/tool-calling/chat-runtime";
+import {
+  projectSearch,
+  SEARCH_FUNCTION,
+} from "@/shared/tool-calling/semantic-search";
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import {
   CopyDocument,
   Files,
@@ -113,16 +135,21 @@ function disableUnavailableBinding(id: string) {
 }
 onMounted(refreshCatalog);
 
+const featureSource = "功能联动";
 const searchQuery = ref("");
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 const sourceFilter = ref("全部");
 const sources = computed(() => {
-  const counts = new Map([["全部", filteredTools.value.length]]);
+  const counts = new Map([
+    ["全部", filteredTools.value.length + filteredFeatures.value.length],
+  ]);
   for (const tool of discoveredTools.value) counts.set(toolSource(tool), 0);
   for (const tool of filteredTools.value) {
     const name = toolSource(tool);
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  if (features.value.length)
+    counts.set(featureSource, filteredFeatures.value.length);
   return counts;
 });
 const selectedSource = computed(() =>
@@ -134,6 +161,11 @@ const visibleTools = computed(() =>
     : filteredTools.value.filter(
         (tool) => toolSource(tool) === selectedSource.value
       )
+);
+const visibleFeatures = computed(() =>
+  ["全部", featureSource].includes(selectedSource.value)
+    ? filteredFeatures.value
+    : []
 );
 
 const selectedToolId = ref<string>();
@@ -157,6 +189,166 @@ watch(
 );
 
 const pendingTarget = ref<string>();
+
+const { profiles } = useLlmProfiles();
+const vcp = useVcpStore();
+const currentProfile = computed(() =>
+  profiles.value.find((item) => item.id === editForm.profileId)
+);
+const allowVisualPreview = computed(() =>
+  supportsVisualToolPreview(
+    currentProfile.value,
+    editForm.modelId,
+    vcp.config.wsUrl
+  )
+);
+const boundSkills = usePreviewSkills(
+  () => editForm.toolCallConfig,
+  () => activeSection.value === "abilities.tools",
+  () =>
+    customMessage.warning(
+      "读取技能目录失败，请重新打开「工具与方法」刷新预览。"
+    )
+);
+
+const features = computed(() => {
+  const config = editForm.toolCallConfig;
+  const profile = currentProfile.value;
+  const wsUrl = vcp.config.wsUrl;
+  const rows: {
+    toolId: string;
+    toolName: string;
+    toolDescription: string;
+    functions: string;
+    methods: never[];
+    from: string;
+    action: string;
+    setting: AgentEditorLocation;
+  }[] = [];
+  if (
+    !config.enabled ||
+    !profile ||
+    !boundSkills.value ||
+    toolCatalog.error.value ||
+    !toolCatalog.isReady()
+  )
+    return rows;
+  const { primary, deferred, tools } = createNativeDirectoryPreview(
+    discoveredTools.value,
+    editForm,
+    allowVisualPreview.value,
+    boundSkills.value
+  );
+  if (
+    !chatRuntimeAvailability(editForm, profiles.value, wsUrl, tools.length > 0)
+      .available
+  )
+    return rows;
+
+  function feature(
+    toolId: string,
+    toolName: string,
+    from: string,
+    action: string,
+    setting: AgentEditorLocation,
+    keywords = ""
+  ) {
+    rows.push({
+      toolId,
+      toolName,
+      from,
+      action,
+      setting,
+      methods: [],
+      toolDescription: [featureSource, from, keywords].join(" "),
+      functions:
+        toolId === SEARCH_HISTORY ? toolId + " · " + READ_HISTORY : toolId,
+    });
+  }
+  if (editForm.parameters?.contextCompression?.enabled)
+    feature(COMPACTION_METHOD, "整理上下文", "上下文压缩", "压缩设置", {
+      sectionId: "model.context",
+      settingId: "parameters.contextCompression",
+    });
+  if (config.branchHistory)
+    feature(
+      SEARCH_HISTORY,
+      "当前分支原文回读",
+      "投递与编排 · 对话历史",
+      "回读设置",
+      { sectionId: "abilities.delivery", settingId: "delivery.branchHistory" },
+      READ_HISTORY + " 历史消息 查找原话 聊天记录 会话原文"
+    );
+  if (
+    selectedToolDeliveryMode.value === "text" ||
+    "warning" in nativePreviewSupport(profile, editForm.modelId, wsUrl)
+  )
+    return rows;
+
+  const batch = (available: typeof primary) =>
+    nativeBatchTools(available, config).flatMap((tool) =>
+      tool.methods.map((m) => m.name)
+    );
+  const initial = batch(primary);
+  const all = deferred.size
+    ? batch([...primary, ...Array.from(deferred.values()).flat()])
+    : initial;
+  const availability = (name: string) =>
+    initial.includes(name) ? "首轮可用" : "按需加载后可用";
+  if (all.includes(ORCHESTRATE))
+    feature(
+      ORCHESTRATE,
+      "JS 工具编排",
+      "投递与编排 · " + availability(ORCHESTRATE),
+      "编排设置",
+      {
+        sectionId: "abilities.delivery",
+        settingId: "execution.nativeOrchestration",
+      }
+    );
+  const firstDeferred = deferred.values().next().value?.[0];
+  if (firstDeferred)
+    feature(
+      LOAD_TOOLS,
+      "按需加载",
+      "方法投递 · " + deferred.size + " 个工具组",
+      "查看按需方法",
+      {
+        sectionId: "abilities.tools",
+        settingId: "tool." + firstDeferred.toolId,
+      },
+      "加载工具"
+    );
+  if (all.includes(PATCH))
+    feature(
+      PATCH,
+      "多文件补丁",
+      "局部替换文本 · " + availability(PATCH),
+      "文件操作设置",
+      { sectionId: "abilities.tools", settingId: "tool.aio-file-operator" },
+      "apply_diff"
+    );
+  const { targets } = projectSearch(primary, config, editForm.knowledgeAccess);
+  if (targets.size)
+    feature(
+      SEARCH_FUNCTION,
+      "合并搜索",
+      "搜索来源 · " + [...targets.keys()].join("、"),
+      "合并搜索设置",
+      {
+        sectionId: "abilities.delivery",
+        settingId: "execution.semanticSearch",
+      },
+      "semanticSearch"
+    );
+  return rows;
+});
+const { filteredTools: featureMatches } = useToolSearch(features, searchQuery);
+const filteredFeatures = computed(() => {
+  const matching = new Set(featureMatches.value.map((tool) => tool.toolId));
+  return features.value.filter((feature) => matching.has(feature.toolId));
+});
+
 watch(
   () => props.targetToolId,
   (toolId) => {
@@ -186,20 +378,14 @@ watch(activeToolId, () => {
   if (detailPane.value) detailPane.value.scrollTop = 0;
 });
 
-const { profiles } = useLlmProfiles();
-const vcp = useVcpStore();
-const allowVisualPreview = computed(() =>
-  supportsVisualToolPreview(
-    profiles.value.find((item) => item.id === editForm.profileId),
-    editForm.modelId,
-    vcp.config.wsUrl
-  )
-);
-const boundSkills = usePreviewSkills(
-  () => editForm.toolCallConfig,
-  () => !!activeToolId.value,
-  () => customMessage.warning("读取技能目录失败，请重新展开工具刷新预览。")
-);
+function openFeatureSettings(location: AgentEditorLocation) {
+  if (location.sectionId === "abilities.tools") {
+    searchQuery.value = "";
+    sourceFilter.value = "全部";
+  }
+  navigateTo(location);
+}
+
 const showHelpDialog = ref(false);
 function selectTool(toolId: string) {
   pendingTarget.value = undefined;
@@ -349,9 +535,7 @@ const pasteAllToolSettings = async () => {
                 active-text="默认自动批准"
               />
             </div>
-            <span class="form-hint"
-              >适用于全部来源。已有工具中尚未单独设置的开关也会跟随这里的设置。</span
-            >
+            <span class="form-hint">尚未单独设置的工具会跟随这里的设置。</span>
           </details>
         </div>
 
@@ -381,9 +565,17 @@ const pasteAllToolSettings = async () => {
           </div>
         </div>
 
-        <div class="tool-workspace">
+        <div
+          class="tool-workspace"
+          :class="{
+            'tool-workspace--only-features': selectedSource === featureSource,
+          }"
+        >
           <div ref="list" class="tools-list" aria-label="可用工具">
-            <div v-if="visibleTools.length === 0" class="empty-tools">
+            <div
+              v-if="!visibleTools.length && !visibleFeatures.length"
+              class="empty-tools"
+            >
               <el-empty
                 :image-size="40"
                 :description="
@@ -405,9 +597,32 @@ const pasteAllToolSettings = async () => {
               :detail-target="detailPane"
               @toggle-expand="selectTool(tool.toolId)"
             />
+            <section
+              v-if="visibleFeatures.length"
+              class="tool-features"
+              aria-label="功能联动"
+            >
+              <h3>功能联动</h3>
+              <ul>
+                <li v-for="feature in visibleFeatures" :key="feature.toolId">
+                  <div class="feature-heading">
+                    <strong>{{ feature.toolName }}</strong>
+                    <code>{{ feature.functions }}</code>
+                    <el-button
+                      link
+                      type="primary"
+                      @click="openFeatureSettings(feature.setting)"
+                    >
+                      {{ feature.action }}
+                    </el-button>
+                  </div>
+                  <p>{{ feature.from }}</p>
+                </li>
+              </ul>
+            </section>
           </div>
           <aside
-            v-show="split"
+            v-show="split && selectedSource !== featureSource"
             ref="detailPane"
             class="tool-detail"
             aria-label="工具详情"
@@ -550,6 +765,9 @@ const pasteAllToolSettings = async () => {
   grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
   min-height: 0;
 }
+.agent-section--split .tool-workspace--only-features {
+  grid-template-columns: minmax(0, 1fr);
+}
 .agent-section--split .tools-list,
 .tool-detail {
   min-width: 0;
@@ -587,5 +805,48 @@ const pasteAllToolSettings = async () => {
   padding: 32px;
   display: flex;
   justify-content: center;
+}
+.tool-features h3 {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--card-bg);
+  border-bottom: var(--border-width) solid var(--border-color);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tools-list:has(.tool-item-wrapper) .tool-features {
+  border-top: var(--border-width) solid var(--border-color);
+}
+.tool-features ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tool-features li {
+  padding: 8px 12px;
+  border-bottom: var(--border-width) solid var(--border-color);
+}
+.feature-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+.feature-heading .el-button {
+  margin-left: auto;
+}
+.tool-features code {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--text-color-secondary);
+  background: transparent;
+  padding: 0;
+}
+.tool-features p {
+  margin: 4px 0 0;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

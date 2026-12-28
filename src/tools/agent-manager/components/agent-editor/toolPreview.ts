@@ -3,7 +3,11 @@
 import { computed, ref, watch } from "vue";
 import { invokeSkill } from "@/services/backend-skills-client";
 import { skillBinding } from "@/shared/skills/agent-access";
-import type { ToolCallConfig } from "@/shared/agents/types";
+import type { ChatAgent, ToolCallConfig } from "@/shared/agents/types";
+import { resolveChannelToolHandling } from "@/shared/chat/channel-tool-handling";
+import { nativeToolSupport } from "@/shared/chat/native-tool-adapter";
+import { chatRuntimeTools } from "@/shared/tool-calling/chat-runtime";
+import { nativeDirectory } from "@/shared/tool-calling/native-directory";
 import {
   SKILL_AGENT_TOOL_ID,
   type SkillCatalogEntry,
@@ -15,6 +19,51 @@ import {
 import { applyToolMethodOverride } from "@/shared/tool-calling/native-declarations";
 import { visibleToolMethods } from "@/shared/tool-calling/native-parameters";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
+import type { LlmProfile } from "@/types/llm-profiles";
+
+export function createNativeDirectoryPreview(
+  catalog: ToolDefinitionInput[],
+  agent: Pick<ChatAgent, "toolCallConfig" | "parameters" | "knowledgeAccess">,
+  allowVisualPreview?: boolean,
+  boundSkills?: SkillCatalogEntry[]
+) {
+  const config = agent.toolCallConfig;
+  const authorize = createToolPreview(
+    catalog,
+    config,
+    allowVisualPreview,
+    boundSkills
+  );
+  const tools = catalog.map(authorize).filter((tool) => tool.methods.length);
+  const runtime = chatRuntimeTools(
+    config,
+    agent.parameters?.contextCompression?.enabled === true
+  );
+  return {
+    ...nativeDirectory([...tools, ...runtime], config, agent.knowledgeAccess),
+    tools,
+  };
+}
+
+export function nativePreviewSupport(
+  profile: LlmProfile | undefined,
+  modelId: string,
+  vcpWsUrl?: string
+) {
+  if (!profile?.models.some((model) => model.id === modelId))
+    return { warning: "请先选择可用的对话渠道与模型。" } as const;
+  const { handling, isVcpTextChannel } = resolveChannelToolHandling(
+    profile,
+    vcpWsUrl
+  );
+  if (
+    !isVcpTextChannel &&
+    (handling.callConsumer !== "aio" ||
+      !["transparent", "none"].includes(handling.upstreamProtocol))
+  )
+    return { warning: "请在模型渠道选择由 AIO 执行工具的通道。" } as const;
+  return nativeToolSupport(profile, modelId, isVcpTextChannel);
+}
 
 /** 工具详情与投递页预览共用角色草稿，按方法权限和可见范围筛选。 */
 export function createToolPreview(

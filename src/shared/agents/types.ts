@@ -162,6 +162,8 @@ export interface ToolCallConfig {
   semanticSearch?: boolean;
   /** Allow isolated scripts to coordinate already delivered native functions. */
   nativeOrchestration?: boolean;
+  /** Let the model quote earlier messages on the current generation branch. */
+  branchHistory?: boolean;
   enabled: boolean;
   skillAccess?: import("../skills/agent-access").AgentSkillAccess;
   /**
@@ -200,11 +202,6 @@ export interface ToolCallConfig {
    * key: toolId, value: 该工具的配置对象
    */
   toolSettings?: Record<string, any>;
-  /**
-   * 宏缺失时是否允许自动注入到历史记录之前
-   * 开启后，如果预设消息中未找到 {{tools}} 宏，系统会自动将工具定义注入到 chat_history 锚点之前
-   */
-  autoInjectIfMacroMissing?: boolean;
   /**
    * 工具或方法的描述覆盖
    * key: toolId 或 toolId:methodName
@@ -325,7 +322,6 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   protocol: "vcp",
   convertToolRoleToUser: true,
   toolSettings: {},
-  autoInjectIfMacroMissing: false,
   overrides: {},
   rateLimitEnabled: false,
   rateLimitInterval: 0,
@@ -346,7 +342,6 @@ export function createNewAgentToolConfig(): ToolCallConfig {
       comfyui_publish_workflow: "deferred",
     },
     formatMode: "auto",
-    autoInjectIfMacroMissing: true,
   };
 }
 

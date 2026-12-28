@@ -902,6 +902,7 @@ export class ChatSingleNodeRuntime {
               ),
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
+            observeHistory: owner.observeHistory,
             isSilent: () => owner.snapshot.isSilent === true,
             ...tools,
             compactContext: (throughNodeId, summary, callerSignal) =>

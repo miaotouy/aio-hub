@@ -30,6 +30,8 @@ export interface OrchestrateParams {
   assistantNode: ChatMessageNode;
   /** 到用户消息的完整路径 */
   pathToUserNode: ChatMessageNode[];
+  /** First input in a batch of queued messages accepted as one turn. */
+  firstInputNodeId?: string;
   isContinuation?: boolean;
   /** Agent 配置 */
   agentConfig: {

@@ -131,10 +131,10 @@ const shortcuts = [
     keywords: ["VCP", "convertRole"],
   },
   {
-    label: "保底注入",
+    label: "当前分支原文回读",
     sectionId: "abilities.delivery",
-    settingId: "delivery.injectToolPrompt",
-    keywords: ["VCP", "工具提示", "injectToolPrompt"],
+    settingId: "delivery.branchHistory",
+    keywords: ["历史", "聊天记录", "search_sessions", "read_session"],
   },
   {
     label: "AI 审批",

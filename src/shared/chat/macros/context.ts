@@ -18,6 +18,7 @@
  */
 
 import { getMessageText } from "../content";
+import type { ToolDefinitionInput } from "../../tool-calling/protocol";
 import type { ChatAgent } from "../../agents/types";
 import type { ChatMessageNode } from "../types/message";
 import type { ChatSessionIndex, ChatSessionDetail } from "../session";
@@ -29,6 +30,8 @@ import type { UserProfile } from "../../user-profiles/types";
  */
 export interface MacroContext {
   suppressTools?: "definitions" | "all";
+  /** 本地文本投递时，随工具宏展开的聊天运行时方法。 */
+  chatRuntimeTools?: ToolDefinitionInput[];
   /** Optional execution-owner cancellation. */
   signal?: AbortSignal;
 

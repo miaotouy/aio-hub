@@ -2540,7 +2540,6 @@ it("counts native tool declarations in full and lightweight previews and preserv
   await saveAgent({
     ...nativeConfig,
     formatMode: "text",
-    autoInjectIfMacroMissing: true,
   });
   const text = await preview();
   expect(text.statistics.nativeToolTokenCount).toBeUndefined();
@@ -2554,7 +2553,7 @@ it("counts native tool declarations in full and lightweight previews and preserv
   );
 });
 
-it("offers prompt injection only for local text tools missing their instructions", async () => {
+it("delivers text tools once by default and honors the active preset and delivery mode", async () => {
   const { agents, registry } = runtime.backend!;
   await registry.register({
     id: "guide",
@@ -2571,12 +2570,18 @@ it("offers prompt injection only for local text tools missing their instructions
       },
     ],
   });
+  const presets = (await agents.get("agent"))!.presetMessages!;
   const check = async (
     patch: Partial<typeof DEFAULT_TOOL_CALL_CONFIG>,
     text = "Use guide.read"
   ) => {
     const agent = (await agents.get("agent"))!;
-    agent.presetMessages![0].content = textMessageParts(text);
+    agent.presetMessages = text
+      ? [
+          { ...presets[0], content: textMessageParts(text) },
+          ...presets.slice(1),
+        ]
+      : [];
     agent.toolCallConfig = {
       ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
       enabled: true,
@@ -2588,36 +2593,49 @@ it("offers prompt injection only for local text tools missing their instructions
       expectedRevision: agent.repositoryRevision!,
       agent,
     });
-    return preview({ purpose: "statistics" });
+    return preview();
   };
-  expect((await check({})).statistics.missingToolPrompt).toBe(true);
+  const body = (result: ContextPreviewData) =>
+    JSON.stringify(result.finalMessages.map((message) => message.content));
   const auto = { formatMode: "auto" as const };
-  expect((await check(auto)).statistics.missingToolPrompt).toBe(true);
-  const repaired = await check({ ...auto, autoInjectIfMacroMissing: true });
-  expect(repaired.statistics.missingToolPrompt).toBeFalsy();
-  expect(JSON.stringify(repaired.finalMessages)).toContain(
+  const guide = "tool_name:「始」guide「末」";
+  const legacy = { ...auto, autoInjectIfMacroMissing: false };
+  for (const result of [await check({}, ""), await check(legacy)]) {
+    expect(body(result).match(/tool_name:「始」guide「末」/g)).toHaveLength(1);
+    expect(body(result).indexOf(guide)).toBeLessThan(
+      body(result).indexOf("Saved history")
+    );
+  }
+  const withHistory = { branchHistory: true };
+  const placed = body(await check(withHistory, "BEGIN {{tool_prompt}} END"));
+  expect(placed.match(/tool_name:「始」guide「末」/g)).toHaveLength(1);
+  expect(placed).toMatch(/BEGIN .*guide.*search_sessions.*read_session.*END/);
+  expect(placed.match(/## 工具调用格式/g)).toHaveLength(1);
+  const scoped = body(await check(withHistory, "{{tools::guide}}"));
+  expect(scoped).toContain(guide);
+  expect(scoped).not.toContain("search_sessions");
+  const runtimeOnly = body(await check(withHistory, "{{tools::chat-runtime}}"));
+  expect(runtimeOnly).toContain("search_sessions");
+  expect(runtimeOnly).not.toContain(guide);
+  const example =
+    "<<<[TOOL_REQUEST]>>>\n" +
+    guide +
+    "\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>";
+  expect(body(await check({}, example))).not.toContain(
     "<<<[TOOL_DEFINITION]>>>"
   );
+  expect(body(await check({ toolToggles: {} }))).not.toContain(
+    "<<<[TOOL_REQUEST]>>>"
+  );
   expect(
-    (await check({}, "{{tool_prompt}}")).statistics.missingToolPrompt
-  ).toBeFalsy();
-  expect(
-    (
-      await check(
-        {},
-        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」guide「末」\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>"
-      )
-    ).statistics.missingToolPrompt
-  ).toBeFalsy();
-  expect(
-    (await check({ toolToggles: {} })).statistics.missingToolPrompt
-  ).toBeFalsy();
+    body(await check({ enabled: false }, "{{tools::guide}}"))
+  ).not.toContain(guide);
   const config = await runtime.configuration!.load();
   config.profiles[0].models[0].capabilities = { toolUse: true };
   await runtime.configuration!.save(config.profiles, config.revision);
   const native = await check(auto);
   expect(native.statistics.nativeToolTokenCount).toBeGreaterThan(0);
-  expect(native.statistics.missingToolPrompt).toBeFalsy();
+  expect(body(native)).not.toContain(guide);
 });
 
 it("reports unavailable tool references in active presets", async () => {
@@ -2679,10 +2697,7 @@ it("reports unavailable tool references in active presets", async () => {
     },
     history,
   ];
-  const save = async (
-    formatMode: "native" | "text",
-    autoInjectIfMacroMissing: boolean
-  ) => {
+  const save = async (formatMode: "native" | "text") => {
     const saved = (await agents.get("agent"))!;
     await agents.save({
       operationId: crypto.randomUUID(),
@@ -2690,11 +2705,11 @@ it("reports unavailable tool references in active presets", async () => {
       agent: {
         ...saved,
         presetMessages: presets,
-        toolCallConfig: { ...toolConfig, formatMode, autoInjectIfMacroMissing },
+        toolCallConfig: { ...toolConfig, formatMode },
       },
     });
   };
-  await save("native", false);
+  await save("native");
   const native = await preview();
   expect(native.presetToolWarnings).toEqual([
     expect.objectContaining({
@@ -2712,13 +2727,16 @@ it("reports unavailable tool references in active presets", async () => {
     native.statistics
   );
 
-  await save("text", true);
+  await save("text");
   const text = await preview();
   expect(text.presetToolWarnings?.map(({ reference }) => reference)).toEqual([
     "vcp:DailyNote.update",
   ]);
 
-  await save("text", false);
+  presets[0].content = textMessageParts(
+    "使用 vcp:DailyNote.create。{{tools::vcp:LightMemo}}"
+  );
+  await save("text");
   const withoutDefinitions = await preview();
   expect(withoutDefinitions.presetToolWarnings).toEqual(
     expect.arrayContaining([

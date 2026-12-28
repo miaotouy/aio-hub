@@ -201,7 +201,8 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "toolCalling",
         label: "AIO 工具调用",
-        keywords: "tool calling agent 工具 调用 方法 展示方式 覆盖",
+        keywords:
+          "tool calling agent 工具 调用 方法 展示方式 覆盖 工具宏 保底注入 tool_prompt",
       },
     ],
   },
@@ -226,14 +227,15 @@ export const agentEditSections: AgentEditSection[] = [
           "JS编排 JS 编排 JavaScript QuickJS 编排 orchestrate nativeOrchestration",
       },
       {
+        id: "delivery.branchHistory",
+        label: "当前分支原文回读",
+        keywords:
+          "branchHistory search_sessions read_session 会话 历史 聊天记录 原文 回读",
+      },
+      {
         id: "delivery.convertRole",
         label: "角色转换",
         keywords: "VCP 文本 convertToolRoleToUser 工具结果 用户",
-      },
-      {
-        id: "delivery.injectToolPrompt",
-        label: "保底注入",
-        keywords: "VCP 文本 autoInjectIfMacroMissing 工具宏 提示词 tool_prompt",
       },
     ],
   },

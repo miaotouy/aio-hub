@@ -275,7 +275,6 @@ describe("conditional preset messages and source anchors", () => {
       };
       ctx.agentConfig.toolCallConfig = {
         enabled: true,
-        autoInjectIfMacroMissing: true,
       } as NonNullable<PipelineContext["agentConfig"]["toolCallConfig"]>;
       await injectionAssembler.execute(ctx);
       return ctx.messages;
@@ -591,7 +590,6 @@ describe("automatic cache-friendly context", () => {
     ctx.agentConfig.parameters = { contextCacheOptimization: { enabled } };
     ctx.agentConfig.toolCallConfig = {
       enabled: true,
-      autoInjectIfMacroMissing: true,
     } as any;
     return ctx;
   }
@@ -600,6 +598,33 @@ describe("automatic cache-friendly context", () => {
     content: "query",
     sourceType: "session_history" as const,
     sourceId: "u",
+  });
+  it("uses only active instructions when a preset group takes over tool delivery", async () => {
+    const run = async (enabled: boolean) => {
+      const ctx = automatic([user()], false);
+      ctx.agentConfig.presetGroups = [
+        { id: "g", name: "Tools", selectionMode: "checkbox", enabled },
+      ];
+      ctx.agentConfig.presetMessages = [
+        {
+          ...preset("manual"),
+          groupId: "g",
+          content: textMessageParts(
+            "<<<[TOOL_DEFINITION]>>>custom<<<[END_TOOL_DEFINITION]>>>"
+          ),
+        },
+      ];
+      await injectionAssembler.execute(ctx);
+      return ctx.messages.map((message) => message.content);
+    };
+    expect(await run(true)).toEqual([
+      "<<<[TOOL_DEFINITION]>>>custom<<<[END_TOOL_DEFINITION]>>>",
+      "query",
+    ]);
+    expect(await run(false)).toEqual([
+      "definitions\nusage\nenvironment",
+      "query",
+    ]);
   });
   it("keeps legacy automatic macro output when disabled", async () => {
     const ctx = automatic([user()], false);
@@ -814,7 +839,7 @@ it("compiles the selected template before macro detection and retains host sourc
         },
         { id: "anchor", type: "chat_history", content: "", role: "system" },
       ],
-      toolCallConfig: { enabled: true, autoInjectIfMacroMissing: true },
+      toolCallConfig: { enabled: true },
     },
     sharedData: new Map([["anchorDefinitions", []]]),
     logs: [],

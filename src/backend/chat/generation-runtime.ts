@@ -513,6 +513,7 @@ export class ChatGenerationRuntime {
         session: owner.session,
         assistantNode: assistant,
         pathToUserNode: path,
+        firstInputNodeId: owner.snapshot.inputNodeIds?.[0],
         toolReplySource: replySource,
         isContinuation: command.mode === "continue",
         isReparse: command.mode === "reparse",

@@ -279,11 +279,15 @@ it("keeps deferred methods in their loading group until the directory sends them
     })),
   };
   const form = reactive({
+    parameters: { contextCompression: { enabled: false } },
     toolCallConfig: {
       ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
       enabled: true,
       toolToggles: { [tool.toolId]: true },
-      methodToggles: { "aio-file-operator_get_media_path": true },
+      methodToggles: {
+        "aio-file-operator_get_media_path": true,
+        "aio-file-operator_inspect": true,
+      },
     },
   });
   const wrapper = mount(ToolCallingItem, {
@@ -308,6 +312,15 @@ it("keeps deferred methods in their loading group until the directory sends them
         ?.map((source) => source.registeredMethodName)
     ).toEqual(deferredNames);
 
+    form.toolCallConfig.methodToggles["aio-file-operator_inspect"] = false;
+    await vi.waitFor(() => expect(firstNames()).toHaveLength(3));
+    expect(firstNames()).not.toContain("load_tools");
+
+    form.parameters.contextCompression.enabled = true;
+    await vi.waitFor(() => expect(firstNames()).toEqual(["load_tools"]));
+    expect(previews()).toHaveLength(2);
+
+    form.toolCallConfig.methodToggles["aio-file-operator_inspect"] = true;
     form.toolCallConfig.maxIterations = 1;
     await vi.waitFor(() => expect(firstNames()).toHaveLength(4));
     expect(firstNames()).not.toContain("load_tools");

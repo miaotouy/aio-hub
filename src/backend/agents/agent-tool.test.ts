@@ -195,7 +195,6 @@ it("creates a saved usable character with caller model, system preset and greeti
   expect(saved.toolCallConfig).toMatchObject({
     enabled: false,
     formatMode: "auto",
-    autoInjectIfMacroMissing: true,
   });
 });
 

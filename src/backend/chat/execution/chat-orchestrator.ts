@@ -42,6 +42,9 @@ import type { LlmToolCall } from "@aiohub/llm-core";
 import type { LlmResponse } from "../../../llm-apis/types";
 import { hasResponseMedia } from "./empty-response-diagnostics";
 import { isLoadRequest, loadCallResult } from "./native-directory";
+import { isBranchHistoryMethod } from "../../../shared/tool-calling/chat-runtime";
+import { isUserIntentNode } from "../../../shared/chat/user-intent";
+import { branchHistoryResult } from "./branch-history";
 import { nativeToolReplay } from "./native-tools";
 import { isNativeBatch, runNativeBatch } from "./native-batch";
 import { createToolTextBudget } from "../../../shared/chat/request-budget";
@@ -76,6 +79,7 @@ export interface ChatOrchestrationPorts {
   publishReplyOutput?(nodeId: string): Promise<void>;
   claimToolHandoff?(): Promise<boolean>;
   readToolConfig?(): Promise<ToolCallConfig | undefined>;
+  observeHistory?(observer?: (session: ChatSessionDetail) => void): void;
   isSilent?(): boolean;
   executeSingleNode(
     params: SingleNodeExecuteParams
@@ -210,6 +214,15 @@ export async function runChatOrchestration(
 
   let currentAssistantNode = assistantNode;
   let currentPathToUserNode = [...pathToUserNode];
+  // Keep the original turn boundary even after tool replies or a new checkpoint.
+  const historyBoundary = toolPlan?.branchHistory
+    ? (params.firstInputNodeId ??
+      [...pathToUserNode].reverse().find(isUserIntentNode)?.id ??
+      assistantNode.id)
+    : undefined;
+  const isHistoryRequest = (request: ParsedToolRequest) =>
+    request.toolId === "chat-runtime" &&
+    isBranchHistoryMethod(request.methodName);
   let iterationCount = 0;
   // Upstream batches can complete inside a request or a recovery attempt.
   let completedToolRounds = 0;
@@ -828,6 +841,15 @@ export async function runChatOrchestration(
               requestToolConfig.protocol || "vcp"
             ));
 
+        // The tool checkpoint already merges concurrent edits. Keep its read
+        // view through any approvals without replacing the generation draft.
+        let history = session;
+        const readingHistory =
+          historyBoundary && preParsedRequests.some(isHistoryRequest);
+        if (readingHistory)
+          ports.observeHistory?.((committed) => {
+            history = committed;
+          });
         if (preParsedRequests.length > 0) {
           await ensureNodesCreated(preParsedRequests);
         }
@@ -836,6 +858,7 @@ export async function runChatOrchestration(
         const controlRequests = preParsedRequests.filter(
           (request) =>
             (toolPlan?.compaction && isCompactionRequest(request)) ||
+            isHistoryRequest(request) ||
             (nativePlan?.loadGroup && isLoadRequest(request)) ||
             (nativePlan && isNativeBatch(request))
         );
@@ -934,13 +957,42 @@ export async function runChatOrchestration(
             childSignal
           ).finally(() => statusCheckpoints.flush());
         const businessCycle = await execute(
-          toolPlan?.compaction || nativePlan
+          controlRequests.length || nativePlan
             ? businessRequests
             : responseContent
         );
         const controlResults: ToolCallCycleResult["executionResults"] = [];
         for (const request of controlRequests) {
-          if (nativePlan && isNativeBatch(request)) {
+          if (isHistoryRequest(request)) {
+            const current = await readToolConfig();
+            const path =
+              historyBoundary &&
+              current.enabled &&
+              current.branchHistory === true
+                ? ports.getNodePath(history, currentAssistantNode.id)
+                : [];
+            const end = path.findIndex((node) => node.id === historyBoundary);
+            controlResults.push(
+              end < 0 ||
+                path[0]?.id !== history.rootNodeId ||
+                history.rootNodeId !== session.rootNodeId ||
+                request.validation?.isValid === false
+                ? {
+                    requestId: request.requestId,
+                    toolName: request.toolName,
+                    status: "error",
+                    result:
+                      request.validation?.reason ??
+                      "当前分支原文不可用，请检查角色授权与消息路径。",
+                    durationMs: 0,
+                  }
+                : branchHistoryResult(
+                    request,
+                    path.slice(1, end),
+                    executionAgent.llmThinkRules?.map((rule) => rule.tagName)
+                  )
+            );
+          } else if (nativePlan && isNativeBatch(request)) {
             controlResults.push(
               await runNativeBatch(
                 request,
@@ -961,6 +1013,7 @@ export async function runChatOrchestration(
             );
           }
         }
+        if (readingHistory) ports.observeHistory?.();
         const cycleResult: ToolCallCycleResult = controlRequests.length
           ? {
               hasToolRequests: true,
@@ -1264,6 +1317,7 @@ export async function runChatOrchestration(
     };
   } finally {
     // 5. 清理状态
+    if (historyBoundary) ports.observeHistory?.();
     for (const nodeId of trackedNodeIds) {
       abortControllers.delete(nodeId);
       generatingNodes.delete(nodeId);

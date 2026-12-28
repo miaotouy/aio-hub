@@ -639,7 +639,6 @@ export async function convertVcpChatScanItemsToImportBundle(
         enabled: true,
         protocol: "vcp",
         convertToolRoleToUser: true,
-        autoInjectIfMacroMissing: false,
       },
     } as ExportableAgent;
 

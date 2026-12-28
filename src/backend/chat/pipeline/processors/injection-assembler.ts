@@ -1,7 +1,6 @@
 import { getAgentPresetSource } from "../../../../shared/agents/module-contributions";
 import { presetSourceTemplateError } from "../../../../shared/chat/anchors";
-import { COMPACTION_TOOL } from "../../execution/agent-compaction";
-import { VcpToolCallingProtocol } from "../../../../shared/tool-calling/vcp-protocol-core";
+import { chatRuntimeTools } from "../../../../shared/tool-calling/chat-runtime";
 import {
   matchesPresetToolCondition,
   presetToolConditions,
@@ -47,7 +46,6 @@ import type { InjectionMessage } from "../../../../shared/chat/context";
 import type { ContextAnchorDefinition as AnchorDefinition } from "../../../../shared/chat/anchors";
 import {
   hasToolInstructions,
-  hasToolSourceSlot,
   isChatHistoryDisabled,
   isPresetSourceAnchor,
   ownsPresetSource,
@@ -489,29 +487,21 @@ export function createInjectionAssembler({
         suppressTools !== "all" &&
         !ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.TOOL)
       ) {
-        const hasToolMacros = activePresetMessages.some(
-          (msg: ChatMessageNode) => hasToolSourceSlot(getMessageText(msg), true)
+        const hasToolPrompt = activePresetMessages.some((msg) =>
+          hasToolInstructions(getMessageText(msg))
         );
-
-        if (
-          !hasToolMacros &&
-          !toolCallConfig.autoInjectIfMacroMissing &&
-          context.toolDelivery?.transport === "local_text" &&
-          context.toolMethods?.some((tool) => tool.methods.length) &&
-          !activePresetMessages.some((msg) =>
-            hasToolInstructions(getMessageText(msg))
-          )
-        ) {
-          context.sharedData.set("missingToolPrompt", true);
-        }
-        if (!hasToolMacros && toolCallConfig.autoInjectIfMacroMissing) {
-          // 创建保底宏消息，包含定义、用法说明和运行时上下文
-          const autoMacroMsg: any = {
+        if (!hasToolPrompt) {
+          const autoMacroMsg: ChatMessageNode = {
             id: runtimePlacement ? "auto-tool-static" : "auto-tool-macro",
             role: "system",
-            content: runtimePlacement
-              ? "{{tool_prompt}}"
-              : "{{tool_prompt}}\n{{tool_context}}",
+            parentId: null,
+            childrenIds: [],
+            status: "complete",
+            content: textMessageParts(
+              runtimePlacement
+                ? "{{tool_prompt}}"
+                : "{{tool_prompt}}\n{{tool_context}}"
+            ),
             isEnabled: true,
             injectionStrategy: {
               type: "anchor",
@@ -567,7 +557,11 @@ export function createInjectionAssembler({
         activePresetMessages.length === 0 &&
         worldbookInHistory.length === 0
       ) {
-        recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
+        recordPresetToolWarnings(
+          context,
+          presetReferences,
+          getKnownToolMethods
+        );
         ensureRuntimeInstructions(context);
         context.logs.push({
           processorId: "primary:injection-assembler",
@@ -594,6 +588,12 @@ export function createInjectionAssembler({
         providerType: profileInfo?.type || modelInfo?.provider,
         suppressTools,
       });
+      if (context.toolDelivery?.transport === "local_text") {
+        macroContext.chatRuntimeTools = chatRuntimeTools(
+          toolCallConfig,
+          agentConfig.parameters?.contextCompression?.enabled === true
+        );
+      }
       macroContext.assetList = {};
       const timeWindow =
         agentConfig.parameters?.contextCacheOptimization?.timeWindowMinutes;
@@ -1106,22 +1106,6 @@ export function createInjectionAssembler({
             _summaryTransient: true,
             _preserveMessageBoundary: true,
           });
-      }
-      if (
-        context.toolDelivery?.transport === "local_text" &&
-        context.agentConfig.parameters?.contextCompression?.enabled
-      ) {
-        context.messages.unshift({
-          role: "system",
-          content:
-            new VcpToolCallingProtocol(logger).generateToolDefinitions([
-              COMPACTION_TOOL,
-            ]) +
-            "\n" +
-            new VcpToolCallingProtocol(logger).generateUsageInstructions(),
-          sourceType: "anchor_injection",
-          sourceId: "context-compaction-tool",
-        });
       }
       recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
       ensureRuntimeInstructions(context);

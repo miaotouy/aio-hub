@@ -203,7 +203,17 @@ export function getAssetMediaPath(ports: AssetMediaPorts): ToolMethod {
     kind: "query",
     metadata: {
       name: GET_ASSET_MEDIA_PATH,
-      nativeDirectory: { group: "workspace", delivery: "deferred" },
+      nativeDirectory: {
+        group: "workspace",
+        delivery: "deferred",
+        keywords: [
+          "媒体文件路径",
+          "图片路径",
+          "图存在哪",
+          "图片保存位置",
+          "附件路径",
+        ],
+      },
       displayName: "查询媒体文件路径",
       description:
         "返回当前聊天媒体在 AIO 主机上的绝对路径。编辑前先复制副本。",

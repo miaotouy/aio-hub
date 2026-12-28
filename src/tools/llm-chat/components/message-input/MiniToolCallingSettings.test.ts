@@ -176,7 +176,7 @@ it("navigates from the toolbar and setting searches to the matching editor locat
       ["工具投递", "abilities.delivery", "toolDeliveryMode"],
       ["合并搜索", "abilities.delivery", "execution.semanticSearch"],
       ["角色转换", "abilities.delivery", "delivery.convertRole"],
-      ["保底注入", "abilities.delivery", "delivery.injectToolPrompt"],
+      ["原文回读", "abilities.delivery", "delivery.branchHistory"],
       ["AI 审批", "abilities.execution", "decisionArbitration"],
     ]) {
       await search.setValue(query);

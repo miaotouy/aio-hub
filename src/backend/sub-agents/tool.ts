@@ -87,7 +87,16 @@ export function createSubAgentTool(owner: () => SubAgentRuntime): ToolService {
       {
         metadata: {
           name: "get_task_status",
-          nativeDirectory: { group: "tasks", delivery: "deferred" },
+          nativeDirectory: {
+            group: "tasks",
+            delivery: "deferred",
+            keywords: [
+              "子任务进度",
+              "子智能体进度",
+              "子智能体干完",
+              "子任务完成",
+            ],
+          },
           displayName: "查询子任务状态",
           agentCallable: true,
           parameters: [

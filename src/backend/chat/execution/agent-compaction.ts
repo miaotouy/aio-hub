@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type { ToolDefinitionInput } from "../../../shared/tool-calling/protocol";
+import {
+  COMPACTION_TOOL_ID,
+  COMPACTION_METHOD,
+} from "../../../shared/tool-calling/chat-runtime";
 import type {
   ParsedToolRequest,
   ToolExecutionResult,
@@ -8,31 +11,6 @@ import type {
 import type { PipelineContext } from "../../../shared/chat/pipeline/types";
 import type { LlmMessage } from "../../../llm-apis/types";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
-
-export const COMPACTION_TOOL_ID = "chat-runtime";
-export const COMPACTION_METHOD = "context_compact";
-export const COMPACTION_TOOL: ToolDefinitionInput = {
-  toolId: COMPACTION_TOOL_ID,
-  toolName: "聊天运行时",
-  methods: [
-    {
-      name: COMPACTION_METHOD,
-      displayName: "整理上下文",
-      agentCallable: true,
-      description:
-        "在阶段完成或历史冗长时主动提交交接，整理上下文后自动继续当前任务。必须独占本批调用。handoff 是直接保存的完整交接：保留用户目标、最新修正、范围约束、已完成工作、关键决定、当前进度、下一步、待解决问题及文件和资源引用。工具执行后较早历史由交接替代，请写足继续工作所需的信息。",
-      parameters: [
-        {
-          name: "handoff",
-          type: "string",
-          required: true,
-          description: "完整任务交接正文",
-        },
-      ],
-      returnType: "object",
-    },
-  ],
-};
 
 export function isCompactionRequest(request: ParsedToolRequest) {
   return (

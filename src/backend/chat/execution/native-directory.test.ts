@@ -1,23 +1,22 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { getAssetMediaPath } from "../../file-operator/inspect-media";
+import { createMediaAgentTool } from "../../media-generation/tool";
+import { createSubAgentTool } from "../../sub-agents/tool";
 import { DEFAULT_TOOL_CALL_CONFIG } from "../../../shared/agents/types";
 import { backendFileOperatorMethods } from "../../../shared/tools/file-operator-methods";
 import { createNativeToolPlan } from "./native-tools";
 import { loadCallResult } from "./native-directory";
+import { chatRuntimeTools } from "../../../shared/tool-calling/chat-runtime";
 
 const files = {
   toolId: "aio-file-operator",
   toolName: "文件交互工具",
   methods: [
     ...backendFileOperatorMethods,
-    {
-      name: "get_media_path",
-      nativeDirectory: { group: "workspace", delivery: "deferred" as const },
-      parameters: [],
-      agentCallable: true,
-      returnType: "object",
-    },
+    getAssetMediaPath({ getAsset: vi.fn(), resolveAssetPath: vi.fn() })
+      .metadata,
   ],
 };
 const call = (name: string, args: object) => ({
@@ -129,8 +128,8 @@ it("loads the displayed names, keywords and groups once in catalog order, respec
     plan.loadGroup!({ methods: ["创建素材分组", "已停用"] })
   ).toBeUndefined();
   expect(plan.declarations).toEqual(first);
-  expect(plan.loadGroup!({ methods: ["创建素材分组"] })).toEqual([
-    "agent-assets:create_asset_group",
+  expect(plan.loadGroup!({ methods: ["创建素材分组"] })).toMatchObject([
+    { state: "loaded", name: plan.declarations.at(-1)!.function.name },
   ]);
   expect(plan.declarations.length).toBe(first.length + 1);
   expect(plan.loadGroup!({ query: "整理素材分组" })).toHaveLength(2);
@@ -164,11 +163,133 @@ it("leaves declarations unchanged when only generic discovery terms match", asyn
     expect(loadCallResult(request, plan.loadGroup!).status).toBe("error");
   expect(plan.declarations).toEqual(first);
 
-  expect(plan.loadGroup!({ query: "创建目录" })).toEqual([
-    "aio-file-operator:create_directory",
+  for (const [query, methodName] of [
+    ["创建目录", "create_directory"],
+    ["get working directory", "get_working_directory"],
+  ]) {
+    const [match] = plan.loadGroup!({ query })!;
+    if (match.state === "candidate")
+      throw new Error("expected a unique method");
+    const [request] = await plan.parseCalls([call(match.name, {})]);
+    expect(request.methodName).toBe(methodName);
+  }
+});
+
+const tasks = [
+  createMediaAgentTool({
+    settings: vi.fn(),
+    profiles: vi.fn(),
+    generate: vi.fn(),
+    queryTask: vi.fn(),
+    cancelTask: vi.fn(),
+    readReferenceImage: vi.fn(),
+    resolveAssetPath: vi.fn(),
+  }),
+  createSubAgentTool(vi.fn()),
+].map(({ id, name, methods }) => ({
+  toolId: id,
+  toolName: name,
+  methods: methods
+    .map((method) => method.metadata)
+    .filter((method) => method.agentCallable),
+}));
+
+it("resolves everyday requests to the correct registered method across real catalogs", async () => {
+  const plan = createNativeToolPlan("openai-responses", [files, ...tasks]);
+  for (const [query, toolId, methodName] of [
+    ["生成任务进度", "media-generator:agent", "get_task_status"],
+    ["看看子智能体干完活了没有", "sub-agent", "get_task_status"],
+    ["刚才的图存在哪", "aio-file-operator", "get_media_path"],
+  ]) {
+    const matches = plan.loadGroup!({ query })!;
+    expect(matches, query).toHaveLength(1);
+    const [match] = matches;
+    if (match.state === "candidate") throw new Error(query);
+    expect((await plan.parseCalls([call(match.name, {})]))[0]).toMatchObject({
+      toolId,
+      methodName,
+    });
+  }
+});
+
+it("keeps weak and ambiguous matches as choices, then echoes the registered function on repeated selection", async () => {
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    defaultToolEnabled: true,
+  };
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    [files, ...tasks, ...chatRuntimeTools(config, true)],
+    config
+  );
+  const first = plan.declarations;
+  expect(plan.loadGroup!({ query: "读取压缩前的上下文" })).toMatchObject([
+    { state: "candidate", selector: "chat-runtime:context_compact" },
   ]);
-  expect(plan.loadGroup!({ query: "get working directory" })).toEqual([
-    "aio-file-operator:get_working_directory",
+  expect(plan.loadGroup!({ query: "恢复已删除文件" })).toMatchObject([
+    { state: "candidate", selector: "aio-file-operator:delete_file" },
+  ]);
+  const choices = tasks.map(({ toolId }) => ({
+    state: "candidate",
+    selector: toolId + ":get_task_status",
+  }));
+  expect(plan.loadGroup!({ query: "get_task_status" })).toMatchObject(choices);
+  expect(plan.loadGroup!({ methods: ["get_task_status"] })).toMatchObject(
+    choices
+  );
+  expect(plan.declarations).toEqual(first);
+  expect(
+    plan.loadGroup!({ methods: ["get_task_status", "create_directory"] })
+  ).toMatchObject([{ state: "loaded" }, ...choices]);
+  expect(
+    plan.methodSources!.slice(first.length).map((s) => s.registeredMethodName)
+  ).toEqual(["create_directory"]);
+  const [load] = await plan.parseCalls([
+    call("load_tools", { methods: ["sub-agent:get_task_status"] }),
+  ]);
+  for (const state of ["loaded", "declared"]) {
+    const reply = loadCallResult(load, (selection) => {
+      const matches = plan.loadGroup!(selection);
+      expect(matches).toMatchObject([{ state }]);
+      return matches;
+    });
+    const name = plan.declarations.at(-1)!.function.name;
+    expect(reply.result).toContain(name);
+    expect((await plan.parseCalls([call(name, {})]))[0]).toMatchObject({
+      toolId: "sub-agent",
+      methodName: "get_task_status",
+    });
+  }
+  expect(plan.declarations).toHaveLength(first.length + 2);
+});
+
+it("returns a single callable for a group projected into one function", async () => {
+  const tool = {
+    toolId: "media-generator:agent",
+    toolName: "媒体生成",
+    methods: ["list_models", "get_model_parameters"].map((name) => ({
+      name,
+      agentCallable: true,
+      returnType: "object",
+      parameters: [],
+      nativeDirectory: { group: "models", delivery: "deferred" as const },
+    })),
+  };
+  const plan = createNativeToolPlan("openai-responses", [tool], {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    methodDelivery: { "media-generator:agent_list_models": "deferred" },
+  });
+  const matches = plan.loadGroup!({ query: "models" })!;
+  expect(matches).toHaveLength(1);
+  const [match] = matches;
+  if (match.state === "candidate") throw new Error("expected a loaded group");
+  expect((await plan.parseCalls([call(match.name, {})]))[0].methodName).toBe(
+    "list_models"
+  );
+  expect(plan.loadGroup!({ methods: ["get_model_parameters"] })).toMatchObject([
+    { state: "declared", name: match.name },
   ]);
 });
 

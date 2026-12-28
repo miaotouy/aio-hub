@@ -5,7 +5,7 @@ import { nativeToolSupport } from "../../../shared/chat/native-tool-adapter";
 import { resolveChannelCandidates } from "@aiohub/llm-core";
 import type { ToolCallConfig } from "../../../shared/agents/types";
 import type { ContextCompressionConfig } from "../../../shared/chat/llm";
-import { COMPACTION_TOOL } from "./agent-compaction";
+import { chatRuntimeTools } from "../../../shared/tool-calling/chat-runtime";
 import { resolveChannelToolHandling } from "../../../shared/chat/channel-tool-handling";
 import { vcpRegistrationIssue } from "../../../shared/chat/vcp-registration";
 import type { VcpRegistration } from "../../../shared/vcp/runtime";
@@ -27,6 +27,7 @@ export interface ChatToolPlan {
   methods: ToolDefinitionInput[];
   native?: NativeToolPlan;
   compaction?: boolean;
+  branchHistory?: boolean;
 }
 
 /** Resolve once against the accepted target. Preview uses the same decision and declarations. */
@@ -136,7 +137,11 @@ export function resolveChatToolPlan({
       (count, tool) => count + tool.methods.length,
       0
     );
-    if (result.compaction) result.delivery.textToolCount!++;
+    if (transport === "local_text") {
+      result.branchHistory = config.branchHistory === true;
+      for (const tool of chatRuntimeTools(config, !!result.compaction))
+        result.delivery.textToolCount! += tool.methods.length;
+    }
     return result;
   };
   const textPlan = (): ChatToolPlan => {
@@ -208,7 +213,7 @@ export function resolveChatToolPlan({
   const methods = definitions ?? discover();
   const native = createNativeToolPlan(
     adapterId,
-    [...methods, ...(compaction ? [COMPACTION_TOOL] : [])],
+    [...methods, ...chatRuntimeTools(config, compaction)],
     config,
     searchContext
   );
@@ -227,5 +232,6 @@ export function resolveChatToolPlan({
     },
     native,
     compaction,
+    branchHistory: config.branchHistory === true,
   };
 }

@@ -18,6 +18,16 @@ export function compactionAvailability(
   const unavailable = (message: string) => ({ available: false, message });
   if (!agent.parameters?.contextCompression?.enabled)
     return unavailable("开启上下文压缩后可用。");
+  return chatRuntimeAvailability(agent, profiles, vcpWsUrl, hasLocalTools);
+}
+
+export function chatRuntimeAvailability(
+  agent: Pick<ChatAgent, "profileId" | "modelId" | "toolCallConfig">,
+  profiles: LlmProfile[],
+  vcpWsUrl?: string,
+  hasLocalTools = true
+) {
+  const unavailable = (message: string) => ({ available: false, message });
   if (!agent.toolCallConfig?.enabled)
     return unavailable("请在工具调用中开启 AIO 工具调用。");
   const profile = profiles.find((item) => item.id === agent.profileId);

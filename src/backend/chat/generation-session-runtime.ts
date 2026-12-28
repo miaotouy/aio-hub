@@ -93,6 +93,8 @@ interface Lane {
   run: ChatGenerationSnapshot;
   contextUsage?: RequestContextUsage;
   session: SessionDocument;
+  /** Present only during a batch that requests original messages. */
+  observeHistory?: (session: ChatSessionDetail) => void;
   /** Last submitted view; it intentionally excludes concurrent sibling additions. */
   base: SessionDocument;
   output: Record<string, GenerationOwnedOutput>;
@@ -107,6 +109,7 @@ export interface ChatGenerationSessionScope {
   readonly receipt: ChatGenerationReceipt;
   readonly snapshot: ChatGenerationSnapshot;
   readonly session: SessionDocument;
+  observeHistory(observer?: (session: ChatSessionDetail) => void): void;
   readonly abortController: AbortController;
   readonly signal: AbortSignal;
   readonly speedTask?: SpeedOrigin;
@@ -477,6 +480,7 @@ export class ChatGenerationSessionRuntime {
         ...(replaceOutputNodes === undefined ? {} : { replaceOutputNodes }),
       });
       lane.run = accepted.snapshot;
+      lane.observeHistory?.(accepted.session!);
       // The same checkpoint publishes the assistant requests and their tool child.
       const preview = lane.nativeToolPreview;
       if (
@@ -570,6 +574,9 @@ export class ChatGenerationSessionRuntime {
         return structuredClone(lane.run);
       },
       session: lane.session,
+      observeHistory(observer) {
+        lane.observeHistory = observer;
+      },
       abortController: lane.controller,
       signal: lane.controller.signal,
       reportNativeToolPreview: (preview) => {
@@ -1009,6 +1016,8 @@ export class ChatGenerationSessionRuntime {
               return;
             }
             const saved = await this.repository.get(lane.run.sessionId);
+            // Public edits may arrive while a tool in the same batch awaits approval.
+            if (saved) lane.observeHistory?.(saved.detail);
             if (
               !saved ||
               Object.entries(lane.output).some(([id, output]) => {

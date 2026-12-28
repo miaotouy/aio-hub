@@ -27,7 +27,8 @@ import { buildEffectiveParameters } from "../../../shared/chat/parameter-config"
 import { resolveChatInputBudget } from "../../../shared/chat/request-budget";
 import { requestText } from "../../../shared/chat/request-content";
 import { ContextDependencyError } from "../../../shared/chat/context-errors";
-import { COMPACTION_METHOD, preparedChatMessages } from "./agent-compaction";
+import { COMPACTION_METHOD } from "../../../shared/tool-calling/chat-runtime";
+import { preparedChatMessages } from "./agent-compaction";
 import {
   captureSummaryMaterial,
   captureSummaryPrefix,

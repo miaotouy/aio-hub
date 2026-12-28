@@ -26,9 +26,6 @@ export function useAgentToolConfig() {
     if (!editForm.toolCallConfig.autoApproveMethods) {
       editForm.toolCallConfig.autoApproveMethods = {};
     }
-    if (editForm.toolCallConfig.autoInjectIfMacroMissing === undefined) {
-      editForm.toolCallConfig.autoInjectIfMacroMissing = false;
-    }
     if (!editForm.toolCallConfig.overrides) {
       editForm.toolCallConfig.overrides = {};
     }

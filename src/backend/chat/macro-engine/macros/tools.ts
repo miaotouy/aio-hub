@@ -14,6 +14,8 @@
 
 import { ContextDependencyError } from "../../../../shared/chat/context-errors";
 import type { ToolAgentReference } from "../../../../shared/runtime/tools";
+import type { MacroContext } from "../../../../shared/chat/macros/context";
+import { generateVcpToolDefinitions } from "../../../../shared/tool-calling/vcp-definitions";
 import type { MacroRegistry } from "../runtime/registry";
 import {
   MacroPhase,
@@ -52,6 +54,27 @@ export function registerToolMacros(
   registry: MacroRegistry,
   toolDiscovery: ToolMacroPorts
 ): void {
+  const definitionsFor = async (
+    context: MacroContext,
+    includeToolIds?: string[]
+  ) => {
+    const registered = await requiredContext(() =>
+      toolDiscovery.generatePrompt({
+        agent: {
+          id: context.agent?.id ?? "",
+          expectedRevision: context.agent?.repositoryRevision,
+        },
+        includeToolIds,
+      })
+    );
+    const runtime = context.chatRuntimeTools?.filter(
+      (tool) => !includeToolIds?.length || includeToolIds.includes(tool.toolId)
+    );
+    if (!runtime?.length) return registered;
+    return [registered, generateVcpToolDefinitions(runtime)]
+      .filter(Boolean)
+      .join("\n\n---\n\n");
+  };
   const toolMacros: MacroDefinition[] = [
     {
       name: "tool_prompt",
@@ -64,14 +87,7 @@ export function registerToolMacros(
       contextFree: false,
       execute: async (context) => {
         if (context.suppressTools) return "";
-        const definitions = await requiredContext(() =>
-          toolDiscovery.generatePrompt({
-            agent: {
-              id: context.agent?.id ?? "",
-              expectedRevision: context.agent?.repositoryRevision,
-            },
-          })
-        );
+        const definitions = await definitionsFor(context);
         if (!definitions.trim()) return "";
         const instructions = await requiredContext(() =>
           toolDiscovery.getInstructions(
@@ -114,15 +130,7 @@ export function registerToolMacros(
             ? args.map((a) => a.trim()).filter(Boolean)
             : undefined;
 
-        return requiredContext(() =>
-          toolDiscovery.generatePrompt({
-            agent: {
-              id: context.agent?.id ?? "",
-              expectedRevision: context.agent?.repositoryRevision,
-            },
-            includeToolIds,
-          })
-        );
+        return definitionsFor(context, includeToolIds);
       },
     },
     {

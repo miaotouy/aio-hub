@@ -39,7 +39,15 @@ vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
   useVcpStore: () => ({ config: {} }),
 }));
 vi.mock("@/composables/useLlmProfiles", () => ({
-  useLlmProfiles: () => ({ profiles: ref([]) }),
+  useLlmProfiles: () => ({
+    profiles: ref([
+      {
+        id: "local",
+        type: "openai",
+        models: [{ id: "chat", capabilities: { toolUse: true } }],
+      },
+    ]),
+  }),
 }));
 vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
   useToolCalling: () => ({ getDiscoveredMethods: () => tools.value }),
@@ -70,8 +78,11 @@ vi.mock("@/utils/customMessage", () => ({
 
 function openTools(targetToolId?: string) {
   const form = reactive({
+    profileId: "local",
+    modelId: "chat",
     toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
   });
+  const navigateTo = vi.fn();
   const wrapper = mount(ToolCallingSection, {
     attachTo: document.body,
     props: { targetToolId },
@@ -81,13 +92,43 @@ function openTools(targetToolId?: string) {
         "agent-edit-form": form,
         [agentEditorNavigationKey as symbol]: {
           activeSection: ref("abilities.tools"),
-          navigateTo: vi.fn(),
+          navigateTo,
         },
       },
     },
   });
-  return { wrapper, form };
+  return { wrapper, form, navigateTo };
 }
+
+it("finds the branch history feature by its function and opens the role switch", async () => {
+  const { wrapper, form, navigateTo } = openTools();
+  try {
+    form.toolCallConfig.enabled = true;
+    form.toolCallConfig.branchHistory = true;
+    const search = wrapper.getComponent(ElInput).get("input");
+    await search.setValue("read");
+    expect(wrapper.find('[data-tool-id="note"]').exists()).toBe(true);
+    const filter = wrapper
+      .get('[aria-label="按来源筛选工具"]')
+      .findAll("button")
+      .find((button) => button.text().startsWith("功能联动"));
+    await filter!.trigger("click");
+    expect(wrapper.find('[data-tool-id="note"]').exists()).toBe(false);
+    await search.setValue("read_session");
+    const action = wrapper.get(".tool-features button");
+    await action.trigger("click");
+    expect(navigateTo).toHaveBeenCalledWith({
+      sectionId: "abilities.delivery",
+      settingId: "delivery.branchHistory",
+    });
+    expect(form.toolCallConfig.toolToggles).toEqual({});
+    form.toolCallConfig.branchHistory = false;
+    await flushPromises();
+    expect(wrapper.find(".tool-features").exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
 
 it("locates initial and changed tool targets even when the current filters would hide them", async () => {
   const catalog = tools.value;

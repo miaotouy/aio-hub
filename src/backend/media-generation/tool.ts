@@ -730,7 +730,11 @@ function buildMethods(
     {
       metadata: {
         name: MEDIA_TASK_STATUS,
-        nativeDirectory: { group: "models", delivery: "deferred" },
+        nativeDirectory: {
+          group: "models",
+          delivery: "deferred",
+          keywords: ["生成任务进度", "图片生成进度", "图生成完", "图出完了"],
+        },
         displayName: "查询生成任务",
         description:
           "查当前会话本角色的进度、资产 ID、路径和导出结果。指定任务 ID 取回成品，省略 ID 列最近 20 项。",

@@ -49,6 +49,7 @@ import { createVcpManifests } from "../vcp/manifests";
 import { defaultVcpDistributedConfig } from "../../shared/vcp/settings";
 import { localVcpConnection } from "../vcp/local-tool-media";
 import { executionNodes } from "./execution-nodes";
+import { insertCompressionCheckpoint } from "./execution/compression-checkpoint";
 import { effectiveChatHistory } from "../../shared/chat/effective-history";
 import { vcpToolMediaPath } from "../../shared/vcp/tool-media";
 import { createVcpEnvironmentAnchor, createVcpMemoryAnchor } from "../../shared/vcp/memory";
@@ -640,6 +641,224 @@ async function prepareCompactionFixture(
   return { backend, output, invoke };
 }
 
+async function saveHistoryAccess(branchHistory: boolean) {
+  const agents = runtime.backend!.agents;
+  const agent = (await agents.get("agent"))!;
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: agent.repositoryRevision!,
+    agent: {
+      ...agent,
+      parameters: {},
+      presetMessages: [],
+      toolCallConfig: {
+        ...agent.toolCallConfig!,
+        branchHistory,
+        toolToggles: {},
+      },
+    },
+  });
+}
+
+it.each(["native", "text"] as const)(
+  "quotes pre-checkpoint messages on the generation branch and respects revocation during %s follow-up",
+  async (formatMode) => {
+    await prepareCompactionFixture(formatMode);
+    await saveHistoryAccess(true);
+    const { owner, executor, pipeline, answerId, userId } = await scope(false, {
+      parentId: "user",
+    });
+    const checkpoint = executionNodes.createNode({
+      role: "system",
+      parentId: "user",
+      content: "Earlier summary",
+      metadata: {
+        isCompressionNode: true,
+        compressedNodeIds: ["user"],
+        compressionBranch: { successorId: userId },
+      },
+    });
+    insertCompressionCheckpoint(owner.session, checkpoint);
+    const sibling = executionNodes.createNode({
+      role: "user",
+      parentId: "root",
+      content: "Saved on a different branch",
+    });
+    executionNodes.addNodeToSession(owner.session, sibling);
+    let round = 0;
+    frames = async function* () {
+      round++;
+      const name = round === 1 ? "search_sessions" : "read_session";
+      const args =
+        round === 1
+          ? { query: "Saved", sessionId: "current" }
+          : { nodeId: "user" };
+      if (round === 3) await saveHistoryAccess(false);
+      if (round > 3) yield frame("end", { content: "done" }, "stop");
+      else if (formatMode === "native")
+        yield frame(
+          "r" + round,
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: "call-" + round,
+                type: "function",
+                function: { name, arguments: JSON.stringify(args) },
+              },
+            ],
+          },
+          "tool_calls"
+        );
+      else
+        yield frame(
+          "r" + round,
+          {
+            content: [
+              "<<<[TOOL_REQUEST]>>>",
+              "tool_name:「始」chat-runtime「末」,",
+              "command:「始」" + name + "「末」,",
+              round === 1
+                ? "query:「始」Saved「末」"
+                : "nodeId:「始」user「末」",
+              "<<<[END_TOOL_REQUEST]>>>",
+            ].join("\n"),
+          },
+          "stop"
+        );
+      yield "data: [DONE]\n\n";
+    };
+    const result = await executor.orchestrate(
+      {
+        session: owner.session,
+        assistantNode: owner.session.nodes[answerId],
+        pathToUserNode: executionNodes.getNodePath(owner.session, userId),
+        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+        executionAgent: pipeline.agent,
+        effectiveUserProfile: null,
+        abortControllers: new Map(),
+        generatingNodes: new Set(),
+      },
+      async () => "approved"
+    );
+    expect(result.status, String(result.error)).toBe("complete");
+    const first = JSON.stringify(requests[0].body);
+    expect(first).toContain("search_sessions");
+    expect(first).toContain("read_session");
+    if (formatMode === "text") {
+      const body = requests[0].body;
+      if (body?.kind !== "json") throw new Error("Expected a text request");
+      const prompt: string = Object(body.value)
+        .messages.map((message: { content: string }) => message.content)
+        .join("\n");
+      const required = Array.from(
+        prompt.matchAll(/^(\w+):「始」\(\w+, 必填\)/gmu),
+        ([, key]) => key
+      );
+      expect(required).toEqual(["query", "nodeId"]);
+    }
+    expect(first).not.toContain("Saved history");
+    const replies = Object.values(owner.session.nodes).filter(
+      (node) => node.role === "tool"
+    );
+    expect(
+      replies.map((node) => node.metadata?.toolCalls?.[0]?.status)
+    ).toEqual(["success", "success", "error"]);
+    expect(getMessageText(replies[0])).toContain("Saved history");
+    expect(getMessageText(replies[0])).not.toContain("different branch");
+    expect(getMessageText(replies[1])).toContain("Saved history");
+    expect(getMessageText(replies[1])).not.toContain("Next question");
+    expect(getMessageText(replies[2])).not.toContain("Saved history");
+  }
+);
+
+function historyResults(index: number) {
+  const body = requests[index].body;
+  if (body?.kind !== "json") throw new Error("Expected a follow-up request");
+  return Object(body.value)
+    .messages.filter((message: { role: string }) => message.role === "tool")
+    .map((message: { content: string }) => JSON.parse(message.content));
+}
+
+it("uses committed edits and exclusions when quoting compressed history mid-generation", async () => {
+  await prepareCompactionFixture("native");
+  await saveHistoryAccess(true);
+  const checkpoint = executionNodes.createNode({
+    role: "system",
+    parentId: "old-answer",
+    content: "Earlier summary",
+    metadata: {
+      isCompressionNode: true,
+      compressedNodeIds: ["user", "old-answer"],
+    },
+  });
+  await editSession((saved) => {
+    executionNodes.addNodeToSession(saved, {
+      ...executionNodes.createNode({
+        role: "assistant",
+        parentId: "user",
+        content: "Saved answer",
+      }),
+      id: "old-answer",
+    });
+    insertCompressionCheckpoint(saved, checkpoint);
+  });
+  let round = 0;
+  frames = async function* () {
+    if (++round === 1) {
+      const saved = (await runtime.backend!.sessions.get("session"))!;
+      const session = { ...saved.index, ...saved.detail };
+      session.nodes.user.isEnabled = false;
+      session.nodes["old-answer"].content =
+        textMessageParts("Corrected answer");
+      await runtime.backend!.call("sessions.save", {
+        session,
+        operationId: crypto.randomUUID(),
+        expectedRevision: saved.index.repositoryRevision,
+      });
+      yield frame(
+        "find",
+        {
+          tool_calls: [
+            {
+              index: 0,
+              id: "search",
+              type: "function",
+              function: {
+                name: "search_sessions",
+                arguments: JSON.stringify({ query: "Saved" }),
+              },
+            },
+            {
+              index: 1,
+              id: "read",
+              type: "function",
+              function: {
+                name: "read_session",
+                arguments: JSON.stringify({ nodeId: "old-answer" }),
+              },
+            },
+          ],
+        },
+        "tool_calls"
+      );
+    } else yield frame("done", { content: "done" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: checkpoint.id,
+      input: { text: "Next question" },
+    })
+  );
+  await completed(receipt.id);
+  expect(historyResults(1)).toMatchObject([
+    { matches: [] },
+    { messages: [{ nodeId: "old-answer", text: "Corrected answer" }] },
+  ]);
+});
+
 it.each(["native", "text", "mixed"] as const)(
   "continues a long %s tool turn after two model-owned checkpoints without replaying the covered calls",
   async (mode) => {
@@ -735,6 +954,12 @@ it.each(["native", "text", "mixed"] as const)(
     expect(result.status, String(result.error)).toBe("complete");
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(4);
+    if (formatMode === "text") {
+      const first = JSON.stringify(requests[0].body);
+      expect(first).toContain("tool_name:「始」compact-fixture「末」");
+      expect(first).toContain("command:「始」context_compact「末」");
+      expect(first.match(/## 工具调用格式/g)).toHaveLength(1);
+    }
     const last = requests[3].body as {
       kind: "json";
       value: { messages: unknown[] };
@@ -1408,6 +1633,7 @@ it("shares hosted image receipts with mixed local calls and saves them in chat",
     };
     const { owner, execute } = await scope();
     expect((await execute()).mediaScope).toEqual({
+      effectiveUserProfileId: "persona",
       referenceMediaAssetIds: [image.id],
     });
     await owner.finish("completed");
@@ -7766,6 +7992,59 @@ it("keeps an explicit move of a queued follow-up instead of reconnecting it to t
     held.release.resolve();
   }
 });
+it("excludes every combined input when searching from the queued reply", async () => {
+  await prepareCompactionFixture("native");
+  await saveHistoryAccess(true);
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
+    const enqueue = async (targetNodeId: string, text: string) =>
+      generations.submit(
+        await generationCommand({
+          mode: "send",
+          queueMode: "combined",
+          targetNodeId,
+          input: { text },
+        })
+      );
+    const first = await enqueue(parent.assistantNodeId, "Saved input A");
+    const second = await enqueue(first.userNodeId!, "Saved input B");
+    expect(second.id).toBe(first.id);
+    let round = 0;
+    frames = async function* () {
+      if (++round === 1)
+        yield frame(
+          "find",
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: "search",
+                type: "function",
+                function: {
+                  name: "search_sessions",
+                  arguments: JSON.stringify({ query: "Saved" }),
+                },
+              },
+            ],
+          },
+          "tool_calls"
+        );
+      else yield frame("done", { content: "done" }, "stop");
+      yield "data: [DONE]\n\n";
+    };
+    held.release.resolve();
+    await completed(first.id);
+    expect(historyResults(2)).toMatchObject([
+      { matches: [{ nodeId: "user", excerpt: "Saved history" }] },
+    ]);
+  } finally {
+    held.release.resolve();
+  }
+});
+
 it("combines consecutive pending inputs into one frozen reply and replays every message receipt independently", async () => {
   const held = heldFrames();
   try {

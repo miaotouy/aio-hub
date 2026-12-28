@@ -76,9 +76,13 @@ import {
   fileActions,
   nativeBatchTools,
   supportsMethodDelivery,
-  nativeDirectory,
 } from "@/shared/tool-calling/native-directory";
 import { projectNativeTool } from "@/shared/tool-calling/native-actions";
+import {
+  COMPACTION_METHOD,
+  READ_HISTORY,
+  SEARCH_HISTORY,
+} from "@/shared/tool-calling/chat-runtime";
 import type { ToolDefinitionInput } from "@/shared/tool-calling/protocol";
 import type { ToolCallConfig } from "@/shared/agents/types";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -97,7 +101,10 @@ import type { ToolArguments } from "@/shared/runtime/tools";
 import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
-import { createToolPreview } from "../toolPreview";
+import {
+  createNativeDirectoryPreview,
+  createToolPreview,
+} from "../toolPreview";
 
 const props = defineProps<{
   tool: ToolDefinitionInput & { icon?: Component };
@@ -380,9 +387,7 @@ const authorize = computed(() =>
     props.boundSkills
   )
 );
-const authorizedDefinition = (tool: ToolDefinitionInput) =>
-  authorize.value(tool);
-const previewDefinition = computed(() => authorizedDefinition(props.tool));
+const previewDefinition = computed(() => authorize.value(props.tool));
 const emptyPreviewText = computed(() => {
   if (!toolCallConfig.value?.enabled)
     return "打开上方的「AIO 工具调用」后可预览。";
@@ -418,17 +423,11 @@ const nativePreview = computed(() => {
     return { initial, groups };
   const { toolId } = props.tool;
   const config = toolCallConfig.value;
-  const selected = (props.catalog ?? [props.tool])
-    .map((tool) =>
-      tool.toolId === toolId
-        ? previewDefinition.value
-        : authorizedDefinition(tool)
-    )
-    .filter((tool) => tool.methods.length > 0);
-  const { primary, deferred } = nativeDirectory(
-    selected,
-    config,
-    editForm.knowledgeAccess
+  const { primary, deferred } = createNativeDirectoryPreview(
+    props.catalog ?? [props.tool],
+    editForm,
+    props.allowVisualPreview,
+    props.boundSkills
   );
   const { definitions, targets } = projectSearch(
     primary,
@@ -471,13 +470,14 @@ const nativePreview = computed(() => {
     groups.set(group, afterLoad);
   }
   for (const tool of definitions) {
-    if (
-      tool.toolId === toolId ||
-      (groups.size &&
-        tool.toolId === "chat-runtime" &&
-        tool.methods.some((method) => method.name === LOAD_TOOLS))
-    )
+    if (tool.toolId === toolId) {
       initial.push(projectNativeTool(tool, config).tool);
+    } else if (groups.size && tool.toolId === "chat-runtime") {
+      const methods = tool.methods.filter(
+        (method) => method.name === LOAD_TOOLS
+      );
+      if (methods.length) initial.push({ ...tool, methods });
+    }
   }
   initial.push(...batches);
   return {
@@ -508,7 +508,14 @@ async function buildPreviewDeclarations(
       let name = method.name;
       if (
         tool.toolId !== "chat-runtime" ||
-        ![LOAD_TOOLS, PATCH, ORCHESTRATE].includes(method.name)
+        ![
+          COMPACTION_METHOD,
+          SEARCH_HISTORY,
+          READ_HISTORY,
+          LOAD_TOOLS,
+          PATCH,
+          ORCHESTRATE,
+        ].includes(method.name)
       ) {
         const bytes = await crypto.subtle.digest(
           "SHA-256",

@@ -88,7 +88,7 @@ AgentManager.vue            主页面：列表、搜索、分类过滤、一键�
 
 普通单体保存、预设保存、显式编辑、删除与外部配置刷新共用当前窗口的 Agent 写队列。队列仅在自己的保存回执成功后更新草稿版本。[角色设置](./components/management/EditAgentDialog.vue)在关闭或切换角色时统一提交，未改动或完全撤销时跳过写入。保存失败保留当前表单。聊天侧栏独立预设编辑仍核对消息版本并合并独立字段修改。
 
-[角色编辑历史](./components/management/useAgentEditorHistory.ts)按当前角色维护改动前后的字段。子窗口保存将一次编辑合入草稿，取消只放弃本次输入。资产管理和外层设置共用撤销、重做及文件待办；外部收藏刷新独立合入，重新加载或切换角色时重置历史。详见[局部取消与统一撤销](./docs/Plan/agent-settings-undo.md)。
+[角色编辑历史](./components/management/useAgentEditorHistory.ts)按当前角色维护改动前后的字段。子窗口保存将一次编辑合入草稿，取消只放弃本次输入。资产管理和外层设置共用撤销、重做及文件待办；外部建组、收图与本地其他字段的编辑独立合入，重新加载或切换角色时重置历史。详见[局部取消与统一撤销](./docs/Plan/agent-settings-undo.md)。
 
 预设组选择由 `utils/presetGroupSelection.ts` 维护；界面和 Store 共用同一份选择规则。
 
@@ -138,7 +138,8 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 - **世界书**：包内书使用临时编号。启用世界书时从后台 WorldbooksRepository 单事务读取绑定内容，支持内嵌 `bundledWorldbooks[].content` 或独立 `worldbooks/{name}.{format}` 文件。Agent、世界书和输出文件名按跨平台大小写及规范化规则处理重名，遇到文件与目录冲突时返回明确错误。
 - **PNG 预览**：私有头像由后台读取，自定义文件与页面 URL 作为有界临时输入传入。JPEG／WebP 经后台原生编解码器转换为 PNG；PNG 检查分块边界与校验，替换已有 `aiob` 元数据后写入新包。
 - **发布**：目标位于应用数据目录外，生成文件与完整目录在同目录暂存后发布。覆盖前复核目标版本，使用新文件默认权限；批量配置逐文件发布，后续失败保留已完成路径。取消与失败清理本次暂存。
-- **生命周期与容量**：关闭／刷新窗口释放观察，受理后的任务继续执行，结果保存输出路径；显式取消沿工具任务取消并排空。每批最多 64 个 Agent、4096 个输出文件、64 MiB 内容，每文件最多 32 MiB，预览图最多 16 MiB、3200 万像素，同时最多 2 批。任务请求摘要关闭，预览正文只留在当前执行作用域；ZIP 进度按整数百分比投影。
+- **容量**：每批最多 64 个 Agent、4096 个输出文件。ZIP 和文件夹按桌面导入的资源上限计量，去重后的资产按原始大小合计最多 256 MiB。配置与世界书另计，单文件最多 32 MiB，合计最多 64 MiB。PNG 内嵌包的资产、配置与世界书共用单文件 32 MiB、合计 64 MiB 的额度，预览图最多 16 MiB、3200 万像素。
+- **生命周期**：同时最多执行 2 批。关闭或刷新窗口后，已受理的任务继续执行，结果保存输出路径。显式取消沿工具任务取消并排空。任务请求摘要关闭，预览正文只留在当前执行作用域。ZIP 在读取并校验资产后分块压缩写入暂存文件，进度按整数百分比投影。
 - **导出反馈**：提交后的常驻提示直接显示后台进度，完成后显示数量与保存位置；失败或取消时关闭进度提示并显示结果。后台任务页继续保留任务记录。
 
 ### 4.2 导入与升级（后台 AgentImports）
@@ -148,7 +149,7 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 读取包时拆出 `bundledWorldbooks`，各角色按选择提交书的内容；导入后台剥离源端世界书 ID 和包字段。新建、更新、替换使用本机返回的绑定，深度合并保留目标原有绑定并追加去重。预设消息、分组、来源与展示数量同时更新；整组省略时保留原值。开局列表与默认开局同步更新。预检阶段生成待保存快照，发布阶段只回填资源路径和世界书绑定。
 
 1. **预检** `preflightImportAgents` / `preflightParsedAgentImportBundle`：解析输入并产出 `AgentImportPreflightResult`——显示名冲突自动编号、模型匹配（不在当前 Profile 的模型列入 `unmatchedModels`）、世界书查重、来源元信息与模型推荐。
-2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次写入专用暂存目录后按路径提交用户专用持久任务 `agent-imports.import`。导入配置带有 `toolCallConfig.approveAll: true` 时，预检列出受影响的智能体及跳过审批、进程逐次确认和拒绝规则的影响，列表标为需确认；提交按钮显示「确认导入并保留全部通过」，确认后沿用包内设置。
+2. **提交** `confirmImportAgents` → `commitImportAgents`：窗口捕获所选模型／名称、目标保存版本及包内容，经 `agentImportClient` 一次写入专用暂存目录后按路径提交用户专用持久任务 `agent-imports.import`。导入配置带有 `toolCallConfig.approveAll: true` 时，预检列出受影响的智能体及跳过人工、AI 审批及进程逐次确认的影响，保留底层禁止规则，列表标为需确认；提交按钮显示「确认导入并保留审批模式」，确认后沿用包内设置。
 
 后台先校验整批配置、目标版本和世界书，执行共享配置迁移、分类映射与预设整理。每个智能体依次恢复显式资源引用、原子解析世界书重名及同内容复用，最后等待 `AgentRepository.save` 回执。普通更新保留目标标识、创建时间与名称；升级合并保留当前名称、头像与模型绑定，替换采用导入配置及默认值并延续目标标识和使用时间，缺失或空白的模型字段沿用当前值；继承调用方模型的子智能体保留其空绑定语义。导入预校验与最终保存遵循同一模型策略。目标保存版本或外部 `agent.json` 已变化时保留当前实体。
 
@@ -180,9 +181,11 @@ Store 按 Pinia 实例持有订阅和脱离响应式对象的保存基线；订�
 
 - **目录映射**：窗口通过 `getAgentStorageSubdirectory(agentId, sub?)` 构造展示及兼容导入所需的相对子目录；普通资源访问提交 Agent 标识和相对路径，由后台 `AgentPrivateAssets` 校验并解析 `agent-manager/agents/{id}`。
 - **角色身份**：`AgentRepository` 在本机分配唯一的 8 位 `shortId`，创建和复制时分配、存量角色初始化时补齐，改名、升级保留原码。配置备份恢复后，下一次仓储访问重建身份索引。角色包用 `assetNamespace` 和 `assetDependencies` 记录来源。批量导入先预留新角色的短码，再处理包内引用；缺少的外部来源显示为待绑定。
-- **`agent-asset://{self 或短 ID}/{group}/{id}`**：由[共享解析器](../../shared/agents/asset-refs.ts)构造。先拆段再解码，在有效组内优先匹配完整名称，其次尝试去掉已知媒体后缀。旧单段和两段引用保留文件名与模糊匹配。窗口用 `initAgentAssetCache()` 预热路径缓存。
-- **条目身份**：每项有独立 `entryId`，旧配置由角色 ID、原路径和原名称确定性补齐。改名、换组保留身份。消息历史与固定预设附件按素材所属的 `agentId + entryId` 回放。重传同名素材后，旧绑定仍显示缺失，可在预设里重选。跟随项与旧版 `assetId` 按当前角色的 Handle 查找。复制时仅跟随项改用副本；整包迁移时按包内身份表重映射固定项。
-- **查询与收藏**：[角色库服务](../../backend/agents/asset-library.ts)提供 `query_assets` 与 `collect_asset`。角色在工具调用里启用「智能体私有资产」，另由用户选择自主收藏组和可选额度。收藏按当前会话可读图片 ID 或工作区图片取原始字节，按内容查重后将私有副本追加到已配置的组。`{{assets}}` 列出自己的收藏名称，`{{assets::组ID::full}}` 可将完整地址和场景一起放进角色预设。用户从聊天或画廊手动收图时自行选角色和分组。本机的收藏与外库读取分别由 `assetCollection`、`assetLibraries` 控制。`query_assets` 的 `library` 接受短 ID，省略时返回当前角色和可读外库清单。复制和新建导入均由用户重新授权。
+- **地址**。新地址 `aio-asset:/组/名称` 由发言者或当前编辑的库解析，`aio-asset://短码/组/名称` 显式指定库。[共享解析器](../../shared/agents/asset-refs.ts) 先拆段再解码。旧 `agent-asset://` 地址保留历史匹配规则。
+- **条目身份**。每项有独立 `entryId`，改名、换组、换图时保留。消息优先找原条目，移除后可在原库按原地址显示新图。固定附件只找原条目，跟随型附件按当前角色的素材名查找。
+- **查询、建组与收藏**。[资产库服务](../../backend/agents/asset-library.ts) 沿用工具方法开关和调用审批。新角色默认开启 `allLibraries`，存量角色确认后可按短码选择角色、用户和公共库。原 `assetLibraries` 沿用于旧模式。新模式的 `assetListLibraries` 单独控制素材宏中列出的外部角色分组。聊天表情固定项随用户档案保存。
+- **角色自主整理**。`update_asset` 和 `delete_assets` 按完整地址定位条目。换图先写独立副本，改名联动跟随型预设附件。删除组时将组员移到未分组。详见[工具调用示例](../llm-chat/docs/architecture/agent-assets.md)。
+- **最近删除**。角色仓储里 `trash` 与 `document`、`operations` 并列。普通保存、操作回执裁剪和删除角色保留已有批次。保存时按最终差异保留原件，30 天后由后台核对文件版本和剩余引用，再把闲置文件移交系统回收站。恢复换图时只还原图片及媒体信息，当前图片另记一批。
 - **角色图片**：查看、转写和生图沿用各自的工具开关与模型绑定。后台在素材所属角色的私有目录读取原图，模型请求前复核条目身份和路径。消息预览会将引用的图片渲染进截图。旧版 `assetImageAccess` 渠道列表随角色正常保存清理。
 - **按用途取图**：[后台读取器](../../backend/agents/image-access.ts)接受 `self` 和获准的角色短码，按当前有效分组核对读取范围。读取私有文件后，本次工具调用保留条目身份、路径与用途。每次发送前重新核对条目和实际渠道，包括虚拟渠道的成员及回退目标。
 - **预设投递**：[解析器](../../shared/chat/pipeline/preset-attachments.ts)根据角色快照解析附件，私有来源携带所属角色、条目和路径。后台在读取文件前复核最新条目与分组权限；读取过私有附件的上下文在后续压缩时重新组装。
@@ -242,6 +245,8 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 - [useAgentModelContext.ts](./composables/useAgentModelContext.ts) 按目标智能体的 `profileId` / `modelId` 解析渠道、模型、提供商类型和上下文上限；OpenAI 兼容渠道中的 Gemini 模型继续识别为 `gemini`。
 - [parameterEditorConfig.ts](./components/parameters/parameterEditorConfig.ts) 维护参数分组、搜索元数据与可见性。思考开关按 `thinkingConfigType` 区分 switch、budget、effort；安全设置按模型能力或 Gemini 家族显示。
 - [模型参数适配规则草案](./docs/Plan/agent-model-parameter-rules-draft.md) 保留后续构想，现行实现沿用单一 `parameters` 对象和请求前能力过滤。
+
+「工具与方法」在自动和原生模式下为内置方法提供关闭、按需、常驻三项。关闭写入 `methodToggles`，按需和常驻开启原方法并在 `methodDelivery` 保存 `deferred` 或 `always`，两者共用 `toolId_methodName` 键。免审批、展示偏好及自定义提示各自保留。新建空白角色默认按需加载素材分组管理、删除和恢复、搭档名单、工作流发布。已有角色保留原有选择。预览按当前草稿、可用技能绑定和模型的看图能力筛选。实际聊天还会核对宿主能否提供画面和当前会话的处理器。首轮与按需声明见[工具调用](../tool-calling/ARCHITECTURE.md#目录精简和脚本读取查询结果)。
 
 当前 Agent 的执行权限与审批策略位于“能力与执行 → 执行与权限”，写入 Agent 草稿。全局审批模型由工具调用模块的 `ApprovalSettingsDialog` 独立编辑保存；Agent 编辑器提供快捷入口及已保存模型摘要。模块配置贡献通过 `targetSectionId` 指定分区，VCP 记忆挂在 `memory.recall`，配置继续存于 `moduleConfig["vcp-connector"]`。
 

@@ -14,19 +14,12 @@
   limitations under the License.
 -->
 
-<!--
-  后台任务列表（只读）
-
-  对应设计文档 §6.1 的列表卡片：展示目标 Agent 头像与名称、状态徽标、
-  最后操作摘要与相对时间。Phase 1 不提供任何控制按钮。
--->
-
 <script setup lang="ts">
 import { computed } from "vue";
-import type {
-  BackgroundTaskSnapshot,
-  BackgroundTaskState,
-} from "@/services/background-tasks";
+import type { BackgroundTaskState } from "@/services/background-tasks";
+import type { SubAgentTaskSnapshot } from "@/shared/runtime/sub-agents";
+import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
+import { sessionNavigationTitle } from "@/tools/llm-chat/composables/sidebar/sessionNavigation";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import Avatar from "@/components/common/Avatar.vue";
@@ -35,13 +28,13 @@ import {
   getOriginDisplayName,
   getStaleReasonLabel,
   getTaskStatePresentation,
-  getTaskSummary,
+  getTaskPreview,
   type BackgroundTaskTone,
 } from "./backgroundTaskPresentation";
 
 interface Props {
-  /** 任务快照列表（已由容器按 updatedAt 倒序） */
-  tasks: BackgroundTaskSnapshot[];
+  /** 任务快照列表（由容器按优先级和时间排列） */
+  tasks: SubAgentTaskSnapshot[];
   /** 当前选中的任务 ID */
   selectedTaskId?: string | null;
 }
@@ -55,12 +48,15 @@ const emit = defineEmits<{
 }>();
 
 const agentStore = useAgentStore();
+const chatStore = useLlmChatStore();
 
 interface TaskListItem {
   taskId: string;
   state: BackgroundTaskState;
   stateLabel: string;
   tone: BackgroundTaskTone;
+  title: string;
+  source: string;
   agentName: string;
   avatarSrc: string | null;
   summary: string;
@@ -75,14 +71,27 @@ const items = computed<TaskListItem[]>(() => {
     const agent = task.targetAgent.actorId
       ? agentStore.getAgentById(task.targetAgent.actorId)
       : undefined;
+    const parent =
+      task.parentSessionId &&
+      chatStore.getSessionIndexById(task.parentSessionId);
+    const agentName = getOriginDisplayName(task.targetAgent);
+    const title = task.requestPreview?.trim() || agentName;
+    const source = [
+      title === agentName ? "" : agentName,
+      parent && sessionNavigationTitle(parent),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return {
+      title,
+      source,
       taskId: task.taskId,
       state: task.state,
       stateLabel: presentation.label,
       tone: presentation.tone,
-      agentName: getOriginDisplayName(task.targetAgent),
+      agentName,
       avatarSrc: resolveAgentAvatarPath(agent),
-      summary: getTaskSummary(task),
+      summary: getTaskPreview(task),
       timeText: formatRelativeTime(task.updatedAt),
       stale: task.stale === true,
       staleText: getStaleReasonLabel(task.staleReason),
@@ -114,8 +123,8 @@ const items = computed<TaskListItem[]>(() => {
 
           <div class="task-card-body">
             <div class="task-card-top">
-              <span class="task-card-name" :title="item.agentName">
-                {{ item.agentName }}
+              <span class="task-card-name" :title="item.title">
+                {{ item.title }}
               </span>
               <span
                 class="state-badge"
@@ -127,10 +136,20 @@ const items = computed<TaskListItem[]>(() => {
                 {{ item.stateLabel }}
               </span>
             </div>
-            <div class="task-card-summary" :title="item.summary">
+            <div
+              v-if="item.summary"
+              class="task-card-summary"
+              :title="item.summary"
+            >
               {{ item.summary }}
             </div>
             <div class="task-card-meta">
+              <span
+                v-if="item.source"
+                class="task-card-source"
+                :title="item.source"
+                >{{ item.source }}</span
+              >
               <span class="task-card-time">{{ item.timeText }}</span>
               <span v-if="item.stale" class="stale-hint">
                 {{ item.staleText }}
@@ -243,7 +262,14 @@ const items = computed<TaskListItem[]>(() => {
   color: var(--text-color-light);
 }
 
+.task-card-source {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .task-card-time {
+  flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
 

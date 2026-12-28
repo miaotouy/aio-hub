@@ -1,18 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { flushPromises, mount } from "@vue/test-utils";
-import {
-  ElButton,
-  ElCheckbox,
-  ElInput,
-  ElInputNumber,
-  ElSelect,
-  ElSwitch,
-} from "element-plus";
-import { nextTick, reactive, ref } from "vue";
+import { ElButton, ElInput, ElSelect } from "element-plus";
+import { nextTick } from "vue";
 import { expect, it, vi } from "vitest";
-import type { AgentEditData } from "@/shared/agents/types";
-import AgentAssetsSection from "./agent-editor/sections/AgentAssetsSection.vue";
 import CollectAssetDialog from "./CollectAssetDialog.vue";
 
 const group = { id: "stickers", displayName: "表情" };
@@ -36,47 +27,6 @@ vi.mock("@/utils/customMessage", () => ({
 vi.mock("@/utils/errorHandler", () => ({
   createModuleErrorHandler: () => ({ error: vi.fn() }),
 }));
-
-it("requires explicit permission and stores optional limits independently in bytes and items", async () => {
-  const form = reactive<Partial<AgentEditData>>({
-    assetGroups: [group],
-    assets: [],
-  });
-  const wrapper = mount(AgentAssetsSection, {
-    global: {
-      provide: {
-        "agent-edit-form": form,
-        mode: "edit",
-        "assets-dialog-visible": ref(false),
-      },
-      components: { ElButton, ElSelect, ElInputNumber, ElSwitch, ElCheckbox },
-      stubs: { ElIcon: true, ElOption: true },
-    },
-  });
-  wrapper
-    .get('[data-setting-id="assetCollection"]')
-    .getComponent(ElSelect)
-    .vm.$emit("change", group.id);
-  await nextTick();
-  expect(form.assetCollection?.enabled).toBe(false);
-  await wrapper.getComponent(ElSwitch).trigger("click");
-  const [count, size] = wrapper.findAllComponents(ElInputNumber);
-  await count.get("input").setValue("8");
-  await size.get("input").setValue("1.5");
-  expect(form.assetCollection).toEqual({
-    enabled: true,
-    group: group.id,
-    maxCount: 8,
-    maxBytes: 1572864,
-  });
-  await count.get("input").setValue("");
-  expect(form.assetCollection).toEqual({
-    enabled: true,
-    group: group.id,
-    maxBytes: 1572864,
-  });
-  wrapper.unmount();
-});
 
 it("keeps the chosen image and target after a name conflict and refreshes on success", async () => {
   collect

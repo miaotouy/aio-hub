@@ -2223,15 +2223,6 @@
                           { "label": "现实基准点", "children": [] },
                           { "label": "时间流速", "children": [] }
                         ]
-                      },
-                      {
-                        "label": "子智能体调用",
-                        "children": [
-                          { "label": "允许被调用", "children": [] },
-                          { "label": "模型偏好", "children": [] },
-                          { "label": "最大派发深度", "children": [] },
-                          { "label": "仅子智能体可见", "children": [] }
-                        ]
                       }
                     ]
                   },
@@ -2261,13 +2252,47 @@
                   },
                   { "label": "思绪（菜单见第 3 支）", "children": [] },
                   { "label": "知识库（菜单见第 3 支）", "children": [] },
-                  { "label": "技能（菜单见第 4 支）", "children": [] },
-                  { "label": "工具调用（菜单见第 4 支）", "children": [] },
                   {
-                    "label": "环境增强",
+                    "label": "能力与执行",
                     "children": [
-                      { "label": "默认启用新插件", "children": [] },
-                      { "label": "选择环境插件（按列表）", "children": [] }
+                      {
+                        "label": "工具与方法（菜单见第 4 支）",
+                        "children": []
+                      },
+                      {
+                        "label": "投递与编排（菜单见第 4 支）",
+                        "children": []
+                      },
+                      {
+                        "label": "审批与限制（菜单见第 4 支）",
+                        "children": []
+                      },
+                      { "label": "技能（菜单见第 4 支）", "children": [] },
+                      {
+                        "label": "子智能体",
+                        "children": [
+                          { "label": "调用其他角色", "children": [] },
+                          { "label": "允许被调用", "children": [] },
+                          { "label": "在主聊天列表隐藏", "children": [] },
+                          {
+                            "label": "接收任务设置",
+                            "children": [
+                              { "label": "模型偏好", "children": [] },
+                              { "label": "最大接收深度", "children": [] }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "label": "环境感知",
+                        "children": [
+                          { "label": "环境增强", "children": [] },
+                          { "label": "默认启用新插件", "children": [] },
+                          { "label": "选择环境插件（按列表）", "children": [] },
+                          { "label": "刷新环境来源", "children": [] },
+                          { "label": "停用失效绑定", "children": [] }
+                        ]
+                      }
                     ]
                   },
                   {
@@ -2365,49 +2390,79 @@
               {
                 "label": "输入框 → 工具调用设置",
                 "children": [
-                  { "label": "启用工具", "children": [] },
-                  { "label": "自动批准", "children": [] },
-                  { "label": "显示统计", "children": [] },
-                  { "label": "勾选可用工具（按配置）", "children": [] },
+                  { "label": "工具调用开关", "children": [] },
+                  {
+                    "label": "审批模式（手动／规则自动／不审批）",
+                    "children": []
+                  },
+                  { "label": "JS 编排", "children": [] },
+                  { "label": "搜索工具、方法或设置", "children": [] },
+                  { "label": "只看已开", "children": [] },
+                  {
+                    "label": "工具高级设置",
+                    "children": [
+                      { "label": "工具详情", "children": [] },
+                      { "label": "投递与编排", "children": [] },
+                      { "label": "审批与限制", "children": [] }
+                    ]
+                  },
                   { "label": "工具调用帮助", "children": [] },
-                  { "label": "高级设置", "children": [] }
+                  { "label": "按来源选择工具、方法与放行规则", "children": [] }
                 ]
               },
               {
-                "label": "编辑智能体 → 工具调用",
+                "label": "编辑智能体 → 能力与执行 → 工具与方法",
                 "children": [
-                  { "label": "启用工具调用", "children": [] },
+                  { "label": "AIO 工具调用", "children": [] },
+                  { "label": "投递与编排", "children": [] },
+                  { "label": "审批与限制", "children": [] },
+                  { "label": "搜索与来源筛选", "children": [] },
+                  { "label": "工具默认值", "children": [] },
+                  { "label": "复制／粘贴所有工具配置", "children": [] },
                   {
-                    "label": "工具配置",
+                    "label": "单项工具",
                     "children": [
-                      {
-                        "label": "工具投递",
-                        "children": [
-                          { "label": "自动", "children": [] },
-                          { "label": "VCP 文本", "children": [] },
-                          { "label": "模型原生", "children": [] }
-                        ]
-                      },
-                      { "label": "自动批准", "children": [] },
-                      { "label": "并行执行", "children": [] },
-                      { "label": "最大迭代", "children": [] },
-                      { "label": "超时 (ms)", "children": [] },
-                      { "label": "角色转换", "children": [] },
-                      { "label": "保底注入", "children": [] },
-                      { "label": "频率限制 (s)", "children": [] },
-                      { "label": "结束时限速", "children": [] },
-                      { "label": "复制所有工具配置", "children": [] },
-                      { "label": "粘贴所有工具配置", "children": [] },
-                      {
-                        "label": "单项工具",
-                        "children": [
-                          { "label": "启用／禁用", "children": [] },
-                          { "label": "复制配置", "children": [] },
-                          { "label": "粘贴配置", "children": [] }
-                        ]
-                      }
+                      { "label": "工具与方法开关、放行规则", "children": [] },
+                      { "label": "方法按需／常驻（支持时）", "children": [] },
+                      { "label": "展示方式与提示词覆盖", "children": [] },
+                      { "label": "复制／粘贴配置", "children": [] },
+                      { "label": "工具投递预览", "children": [] }
+                    ]
+                  }
+                ]
+              },
+              {
+                "label": "编辑智能体 → 能力与执行 → 投递与编排",
+                "children": [
+                  {
+                    "label": "工具投递（自动／VCP 文本／模型原生）",
+                    "children": []
+                  },
+                  {
+                    "label": "原生函数",
+                    "children": [
+                      { "label": "JS 工具编排", "children": [] },
+                      { "label": "合并搜索", "children": [] }
                     ]
                   },
+                  {
+                    "label": "VCP 文本",
+                    "children": [
+                      { "label": "角色转换", "children": [] },
+                      { "label": "保底注入", "children": [] },
+                      { "label": "编辑提示词", "children": [] }
+                    ]
+                  }
+                ]
+              },
+              {
+                "label": "编辑智能体 → 能力与执行 → 审批与限制",
+                "children": [
+                  {
+                    "label": "审批模式（手动／规则自动／不审批）",
+                    "children": []
+                  },
+                  { "label": "审批模型（全局）", "children": [] },
                   {
                     "label": "AI 自动审批",
                     "children": [
@@ -2424,7 +2479,23 @@
                       { "label": "意图一致性最低要求 (%)", "children": [] },
                       { "label": "裁决置信度最低要求 (%)", "children": [] },
                       { "label": "强制审批放行风险上限 (%)", "children": [] },
-                      { "label": "外部来源安全防线", "children": [] }
+                      { "label": "外部来源安全防线", "children": [] },
+                      { "label": "审批策略试验（JEV）", "children": [] }
+                    ]
+                  },
+                  {
+                    "label": "执行限制",
+                    "children": [
+                      {
+                        "label": "最大迭代（每次回复的工具调用轮数）",
+                        "children": []
+                      },
+                      { "label": "默认超时（毫秒）", "children": [] },
+                      { "label": "请求最小间隔（秒）", "children": [] },
+                      {
+                        "label": "间隔起算点（请求开始／流结束）",
+                        "children": []
+                      }
                     ]
                   }
                 ]
@@ -2458,7 +2529,7 @@
                 ]
               },
               {
-                "label": "编辑智能体 → 技能",
+                "label": "编辑智能体 → 能力与执行 → 技能",
                 "children": [
                   {
                     "label": "技能绑定",

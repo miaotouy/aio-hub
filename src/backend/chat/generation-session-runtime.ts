@@ -7,7 +7,7 @@ import {
 } from "./generation-merge";
 import { executionNodes } from "./execution-nodes";
 import { generationCheckpointSession } from "./generation-preparation";
-import { followGenerationQueue } from "./generation-queue";
+import { followGenerationQueue, resolveComposerPosition } from "./generation-queue";
 import { settleGenerationToolCalls } from "./generation-tool-status";
 import type { SessionRepository } from "./repository";
 import type { ChatGenerationSeed } from "./generation-journal";
@@ -77,6 +77,7 @@ function refreshSession(
 }
 export interface GenerationPreparation {
   signal: AbortSignal;
+  targetNodeId: string;
   defer(cleanup: Cleanup): void;
 }
 export interface ChatSpeedPort {
@@ -219,8 +220,8 @@ export class ChatGenerationSessionRuntime {
       }
       const saved = await this.repository.get(command.sessionId);
       if (!saved) fail("SESSION_NOT_FOUND", "会话已删除或尚未保存");
-      if (saved.index.repositoryRevision !== command.expectedSessionRevision)
-        fail("SESSION_REVISION_CONFLICT", "会话已更新，请重新读取后发送");
+      const document = { ...saved.index, ...saved.detail };
+      const composerPosition = resolveComposerPosition(command, document);
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, this.lifetime.signal]);
       const cleanups: Cleanup[] = [];
@@ -235,7 +236,9 @@ export class ChatGenerationSessionRuntime {
       try {
         const prepared = await waitForOwnerOperation(
           () =>
-            prepare(structuredClone({ ...saved.index, ...saved.detail }), {
+            prepare(structuredClone(document), {
+              targetNodeId:
+                composerPosition?.targetNodeId ?? command.targetNodeId,
               signal,
               defer,
             }),
@@ -243,6 +246,7 @@ export class ChatGenerationSessionRuntime {
         );
         signal.throwIfAborted();
         const seed = structuredClone(prepared);
+        if (composerPosition) seed.composerPosition = composerPosition;
         const receipt = await journal.accept(command, seed, journal.ownerId);
         const run = await journal.get(receipt.id);
         if (terminal(run)) return receipt;

@@ -19,6 +19,7 @@ import type {
   BackgroundTaskApprovalRecord,
   MessageOrigin,
 } from "../../services/background-tasks/types";
+import { isEntityId } from "../../shared/runtime/entity-id";
 import { settledSubAgentApprovals } from "../../shared/runtime/sub-agents";
 import type {
   SubAgentRpc,
@@ -27,9 +28,13 @@ import type {
 import { resolveSubAgentModelFromProfiles } from "../../shared/agents/sub-agent-model";
 import { subAgentOutcome } from "./outcome";
 import { SubAgentBaseline } from "./baseline";
-import { subAgentTerminal, type SubAgentRecord } from "./journal";
+import {
+  subAgentTerminal,
+  type SubAgentExecutionRecord,
+  type SubAgentRecord,
+} from "./journal";
 import { createModuleLogger } from "../logging";
-import { ExternalAgentRuntime } from "./external-runtime";
+import { ExternalAgentRuntime, isExternalAgentId } from "./external-runtime";
 const logger = createModuleLogger("backend/sub-agents");
 const generationTerminal = (state: string) =>
   ["completed", "cancelled", "error", "interrupted"].includes(state);
@@ -49,6 +54,7 @@ function mergeAudits(
   for (const item of audits) history.set(item.requestId, item);
   snapshot.approvals = [...history.values()].slice(-10);
 }
+type Continuation = SubAgentRpc["subAgents.continueConversation"];
 interface Caller {
   agent?: { id: string; revision: number };
   origin: MessageOrigin;
@@ -208,232 +214,16 @@ export class SubAgentRuntime {
       conversationId: args.conversationId ?? null,
       caller: caller.agent?.id ?? null,
     });
-    const admission = this.serial(
-      String(args.conversationId ?? operationId),
-      async () => {
-        const previous = await this.journal.find(operationId);
-        if (previous) {
-          if (previous.source === "legacy")
-            throw new ToolRuntimeError(
-              "SUB_AGENT_OPERATION_CONFLICT",
-              "历史任务仅供查看，请重新派发"
-            );
-          if (previous.requestHash !== requestHash)
-            throw new ToolRuntimeError(
-              "SUB_AGENT_OPERATION_CONFLICT",
-              "同一派发操作已用于其他输入"
-            );
-          return previous;
-        }
-        context.signal.throwIfAborted();
-        await this.baseline.ensure();
-        const target = await this.backend.agents.get(agentId);
-        if (!target)
-          throw new ToolRuntimeError(
-            "SUB_AGENT_NOT_FOUND",
-            "目标智能体不存在，请重新选择"
-          );
-        if (!target.subAgentConfig?.enabled)
-          throw new ToolRuntimeError(
-            "SUB_AGENT_DISABLED",
-            "目标智能体尚未开启允许被调用"
-          );
-        const depth = (caller.generation?.delegationDepth ?? 0) + 1;
-        const configuredDepth = target.subAgentConfig.maxDelegationDepth;
-        const limit = Number.isFinite(configuredDepth)
-          ? Math.max(1, Math.min(3, Math.floor(configuredDepth!)))
-          : 1;
-        if (depth > limit)
-          throw new ToolRuntimeError(
-            "SUB_AGENT_DEPTH_LIMIT",
-            "已达到目标智能体允许的派发深度"
-          );
-        const callerAgent = caller.agent
-          ? await this.backend.agents.get(caller.agent.id)
-          : undefined;
-        const binding = caller.generation?.binding ?? callerAgent;
-        const profiles = (await this.configuration.load()).profiles;
-        const resolveModel = () =>
-          resolveSubAgentModelFromProfiles(target, profiles, {
-            callerProfileId: binding?.profileId,
-            callerModelId: binding?.modelId,
-          });
-        let model: ReturnType<typeof resolveModel>;
-        try {
-          model = resolveModel();
-        } catch (error) {
-          throw new ToolRuntimeError(
-            "SUB_AGENT_MODEL_UNAVAILABLE",
-            error instanceof Error
-              ? error.message
-              : "子智能体模型不可用，请检查绑定"
-          );
-        }
-        const now = new Date().toISOString();
-        let conversation = args.conversationId
-          ? await this.journal.conversation(args.conversationId as string)
-          : undefined;
-        if (args.conversationId && !conversation)
-          throw new ToolRuntimeError(
-            "SUB_AGENT_CONVERSATION_NOT_FOUND",
-            "子对话不存在，请省略 conversationId 创建新对话"
-          );
-        if (conversation) {
-          if (conversation.agentId !== agentId)
-            throw new ToolRuntimeError(
-              "SUB_AGENT_CONVERSATION_MISMATCH",
-              "子对话与目标智能体不匹配"
-            );
-          const owner = await this.journal.ownerOfConversation(
-            conversation.conversationId
-          );
-          if (owner) await this.access(owner, caller);
-          else if (caller.agent)
-            throw new ToolRuntimeError(
-              "SUB_AGENT_ACCESS_DENIED",
-              "历史子对话缺少派发归属，请创建新子任务，或由用户打开原会话继续处理"
-            );
-        }
-        const child = conversation
-          ? undefined
-          : this.childSession(
-              subAgentSessionTitle(
-                message,
-                `子智能体：${target.displayName || target.name}`
-              ),
-              now
-            );
-        conversation ??= {
-          conversationId: crypto.randomUUID(),
-          agentId,
-          sessionId: child!.id,
-          createdAt: now,
-          lastUsedAt: now,
-        };
-        conversation.lastUsedAt = now;
-        const taskId = crypto.randomUUID(),
-          targetOrigin: MessageOrigin = {
-            kind: "agent",
-            channel: "sub_agent",
-            actorId: target.id,
-            actorName: target.name,
-            actorDisplayName: target.displayName || target.name,
-            taskId,
-          };
-        const snapshot: SubAgentTaskSnapshot = {
-          taskId,
-          seq: 1,
-          owner: caller.origin,
-          executionLaneKey: `sub-agent:${conversation.sessionId}`,
-          parentSessionId: caller.generation?.sessionId ?? null,
-          childSessionId: conversation.sessionId,
-          conversationId: conversation.conversationId,
-          callerAgent: caller.origin,
-          targetAgent: targetOrigin,
-          state: "queued",
-          phase: "queued",
-          createdAt: now,
-          updatedAt: now,
-          lastOperationSummary: "已接受子任务",
-          stale: false,
-          recentActivity: [],
-          runtimeGeneration: 1,
-          ...(caller.parentTaskId ? { parentTaskId: caller.parentTaskId } : {}),
-        };
-        context.signal.throwIfAborted();
-        let record: SubAgentRecord = await this.journal.accept(
-          {
-            epoch: crypto.randomUUID(),
-            operationId,
-            requestHash,
-            snapshot,
-            agent: {
-              id: target.id,
-              expectedRevision: target.repositoryRevision!,
-            },
-            model: { profileId: model.profileId, modelId: model.modelId },
-            depth,
-            mode,
-            message,
-            ...(mode === "background" && caller.generation
-              ? {
-                  dispatchNodeId:
-                    caller.generation.nodeIds[
-                      caller.generation.nodeIds.length - 1
-                    ],
-                }
-              : {}),
-            generationOperationId: `sub-generation-${taskId}`,
-            delivery:
-              mode === "background" && snapshot.parentSessionId
-                ? "pending"
-                : "none",
-          },
-          conversation,
-          child
-        );
-        try {
-          const saved = await this.backend.sessions.get(conversation.sessionId);
-          if (!saved)
-            throw new ToolRuntimeError("SESSION_NOT_FOUND", "子会话已删除");
-          const receipt = await this.generations.submit(
-            {
-              operationId: record.generationOperationId,
-              sessionId: conversation.sessionId,
-              expectedSessionRevision: saved.detail.repositoryRevision!,
-              targetNodeId: saved.detail.activeLeafId,
-              mode: "send",
-              input: { text: message },
-              queueMode: "chained",
-              agent: record.agent,
-              modelOverride: record.model,
-              delegationDepth: depth,
-            },
-            { taskId, epoch: record.epoch },
-            caller.generation?.id
-          );
-          record = await this.journal.patch(
-            taskId,
-            (current) => {
-              current.generationId = receipt.id;
-              current.snapshot.generationId = receipt.id;
-            },
-            { epoch: record.epoch }
-          );
-          if (record.snapshot.state === "cancelled")
-            await this.generations.call("chat.cancelGeneration", {
-              id: receipt.id,
-            });
-          else if (!subAgentTerminal(record.snapshot.state))
-            await this.generations.call("chat.startGeneration", {
-              id: receipt.id,
-            });
-          this.watch(taskId);
-          return record;
-        } catch (error) {
-          const failed = await this.journal.patch(taskId, (current) => {
-            if (!subAgentTerminal(current.snapshot.state)) {
-              current.snapshot.state = "failed";
-              current.snapshot.phase = "failed";
-              current.snapshot.error = {
-                message:
-                  error instanceof ToolRuntimeError
-                    ? error.message
-                    : "子任务无法启动，请检查智能体和模型设置",
-                failedAt: new Date().toISOString(),
-              };
-            }
-          });
-          this.deliver(failed);
-          throw error;
-        }
-      }
-    );
-    this.admissions.add(admission);
-    void admission
-      .finally(() => this.admissions.delete(admission))
-      .catch(() => {});
-    let record = await admission;
+    let record = await this.admit({
+      agentId,
+      message,
+      mode,
+      conversationId: args.conversationId,
+      caller,
+      operationId,
+      requestHash,
+      signal: context.signal,
+    });
     if (mode === "foreground") {
       if (!subAgentTerminal(record.snapshot.state))
         context.reportProgress("子任务已受理", undefined, {
@@ -496,6 +286,332 @@ export class SubAgentRuntime {
         },
       })
     );
+  }
+  private async continueConversation(
+    command: Continuation["params"]
+  ): Promise<Continuation["result"]> {
+    const { taskId, conversationId, childSessionId, message } = command;
+    const source = await this.journal.get(taskId);
+    if (source.source === "legacy")
+      throw new ToolRuntimeError(
+        "SUB_AGENT_BINDING_UNAVAILABLE",
+        "旧任务缺少执行配置，请先由主智能体在此子会话续派"
+      );
+    if (
+      source.snapshot.conversationId !== conversationId ||
+      source.snapshot.childSessionId !== childSessionId ||
+      source.snapshot.targetAgent.actorId !== source.agent.id ||
+      isExternalAgentId(source.agent.id)
+    )
+      throw new ToolRuntimeError(
+        "SUB_AGENT_CONVERSATION_MISMATCH",
+        "任务与子会话不匹配，请重新打开目标子会话"
+      );
+    const record = await this.admit({
+      operationId: `manual:${command.operationId}`,
+      requestHash: fingerprint({
+        taskId,
+        conversationId,
+        childSessionId,
+        message,
+      }),
+      conversationId,
+      agentId: source.agent.id,
+      message,
+      mode: "background",
+      caller: {
+        ...(await this.caller()),
+        parentTaskId: source.snapshot.parentTaskId,
+      },
+      source,
+      signal: this.lifetime.signal,
+    });
+    if (!record.generationId)
+      throw new ToolRuntimeError(
+        "SUB_AGENT_NOT_STARTED",
+        record.snapshot.error?.message || "子任务未启动，请重新发送"
+      );
+    // Dependencies capture queueing at acceptance, even if the receipt is replayed later.
+    const generation = await this.backend.sessions.generations.get(
+      record.generationId
+    );
+    return {
+      taskId: record.snapshot.taskId,
+      conversationId: record.snapshot.conversationId,
+      childSessionId: record.snapshot.childSessionId,
+      queued: !!generation.blockedBy?.length,
+    };
+  }
+  private admit({
+    agentId,
+    message,
+    mode,
+    conversationId,
+    caller,
+    operationId,
+    requestHash,
+    signal,
+    source,
+  }: {
+    agentId: string;
+    message: string;
+    mode: "foreground" | "background";
+    conversationId?: string;
+    caller: Caller;
+    operationId: string;
+    requestHash: string;
+    signal: AbortSignal;
+    source?: SubAgentExecutionRecord;
+  }) {
+    const admission = this.serial<SubAgentRecord>(
+      conversationId ?? operationId,
+      async () => {
+        const previous = await this.journal.find(operationId);
+        if (previous) {
+          if (previous.source === "legacy")
+            throw new ToolRuntimeError(
+              "SUB_AGENT_OPERATION_CONFLICT",
+              "历史任务仅供查看，请重新派发"
+            );
+          if (previous.requestHash !== requestHash)
+            throw new ToolRuntimeError(
+              "SUB_AGENT_OPERATION_CONFLICT",
+              "同一派发操作已用于其他输入"
+            );
+          return previous;
+        }
+        signal.throwIfAborted();
+        await this.baseline.ensure();
+        const target = await this.backend.agents.get(agentId);
+        if (!target)
+          throw new ToolRuntimeError(
+            "SUB_AGENT_NOT_FOUND",
+            "目标智能体不存在，请重新选择"
+          );
+        if (!target.subAgentConfig?.enabled)
+          throw new ToolRuntimeError(
+            "SUB_AGENT_DISABLED",
+            "目标智能体尚未开启允许被调用"
+          );
+        const depth =
+          source?.depth ?? (caller.generation?.delegationDepth ?? 0) + 1;
+        const configuredDepth = target.subAgentConfig.maxDelegationDepth;
+        const limit = Number.isFinite(configuredDepth)
+          ? Math.max(1, Math.min(3, Math.floor(configuredDepth!)))
+          : 1;
+        if (depth > limit)
+          throw new ToolRuntimeError(
+            "SUB_AGENT_DEPTH_LIMIT",
+            "已达到目标智能体允许的派发深度"
+          );
+        const callerAgent = caller.agent
+          ? await this.backend.agents.get(caller.agent.id)
+          : undefined;
+        const binding =
+          source?.model ?? caller.generation?.binding ?? callerAgent;
+        const profiles = (await this.configuration.load()).profiles;
+        const resolveModel = () =>
+          resolveSubAgentModelFromProfiles(target, profiles, {
+            callerProfileId: binding?.profileId,
+            callerModelId: binding?.modelId,
+          });
+        let model: ReturnType<typeof resolveModel>;
+        try {
+          model = resolveModel();
+        } catch (error) {
+          throw new ToolRuntimeError(
+            "SUB_AGENT_MODEL_UNAVAILABLE",
+            error instanceof Error
+              ? error.message
+              : "子智能体模型不可用，请检查绑定"
+          );
+        }
+        const now = new Date().toISOString();
+        let conversation = conversationId
+          ? await this.journal.conversation(conversationId)
+          : undefined;
+        if (conversationId && !conversation)
+          throw new ToolRuntimeError(
+            "SUB_AGENT_CONVERSATION_NOT_FOUND",
+            "子对话不存在，请省略 conversationId 创建新对话"
+          );
+        if (conversation) {
+          if (
+            conversation.agentId !== agentId ||
+            (source &&
+              conversation.sessionId !== source.snapshot.childSessionId)
+          )
+            throw new ToolRuntimeError(
+              "SUB_AGENT_CONVERSATION_MISMATCH",
+              "子对话与目标智能体不匹配"
+            );
+          const owner = await this.journal.ownerOfConversation(
+            conversation.conversationId
+          );
+          if (owner) await this.access(owner, caller);
+          else if (caller.agent)
+            throw new ToolRuntimeError(
+              "SUB_AGENT_ACCESS_DENIED",
+              "历史子对话缺少派发归属，请创建新子任务，或由用户打开原会话继续处理"
+            );
+        }
+        const child = conversation
+          ? undefined
+          : this.childSession(
+              subAgentSessionTitle(
+                message,
+                `子智能体：${target.displayName || target.name}`
+              ),
+              now
+            );
+        conversation ??= {
+          conversationId: crypto.randomUUID(),
+          agentId,
+          sessionId: child!.id,
+          createdAt: now,
+          lastUsedAt: now,
+        };
+        conversation.lastUsedAt = now;
+        const taskId = crypto.randomUUID(),
+          targetOrigin: MessageOrigin = {
+            kind: "agent",
+            channel: "sub_agent",
+            actorId: target.id,
+            actorName: target.name,
+            actorDisplayName: target.displayName || target.name,
+            taskId,
+          };
+        const snapshot: SubAgentTaskSnapshot = {
+          taskId,
+          seq: 1,
+          requestPreview: subAgentSessionTitle(message, ""),
+          owner: caller.origin,
+          executionLaneKey: `sub-agent:${conversation.sessionId}`,
+          parentSessionId:
+            source?.snapshot.parentSessionId ??
+            caller.generation?.sessionId ??
+            null,
+          childSessionId: conversation.sessionId,
+          conversationId: conversation.conversationId,
+          callerAgent: caller.origin,
+          targetAgent: targetOrigin,
+          state: "queued",
+          phase: "queued",
+          createdAt: now,
+          updatedAt: now,
+          lastOperationSummary: "已接受子任务",
+          stale: false,
+          recentActivity: [],
+          runtimeGeneration: 1,
+          ...(caller.parentTaskId ? { parentTaskId: caller.parentTaskId } : {}),
+        };
+        signal.throwIfAborted();
+        let record: SubAgentRecord = await this.journal.accept(
+          {
+            epoch: crypto.randomUUID(),
+            operationId,
+            requestHash,
+            snapshot,
+            agent: {
+              id: target.id,
+              expectedRevision: target.repositoryRevision!,
+            },
+            model: { profileId: model.profileId, modelId: model.modelId },
+            depth,
+            mode,
+            message,
+            ...(mode === "background" && caller.generation
+              ? {
+                  dispatchNodeId:
+                    caller.generation.nodeIds[
+                      caller.generation.nodeIds.length - 1
+                    ],
+                }
+              : {}),
+            generationOperationId: `sub-generation-${taskId}`,
+            delivery:
+              mode === "background" &&
+              caller.generation &&
+              snapshot.parentSessionId
+                ? "pending"
+                : "none",
+          },
+          conversation,
+          child,
+          source
+        );
+        try {
+          const saved = await this.backend.sessions.get(conversation.sessionId);
+          if (!saved)
+            throw new ToolRuntimeError("SESSION_NOT_FOUND", "子会话已删除");
+          const receipt = await this.generations.submit(
+            {
+              operationId: record.generationOperationId,
+              sessionId: conversation.sessionId,
+              expectedSessionRevision: saved.detail.repositoryRevision!,
+              targetNodeId: saved.detail.activeLeafId,
+              mode: "send",
+              input: { text: message },
+              queueMode: "chained",
+              agent: record.agent,
+              modelOverride: record.model,
+              delegationDepth: depth,
+            },
+            {
+              taskId,
+              epoch: record.epoch,
+              inputOrigin: {
+                ...caller.origin,
+                taskId,
+                ...(caller.parentTaskId
+                  ? { parentTaskId: caller.parentTaskId }
+                  : {}),
+              },
+            },
+            caller.generation?.id
+          );
+          record = await this.journal.patch(
+            taskId,
+            (current) => {
+              current.generationId = receipt.id;
+              current.snapshot.generationId = receipt.id;
+            },
+            { epoch: record.epoch }
+          );
+          if (record.snapshot.state === "cancelled")
+            await this.generations.call("chat.cancelGeneration", {
+              id: receipt.id,
+            });
+          else if (!subAgentTerminal(record.snapshot.state))
+            await this.generations.call("chat.startGeneration", {
+              id: receipt.id,
+            });
+          this.watch(taskId);
+          return record;
+        } catch (error) {
+          const failed = await this.journal.patch(taskId, (current) => {
+            if (!subAgentTerminal(current.snapshot.state)) {
+              current.snapshot.state = "failed";
+              current.snapshot.phase = "failed";
+              current.snapshot.error = {
+                message:
+                  error instanceof ToolRuntimeError
+                    ? error.message
+                    : "子任务无法启动，请检查智能体和模型设置",
+                failedAt: new Date().toISOString(),
+              };
+            }
+          });
+          this.deliver(failed);
+          throw error;
+        }
+      }
+    );
+    this.admissions.add(admission);
+    void admission
+      .finally(() => this.admissions.delete(admission))
+      .catch(() => {});
+    return admission;
   }
   private childSession(name: string, now: string): SessionDocument {
     const id = crypto.randomUUID(),
@@ -931,7 +1047,9 @@ export class SubAgentRuntime {
     assertArguments(value);
     if (method === "subAgents.taskHistory") {
       if (
-        Object.keys(value).some((key) => !["limit", "before"].includes(key)) ||
+        Object.keys(value).some(
+          (key) => !["limit", "before", "childSessionId"].includes(key)
+        ) ||
         !Number.isSafeInteger(value.limit) ||
         Number(value.limit) < 1 ||
         Number(value.limit) > 100
@@ -940,6 +1058,11 @@ export class SubAgentRuntime {
           "INVALID_ARGUMENTS",
           "请提供 1–100 项的任务历史页大小"
         );
+      if (
+        value.childSessionId !== undefined &&
+        !isEntityId(value.childSessionId)
+      )
+        throw new ToolRuntimeError("INVALID_ARGUMENTS", "请选择有效的子会话");
       if (value.before !== undefined) {
         assertArguments(value.before);
         if (
@@ -986,6 +1109,33 @@ export class SubAgentRuntime {
     }
     if (method === "subAgents.cancelTask") return this.cancel(value.taskId);
     identity(value.operationId);
+    if (method === "subAgents.continueConversation") {
+      if (
+        Object.keys(value).some(
+          (key) =>
+            ![
+              "operationId",
+              "taskId",
+              "conversationId",
+              "childSessionId",
+              "message",
+            ].includes(key)
+        )
+      )
+        throw new ToolRuntimeError(
+          "INVALID_ARGUMENTS",
+          "请使用所选子会话发送消息"
+        );
+      identity(value.conversationId);
+      identity(value.childSessionId);
+      return this.continueConversation({
+        operationId: value.operationId,
+        taskId: value.taskId,
+        conversationId: value.conversationId,
+        childSessionId: value.childSessionId,
+        message: text(value.message, "续聊消息"),
+      });
+    }
     return this.sendMessage({
       operationId: value.operationId,
       taskId: value.taskId,

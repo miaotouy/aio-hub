@@ -28,6 +28,7 @@ import {
   OPENAI_RESPONSES_REPLAY_ITEMS_METADATA_KEY,
   openAiResponsesAdapter,
   buildOpenAiResponsesBody,
+  usesOpenAiReasoning,
   type JsonValue,
   type LlmMessage as CoreLlmMessage,
   type LlmMessageContent as CoreLlmMessageContent,
@@ -117,11 +118,23 @@ function reasoningReplayStart(messages: LlmMessage[], policy: unknown): number {
 /** Channel defaults sit below per-request parameters. Aliased models use the selected dialect. */
 function applyResponsesDefaults(
   request: CoreLlmRequest,
-  settings: NonNullable<LlmProfile["options"]>
+  settings: LlmProfile["options"],
+  options: LlmRequestOptions
 ) {
-  const retention = settings.responsesCacheRetention;
-  const context = settings.responsesReasoningContext;
-  if (!retention && !context) return;
+  const retention = settings?.responsesCacheRetention;
+  const context = settings?.responsesReasoningContext;
+  const custom = { ...request.extraBody, ...request.extensions };
+  const reasoning = toJsonObject(custom.reasoning);
+  const summarize =
+    options.managedNativeTools === "openai-responses" &&
+    !options.disableManagedToolCalls &&
+    !!request.tools?.length &&
+    request.toolChoice !== "none" &&
+    options.thinkingConfigType !== "none" &&
+    request.thinkingEnabled !== false &&
+    (reasoning?.effort ?? options.reasoningEffort) !== "none" &&
+    usesOpenAiReasoning(request);
+  if (!retention && !context && !summarize) return;
   const version = /(?:^|\/)gpt-(\d+)(?:\.(\d+))?[a-z]*(?:-|$)/i.exec(
     request.model
   );
@@ -130,7 +143,6 @@ function applyResponsesDefaults(
   const modern = major > 5 || (major === 5 && minor >= 6);
   const supportsOptions = modern || !version;
   const only24h = major === 5 && minor === 5;
-  const custom = { ...request.extraBody, ...request.extensions };
   const extensions = (request.extensions ??= {});
   if (
     custom.prompt_cache_retention === undefined &&
@@ -150,14 +162,15 @@ function applyResponsesDefaults(
   ) {
     extensions.prompt_cache_retention = retention;
   }
-  if (
+  const sendContext =
     context === "current_turn" ||
-    (context === "all_turns" && supportsOptions)
-  ) {
+    (context === "all_turns" && supportsOptions);
+  if (sendContext || summarize) {
     extensions.reasoning = {
       ...(request.reasoningEffort && { effort: request.reasoningEffort }),
-      context,
-      ...toJsonObject(custom.reasoning),
+      ...(sendContext && { context }),
+      ...(summarize && { summary: "auto" }),
+      ...reasoning,
     };
   }
 }
@@ -302,7 +315,7 @@ function buildCoreRequest(
     extraBody,
     extensions,
   };
-  if (settings) applyResponsesDefaults(request, settings);
+  applyResponsesDefaults(request, settings, options);
   return request;
 }
 

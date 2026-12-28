@@ -4,6 +4,11 @@ import type { ChatMessageNode } from "../types";
 import { User, Bot } from "lucide-vue-next";
 import { useLlmChatStore } from "../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useAgentStorage } from "@/tools/agent-manager/composables/useAgentStorage";
+import {
+  messageAssetOwnerId,
+  resolveMessageAsset,
+} from "@shared/shared/agents/asset-bindings";
 import { useUserProfileStore } from "../stores/userProfileStore";
 import { useChatSettings } from "../composables/useChatSettings";
 import { useI18n } from "@/i18n";
@@ -46,10 +51,42 @@ const emit = defineEmits<{
 
 const chatStore = useLlmChatStore();
 const agentStore = useAgentStore();
+const { readAgentAsset } = useAgentStorage();
 const userProfileStore = useUserProfileStore();
 const { settings } = useChatSettings();
 const { useScopedT, locale } = useI18n();
 const t = useScopedT("tools.llm-chat.TokenUsage");
+
+async function resolveLibraryImage(source: string): Promise<Blob | null> {
+  const { metadata, role } = props.message;
+  const viewer = agentStore.getAgentById(messageAssetOwnerId(metadata, role));
+  if (!viewer) return null;
+  const canReadAll =
+    viewer.toolCallConfig?.toolSettings?.["agent-assets"]?.allLibraries ===
+    true;
+  const libraries = canReadAll
+    ? agentStore.agents.filter((agent) => agent.id !== viewer.id)
+    : (viewer.assetLibraries ?? []).flatMap(({ agentId }) => {
+        const owner = agentStore.getAgentById(agentId);
+        return owner ? [owner] : [];
+      });
+  const match = resolveMessageAsset(
+    source,
+    canReadAll
+      ? {
+          ...viewer,
+          assetLibraries: libraries.map(({ id }) => ({ agentId: id })),
+        }
+      : viewer,
+    metadata?.assetBindings,
+    libraries
+  );
+  if (match?.asset.type !== "image") return null;
+  const bytes = await readAgentAsset(match.owner.id, match.asset.path);
+  return bytes?.length
+    ? new Blob([new Uint8Array(bytes)], { type: match.asset.mimeType })
+    : null;
+}
 
 /**
  * 该消息渲染阶段使用的正则配置（Message-Bound）。
@@ -146,6 +183,7 @@ function handleContentClick(event: MouseEvent) {
           :regex-config="messageRegexConfig"
           :regex-macros="regexMacroValues"
           :message-depth="messageDepth"
+          :resolve-library-image="resolveLibraryImage"
         />
       </div>
 
@@ -268,7 +306,8 @@ function handleContentClick(event: MouseEvent) {
 }
 
 .message-item.is-active .content-body {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 30%, transparent);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 
 .model-info,

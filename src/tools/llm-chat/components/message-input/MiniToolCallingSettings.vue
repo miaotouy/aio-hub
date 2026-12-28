@@ -17,766 +17,685 @@
 <script setup lang="ts">
 import MethodToggleGroup from "@/tools/tool-calling/components/MethodToggleGroup.vue";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
-import ParallelExecutionLabel from "@/tools/tool-calling/components/ParallelExecutionLabel.vue";
-import { computed, markRaw, ref, watch } from "vue";
+import ProcessPermissionsButton from "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue";
+import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
+import MethodDeliverySelect from "@/tools/tool-calling/components/MethodDeliverySelect.vue";
+import {
+  setMethodDeliveryPreference,
+  supportsMethodDelivery,
+} from "@/tools/tool-calling/components/methodDeliveryPreference";
+import { computed, ref } from "vue";
+import { useLocalStorage } from "@vueuse/core";
 import { toolCatalog } from "@/services/tool-catalog";
-import { ElSwitch, ElEmpty, ElIcon, ElTooltip, ElInput } from "element-plus";
+import {
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
+  ElInput,
+  ElSwitch,
+} from "element-plus";
 import {
   Cpu,
-  Settings2,
   Power,
   Zap,
-  Share2,
   ChevronDown,
   Search,
+  Settings,
   HelpCircle,
+  BookOpen,
+  ListFilter,
+  Workflow,
 } from "lucide-vue-next";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import ToolCallingHelpDialog from "../common/ToolCallingHelpDialog.vue";
-import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.vue";
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
-import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
-import { useToolsStore } from "@/stores/tools";
 import {
-  requiresExplicitSkillScript,
-  usesSkillPageApproval,
-} from "@/shared/skills/agent-access";
+  toolSource,
+  useToolSearch,
+} from "@/tools/tool-calling/composables/useToolSearch";
+import { usesSkillPageApproval } from "@/shared/skills/agent-access";
 import {
-  MEDIA_AGENT_TOOL_ID,
-  requiresExplicitMediaMethod,
-} from "@/shared/runtime/media-generation";
-import { needsExplicitProcessBinding } from "@/shared/runtime/process-settings";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+  approvalHint,
+  usesGeneralApproval,
+  skillApprovalLocation,
+} from "@/tools/tool-calling/components/approvalPreferences";
+import { isAgentMethodEnabled } from "@/shared/tool-calling/method-policy";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ToolCallConfig,
+} from "@/shared/agents/types";
 import { useIsVcpChannel } from "../../composables/useIsVcpChannel";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 
+const props = defineProps<{ isVcp?: boolean }>();
+const emit = defineEmits<{
+  "open-advanced": [location: AgentEditorLocation];
+}>();
 const agentStore = useAgentStore();
-const toolsStore = useToolsStore();
-const { getDiscoveredMethods } = useToolCalling();
-const { isVcpChannel } = useIsVcpChannel();
 const { currentAgentId } = useLlmChatUiState();
-
-// 展开的工具ID
-const expandedToolId = ref<string | null>(null);
-const searchQuery = ref("");
+const { isVcpChannel } = useIsVcpChannel();
+const currentAgent = computed(() =>
+  currentAgentId.value ? agentStore.getAgentById(currentAgentId.value) : null
+);
+const config = computed(
+  () => currentAgent.value?.toolCallConfig ?? DEFAULT_TOOL_CALL_CONFIG
+);
 const showHelpDialog = ref(false);
-
-const currentAgent = computed(() => {
-  return currentAgentId.value
-    ? agentStore.getAgentById(currentAgentId.value)
-    : null;
-});
-
-const config = computed(() => {
-  return currentAgent.value?.toolCallConfig || DEFAULT_TOOL_CALL_CONFIG;
-});
-
+const searchQuery = ref("");
+const onlyEnabled = ref(false);
+const expandedToolId = ref<string | null>(null);
+const collapsed = useLocalStorage<Record<string, boolean>>(
+  "llm-chat:collapsed-tool-sources",
+  {}
+);
+const { getDiscoveredMethods } = useToolCalling();
 const catalogError = toolCatalog.error;
 function refreshTools() {
-  // The catalog keeps the last successful result and exposes failures inline.
   void toolCatalog.refresh().catch(() => {});
 }
-watch(
-  () => config.value.enabled,
-  (enabled) => {
-    if (enabled) refreshTools();
-  },
-  { immediate: true }
-);
-
-const discoveredTools = computed(() => {
-  if (!config.value.enabled) return [];
-  return getDiscoveredMethods();
-});
-
+refreshTools();
+const discoveredTools = computed(() => getDiscoveredMethods());
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
-
-const ensureConfig = () => {
-  if (!currentAgent.value) return;
-  if (!currentAgent.value.toolCallConfig) {
-    currentAgent.value.toolCallConfig = JSON.parse(
-      JSON.stringify(DEFAULT_TOOL_CALL_CONFIG)
-    );
-    return;
-  }
-  if (!currentAgent.value.toolCallConfig.methodToggles) {
-    currentAgent.value.toolCallConfig.methodToggles = {};
-  }
-  if (!currentAgent.value.toolCallConfig.autoApproveMethods) {
-    currentAgent.value.toolCallConfig.autoApproveMethods = {};
-  }
-};
-
-const toggleGlobal = (val: boolean | string | number) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  currentAgent.value.toolCallConfig!.enabled = val as boolean;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const isToolEnabled = (toolId: string) => {
-  return config.value.toolToggles?.[toolId] ?? config.value.defaultToolEnabled;
-};
-
-const isAutoApproveEnabled = (toolId: string) => {
-  return (
-    config.value.autoApproveTools?.[toolId] ??
-    (toolId !== MEDIA_AGENT_TOOL_ID && config.value.defaultAutoApprove)
-  );
-};
-
-const toggleTool = (toolId: string) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  if (!currentAgent.value.toolCallConfig!.toolToggles) {
-    currentAgent.value.toolCallConfig!.toolToggles = {};
-  }
-  const currentValue = isToolEnabled(toolId);
-  currentAgent.value.toolCallConfig!.toolToggles[toolId] = !currentValue;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const toggleAutoApprove = (toolId: string) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  if (!currentAgent.value.toolCallConfig!.autoApproveTools) {
-    currentAgent.value.toolCallConfig!.autoApproveTools = {};
-  }
-  const currentValue = isAutoApproveEnabled(toolId);
-  currentAgent.value.toolCallConfig!.autoApproveTools[toolId] = !currentValue;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const toggleAutoMode = (val: boolean | string | number) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  currentAgent.value.toolCallConfig!.mode = val ? "auto" : "manual";
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const toggleParallel = (val: boolean | string | number) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  currentAgent.value.toolCallConfig!.parallelExecution = val === true;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-const toggleToolExpand = (toolId: string) => {
-  expandedToolId.value = expandedToolId.value === toolId ? null : toolId;
-};
-
-const isMethodEnabled = (toolId: string, methodName: string) => {
-  const key = `${toolId}_${methodName}`;
-  return (
-    config.value.methodToggles?.[key] ??
-    (!needsExplicitProcessBinding(toolId, methodName) &&
-      !requiresExplicitSkillScript(toolId, methodName) &&
-      !requiresExplicitMediaMethod(toolId, methodName))
-  );
-};
-
-const isMethodAutoApproveEnabled = (toolId: string, methodName: string) => {
-  const key = `${toolId}_${methodName}`;
-  return config.value.autoApproveMethods?.[key] === true;
-};
-
-const setMethods = (toolId: string, names: string[], enabled: boolean) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  const toggles = (currentAgent.value.toolCallConfig!.methodToggles ??= {});
-  for (const name of names) toggles[toolId + "_" + name] = enabled;
-};
-
-const toggleMethodAutoApprove = (toolId: string, methodName: string) => {
-  if (!currentAgent.value) return;
-  ensureConfig();
-  const key = `${toolId}_${methodName}`;
-  const currentValue = isMethodAutoApproveEnabled(toolId, methodName);
-  currentAgent.value.toolCallConfig!.autoApproveMethods![key] = !currentValue;
-  agentStore.persistAgent(currentAgent.value);
-};
-
-// 计算工具的启用方法数量
-const getEnabledMethodsCount = (toolId: string) => {
-  const tool = discoveredTools.value.find((t) => t.toolId === toolId);
-  if (!tool) return { enabled: 0, total: 0 };
-
-  const total = tool.methods.length;
-  const enabled = tool.methods.filter((method) =>
-    isMethodEnabled(toolId, method.name)
-  ).length;
-
-  return { enabled, total };
-};
-
-const getToolIcon = (toolId: string) => {
-  const tool = toolsStore.tools.find((t) => t.path === `/${toolId}`);
-  return tool?.icon || markRaw(Cpu);
-};
-
-interface Props {
-  isVcp?: boolean;
-}
-
-const props = defineProps<Props>();
-
-// 触发打开 Agent 编辑器的事件，由父组件处理
-const emit = defineEmits<{
-  (e: "open-advanced", location?: AgentEditorLocation): void;
-}>();
-
-const effectiveIsVcp = computed(() => {
-  return props.isVcp !== undefined ? props.isVcp : isVcpChannel.value;
+const query = computed(() => searchQuery.value.trim().toLowerCase());
+const editorSections = [
+  { label: "工具详情", sectionId: "abilities.tools" },
+  { label: "投递与编排", sectionId: "abilities.delivery" },
+  { label: "审批与限制", sectionId: "abilities.execution" },
+] satisfies (AgentEditorLocation & { label: string })[];
+const normalizeSettingQuery = (value: string) =>
+  value.toLowerCase().replace(/\s+/g, "");
+const shortcuts = [
+  {
+    label: "JS 工具编排",
+    sectionId: "abilities.delivery",
+    settingId: "execution.nativeOrchestration",
+    keywords: ["JS 编排", "JavaScript", "QuickJS", "orchestrate"],
+  },
+  {
+    label: "工具投递",
+    sectionId: "abilities.delivery",
+    settingId: "toolDeliveryMode",
+    keywords: ["原生", "文本", "native"],
+  },
+  {
+    label: "合并搜索",
+    sectionId: "abilities.delivery",
+    settingId: "execution.semanticSearch",
+    keywords: ["semantic search"],
+  },
+  {
+    label: "角色转换",
+    sectionId: "abilities.delivery",
+    settingId: "delivery.convertRole",
+    keywords: ["VCP", "convertRole"],
+  },
+  {
+    label: "保底注入",
+    sectionId: "abilities.delivery",
+    settingId: "delivery.injectToolPrompt",
+    keywords: ["VCP", "工具提示", "injectToolPrompt"],
+  },
+  {
+    label: "AI 审批",
+    sectionId: "abilities.execution",
+    settingId: "decisionArbitration",
+    keywords: ["模型", "放行", "AI 自动审批"],
+  },
+  {
+    label: "审批策略与阈值",
+    sectionId: "abilities.execution",
+    settingId: "execution.policy",
+    keywords: ["JEV", "仲裁", "风险"],
+  },
+] satisfies (Required<AgentEditorLocation> & {
+  label: string;
+  keywords: string[];
+})[];
+const matches = computed(() => {
+  const settingQuery = normalizeSettingQuery(query.value);
+  return settingQuery
+    ? shortcuts.filter(({ label, keywords }) =>
+        [label, ...keywords].some((keyword) =>
+          normalizeSettingQuery(keyword).includes(settingQuery)
+        )
+      )
+    : [];
 });
+const sourceLabels = {
+  内置: "AIO 原生",
+  VCP: "VCP 桥接",
+  插件: "独立插件",
+  扩展: "扩展",
+};
+const groups = computed(() =>
+  Object.entries(sourceLabels)
+    .map(([source, label]) => ({
+      source,
+      label,
+      open: !!query.value || !collapsed.value[source],
+      tools: filteredTools.value
+        .filter(
+          (t) =>
+            toolSource(t) === source &&
+            (!onlyEnabled.value || toolEnabled(t.toolId))
+        )
+        .map((t) => ({
+          ...t,
+          count: t.methods.filter((m) =>
+            isAgentMethodEnabled(config.value, t.toolId, m.name)
+          ).length,
+        })),
+    }))
+    .filter((group) => group.tools.length)
+);
+function toolEnabled(id: string) {
+  return config.value.toolToggles?.[id] ?? config.value.defaultToolEnabled;
+}
+function toolApproval(id: string) {
+  return config.value.autoApproveTools?.[id] === true;
+}
+function methodApproval(id: string, name: string) {
+  return config.value.autoApproveMethods?.[id + "_" + name] === true;
+}
+function update(change: (value: ToolCallConfig) => void, save = true) {
+  const agent = currentAgent.value;
+  if (!agent) return;
+  agent.toolCallConfig ??= structuredClone(DEFAULT_TOOL_CALL_CONFIG);
+  change(agent.toolCallConfig);
+  if (save) agentStore.persistAgent(agent);
+}
+function setMethods(id: string, names: string[], enabled: boolean) {
+  update((c) => {
+    for (const name of names)
+      (c.methodToggles ??= {})[id + "_" + name] = enabled;
+  }, false);
+}
+function toggleTool(id: string) {
+  update((c) => {
+    (c.toolToggles ??= {})[id] = !toolEnabled(id);
+  });
+}
+function toggleApproval(id: string, name?: string) {
+  update((c) => {
+    if (name)
+      (c.autoApproveMethods ??= {})[id + "_" + name] = !methodApproval(
+        id,
+        name
+      );
+    else (c.autoApproveTools ??= {})[id] = !toolApproval(id);
+  });
+}
+function openAdvanced({ sectionId, settingId }: AgentEditorLocation) {
+  if (!currentAgent.value) return;
+  emit("open-advanced", settingId ? { sectionId, settingId } : { sectionId });
+}
 </script>
 
 <template>
-  <InputPanelLayout class="mini-tool-settings">
-    <template #controls>
+  <div class="mini-tool-settings">
+    <InputPanelHeader>
       <div class="settings-toolbar">
-        <div class="settings-toggle">
-          <span>AIO 工具</span>
+        <div class="toolbar-switches">
           <el-switch
             :model-value="config.enabled"
+            :disabled="!currentAgent"
             aria-label="启用 AIO 工具调用"
-            @update:model-value="toggleGlobal"
             size="small"
+            @update:model-value="
+              (value) => update((c) => (c.enabled = !!value))
+            "
           />
-        </div>
-        <div class="settings-toggle">
-          <span>自动批准</span>
+          <ToolApprovalModeSelect
+            :key="currentAgent?.id"
+            :config="config"
+            :disabled="!currentAgent"
+            @change="(value) => update((c) => Object.assign(c, value))"
+          />
           <el-switch
-            :model-value="config.mode === 'auto'"
-            aria-label="自动批准工具调用"
-            @update:model-value="toggleAutoMode"
+            :model-value="config.nativeOrchestration ?? false"
+            :disabled="!currentAgent"
+            active-text="JS 编排"
+            aria-label="JS 编排"
             size="small"
+            @update:model-value="
+              (value) => update((c) => (c.nativeOrchestration = !!value))
+            "
           />
         </div>
-        <div class="settings-toggle">
-          <ParallelExecutionLabel />
-          <el-switch
-            :model-value="config.parallelExecution"
-            aria-label="并行执行工具调用"
-            @update:model-value="toggleParallel"
+        <div class="toolbar-search">
+          <el-input
+            v-model="searchQuery"
+            class="tool-search"
+            placeholder="搜索工具、方法或设置"
+            aria-label="搜索工具、方法或设置"
             size="small"
+            clearable
+            :prefix-icon="Search"
           />
+          <button
+            class="action"
+            type="button"
+            title="只看已开"
+            aria-label="只看已开"
+            :aria-pressed="onlyEnabled"
+            @click="onlyEnabled = !onlyEnabled"
+          >
+            <ListFilter :size="16" />
+          </button>
         </div>
-        <el-input
-          v-if="config.enabled"
-          v-model="searchQuery"
-          class="tool-search"
-          placeholder="搜索工具或方法..."
-          aria-label="搜索工具或方法"
-          size="small"
-          clearable
-          :prefix-icon="Search"
-        />
+      </div>
+    </InputPanelHeader>
+    <InputPanelHeader actions>
+      <el-dropdown
+        trigger="click"
+        placement="bottom-end"
+        :disabled="!currentAgent"
+        @command="openAdvanced"
+      >
         <button
+          class="action"
           type="button"
-          class="help-btn"
-          aria-label="工具调用帮助"
-          title="工具调用帮助"
-          @click="showHelpDialog = true"
+          title="工具高级设置"
+          aria-label="工具高级设置"
+          :disabled="!currentAgent"
         >
-          <HelpCircle :size="14" />
+          <Settings :size="16" />
+        </button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item
+              v-for="section in editorSections"
+              :key="section.sectionId"
+              :command="section"
+            >
+              {{ section.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <button
+        class="action"
+        type="button"
+        title="工具调用帮助"
+        aria-label="工具调用帮助"
+        @click="showHelpDialog = true"
+      >
+        <HelpCircle :size="16" />
+      </button>
+    </InputPanelHeader>
+    <ToolCallingHelpDialog v-model="showHelpDialog" />
+    <div class="tools-mini-list">
+      <div
+        v-if="!currentAgent || catalogError || (props.isVcp ?? isVcpChannel)"
+        class="scope"
+      >
+        <span v-if="!currentAgent">请先选择角色</span>
+        <span v-if="props.isVcp ?? isVcpChannel">VCP 预设工具由服务端执行</span>
+        <button
+          v-if="catalogError"
+          class="link"
+          type="button"
+          :title="catalogError"
+          @click="refreshTools"
+        >
+          工具列表更新失败，重试
         </button>
       </div>
-      <ToolCallingHelpDialog v-model="showHelpDialog" />
-    </template>
-    <div v-if="config.enabled" class="tools-mini-list">
-      <div v-if="filteredTools.length === 0" class="empty-hint">
-        <el-empty
-          :image-size="30"
-          :description="searchQuery ? '未找到匹配结果' : '未发现可用工具'"
-        />
+      <button
+        v-for="item in matches"
+        :key="item.settingId"
+        class="link shortcut"
+        type="button"
+        :disabled="!currentAgent"
+        @click="openAdvanced(item)"
+      >
+        <Workflow :size="14" />{{ item.label }}
+      </button>
+      <div v-if="!groups.length && !matches.length" class="empty-hint">
+        暂无匹配的工具
       </div>
-      <div v-else class="tool-items-container">
-        <div
-          v-for="tool in filteredTools"
-          :key="tool.toolId"
-          class="tool-group"
-          :class="{ 'is-expanded': expandedToolId === tool.toolId }"
+      <section v-for="group in groups" :key="group.source">
+        <button
+          class="source"
+          type="button"
+          :disabled="!!query"
+          :aria-expanded="group.open"
+          @click="collapsed[group.source] = group.open"
         >
+          <ChevronDown :size="14" :class="{ closed: !group.open }" />{{
+            group.label
+          }}
+          · {{ group.tools.length }}
+        </button>
+        <div v-if="group.open" class="tool-grid">
           <div
-            class="mini-tool-item"
-            :class="{ disabled: !isToolEnabled(tool.toolId) }"
+            v-for="tool in group.tools"
+            :key="tool.toolId"
+            class="tool-group"
+            :class="{ 'is-expanded': expandedToolId === tool.toolId }"
           >
-            <div class="tool-main" @click="toggleToolExpand(tool.toolId)">
-              <el-icon class="tool-icon">
-                <component :is="getToolIcon(tool.toolId)" />
-              </el-icon>
-              <span :title="tool.toolName" class="tool-name">{{
-                tool.toolName
-              }}</span>
-              <span
-                class="methods-count"
-                :class="{
-                  'methods-count--full':
-                    getEnabledMethodsCount(tool.toolId).enabled ===
-                    getEnabledMethodsCount(tool.toolId).total,
-                  'methods-count--partial':
-                    getEnabledMethodsCount(tool.toolId).enabled > 0 &&
-                    getEnabledMethodsCount(tool.toolId).enabled <
-                      getEnabledMethodsCount(tool.toolId).total,
-                  'methods-count--none':
-                    getEnabledMethodsCount(tool.toolId).enabled === 0,
-                }"
-              >
-                {{ getEnabledMethodsCount(tool.toolId).enabled }}/{{
-                  getEnabledMethodsCount(tool.toolId).total
-                }}
-              </span>
-              <ChevronDown
-                :size="12"
-                class="expand-chevron"
-                :class="{
-                  'expand-chevron--open': expandedToolId === tool.toolId,
-                }"
-              />
-            </div>
-            <div class="tool-switches" @click.stop>
-              <el-tooltip
-                :content="
-                  isAutoApproveEnabled(tool.toolId)
-                    ? '已开启自动批准'
-                    : '点击开启自动批准'
+            <div class="mini-tool-item">
+              <button
+                type="button"
+                class="tool-main"
+                :aria-expanded="expandedToolId === tool.toolId"
+                @click="
+                  expandedToolId =
+                    expandedToolId === tool.toolId ? null : tool.toolId
                 "
-                placement="top"
-                :show-after="800"
               >
-                <div
-                  class="icon-toggle icon-toggle--auto"
-                  :class="{
-                    active: isAutoApproveEnabled(tool.toolId),
-                    'is-ineffective': config.mode !== 'auto',
-                  }"
-                  @click="toggleAutoApprove(tool.toolId)"
+                <span v-if="typeof tool.icon === 'string'" class="tool-icon">{{
+                  tool.icon
+                }}</span
+                ><component
+                  v-else
+                  :is="tool.icon || Cpu"
+                  :size="15"
+                  class="tool-icon"
+                />
+                <span class="tool-name" :title="tool.toolName">{{
+                  tool.toolName
+                }}</span>
+                <span
+                  class="methods-count"
+                  :title="'已配置 ' + tool.count + ' 个方法'"
+                  >{{ tool.count }}/{{ tool.methods.length }}</span
                 >
-                  <Zap
-                    :size="14"
-                    class="toggle-icon"
-                    :fill="
-                      isAutoApproveEnabled(tool.toolId)
-                        ? 'currentColor'
-                        : 'none'
-                    "
-                  />
-                </div>
-              </el-tooltip>
-              <el-tooltip
-                :content="
-                  isToolEnabled(tool.toolId) ? '工具已启用' : '工具已禁用'
-                "
-                placement="top"
-                :show-after="800"
-              >
-                <div
-                  class="icon-toggle icon-toggle--power"
-                  :class="{ active: isToolEnabled(tool.toolId) }"
+                <ChevronDown
+                  :size="13"
+                  :class="{ closed: expandedToolId !== tool.toolId }"
+                />
+              </button>
+              <div class="tool-switches">
+                <button
+                  type="button"
+                  class="action icon-toggle--auto"
+                  :disabled="!currentAgent"
+                  :class="{ active: toolApproval(tool.toolId) }"
+                  :aria-pressed="toolApproval(tool.toolId)"
+                  :aria-label="tool.toolName + '按规则放行'"
+                  v-if="
+                    tool.methods.some((m) =>
+                      usesGeneralApproval(tool.toolId, m)
+                    )
+                  "
+                  :title="approvalHint(config, tool.toolId)"
+                  @click="toggleApproval(tool.toolId)"
+                >
+                  <Zap :size="14" />
+                </button>
+                <button
+                  type="button"
+                  class="action icon-toggle--power"
+                  :disabled="!currentAgent"
+                  :class="{ active: toolEnabled(tool.toolId) }"
+                  :aria-pressed="toolEnabled(tool.toolId)"
+                  :aria-label="'启用' + tool.toolName"
+                  :title="toolEnabled(tool.toolId) ? '停用工具' : '启用工具'"
                   @click="toggleTool(tool.toolId)"
                 >
-                  <Power :size="14" class="toggle-icon" />
-                </div>
-              </el-tooltip>
+                  <Power :size="14" />
+                </button>
+              </div>
             </div>
-          </div>
-
-          <!-- 方法列表（展开时显示） -->
-          <transition name="el-zoom-in-top">
             <MethodToggleGroup
-              v-if="expandedToolId === tool.toolId"
-              :key="currentAgentId ?? ''"
+              v-if="currentAgent && expandedToolId === tool.toolId"
+              :key="currentAgent.id"
               class="methods-submenu"
               :methods="tool.methods"
-              :enabled-count="getEnabledMethodsCount(tool.toolId).enabled"
-              :is-enabled="(name) => isMethodEnabled(tool.toolId, name)"
+              :enabled-count="tool.count"
+              :is-enabled="
+                (name) => isAgentMethodEnabled(config, tool.toolId, name)
+              "
               @set="(names, enabled) => setMethods(tool.toolId, names, enabled)"
               @commit="currentAgent && agentStore.persistAgent(currentAgent)"
             >
+              <div v-if="tool.toolId === 'process'" class="process-actions">
+                <ProcessPermissionsButton :agent-id="currentAgent.id" />
+              </div>
               <div
                 v-for="method in tool.methods"
                 :key="method.name"
                 class="method-subitem"
               >
-                <span class="method-subname">{{
-                  method.displayName || method.name
-                }}</span>
-                <div class="method-switches" @click.stop>
-                  <el-tooltip
-                    v-if="!usesSkillPageApproval(tool.toolId, method.name)"
-                    :content="
-                      isMethodAutoApproveEnabled(tool.toolId, method.name)
-                        ? '已开启自动批准'
-                        : '点击开启自动批准'
-                    "
-                    placement="top"
-                    :show-after="800"
-                  >
-                    <div
-                      class="icon-toggle icon-toggle--auto icon-toggle--small"
-                      :class="{
-                        active: isMethodAutoApproveEnabled(
+                <span
+                  class="tool-name"
+                  :title="method.description || method.name"
+                  >{{ method.displayName || method.name }}</span
+                >
+                <button
+                  v-if="usesSkillPageApproval(tool.toolId, method.name)"
+                  type="button"
+                  class="action"
+                  title="在技能页设置"
+                  aria-label="在技能页设置"
+                  @click="
+                    emit('open-advanced', skillApprovalLocation(method.name))
+                  "
+                >
+                  <BookOpen :size="14" />
+                </button>
+                <button
+                  v-else-if="usesGeneralApproval(tool.toolId, method)"
+                  type="button"
+                  class="action icon-toggle--auto"
+                  :class="{ active: methodApproval(tool.toolId, method.name) }"
+                  :aria-pressed="methodApproval(tool.toolId, method.name)"
+                  :aria-label="method.name + '按规则放行'"
+                  :title="approvalHint(config, tool.toolId, method.name)"
+                  @click="toggleApproval(tool.toolId, method.name)"
+                >
+                  <Zap :size="14" />
+                </button>
+                <MethodDeliverySelect
+                  v-if="supportsMethodDelivery(tool, method)"
+                  :config="config"
+                  :tool-id="tool.toolId"
+                  :method="method"
+                  @change="
+                    (value) =>
+                      update((c) =>
+                        setMethodDeliveryPreference(
+                          c,
                           tool.toolId,
-                          method.name
-                        ),
-                        'is-ineffective': config.mode !== 'auto',
-                      }"
-                      @click="toggleMethodAutoApprove(tool.toolId, method.name)"
-                    >
-                      <Zap
-                        :size="12"
-                        class="toggle-icon"
-                        :fill="
-                          isMethodAutoApproveEnabled(tool.toolId, method.name)
-                            ? 'currentColor'
-                            : 'none'
-                        "
-                      />
-                    </div>
-                  </el-tooltip>
-                  <el-tooltip
-                    :content="
-                      isMethodEnabled(tool.toolId, method.name)
-                        ? '方法已启用'
-                        : '方法已禁用'
-                    "
-                    placement="top"
-                    :show-after="800"
-                  >
-                    <button
-                      type="button"
-                      role="switch"
-                      :aria-label="method.displayName || method.name"
-                      :aria-checked="isMethodEnabled(tool.toolId, method.name)"
-                      class="icon-toggle icon-toggle--power icon-toggle--small"
-                      :class="{
-                        active: isMethodEnabled(tool.toolId, method.name),
-                      }"
-                      :data-method-toggle="method.name"
-                    >
-                      <Power :size="12" class="toggle-icon" />
-                    </button>
-                  </el-tooltip>
-                </div>
+                          method.name,
+                          value
+                        )
+                      )
+                  "
+                />
+                <button
+                  v-else
+                  type="button"
+                  class="action icon-toggle--power"
+                  :class="{
+                    active: isAgentMethodEnabled(
+                      config,
+                      tool.toolId,
+                      method.name
+                    ),
+                  }"
+                  :aria-pressed="
+                    isAgentMethodEnabled(config, tool.toolId, method.name)
+                  "
+                  :aria-label="'启用' + method.name"
+                  :data-method-toggle="method.name"
+                >
+                  <Power :size="14" />
+                </button>
               </div>
             </MethodToggleGroup>
-          </transition>
-        </div>
-      </div>
-    </div>
-    <template #footer>
-      <div class="settings-footer">
-        <button
-          v-if="config.enabled && catalogError"
-          class="advanced-btn"
-          type="button"
-          :title="catalogError"
-          @click="refreshTools"
-        >
-          工具列表更新失败，点击重试
-        </button>
-        <el-tooltip v-if="effectiveIsVcp" placement="bottom" :show-after="400">
-          <template #content>
-            <div style="max-width: 260px; line-height: 1.5">
-              {{
-                config.enabled
-                  ? "VCP 执行预设中的工具。勾选的 AIO 方法按智能体的投递设置调用。"
-                  : "AIO 工具已关闭，VCP 仍可提供并执行服务端工具。"
-              }}
-            </div>
-          </template>
-          <div class="vcp-channel-status">
-            <Share2 :size="12" />
-            <span>VCP 渠道</span>
           </div>
-        </el-tooltip>
-
-        <button
-          type="button"
-          class="advanced-btn"
-          @click="emit('open-advanced', { sectionId: 'abilities.tools' })"
-        >
-          <Settings2 :size="12" />
-          <span>高级设置</span>
-        </button>
-      </div>
-    </template>
-  </InputPanelLayout>
+        </div>
+      </section>
+    </div>
+  </div>
 </template>
-
 <style scoped>
 .mini-tool-settings {
-  color: var(--text-color);
-}
-
-.settings-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  max-height: var(--input-panel-max-height);
+  font-size: 12px;
+}
+.settings-toolbar,
+.toolbar-switches,
+.toolbar-search,
+.scope,
+.mini-tool-item,
+.tool-main,
+.tool-switches,
+.method-subitem,
+.source,
+.shortcut,
+.action {
+  display: flex;
   align-items: center;
-  gap: 6px 16px;
+  gap: 6px;
   min-width: 0;
 }
-.settings-toggle {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-color-secondary);
+.toolbar-switches,
+.settings-toolbar,
+.scope {
+  flex-wrap: wrap;
+}
+.settings-toolbar {
   font-size: 12px;
-  white-space: nowrap;
+}
+.toolbar-switches {
+  flex: none;
+  max-width: 100%;
+  min-height: 26px;
+}
+.toolbar-search {
+  flex: 1 1 200px;
 }
 .tool-search {
-  flex: 1 1 180px;
-  width: auto;
-  min-width: min(100%, 160px);
+  flex: 1;
+  min-width: 0;
 }
-.help-btn {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
+.tools-mini-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px 9px 8px;
+}
+.scope {
   color: var(--text-color-secondary);
+  gap: 5px 12px;
+  padding: 3px 6px;
+}
+button {
+  border: none;
   cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
 }
-.help-btn:hover {
-  background: var(--el-fill-color-light);
-  color: var(--text-color-primary);
+button:disabled {
+  cursor: default;
 }
-.help-btn:focus-visible {
+.action {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  justify-content: center;
+  border-radius: 5px;
+  color: var(--text-color-secondary);
+}
+.action:disabled {
+  opacity: 0.5;
+}
+.action:focus-visible {
   outline: 2px solid var(--primary-color);
   outline-offset: 1px;
 }
-.tool-items-container {
+.action:enabled:hover,
+.action[aria-expanded="true"],
+.action[aria-pressed="true"],
+.mini-tool-item:hover,
+.method-subitem:hover,
+.source:hover {
+  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
+}
+.action[aria-pressed="true"],
+.link {
+  color: var(--primary-color);
+}
+.link:enabled:hover {
+  text-decoration: underline;
+}
+.link:disabled {
+  color: var(--text-color-secondary);
+}
+.shortcut {
+  padding: 6px;
+}
+.source {
+  width: 100%;
+  padding: 6px 4px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+.closed {
+  transform: rotate(-90deg);
+}
+.tool-grid,
+.methods-submenu {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   align-items: start;
-  gap: 4px 12px;
+  gap: 2px 10px;
 }
-.tool-group {
-  min-width: 0;
-}
-
 .tool-group.is-expanded {
-  grid-column: 1 / -1;
-}
-
-.mini-tool-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 8px;
+  grid-column: 1/-1;
+  background: color-mix(in srgb, var(--primary-color) 5%, transparent);
   border-radius: 6px;
-  transition: all 0.2s;
-  cursor: pointer;
 }
-
-.mini-tool-item:hover {
-  background: var(--el-fill-color-light);
+.mini-tool-item,
+.method-subitem {
+  padding: 3px 6px;
+  border-radius: 5px;
 }
-
-.mini-tool-item.disabled .tool-name,
-.mini-tool-item.disabled .tool-icon {
-  opacity: 0.5;
-}
-
 .tool-main {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
   flex: 1;
+  text-align: left;
+  min-height: 26px;
 }
-
 .tool-icon {
-  font-size: 16px;
-  color: var(--el-text-color-secondary);
-  display: flex;
-  align-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-color-secondary);
 }
-
 .tool-name {
-  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 400;
 }
-
 .methods-count {
-  font-size: 10px;
-  font-weight: 500;
-  padding: 2px 6px;
-  border-radius: 4px;
-  margin-left: 6px;
-  font-family: var(--el-font-family-mono);
-  transition: all 0.2s;
+  color: var(--text-color-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-
-.methods-count--full {
-  background: rgba(var(--el-color-success-rgb), 0.15);
-  color: var(--el-color-success);
-}
-
-.methods-count--partial {
-  background: rgba(var(--el-color-warning-rgb), 0.15);
-  color: var(--el-color-warning);
-}
-
-.methods-count--none {
-  background: rgba(var(--el-color-danger-rgb), 0.15);
-  color: var(--el-color-danger);
-}
-
-.tool-switches {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.icon-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.2s;
-  color: var(--el-text-color-placeholder);
-  opacity: 0.5;
-}
-
-.icon-toggle:hover:not(.disabled) {
-  background-color: var(--el-fill-color-light);
-  opacity: 0.8;
-}
-
-.icon-toggle.active {
-  opacity: 1;
-}
-
 .icon-toggle--auto.active {
   color: var(--el-color-warning);
 }
-
-.icon-toggle--auto.active.is-ineffective {
-  opacity: 0.3;
-}
-
 .icon-toggle--power.active {
   color: var(--el-color-success);
 }
-
-.icon-toggle.disabled {
-  cursor: not-allowed;
-  opacity: 0.2;
+.process-actions {
+  grid-column: 1/-1;
 }
-
-.toggle-icon {
-  transition: all 0.2s;
-}
-
-.empty-hint {
-  padding: 20px 0;
-}
-
-.settings-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-  min-height: 24px;
-}
-
-.advanced-btn {
-  margin-left: auto;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: transparent;
-  border: none;
-  color: var(--el-color-primary);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  padding: 6px 10px;
-  border-radius: 6px;
-  transition: all 0.2s;
-}
-
-.advanced-btn:hover {
-  background: rgba(var(--el-color-primary-rgb), 0.08);
-}
-
-.vcp-channel-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--el-color-primary);
-  font-size: 11px;
-  cursor: help;
-}
-
-.expand-chevron {
-  margin-left: auto;
-  color: var(--el-text-color-placeholder);
-  transition: transform 0.2s;
-}
-
-.expand-chevron--open {
-  transform: rotate(180deg);
-}
-
 .methods-submenu {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 4px 12px;
-  padding: 4px 4px 4px 20px;
-  margin-top: 2px;
-  border-left: 2px solid var(--el-border-color-lighter);
-  margin-left: 12px;
+  padding: 6px 10px;
 }
-
-.method-subitem {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 8px;
-  border-radius: 4px;
-  background: var(--el-fill-color-lighter);
-  transition: all 0.2s;
-}
-
-.method-subitem:hover {
-  background: var(--el-fill-color-light);
-}
-
-.method-subname {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 11px;
-  font-family: var(--el-font-family-mono);
-  color: var(--el-text-color-regular);
-  flex: 1;
-}
-
-.method-switches {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.icon-toggle--small {
-  width: 20px;
-  height: 20px;
+.empty-hint {
+  text-align: center;
+  padding: 16px;
+  color: var(--text-color-secondary);
 }
 </style>

@@ -30,6 +30,7 @@ import { compareModelId } from "@/utils/modelIdUtils";
 
 const {
   isDialogVisible,
+  dialogClass,
   currentSelection,
   initialCapabilities,
   select,
@@ -328,6 +329,7 @@ watch(
 <template>
   <BaseDialog
     v-model="isDialogVisible"
+    :dialog-class="dialogClass"
     title="搜索模型"
     width="700px"
     @close="handleClose"

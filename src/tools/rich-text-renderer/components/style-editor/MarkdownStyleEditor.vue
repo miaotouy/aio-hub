@@ -14,611 +14,666 @@
   limitations under the License.
 -->
 
-<template>
-  <div
-    ref="editor"
-    class="markdown-style-editor"
-    :class="{ 'follow-page-scroll': followPageScroll }"
-  >
-    <!-- 骨架屏加载状态 -->
-    <template v-if="loading">
-      <div class="editor-nav">
-        <div class="nav-tabs">
-          <el-skeleton animated class="nav-skeleton">
-            <template #template>
-              <div
-                style="
-                  display: flex;
-                  gap: 20px;
-                  align-items: center;
-                  height: 100%;
-                "
-              >
-                <el-skeleton-item variant="text" style="width: 60px" />
-                <el-skeleton-item variant="text" style="width: 60px" />
-                <el-skeleton-item variant="text" style="width: 60px" />
-                <el-skeleton-item variant="text" style="width: 60px" />
-              </div>
-            </template>
-          </el-skeleton>
-        </div>
-      </div>
-      <div class="editor-content" style="padding: 24px; overflow: hidden">
-        <el-skeleton animated>
-          <template #template>
-            <div style="margin-bottom: 40px">
-              <el-skeleton-item
-                variant="text"
-                style="width: 150px; margin-bottom: 16px"
-              />
-              <el-skeleton-item
-                variant="rect"
-                style="height: 120px; width: 100%; border-radius: 8px"
-              />
-            </div>
-            <div style="margin-bottom: 40px">
-              <el-skeleton-item
-                variant="text"
-                style="width: 100px; margin-bottom: 16px"
-              />
-              <el-skeleton-item
-                variant="rect"
-                style="height: 80px; width: 100%; border-radius: 8px"
-              />
-            </div>
-            <div>
-              <el-skeleton-item
-                variant="text"
-                style="width: 120px; margin-bottom: 16px"
-              />
-              <el-skeleton-item
-                variant="rect"
-                style="height: 80px; width: 100%; border-radius: 8px"
-              />
-            </div>
-          </template>
-        </el-skeleton>
-      </div>
-    </template>
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { ElMessageBox } from "element-plus";
+import {
+  Braces,
+  ClipboardPaste,
+  Copy,
+  RotateCcw,
+  Sun,
+  Moon,
+  PanelLeftClose,
+  Check,
+} from "lucide-vue-next";
+import { useClipboard } from "@vueuse/core";
+import { getBrowserClipboard } from "@/platform/browser";
+import { customMessage } from "@/utils/customMessage";
+import { useTheme } from "@/composables/useTheme";
+import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
+import type { AssetOwner } from "@/appearance/session";
+import type { AppearanceIR } from "@/appearance/compile";
+import type {
+  RendererVersion,
+  RichTextRendererStyleOptions,
+  MarkdownStyleOption,
+} from "@/shared/rich-text/types";
+import {
+  elements,
+  elementKeys,
+  styleVariables,
+  type MarkdownElement,
+} from "../../utils/styleUtils";
+import StyleItemEditor from "./StyleItemEditor.vue";
+import MarkdownStylePreview from "./MarkdownStylePreview.vue";
+import { samples } from "./samples";
+import type { PreviewInfo } from "./previewStyle";
+import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
+import { getMessageText } from "@/shared/chat/content";
 
-    <!-- 实际内容 -->
+const props = withDefaults(
+  defineProps<{
+    modelValue?: RichTextRendererStyleOptions;
+    loading?: boolean;
+    followPageScroll?: boolean;
+    scope?: "global" | "agent" | "user" | "tester" | "theme";
+    caption?: string;
+    agent?: AssetOwner;
+    ir?: AppearanceIR;
+    baseStyle?: RichTextRendererStyleOptions;
+    version?: RendererVersion;
+  }>(),
+  { scope: "global" }
+);
+const emit = defineEmits<{
+  "update:modelValue": [value: RichTextRendererStyleOptions];
+  css: [];
+}>();
+const { settings } = useChatSettings();
+const { isDark } = useTheme();
+const dark = ref(isDark.value);
+const narrow = ref(false);
+const showPersonal = ref(true);
+const role = ref<"user" | "assistant">(
+  props.scope === "user" ? "user" : "assistant"
+);
+const active = ref<MarkdownElement>("paragraph");
+const info = ref<PreviewInfo>({
+  colors: {},
+  pairs: {},
+  sources: {},
+  actual: {},
+});
+const sampleName = ref<keyof typeof samples | "自定义文本" | "当前会话">(
+  "日常聊天"
+);
+const draft = ref("");
+const editing = ref(false);
+const messageId = ref("");
+const chat = useLlmChatStore();
+const messages = computed(() =>
+  chat.currentActivePath
+    .filter((m) => m.role === "assistant" || m.role === "user")
+    .map((m) => ({
+      id: m.id,
+      role: m.role,
+      body: getMessageText(m),
+    }))
+    .filter((m) => m.body.trim())
+    .reverse()
+);
+const selectedMessage = computed(() =>
+  messages.value.find((m) => m.id === messageId.value)
+);
+const sample = computed(() => {
+  if (sampleName.value === "自定义文本") return draft.value;
+  if (sampleName.value === "当前会话") return selectedMessage.value?.body ?? "";
+  return samples[sampleName.value];
+});
+watch(sampleName, (name) => {
+  editing.value = name === "自定义文本";
+  if (name === "当前会话") messageId.value = "";
+});
+watch(messageId, () => {
+  if (selectedMessage.value && !personal.value)
+    role.value = selectedMessage.value.role === "user" ? "user" : "assistant";
+});
+const nav = ref<HTMLElement>();
+watch(
+  active,
+  () => {
+    const list = nav.value;
+    const selected = list?.querySelector('[aria-pressed="true"]');
+    if (!list || !selected) return;
+    const box = list.getBoundingClientRect(),
+      row = selected.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom)
+      list.scrollTop += row.top - box.top - box.height / 2;
+  },
+  { flush: "post" }
+);
+const personal = computed(
+  () => props.scope === "user" || props.scope === "agent"
+);
+const base = computed(() =>
+  personal.value ? settings.value.uiPreferences.markdownStyle : props.baseStyle
+);
+const inherited = computed(() =>
+  base.value?.globalEnabled !== false ? base.value?.[active.value] : undefined
+);
+const title = computed(
+  () =>
+    props.caption ||
+    {
+      global: "全局消息样式",
+      user: "我的消息",
+      agent: "智能体回复",
+      tester: "渲染测试",
+      theme: "正文排版",
+    }[props.scope]
+);
+const groups: { label: string; items: MarkdownElement[] }[] = [
+  {
+    label: "常用",
+    items: [
+      "paragraph",
+      "strong",
+      "h2",
+      "h1",
+      "h3",
+      "blockquote",
+      "quote",
+      "inlineCode",
+      "link",
+    ],
+  },
+  { label: "结构", items: ["list", "table", "codeBlock", "alert"] },
+  {
+    label: "其他文字",
+    items: ["em", "strikethrough", "h4", "h5", "h6"],
+  },
+];
+const changed = computed(() =>
+  elementKeys.filter((key) => props.modelValue?.[key])
+);
+function update(item?: MarkdownStyleOption) {
+  const next = { ...props.modelValue };
+  if (item) next[active.value] = item;
+  else delete next[active.value];
+  emit("update:modelValue", next);
+}
+const { copy } = useClipboard();
+async function copyStyle(css = false) {
+  try {
+    const text = css
+      ? ".chat-message-content {\n" +
+        Object.entries(
+          styleVariables({ ...props.modelValue, globalEnabled: true })
+        )
+          .map(([name, v]) => "  " + name + ": " + v + ";")
+          .join("\n") +
+        "\n}"
+      : JSON.stringify(props.modelValue ?? {}, null, 2);
+    await copy(text);
+    customMessage.success(css ? "已复制 CSS" : "已复制样式配置");
+  } catch {
+    customMessage.error("复制失败，请检查剪贴板权限");
+  }
+}
+async function replace(paste = false) {
+  let value: RichTextRendererStyleOptions = {};
+  if (paste) {
+    try {
+      value = JSON.parse(await getBrowserClipboard().readText());
+      if (
+        !value ||
+        Array.isArray(value) ||
+        typeof value !== "object" ||
+        Object.entries(value).some(([k, v]) =>
+          k === "globalEnabled"
+            ? typeof v !== "boolean"
+            : !elementKeys.includes(k as MarkdownElement) ||
+              !v ||
+              typeof v !== "object" ||
+              Array.isArray(v)
+        )
+      )
+        throw new Error();
+    } catch {
+      customMessage.error("请先复制 Markdown 样式配置（JSON）");
+      return;
+    }
+  }
+  const yes = await ElMessageBox.confirm(
+    paste
+      ? "用剪贴板中的配置覆盖当前排版？"
+      : "清除「" + title.value + "」的全部排版设置？",
+    paste ? "粘贴样式" : "重置排版",
+    {
+      lockScroll: false,
+      confirmButtonText: paste ? "覆盖" : "重置",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  ).then(
+    () => true,
+    () => false
+  );
+  if (yes) emit("update:modelValue", value);
+}
+</script>
+<template>
+  <div class="markdown-style-editor" :class="{ page: followPageScroll }">
+    <el-skeleton v-if="loading" animated :rows="7" />
     <template v-else>
-      <!-- 顶部导航栏 -->
-      <div ref="editorNav" class="editor-nav">
-        <div class="nav-tabs" role="group" aria-label="Markdown 样式分类">
+      <div class="bar">
+        <el-switch
+          size="small"
+          aria-label="启用当前排版"
+          :model-value="modelValue?.globalEnabled !== false"
+          @change="
+            (v: boolean | string | number) =>
+              emit('update:modelValue', { ...modelValue, globalEnabled: !!v })
+          "
+        />
+        <strong :title="title">{{ title }}</strong>
+        <span v-if="changed.length" class="count">{{ changed.length }} 项</span>
+        <div class="actions">
           <button
-            v-for="tab in tabs"
-            :key="tab.name"
             type="button"
-            class="nav-tab-item"
-            :class="{ active: activeTab === tab.name }"
-            :aria-pressed="activeTab === tab.name"
-            @click="selectTab(tab.name)"
+            title="复制样式配置"
+            aria-label="复制样式配置"
+            @click="copyStyle()"
           >
-            {{ tab.label }}
+            <Copy />
+          </button>
+          <button
+            type="button"
+            title="粘贴样式配置"
+            aria-label="粘贴样式配置"
+            @click="replace(true)"
+          >
+            <ClipboardPaste />
+          </button>
+          <button
+            type="button"
+            title="重置排版"
+            aria-label="重置排版"
+            :disabled="!changed.length && modelValue?.globalEnabled !== false"
+            @click="replace()"
+          >
+            <RotateCcw />
+          </button>
+          <button
+            type="button"
+            title="复制当前配置为 CSS"
+            :disabled="!changed.length"
+            @click="copyStyle(true)"
+          >
+            <Braces />复制 CSS
+          </button>
+          <button
+            v-if="scope === 'theme' && (ir?.profile || ir?.base)"
+            type="button"
+            @click="emit('css')"
+          >
+            编辑 CSS
           </button>
         </div>
-        <div class="nav-actions">
-          <el-tooltip
-            content="一键启用/禁用所有样式"
-            placement="bottom"
-            :show-after="500"
-          >
-            <el-switch
-              v-model="allEnabled"
-              active-text="全部启用"
-              inactive-text="全部禁用"
-              inline-prompt
-              style="margin-right: 12px"
-              @change="handleToggleAll"
-            />
-          </el-tooltip>
-          <el-tooltip
-            content="复制配置到剪贴板"
-            placement="bottom"
-            :show-after="500"
-          >
-            <el-button :icon="CopyDocument" @click="handleCopyConfig" circle />
-          </el-tooltip>
-          <el-tooltip
-            content="从剪贴板粘贴配置"
-            placement="bottom"
-            :show-after="500"
-          >
-            <el-button :icon="DocumentAdd" @click="handlePasteConfig" circle />
-          </el-tooltip>
-          <el-tooltip
-            content="重置为默认样式"
-            placement="bottom"
-            :show-after="500"
-          >
-            <el-button :icon="Refresh" @click="handleReset" circle />
-          </el-tooltip>
-        </div>
       </div>
-
-      <!-- 内容区域 -->
-      <div class="editor-content">
-        <!-- 基础格式 -->
-        <div v-show="activeTab === 'basic'" class="tab-content">
-          <div class="style-section">
-            <div class="section-header">普通文本 (Paragraph)</div>
-            <StyleItemEditor
-              v-model="localValue.paragraph.value"
-              preview-text="这是一段普通的文本内容预览，用于展示样式的实际效果。"
-              preview-tag="p"
-              show-divider
+      <div class="workspace">
+        <nav ref="nav" aria-label="Markdown 元素">
+          <section v-for="group in groups" :key="group.label">
+            <small>{{ group.label }}</small>
+            <button
+              v-for="k in group.items"
+              :key="k"
+              type="button"
+              :aria-pressed="active === k"
+              @click="active = k"
+            >
+              {{ elements[k].label
+              }}<Check v-if="modelValue?.[k]" aria-label="已修改" />
+            </button>
+          </section>
+        </nav>
+        <div class="canvas" :class="{ writing: editing }">
+          <div class="tools">
+            <select class="compact" v-model="active" aria-label="选择元素">
+              <optgroup
+                v-for="group in groups"
+                :label="group.label"
+                :key="group.label"
+              >
+                <option v-for="k in group.items" :value="k" :key="k">
+                  {{ elements[k].label }}{{ modelValue?.[k] ? " · 已改" : "" }}
+                </option>
+              </optgroup>
+            </select>
+            <select v-model="sampleName" aria-label="预览样例">
+              <option v-for="(_, name) in samples" :key="name">
+                {{ name }}
+              </option>
+              <option>自定义文本</option>
+              <option>当前会话</option>
+            </select>
+            <button
+              v-if="sampleName === '自定义文本'"
+              type="button"
+              @click="editing = !editing"
+            >
+              {{ editing ? "收起" : "编辑" }}
+            </button>
+            <template v-if="!personal && scope !== 'tester'">
+              <button
+                type="button"
+                :aria-pressed="role === 'assistant'"
+                @click="role = 'assistant'"
+              >
+                助手
+              </button>
+              <button
+                type="button"
+                :aria-pressed="role === 'user'"
+                @click="role = 'user'"
+              >
+                用户
+              </button>
+            </template>
+            <span class="spacer" />
+            <label v-if="scope === 'theme'" class="overlay-toggle">
+              <input type="checkbox" v-model="showPersonal" />叠加个人设置
+            </label>
+            <button
+              type="button"
+              class="narrow-toggle"
+              title="窄屏预览"
+              aria-label="窄屏预览"
+              :aria-pressed="narrow"
+              @click="narrow = !narrow"
+            >
+              <PanelLeftClose />
+            </button>
+            <button
+              type="button"
+              :title="dark ? '预览浅色' : '预览深色'"
+              aria-label="切换明暗"
+              @click="dark = !dark"
+            >
+              <Sun v-if="dark" /><Moon v-else />
+            </button>
+            <textarea
+              v-if="editing"
+              v-model="draft"
+              rows="3"
+              placeholder="粘贴或输入 Markdown"
+              aria-label="自定义预览文本"
             />
+            <select
+              v-if="sampleName === '当前会话'"
+              v-model="messageId"
+              class="messages"
+              aria-label="选择会话消息"
+            >
+              <option value="">
+                {{ messages.length ? "选择一条消息" : "当前会话暂无文字消息" }}
+              </option>
+              <option v-for="m of messages" :key="m.id" :value="m.id">
+                {{ m.role === "user" ? "我" : "助手" }} ·
+                {{ m.body.slice(0, 60) }}
+              </option>
+            </select>
           </div>
-          <div class="style-section">
-            <div class="section-header">粗体 (Strong)</div>
-            <StyleItemEditor
-              v-model="localValue.strong.value"
-              preview-text="这是一段粗体文本预览"
-              preview-tag="strong"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">斜体 (Em)</div>
-            <StyleItemEditor
-              v-model="localValue.em.value"
-              preview-text="这是一段斜体文本预览"
-              preview-tag="em"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">删除线 (Strikethrough)</div>
-            <StyleItemEditor
-              v-model="localValue.strikethrough.value"
-              preview-text="这是一段删除线文本预览"
-              preview-tag="del"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">引号 (Quote)</div>
-            <StyleItemEditor
-              v-model="localValue.quote.value"
-              preview-text="“这是一段被引号包裹的文本预览”"
-              preview-tag="span"
-            />
-          </div>
-        </div>
-
-        <!-- 块级元素 -->
-        <div v-show="activeTab === 'block'" class="tab-content">
-          <div class="style-section">
-            <div class="section-header">引用块 (Blockquote)</div>
-            <StyleItemEditor
-              v-model="localValue.blockquote.value"
-              preview-text="这是一个引用块的内容预览，通常用于引用他人的话语或段落。"
-              is-block
-              preview-tag="blockquote"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">行内代码 (Inline Code)</div>
-            <StyleItemEditor
-              v-model="localValue.inlineCode.value"
-              preview-text="const x = 1;"
-              preview-tag="code"
-            />
-          </div>
-        </div>
-
-        <!-- 链接 -->
-        <div v-show="activeTab === 'link'" class="tab-content">
-          <div class="style-section">
-            <div class="section-header">链接 (Link)</div>
-            <StyleItemEditor
-              v-model="localValue.link.value"
-              preview-text="这是一个链接预览"
-              preview-tag="a"
-            />
-          </div>
-        </div>
-
-        <!-- 标题 -->
-        <div v-show="activeTab === 'heading'" class="tab-content">
-          <div class="style-section">
-            <div class="section-header">一级标题 (H1)</div>
-            <StyleItemEditor
-              v-model="localValue.h1.value"
-              preview-text="一级标题预览"
-              is-block
-              preview-tag="h1"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">二级标题 (H2)</div>
-            <StyleItemEditor
-              v-model="localValue.h2.value"
-              preview-text="二级标题预览"
-              is-block
-              preview-tag="h2"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">三级标题 (H3)</div>
-            <StyleItemEditor
-              v-model="localValue.h3.value"
-              preview-text="三级标题预览"
-              is-block
-              preview-tag="h3"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">四级标题 (H4)</div>
-            <StyleItemEditor
-              v-model="localValue.h4.value"
-              preview-text="四级标题预览"
-              is-block
-              preview-tag="h4"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">五级标题 (H5)</div>
-            <StyleItemEditor
-              v-model="localValue.h5.value"
-              preview-text="五级标题预览"
-              is-block
-              preview-tag="h5"
-              show-divider
-            />
-          </div>
-          <div class="style-section">
-            <div class="section-header">六级标题 (H6)</div>
-            <StyleItemEditor
-              v-model="localValue.h6.value"
-              preview-text="六级标题预览"
-              is-block
-              preview-tag="h6"
-            />
+          <MarkdownStylePreview
+            :sample="sample"
+            :scope="scope"
+            :options="modelValue"
+            :agent="agent"
+            :ir="ir"
+            :version="version"
+            :dark="dark"
+            :narrow="narrow"
+            :show-personal="showPersonal"
+            :role="role"
+            :element="active"
+            @select="active = $event"
+            @inspect="info = $event"
+          />
+          <div class="status">
+            {{
+              modelValue?.globalEnabled === false
+                ? "当前排版已暂停"
+                : "点击预览中的文字或段落编辑样式"
+            }}
           </div>
         </div>
+        <StyleItemEditor
+          :key="active"
+          :element="active"
+          :value="modelValue?.[active]"
+          :parent="inherited"
+          :info="info"
+          :personal="personal"
+          @change="update"
+        />
       </div>
     </template>
   </div>
 </template>
-
-<script setup lang="ts">
-import { getBrowserClipboard } from "@/platform/browser";
-
-import { ref, computed } from "vue";
-import { ElMessageBox } from "element-plus";
-import { Refresh, CopyDocument, DocumentAdd } from "@element-plus/icons-vue";
-import { useClipboard } from "@vueuse/core";
-import { customMessage } from "@/utils/customMessage";
-import type {
-  RichTextRendererStyleOptions,
-  MarkdownStyleOption,
-} from "../../../../shared/rich-text/types";
-import StyleItemEditor from "./StyleItemEditor.vue";
-
-const props = defineProps<{
-  modelValue: RichTextRendererStyleOptions;
-  loading?: boolean;
-  followPageScroll?: boolean;
-}>();
-
-const emit = defineEmits<{
-  (e: "update:modelValue", value: RichTextRendererStyleOptions): void;
-}>();
-
-const activeTab = ref("basic");
-const editor = ref<HTMLElement>();
-const editorNav = ref<HTMLElement>();
-
-function selectTab(name: string) {
-  if (activeTab.value === name) return;
-  if (
-    props.followPageScroll &&
-    editor.value &&
-    editorNav.value &&
-    editorNav.value.getBoundingClientRect().top -
-      editor.value.getBoundingClientRect().top >
-      2
-  )
-    editor.value.scrollIntoView({ block: "start" });
-  activeTab.value = name;
-}
-
-const tabs = [
-  { label: "基础格式", name: "basic" },
-  { label: "块级元素", name: "block" },
-  { label: "链接", name: "link" },
-  { label: "标题", name: "heading" },
-];
-
-// 全局开关状态（直接绑定到 modelValue.globalEnabled）
-const allEnabled = computed({
-  get: () =>
-    props.modelValue ? props.modelValue.globalEnabled !== false : true,
-  set: (val: boolean) => {
-    emit("update:modelValue", {
-      ...(props.modelValue || {}),
-      globalEnabled: val,
-    });
-  },
-});
-
-// 一键启用/禁用所有样式（只控制全局开关，不修改子项）
-const handleToggleAll = (enabled: boolean) => {
-  // allEnabled 的 setter 已经处理了更新逻辑
-  customMessage.success(enabled ? "已启用所有样式" : "已禁用所有样式");
-};
-
-const handleReset = () => {
-  ElMessageBox.confirm(
-    "确定要重置所有 Markdown 样式配置吗？此操作无法撤销。",
-    "确认重置",
-    {
-      confirmButtonText: "重置",
-      cancelButtonText: "取消",
-      type: "warning",
-      lockScroll: false,
-    }
-  )
-    .then(() => {
-      emit("update:modelValue", {});
-      allEnabled.value = true;
-      customMessage.success("样式已重置为默认值");
-    })
-    .catch(() => {});
-};
-
-const { copy } = useClipboard();
-
-const handleCopyConfig = () => {
-  try {
-    const config = JSON.stringify(props.modelValue, null, 2);
-    copy(config);
-    customMessage.success("配置已复制到剪贴板");
-  } catch (error) {
-    customMessage.error("复制配置失败");
-    console.error(error);
-  }
-};
-
-const handlePasteConfig = async () => {
-  try {
-    const text = await getBrowserClipboard().readText();
-    if (!text) {
-      customMessage.warning("剪贴板为空");
-      return;
-    }
-
-    try {
-      const config = JSON.parse(text);
-      if (typeof config !== "object" || config === null) {
-        throw new Error("无效的配置格式");
-      }
-
-      ElMessageBox.confirm(
-        "确定要用剪贴板中的配置覆盖当前样式吗？",
-        "确认粘贴",
-        {
-          confirmButtonText: "覆盖",
-          cancelButtonText: "取消",
-          type: "warning",
-          lockScroll: false,
-        }
-      )
-        .then(() => {
-          emit("update:modelValue", config);
-          customMessage.success("配置已粘贴并应用");
-        })
-        .catch(() => {});
-    } catch (e) {
-      customMessage.error("剪贴板内容不是有效的 JSON 配置");
-    }
-  } catch (error) {
-    customMessage.error("读取剪贴板失败，请检查权限");
-    console.error(error);
-  }
-};
-
-// 创建一个代理对象，用于处理 v-model 的双向绑定
-// 这样可以避免维护一个 localValue 副本，直接操作 modelValue
-const createProxy = (
-  key: Exclude<keyof RichTextRendererStyleOptions, "globalEnabled">
-) => {
-  return computed({
-    get: () => (props.modelValue ? props.modelValue[key] || {} : {}),
-    set: (val: MarkdownStyleOption) => {
-      // 过滤掉 undefined 或 null
-      if (val === undefined || val === null) {
-        if (!props.modelValue) return;
-        const { [key]: _, ...rest } = props.modelValue;
-        emit("update:modelValue", rest);
-        return;
-      }
-
-      const newValue = { ...(props.modelValue || {}), [key]: val };
-
-      // 如果对象为空，则从父对象中删除该键
-      if (Object.keys(val).length === 0) {
-        delete newValue[key];
-      }
-
-      emit("update:modelValue", newValue);
-    },
-  });
-};
-
-const localValue = {
-  paragraph: createProxy("paragraph"),
-  strong: createProxy("strong"),
-  em: createProxy("em"),
-  strikethrough: createProxy("strikethrough"),
-  quote: createProxy("quote"),
-  blockquote: createProxy("blockquote"),
-  inlineCode: createProxy("inlineCode"),
-  link: createProxy("link"),
-  h1: createProxy("h1"),
-  h2: createProxy("h2"),
-  h3: createProxy("h3"),
-  h4: createProxy("h4"),
-  h5: createProxy("h5"),
-  h6: createProxy("h6"),
-};
-</script>
-
 <style scoped>
 .markdown-style-editor {
-  container: style-editor / inline-size;
-  position: relative;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-  overflow: hidden;
-  background-color: var(--card-bg);
-  height: 100%;
+  container: typeset / inline-size;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  color: var(--text-color);
+  background: var(--card-bg);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.page {
+  height: clamp(380px, 88vh - 305px, 720px);
+}
+.bar,
+.actions,
+.tools,
+button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bar,
+.tools {
+  border-bottom: 1px solid var(--border-color);
+  padding: 7px 10px;
+  flex-wrap: wrap;
+}
+.bar {
+  gap: 9px;
+  padding-inline: 14px;
+}
+.bar strong {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.count,
+.status,
+small {
+  font-size: 12px;
+  color: var(--text-color-secondary);
+}
+.actions,
+.spacer {
+  margin-left: auto;
+}
+.actions {
+  gap: 2px;
+}
+button,
+select {
+  font: inherit;
+  color: var(--text-color);
+  border: none;
+  background: none;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 6px;
+  min-height: 28px;
+}
+select {
+  background: var(--input-bg);
+  border: 1px solid var(--border-color);
+  padding: 3px;
+}
+option,
+optgroup {
+  background: var(--el-bg-color);
+  color: var(--text-color);
+}
+button:hover:enabled {
+  background: var(--hover-bg);
+}
+button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent);
+  color: var(--primary-color);
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button svg {
+  width: 15px;
+  height: 15px;
+}
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 134px minmax(0, 1fr) clamp(282px, 30%, 350px);
+}
+nav,
+.inspector {
+  min-height: 0;
+  overflow: auto;
+}
+nav {
+  background: var(--sidebar-bg);
+  padding: 10px 8px;
+  border-right: 1px solid var(--border-color);
+}
+nav small {
+  display: block;
+  margin: 4px 8px;
+}
+nav section + section {
+  margin-top: 12px;
+}
+nav button {
+  width: 100%;
+  justify-content: space-between;
+}
+nav button svg {
+  color: var(--primary-color);
+  width: 13px;
+}
+.inspector {
+  border-left: 1px solid var(--border-color);
+}
+.canvas {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  min-width: 0;
+}
+.tools {
+  gap: 3px;
+}
+.tools textarea,
+.messages {
+  flex: 1 0 100%;
+  min-width: 0;
+  width: 100%;
   box-sizing: border-box;
 }
-.follow-page-scroll {
-  width: 100%;
-  min-width: 0;
-  height: auto;
-  overflow: visible;
+.tools textarea {
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  color: var(--text-color);
+  border-radius: 6px;
+  padding: 6px;
+  font: inherit;
+  resize: vertical;
+  max-height: 110px;
 }
-.follow-page-scroll .editor-nav {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  background: var(--floating-card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border-radius: 8px 8px 0 0;
-}
-.follow-page-scroll .editor-content {
-  overflow: visible;
-}
-
-/* 顶部导航栏 */
-.editor-nav {
+.overlay-toggle {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0 16px;
-  border-bottom: var(--border-width) solid var(--border-color);
-  background-color: var(--bg-color-soft);
-  flex-shrink: 0;
-  height: 48px;
-}
-
-.nav-tabs {
-  display: flex;
-  min-width: 0;
-  overflow-x: auto;
   gap: 4px;
-  height: 100%;
-}
-
-.nav-tab-item {
-  white-space: nowrap;
-  padding: 0 16px;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  font-size: 14px;
-  font-family: inherit;
-  border: 0;
-  background: transparent;
-  color: var(--text-color-secondary);
+  padding-inline: 6px;
   cursor: pointer;
-  position: relative;
-  transition: all 0.2s;
+  font-size: 12px;
+  accent-color: var(--primary-color);
 }
-
-.nav-tab-item:hover {
-  color: var(--text-color);
-  background-color: var(--fill-color-light);
+.status {
+  padding: 7px 14px;
+  border-top: 1px solid var(--border-color);
 }
-
-.nav-tab-item.active {
-  color: var(--el-color-primary);
-  font-weight: 500;
+.compact {
+  display: none;
 }
-
-.nav-tab-item.active::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 2px;
-  background-color: var(--el-color-primary);
-}
-
-.nav-actions {
-  display: flex;
-  align-items: center;
-}
-
-@container style-editor (max-width: 580px) {
-  .editor-nav {
-    flex-direction: column-reverse;
-    align-items: stretch;
-    height: auto;
-    padding: 6px 8px 0;
+@container typeset (max-width:808px) {
+  nav {
+    display: none;
   }
-  .nav-actions {
-    justify-content: flex-end;
+  .compact {
+    display: block;
   }
-  .nav-tabs {
-    height: 40px;
-  }
-  .nav-tab-item {
-    justify-content: center;
-    flex: 1;
-    padding: 0 6px;
-  }
-  .editor-content .tab-content {
-    padding: 12px;
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 270px;
   }
 }
-
-/* 内容区域 */
-.editor-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0;
-  position: relative;
+@container typeset (max-width:615px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(180px, 50%) minmax(0, 1fr);
+  }
+  .tools textarea {
+    height: 46px;
+  }
+  .writing .tools {
+    padding: 4px;
+  }
+  .writing :deep(.proof .chat-root) {
+    padding-block: 5px;
+  }
+  .writing :deep(.proof .paper) {
+    padding-block: 6px;
+  }
+  .writing :deep(.proof .paper > header) {
+    display: none;
+  }
+  .inspector {
+    border-left: none;
+    border-top: 1px solid var(--border-color);
+  }
+  .status,
+  .count {
+    display: none;
+  }
+  .bar {
+    padding: 5px 8px;
+    gap: 5px;
+  }
+  .bar strong {
+    max-width: 40%;
+  }
+  button {
+    padding: 5px;
+  }
 }
-
-.tab-content {
-  display: grid;
-  /* 使用 min(100%, 340px) 既能保证窄屏下不溢出，又能让分列时的最小宽度更宽敞 */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr));
-  gap: 0 24px; /* 列间距 */
-  padding: 24px;
-}
-
-.style-section {
-  margin-bottom: 0;
-  /* 当分列时，确保每个 section 不会内部断开 */
-  break-inside: avoid;
-  page-break-inside: avoid;
-}
-
-.section-header {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 16px;
-  color: var(--text-color);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-
-  padding-bottom: 8px;
-  border-bottom: var(--border-width) solid var(--border-color);
+@container typeset (max-width: 410px) {
+  .narrow-toggle {
+    display: none;
+  }
+  .tools {
+    padding: 4px;
+    gap: 2px;
+  }
+  .tools button {
+    padding-inline: 4px;
+  }
+  .tools select:not(.messages) {
+    max-width: 25%;
+  }
 }
 </style>

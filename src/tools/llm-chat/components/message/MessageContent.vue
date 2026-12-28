@@ -101,7 +101,8 @@ import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useModelReselection } from "../../composables/ui/useModelReselection";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { messageActionContextKey } from "@/tools/rich-text-renderer/composables/useMessageAction";
-import { provideAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { provideMessageAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { messageAssetOwnerId } from "@/shared/agents/asset-bindings";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useTranscriptionManager } from "../../composables/features/useTranscriptionManager";
@@ -348,12 +349,6 @@ provide(
   computed(() => currentAgent.value?.interactionConfig)
 );
 
-// 提供当前 Agent 给后代组件（用于解析 agent-asset:// URL）
-provide("currentAgent", currentAgent);
-const { libraries: assetLibraries } = provideAgentAssetContext(
-  () => currentAgent.value,
-  () => agentStore.agents
-);
 provide(
   messageActionContextKey,
   computed(() => ({
@@ -441,6 +436,19 @@ const hasAttachments = computed(() => {
 
 // 渲染内容
 const displayedContent = ref(getMessageText(props.message));
+const { viewer: assetViewer, libraries: assetLibraries } =
+  provideMessageAssetContext(
+    () => {
+      const { metadata, role } = props.message;
+      return metadata?.isPresetDisplay
+        ? currentAgent.value?.id
+        : messageAssetOwnerId(metadata, role);
+    },
+    () => agentStore.agents,
+    () => `${displayedContent.value}\n${getMessageReasoning(props.message)}`,
+    () => props.message.metadata?.assetBindings
+  );
+provide("currentAgent", assetViewer);
 const renderedParts = computed(() =>
   replaceMessageText(props.message.content, "text", displayedContent.value)
 );
@@ -1110,6 +1118,11 @@ const inlineAssets = computed(() => [
   ...(props.message.metadata?.previewAssets ?? []),
 ]);
 const assetBasePath = ref("");
+const renderedImages = ref(new Map<Element, string>());
+const shownAttachmentCards = computed(() => {
+  const inlineImageIds = new Set(renderedImages.value.values());
+  return props.message.attachments?.filter((asset) => !inlineImageIds.has(asset.id)) ?? [];
+});
 const isRelativeAssetPath = (path: string) =>
   !!path && !path.startsWith("http") && !path.includes(":");
 watch(
@@ -1125,10 +1138,44 @@ watch(
   { immediate: true }
 );
 
-// 裸占位符复用附件卡片，保留各类附件的预览、播放与文档打开交互。
 const renderFilePlaceholder = (assetId: string) => {
   const asset = inlineAssets.value.find((item) => item.id === assetId);
   if (!asset) return null;
+
+  if (asset.type === "image") {
+    const path = asset.originalPath || asset.path;
+    const url = (path: string) =>
+      isRelativeAssetPath(path)
+        ? assetBasePath.value && assetManagerEngine.convertToAssetProtocol(path, assetBasePath.value)
+        : /^(?:https?:|blob:|data:)/i.test(path) ? path : convertFileSrc(path);
+    const source = url(asset.thumbnailPath || path);
+    if (!source) return null;
+    return h(
+      "button",
+      {
+        key: assetId,
+        type: "button",
+        class: "message-inline-image",
+        title: asset.name,
+        onClick: () => imageViewer.show(url(path)),
+      },
+      h("img", {
+        src: source,
+        alt: asset.name,
+        onLoad: (event: Event) => {
+          if (event.currentTarget instanceof Element)
+            renderedImages.value.set(event.currentTarget, assetId);
+        },
+        onError: (event: Event) => {
+          if (event.currentTarget instanceof Element)
+            renderedImages.value.delete(event.currentTarget);
+        },
+        onVnodeUnmounted: (node) => {
+          if (node.el instanceof Element) renderedImages.value.delete(node.el);
+        },
+      })
+    );
+  }
 
   return h(AttachmentCard, {
     asset,
@@ -1149,7 +1196,7 @@ const resolveAsset = (content: string) => {
   // 1. 处理 agent-asset:// 和 file://
   let processed = processMessageAssetsSync(
     content,
-    currentAgent.value,
+    assetViewer.value,
     props.message.metadata?.assetBindings,
     assetLibraries.value
   );
@@ -1207,6 +1254,8 @@ const messageBoundLlmThinkRules = computed(() => {
 
 // 消息绑定的样式配置
 const messageBoundStyleOptions = computed(() => {
+  // 用户档案的跟随或自定义已由消息列表选定。
+  if (props.message.role === "user") return props.richTextStyleOptions;
   const agentStyle = currentAgent.value?.richTextStyleOptions;
   // 来源智能体存在且有自定义样式 → 合并全局 + 来源智能体
   if (agentStyle) {
@@ -1509,17 +1558,21 @@ reportMessageCharacterCount(() => props.message, charCount);
 </script>
 
 <template>
-  <div class="message-content" ref="containerRef" :class="containerClasses">
+  <div
+    ref="containerRef"
+    class="message-content chat-message-content"
+    :class="containerClasses"
+  >
     <!-- 附件展示区域 - 非编辑模式 (始终显示在顶部) -->
     <div
       v-if="
-        (!isEditing && hasAttachments) || visibleTextAttachments?.length
+        (!isEditing && shownAttachmentCards.length) || visibleTextAttachments?.length
       "
-      class="attachments-section"
+      class="attachments-section chat-message-attachments"
     >
       <div class="attachments-list">
         <AttachmentCard
-          v-for="attachment in isEditing ? [] : message.attachments"
+          v-for="attachment in isEditing ? [] : shownAttachmentCards"
           :key="attachment.id"
           :asset="attachment"
           :all-assets="message.attachments"
@@ -1764,9 +1817,9 @@ reportMessageCharacterCount(() => props.message, charCount);
     </MessageEditFileArea>
 
     <!-- 内容显示区域 (Grid Layout) -->
-    <div v-else class="content-display-grid">
+    <div v-else class="content-display-grid chat-message-text">
       <!-- 原文区域 -->
-      <div v-if="showOriginal" class="original-column">
+      <div v-if="showOriginal" class="original-column chat-message-original">
         <div
           class="translation-header"
           v-if="displayMode === 'both' && showTranslation"
@@ -1775,8 +1828,19 @@ reportMessageCharacterCount(() => props.message, charCount);
           <span class="translation-title">原文</span>
         </div>
         <template v-for="part in displayRegions" :key="part.id">
-          <div v-if="part.type === 'hosted'" class="hosted-call-list">
-            <div class="hosted-call-label">
+          <div
+            v-if="part.type === 'hosted'"
+            class="hosted-call-list chat-message-tool"
+            data-kind="hosted"
+            :data-state="
+              part.batch.receiptChars
+                ? 'received'
+                : isGenerating
+                  ? 'pending'
+                  : 'missing'
+            "
+          >
+            <div class="hosted-call-label chat-message-tool-header">
               <span
                 >工具调用<template v-if="message.metadata?.vcpResponse?.round">
                   · 第 {{ message.metadata.vcpResponse.round }} 轮</template
@@ -1800,6 +1864,13 @@ reportMessageCharacterCount(() => props.message, charCount);
             v-else-if="
               part.type === 'reasoning' &&
               (part.text.trim() || isStreamingPartActive(message.id, part.id))
+            "
+            class="chat-message-thinking"
+            data-kind="reasoning"
+            :data-state="
+              isReasoning && isStreamingPartActive(message.id, part.id)
+                ? 'thinking'
+                : 'complete'
             "
             rule-id="reasoning-metadata"
             display-name="深度思考"
@@ -1879,15 +1950,37 @@ reportMessageCharacterCount(() => props.message, charCount);
             :enable-enter-animation="originalRendererEnterAnimation"
           />
         </template>
-        <NativeToolProgress v-if="nativePreview" :preview="nativePreview" :message="message" :tool-display="rendererSettingsProps.toolDisplay" />
-        <div v-if="nativeRequestPreviews.length" class="native-history-requests">
-          <section v-for="request in nativeRequestPreviews" :key="request.requestId">
+        <NativeToolProgress
+          v-if="nativePreview"
+          :preview="nativePreview"
+          :message="message"
+          :tool-display="rendererSettingsProps.toolDisplay"
+        />
+        <div
+          v-if="nativeRequestPreviews.length"
+          class="native-history-requests chat-message-tool-content"
+        >
+          <section
+            v-for="request in nativeRequestPreviews"
+            :key="request.requestId"
+            class="chat-message-tool"
+            data-kind="native-request"
+            :data-state="request.open ? 'expanded' : 'collapsed'"
+          >
             <small v-if="request.edited">参数已编辑</small>
             <details :open="request.open">
-              <summary @click.prevent="!screenshotMode && historyDisclosure.choose(request.key, !request.open)">
+              <summary
+                class="chat-message-tool-header chat-message-tool-toggle"
+                data-action="toggle-arguments"
+                @click.prevent="
+                  !screenshotMode &&
+                  historyDisclosure.choose(request.key, !request.open)
+                "
+              >
                 {{ request.toolName }}
               </summary>
               <pre
+                class="chat-message-tool-args"
                 @vue:mounted="historyDisclosure.restore(request.key, $event.el)"
                 @scroll.passive="historyDisclosure.remember(request.key, $event.target as HTMLElement)"
               >{{ request.raw }}</pre>
@@ -1938,7 +2031,10 @@ reportMessageCharacterCount(() => props.message, charCount);
       </div>
 
       <!-- 译文区域 -->
-      <div v-if="showTranslation" class="translation-column">
+      <div
+        v-if="showTranslation"
+        class="translation-column chat-message-translation"
+      >
         <div
           class="translation-header"
           v-if="displayMode === 'both' || displayMode === 'translation'"
@@ -2013,7 +2109,7 @@ reportMessageCharacterCount(() => props.message, charCount);
     <!-- 元数据 -->
     <div
       v-if="showMeta"
-      class="message-meta"
+      class="message-meta chat-message-meta"
       :class="{ 'compact-diagnostics': hideStatistics }"
     >
       <MessageStatistics
@@ -2088,12 +2184,14 @@ reportMessageCharacterCount(() => props.message, charCount);
 <style scoped>
 .native-history-requests {
   display: grid;
-  gap: 6px;
+  gap: var(--chat-message-tool-content-gap, 6px);
   font-size: 12px;
 }
 .native-history-requests summary {
   cursor: pointer;
-  color: var(--text-color-light);
+  padding: var(--chat-message-tool-toggle-padding, 0);
+  background: var(--chat-message-tool-toggle-bg, transparent);
+  color: var(--chat-message-tool-toggle-color, var(--text-color-light));
 }
 .native-history-requests pre {
   max-height: min(240px, 32vh);
@@ -2395,15 +2493,15 @@ reportMessageCharacterCount(() => props.message, charCount);
 
 .hosted-call-list {
   min-width: 0;
-  margin-block: 8px;
+  margin-block: var(--chat-message-tool-hosted-margin, 8px);
 }
 .hosted-call-label {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--chat-message-tool-hosted-header-gap, 4px 12px);
   margin-block-end: 2px;
-  color: var(--text-color-light);
+  color: var(--chat-message-tool-hosted-header-color, var(--text-color-light));
   font-size: 12px;
   line-height: 1.6;
 }
@@ -2479,6 +2577,26 @@ reportMessageCharacterCount(() => props.message, charCount);
 .attachments-section {
   margin-bottom: 12px;
   border-radius: 8px;
+}
+
+.message-content :deep(.message-inline-image) {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.message-content :deep(.message-inline-image img) {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(112px, 100%);
+  max-height: 88px;
+  object-fit: contain;
+  border-radius: 5px;
 }
 
 .attachments-list {

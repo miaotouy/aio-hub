@@ -3,7 +3,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { GENERATED_ASSET_MAX_BYTES } from "../../background-runtime/host/generated-assets";
-import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import { htmlElementEnd } from "../../shared/content-transform/source";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import type { PreviewImage, PreviewSnapshot } from "../chat/preview-artifacts";
@@ -29,7 +29,7 @@ export type PreviewAgentImageReader = (
 ) => Promise<PreviewImage>;
 
 function previewMedia(ref: string) {
-  return ref.startsWith(AGENT_ASSET_PROTOCOL) || isResourceMedia(ref);
+  return isAssetReference(ref) || isResourceMedia(ref);
 }
 
 /** Only replace image destinations. Links, example code and script strings keep their original text. */
@@ -42,7 +42,11 @@ function previewImageRanges({ source, mode }: PreviewArtifact) {
     parenthesize?: boolean;
     css?: boolean;
   }[] = [];
-  if (!/workspace:|appdata:|file::|chat-workspaces|agent-asset:/i.test(source))
+  if (
+    !/workspace:|appdata:|file::|chat-workspaces|agent-asset:|aio-asset:/i.test(
+      source
+    )
+  )
     return images;
   const ranges: TokenSourceRange[] = [];
   const tokens = new Tokenizer({ vcpFuzzyModeEnabled: false }).tokenize(
@@ -65,8 +69,11 @@ function previewImageRanges({ source, mode }: PreviewArtifact) {
     const offsets: number[] = [];
     if (attribute && css.includes("&")) {
       let decoded = "";
-      for (const token of css.matchAll(/&(?:#[xX][\da-fA-F]{1,6}|#\d{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});|[\s\S]/g)) {
-        const value = token[0].length > 1 ? decodeMarkdownEntities(token[0]) : token[0];
+      for (const token of css.matchAll(
+        /&(?:#[xX][\da-fA-F]{1,6}|#\d{1,7}|[a-zA-Z][a-zA-Z0-9]{1,31});|[\s\S]/g
+      )) {
+        const value =
+          token[0].length > 1 ? decodeMarkdownEntities(token[0]) : token[0];
         for (let i = 0; i < value.length; i++) offsets.push(token.index);
         decoded += value;
       }
@@ -77,7 +84,8 @@ function previewImageRanges({ source, mode }: PreviewArtifact) {
       /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s'"()]+))\s*\)/gi;
     for (const match of css.matchAll(urls)) {
       const ref = match[1] ?? match[2] ?? match[3];
-      if (!ref || !/^(?:workspace:|agent-asset:\/\/)/i.test(ref)) continue;
+      if (!ref || (!/^workspace:/i.test(ref) && !isAssetReference(ref)))
+        continue;
       const end = match.index + match[0].length;
       images.push({
         start: offset + (offsets[match.index] ?? match.index),
@@ -223,10 +231,13 @@ export async function snapshotPreviewImages(
         : undefined;
       if (workspacePath !== undefined) key = `workspace:${workspacePath}`;
       if (!loaded.has(key)) {
-        if (ref.startsWith(AGENT_ASSET_PROTOCOL)) {
+        if (isAssetReference(ref)) {
           if (!readAgentImage) throw new Error("当前环境无法读取角色素材");
           // 旧的“组/名称.png”也只在当前角色、指定组内精确解析。
-          const scoped = ref.replace(/^agent-asset:\/\/([^/]+\/[^/]+)$/, "agent-asset://self/$1");
+          const scoped = ref.replace(
+            /^agent-asset:\/\/([^/]+\/[^/]+)$/,
+            "agent-asset://self/$1"
+          );
           loaded.set(key, await readAgentImage(scoped, context));
         } else {
           loaded.set(
@@ -240,16 +251,14 @@ export async function snapshotPreviewImages(
       if (
         error instanceof ToolRuntimeError &&
         (error.code.startsWith("APPROVAL_") ||
-          [
-            "FILE_POLICY_CHANGED",
-            "FILE_CHANGED",
-            "FILE_PATH_CHANGED",
-          ].includes(error.code))
+          ["FILE_POLICY_CHANGED", "FILE_CHANGED", "FILE_PATH_CHANGED"].includes(
+            error.code
+          ))
       )
         throw error;
       if (!loaded.has(key) && warnings.length < 8)
         warnings.push(
-          ref.startsWith(AGENT_ASSET_PROTOCOL)
+          isAssetReference(ref)
             ? `角色图片加载失败：${ref.slice(0, 160)}，请用 query_assets 核对地址和素材库权限`
             : `图片加载失败：${ref.slice(0, 160)}，请检查文件、大小和访问权限`
         );

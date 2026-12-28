@@ -19,6 +19,8 @@ import {
   type ChatCompressionRpc,
 } from "../../shared/runtime/chat-compression";
 import { SessionRepository } from "./repository";
+import { composerPath } from "../../shared/chat/composer-branch";
+import { fingerprint } from "./document";
 import { BackgroundRuntimeServices } from "../../background-runtime/services";
 import { installBundledTokenizerFixture } from "../../../electron/fixtures/tokenizer-assets";
 import { pngFixture } from "../../../electron/fixtures/raster-image";
@@ -41,7 +43,7 @@ import type {
   TransportOptions,
 } from "@aiohub/llm-core";
 import { queryMediaTask } from "../media-generation/task-status";
-import { deferred } from "../tools/__tests__/fixture";
+import { deferred, until } from "../tools/__tests__/fixture";
 import { storeVcpToolMedia } from "../vcp/tool-media";
 import { createVcpManifests } from "../vcp/manifests";
 import { defaultVcpDistributedConfig } from "../../shared/vcp/settings";
@@ -2812,7 +2814,7 @@ it.each([
       expect((await backend.chatSessions.read(owner.receipt.id)).nativeToolPreview).toBeUndefined();
     }
     expect(declaredName).toMatch(/^native-fixture__read/);
-    const checkReopened = async (key: string, expected: object[]) => {
+    const reopenAndRead = async (key: string) => {
       // Start a new owner from disk; no live replay buffer or runtime task is reused.
       await runtime.shutdown();
       runtime = createRuntime();
@@ -2841,10 +2843,10 @@ it.each([
       const wire = requests[2].body;
       if (wire?.kind !== "json") throw new Error("Expected a JSON follow-up");
       const messages = (wire.value as Record<string, unknown>)[key] as object[];
-      expect(messages.slice(1, 1 + expected.length)).toEqual(expected);
       expect(JSON.stringify(messages[messages.length - 1])).toContain(
         "Next question"
       );
+      return messages;
     };
     if (useAnthropic || useGemini) {
       expect(result).toMatchObject({ status: "complete", iterations: 2 });
@@ -2888,7 +2890,8 @@ it.each([
           : { role: "user", parts: [{ text: "Saved history" }] },
         ...group,
       ]);
-      await checkReopened(key, group);
+      const reopened = await reopenAndRead(key);
+      expect(reopened.slice(1, 1 + group.length)).toEqual(group);
       expect(approve).toHaveBeenCalledTimes(2);
       expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
       return;
@@ -2917,28 +2920,24 @@ it.each([
       expect(
         requests[1].body?.kind === "json" && requests[1].body.value
       ).not.toHaveProperty("previous_response_id");
-      expect(requests[1].body).toMatchObject({
-        value: {
-          input: [
-            { role: "user", content: "Saved history" },
-            ...firstOutput,
-            {
-              type: "function_call_output",
-              call_id: "call_0",
-              output: "count: 3",
-            },
-            {
-              type: "function_call_output",
-              call_id: "call_1",
-              output: "count: 4",
-            },
-          ],
-        },
-      });
-      await checkReopened("input", [
-        ...firstOutput,
+      const history = { role: "user", content: "Saved history" };
+      const toolOutputs = [
         { type: "function_call_output", call_id: "call_0", output: "count: 3" },
         { type: "function_call_output", call_id: "call_1", output: "count: 4" },
+      ];
+      expect(requests[1].body).toMatchObject({
+        value: {
+          input: [history, ...firstOutput, ...toolOutputs],
+        },
+      });
+      const reopened = await reopenAndRead("input");
+      // The new user turn leaves out the old reasoning item at the head of firstOutput.
+      expect(reopened).toEqual([
+        history,
+        ...firstOutput.slice(1),
+        ...toolOutputs,
+        responseMessage("msg_2", "Final native answer"),
+        { role: "user", content: "Next question" },
       ]);
       expect(approve).toHaveBeenCalledTimes(2);
       expect(invoke.mock.calls.map(([args]) => args.count)).toEqual([3, 4]);
@@ -3004,7 +3003,8 @@ it.each([
           messages: [{ role: "user", content: "Saved history" }, ...group],
         },
       });
-      await checkReopened("messages", group);
+      const reopened = await reopenAndRead("messages");
+      expect(reopened.slice(1, 1 + group.length)).toEqual(group);
       if (useDeepSeek) {
         expect(requests[2].body).toMatchObject({
           kind: "json",
@@ -3240,6 +3240,209 @@ it("uses saved tool changes during an active model/tool/model loop", async () =>
     (await backend.sessions.readSnapshots("session"))?.attempts
   ).toHaveLength(2);
 });
+it("keeps approved async media after the turn, cancels queued work and delivers the asset in a later turn", async () => {
+  await runtime.shutdown();
+  runtime = createRuntime(true);
+  const backend = runtime.backend!;
+  await backend.initialize();
+  await fs.mkdir(path.join(root, "media-generator"), { recursive: true });
+  await fs.writeFile(
+    path.join(root, "media-generator/settings.json"),
+    JSON.stringify({ maxConcurrentTasks: 1 })
+  );
+  const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
+  await backend.tools.saveToolSettings({
+    toolId: settings.toolId,
+    expectedRevision: settings.revision,
+    schemaRevision: settings.schemaRevision,
+    settings: { image: "profile:picture" },
+  });
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[0].capabilities = { vision: true };
+  config.profiles[0].models.push({
+    id: "picture",
+    name: "Image",
+    capabilities: { imageGeneration: true },
+  });
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const agent = (await backend.agents.get("agent"))!;
+  const enable = async (generate: boolean, cancel: boolean) => {
+    agent.toolCallConfig = {
+      ...agent.toolCallConfig!,
+      enabled: true,
+      defaultToolEnabled: true,
+      defaultAutoApprove: true,
+      methodToggles: {
+        [`${MEDIA_AGENT_TOOL_ID}_generate`]: generate,
+        ...(cancel && { [`${MEDIA_AGENT_TOOL_ID}_cancel_task`]: true }),
+      },
+    };
+    const saved = await backend.agents.save({
+      agent,
+      expectedRevision: agent.repositoryRevision!,
+      operationId: crypto.randomUUID(),
+    });
+    agent.repositoryRevision = saved.revision;
+  };
+  await enable(true, false);
+  const request = (method: string, fields: string) =>
+    `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」${method}「末」,\n${fields}\n<<<[END_TOOL_REQUEST]>>>`;
+  const generate = request(
+    "generate",
+    "kind:「始」image「末」,\nprompt:「始」pixel「末」,\nasync:「始」true「末」"
+  );
+  const status = (id: string) => request("get_task_status", `task_id:「始」${id}「末」`);
+  const release = deferred();
+  const png = Buffer.from(pngFixture(1, 1, () => [0, 0, 0, 255]).buffer).toString("base64");
+  const provider = vi.fn(async () => {
+    await release.promise;
+    return JSON.stringify({ data: [{ b64_json: png }] });
+  });
+  imageReply = provider;
+  const { owner } = await scope();
+  const chat = backend.chatTools.createScope(owner);
+  const approve = vi.fn(async () => "approved" as const);
+  const call = async (text: string) =>
+    (
+      await chat.processCycle(
+        text,
+        agent.toolCallConfig!,
+        approve,
+        () => {},
+        { id: agent.id },
+        undefined,
+        undefined
+      )
+    ).executionResults[0];
+  let id: string;
+  try {
+    const receipt = await call(generate);
+    expect(approve).toHaveBeenCalledOnce();
+    expect(receipt.status).toBe("success");
+    id = JSON.parse(receipt.result).task_id;
+    expect(receipt.metadata?.taskId).toBe(id);
+    expect(JSON.parse(receipt.result)).toMatchObject({
+      accepted: true,
+      task_id: id,
+      kind: "image",
+      status: "running",
+    });
+    await expect.poll(() => provider.mock.calls.length).toBe(1);
+    const queued = await call(generate);
+    const second = JSON.parse(queued.result).task_id as string;
+    const cancel = request("cancel_task", `task_id:「始」${second}「末」`);
+    expect((await call(cancel)).metadata?.failureType).toBe("AGENT_METHOD_DISABLED");
+    await enable(true, true);
+    const distributed = (method: string, args: Record<string, string | boolean>) =>
+      backend.vcpTools.submit(
+        {
+          toolId: MEDIA_AGENT_TOOL_ID,
+          method,
+          args,
+          source: { serverId: "wss://fixture.invalid/ws", requestId: crypto.randomUUID() },
+        },
+        {
+          owner: { kind: "chatGeneration", sessionId: "session", generationId: owner.receipt.id },
+          agent: { id: agent.id },
+          signal: owner.signal,
+          assertActive() {},
+        }
+      );
+    await expect(
+      distributed("generate", { kind: "image", prompt: "pixel", async: true })
+    ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+    await expect(distributed("cancel_task", { task_id: second })).rejects.toMatchObject({
+      code: "METHOD_NOT_ALLOWED",
+    });
+    const external = await distributed("get_task_status", { task_id: id });
+    const pending = await until(
+      () => backend.tools.read(external.id),
+      (r) => r.snapshot.status === "waitingApproval"
+    );
+    await backend.tools.resolveApproval({
+      taskId: external.id,
+      approvalId: pending.snapshot.approval!.id,
+      decision: "approve",
+    });
+    const hidden = await until(
+      () => backend.tools.read(external.id),
+      (r) => r.snapshot.status === "failed"
+    );
+    expect(hidden.snapshot.error?.code).toBe("TASK_NOT_FOUND");
+    expect(JSON.parse((await call(cancel)).result)).toMatchObject({
+      task_id: second,
+      status: "cancelled",
+    });
+    const cancelled = await call(status(second));
+    expect(JSON.parse(cancelled.result)).toMatchObject({ status: "cancelled" });
+    expect(cancelled.localMedia).toBeUndefined();
+    expect(JSON.parse((await call(status(id))).result)).toMatchObject({
+      task_id: id,
+      status: "running",
+    });
+    await enable(false, true);
+    expect((await call(status(id))).metadata?.failureType).toBe("TASK_NOT_FOUND");
+    await owner.cancel();
+    expect((await backend.tools.read(id)).snapshot.status).toBe("running");
+    await enable(true, true);
+  } finally {
+    release.resolve();
+  }
+  const { snapshot } = await until(
+    () => backend.tools.read(id),
+    (r) => r.snapshot.status !== "running"
+  );
+  expect(snapshot.status).toBe("completed");
+  expect(provider).toHaveBeenCalledOnce();
+  const [assetId] = (snapshot.result as { assetIds: string[] }).assetIds;
+  const access = { chatSessionId: "session", agent, allowAsyncMedia: true };
+  for (const other of [
+    { ...access, chatSessionId: "elsewhere" },
+    { ...access, agent: { id: "other" } },
+  ]) {
+    await expect(queryMediaTask(backend.tools, id, other)).rejects.toMatchObject({
+      code: "TASK_NOT_FOUND",
+    });
+  }
+  expect(
+    await queryMediaTask(backend.tools, id, {
+      ...access,
+      settings: { [MEDIA_AGENT_IMAGE_RETURN_SETTING]: false },
+    })
+  ).toMatchObject({ localMedia: [{ id: assetId, agentImageResult: "receipt" }] });
+  const next = await scope(false, { parentId: "user" });
+  let round = 0;
+  frames = async function* () {
+    yield frame(
+      `async-${++round}`,
+      { content: round === 1 ? status(id) : "Image received" },
+      "stop"
+    );
+    yield "data: [DONE]\n\n";
+  };
+  const result = await next.executor.orchestrate(
+    {
+      session: next.owner.session,
+      assistantNode: next.owner.session.nodes[next.answerId],
+      pathToUserNode: [next.owner.session.nodes[next.userId]],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: next.pipeline.agent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+      consumeTextCallsLocally: true,
+    },
+    approve
+  );
+  expect(result).toMatchObject({ status: "complete", iterations: 2 });
+  const saved = (await backend.sessions.get("session"))!;
+  expect(Object.values(saved.detail.nodes).flatMap((node) => node.localMedia ?? [])).toContainEqual(
+    expect.objectContaining({ id: assetId, agentImageResult: "auto" })
+  );
+  const body = JSON.stringify(requests.at(-1)?.body);
+  expect(body).toContain(assetId);
+  expect(body).toContain("data:image/png;base64,");
+});
 it.each([
   { input: "prompt", delivery: "image" },
   { input: "prompt", delivery: "export" },
@@ -3289,7 +3492,7 @@ it.each([
       ).rejects.toMatchObject({ code: "MEDIA_MODEL_UNAVAILABLE" });
       const [media] = (await backend.tools.registry.describe(MEDIA_AGENT_TOOL_ID)).filter((tool) => tool.id === MEDIA_AGENT_TOOL_ID);
       expect(media.methods.map((method) => method.name)).toEqual([
-        "list_models", "get_model_parameters", "generate", "get_task_status"
+        "list_models", "get_model_parameters", "generate", "get_task_status", "cancel_task"
       ]);
     }
     const settings = await backend.tools.getToolSettings(MEDIA_AGENT_TOOL_ID);
@@ -3720,6 +3923,47 @@ it.each([
   }
 );
 
+it("sends a 12.7 MiB M4A upload intact in the model request", async () => {
+  const saved = await runtime.configuration!.load();
+  saved.profiles[0].models[0].capabilities = { audio: true };
+  await runtime.configuration!.save(saved.profiles, saved.revision);
+  const bytes = Buffer.alloc(Math.round(12.7 * 1024 ** 2), 0x5a);
+  const audio: Asset = {
+    id: "recording",
+    name: "recording.m4a",
+    type: "audio",
+    mimeType: "audio/mp4",
+    path: "recording.m4a",
+    size: bytes.length,
+    sourceModule: "llm-chat",
+    createdAt: "2026-11-08",
+    origins: [],
+    importStatus: "complete",
+    metadata: { duration: 360 },
+  };
+  await fs.mkdir(path.join(root, "assets"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets", audio.path), bytes);
+  lookup = async (id) => (id === audio.id ? audio : null);
+  const { owner, executor, execute } = await scope();
+  try {
+    owner.session.nodes.user.attachments = [audio];
+    await execute();
+    const body = requests.find((req) =>
+      req.url.includes("/chat/completions")
+    )?.body;
+    if (body?.kind !== "json") throw Error("Expected a chat request");
+    const messages = Object(body.value).messages;
+    const part = messages.at(-1).content.find(
+      (item: { type: string }) => item.type === "input_audio"
+    );
+    expect(part?.input_audio?.data).toBeTypeOf("string");
+    const sent = Buffer.from(part.input_audio.data, "base64");
+    expect(sent.equals(bytes)).toBe(true);
+  } finally {
+    await executor.dispose();
+  }
+});
+
 it("waits for asset-owned production STT and refreshes cached metadata and transcript bytes before sending", async () => {
   const saved = await runtime.configuration!.load();
   const profiles = saved.profiles;
@@ -3885,6 +4129,17 @@ async function generationCommand(
     targetNodeId: "user",
     mode: "reply",
     agent: { id: "agent" },
+    ...(overrides.branchQueue && overrides.targetNodeId
+      ? {
+          composer: {
+            followTail:
+              !saved.detail.nodes[overrides.targetNodeId].childrenIds.length,
+            path: fingerprint(
+              composerPath(saved.detail, overrides.targetNodeId)
+            ),
+          },
+        }
+      : {}),
     ...overrides,
   };
 }
@@ -7166,6 +7421,101 @@ it("cancels only the unfinished reply in a model/tool/model loop", async () => {
   } finally {
     held.release.resolve();
     followUp.release.resolve();
+  }
+});
+it("keeps a delayed composer send behind a tool handoff and the queued input admitted meanwhile", async () => {
+  const next = heldFrames();
+  const held = await heldToolLoop(frames);
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const composer = (text: string) =>
+      generationCommand({
+        mode: "send",
+        branchQueue: true,
+        targetNodeId: parent.assistantNodeId,
+        input: { text },
+      });
+    const first = await generations.submit(await composer("First direction"));
+    await generations.updateQueue({ id: first.id, action: "interject" });
+    const delayed = await composer("Follow the first direction");
+    held.release.resolve();
+    await next.entered.promise;
+    await waitForPartialCheckpoint(first.assistantNodeId);
+
+    const second = await generations.submit(delayed);
+    expect((await generations.read(second.id)).snapshot.blockedBy).toContain(
+      first.id
+    );
+    expect(await generations.submit(delayed)).toEqual(second);
+    next.release.resolve();
+    await completed(second.id);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[second.userNodeId!].parentId).toBe(first.assistantNodeId);
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2].body)).toContain(
+      "Accepted tool evidence"
+    );
+    expect(JSON.stringify(requests[2].body)).toContain("First direction");
+  } finally {
+    held.release.resolve();
+    next.release.resolve();
+  }
+});
+it("follows a finished tool turn only for delayed composer sends", async () => {
+  const held = await heldToolLoop();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const delayed = await generationCommand({
+      mode: "send",
+      branchQueue: true,
+      targetNodeId: parent.assistantNodeId,
+      input: { text: "After the tool result" },
+    });
+    held.release.resolve();
+    const finished = await completed(parent.id);
+    // A delayed window may reconnect to a new backend with no in-memory history.
+    await runtime.shutdown();
+    runtime = createRuntime();
+    const { composer: _composer, ...exact } = delayed;
+    await expect(
+      generations.submit({ ...exact, branchQueue: false })
+    ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+    const sent = await generations.submit(delayed);
+    await completed(sent.id);
+    const { nodes } = (await runtime.backend!.sessions.get("session"))!.detail;
+    expect(nodes[sent.userNodeId!].parentId).toBe(finished.nodeIds.at(-1));
+    expect(await generations.submit(delayed)).toEqual(sent);
+  } finally {
+    held.release.resolve();
+  }
+});
+it("rejects delayed composer input across a user edit even after a newer generation checkpoint", async () => {
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    const stale = await generationCommand({
+      mode: "send",
+      branchQueue: true,
+      targetNodeId: parent.assistantNodeId,
+      input: { text: "Based on the old question" },
+    });
+    await runtime.backend!.sessions.mutateTree({
+      operationId: crypto.randomUUID(),
+      id: "session",
+      expectedRevision: stale.expectedSessionRevision,
+      mutation: { kind: "edit", nodeId: "user", content: "Edited question" },
+    });
+    held.release.resolve();
+    await completed(parent.id);
+    await expect(generations.submit(stale)).rejects.toMatchObject({
+      code: "SESSION_BRANCH_CHANGED",
+    });
+    expect(requests).toHaveLength(1);
+  } finally {
+    held.release.resolve();
   }
 });
 it("holds composer inputs outside the tree and admits the surviving batch once after a local tool result", async () => {

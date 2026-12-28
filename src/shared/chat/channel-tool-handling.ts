@@ -219,3 +219,19 @@ export function resolveChannelToolHandling(
     isVcpTextChannel: false,
   };
 }
+
+/** Screenshots require a local follow-up turn capable of receiving images. */
+export function supportsVisualToolPreview(
+  profile: LlmProfile | undefined,
+  modelId: string,
+  vcpWsUrl?: string
+): boolean {
+  if (
+    !profile ||
+    profile.type === "virtual" ||
+    !profile.models.find((model) => model.id === modelId)?.capabilities?.vision
+  )
+    return false;
+  const channel = resolveChannelToolHandling(profile, vcpWsUrl);
+  return !channel.isVcpTextChannel && channel.handling.callConsumer === "aio";
+}

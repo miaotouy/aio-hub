@@ -103,7 +103,7 @@ export class ChatGenerationRuntime {
     const receipt = await this.backend.chatSessions.accept(
       command,
       async (session, context) => {
-        const target = session.nodes[command.targetNodeId];
+        const target = session.nodes[context.targetNodeId];
         const replySource = command.retryToolReply
           ? resolveToolReplySource(session.nodes, command.targetNodeId)
           : undefined;
@@ -247,7 +247,7 @@ export class ChatGenerationRuntime {
             : undefined;
         const combined = queueKey
           ? findCombinedGeneration(
-              command.targetNodeId,
+              target.id,
               queueKey,
               await this.backend.chatSessions.list(session.id, true),
               session
@@ -263,11 +263,12 @@ export class ChatGenerationRuntime {
           command.mode === "send"
             ? await prepareMessageInput(
                 session,
-                command.targetNodeId,
+                target.id,
                 command.input!,
                 pipeline,
                 combined?.inputNodeIds?.[combined.inputNodeIds.length - 1],
-                suppressedToolMacros(toolPlan.delivery)
+                suppressedToolMacros(toolPlan.delivery),
+                subAgentOwner?.inputOrigin
               )
             : undefined;
         let assistant = target;

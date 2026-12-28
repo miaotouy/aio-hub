@@ -36,16 +36,24 @@
     <p v-else-if="custom">自定义命令请以实际输出为准。</p>
     <p v-else-if="!canSample">读取有效媒体时长后可预估体积。</p>
     <p v-else-if="busy">使用当前参数编码短片段，请稍候。</p>
+    <p v-else-if="audioOnly && sampledSize">
+      按音频片段估算，封面大小会影响结果。
+    </p>
     <p v-else-if="sampledSize">按短片采样估算，画面变化会影响最终体积。</p>
     <p v-else-if="instantSize !== undefined">
       按时长与码率估算，实际体积会随编码和封装略有浮动。
     </p>
+    <p v-else-if="audioOnly">可采样估算音频体积。</p>
     <p v-else>按当前参数采样后可估算输出大小，画质模式的体积会随内容变化。</p>
     <p
       v-if="estimatedSize && metadata?.size && estimatedSize > metadata.size"
       class="larger"
     >
-      预计比原文件更大，可降低画质、分辨率，或在专业模式指定码率 / 目标大小。
+      {{
+        audioOnly
+          ? "如需减小体积，可选 AAC 或 Opus 并降低音频比特率。"
+          : "预计比原文件更大，可降低画质、分辨率，或在专业模式指定码率 / 目标大小。"
+      }}
     </p>
   </div>
 </template>
@@ -69,6 +77,7 @@ const props = defineProps<{
   plan: FFmpegExecutionPlan;
   metadata: MediaMetadata | null;
   dimensions?: string;
+  audioOnly?: boolean;
   custom: boolean;
   disabled: boolean;
 }>();

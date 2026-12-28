@@ -361,6 +361,8 @@ export interface ContextPreviewData {
     inputBreakdown?: import("./context-usage").InputBreakdown;
     /** 原生工具声明的本地估算，已计入总数；文本协议说明随消息计数。 */
     nativeToolTokenCount?: number;
+    /** 本轮使用本地文本工具，开启保底注入即可补齐调用说明。 */
+    missingToolPrompt?: boolean;
     nativeToolCharCount?: number;
     nativeToolTokenIsEstimated?: boolean;
     presetMessagesTokenCount?: number;

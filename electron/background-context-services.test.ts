@@ -144,6 +144,7 @@ describe("current application file policy", () => {
       blackListRules: [],
       sandboxMode: "whitelist",
       maxFileSize: 10 * 1024 * 1024,
+      maxReadTextBytes: 24 * 1024,
     });
     await expect(fs.stat(path.join(root, "workspace"))).rejects.toMatchObject({
       code: "ENOENT",

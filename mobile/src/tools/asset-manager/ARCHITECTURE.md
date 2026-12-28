@@ -107,6 +107,7 @@ AppData/assets/
 - 存储视图展示原件、可回收量、缓存、临时文件和类型占用，并提供全库可重建缓存清理与资产库修复入口。
 - 详情面板只展示脱敏来源和 usage 摘要。`mobile/src/components/media/` 提供 `MediaPreviewHost`、图片/视频/音频主体和 `useManagedMediaPreview`；详情只传 `assetId +` 轻量媒体元数据，不持有或持久化预览 URL。
 - `useManagedMediaPreview` 统一处理 descriptor 请求序号、迟到响应撤销、换资源、重复清理、过期重试和媒体错误映射。host 负责加载/错误层、安全区、背景滚动锁定和“先退出沉浸层、再关闭宿主”的返回顺序；视频在 Web Fullscreen API 被拒绝而进入应用内沉浸层时会交接当前播放位置和播放状态，并在 Android Back 关闭沉浸层后恢复内联播放器；各媒体组件分别保留适合触屏的播放或缩放控制。
+- 沉浸图片的平移、捏合和滚轮缩放直接跟随输入；双击缩放与工具栏缩放、旋转保留过渡，系统开启减少动态效果时关闭。浏览器已验证这两类输入切换，真机手势仍按[设备清单](../../../../docs/Plan/device-validation-pending.md)验收。
 - 详情页的固定/取消固定、隐藏/恢复和清理原件都按详情自身 `assetId` 调用领域命令，不借用列表选择；清理仍复用删除影响分析与 advisory 确认，完成后才关闭详情并撤销预览。
 - 文件导入通过系统文件选择器或移动端 media picker 获得引用后交给 import job；WebView 不读取原件字节。页面可恢复最近任务、显示累计进度与中断错误码，并取消 pending/running 任务。
 - 详情页的“保存到文件”使用系统 save picker，目标引用直接传给 `asset_export`；Rust 对 Android `content://` 目标通过 `AssetContentPlugin` 的 `openFileDescriptor(..., "wt")` 打开，其他目标按平台使用 plugin-fs，并流式复制 managed 原件，内部对象路径不返回 WebView。

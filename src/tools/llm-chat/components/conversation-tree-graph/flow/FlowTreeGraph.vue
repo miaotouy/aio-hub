@@ -88,7 +88,7 @@
       @view-detail="handleNodeViewDetail"
       @regenerate="handleNodeRegenerate"
       @create-branch="handleNodeCreateBranch"
-      @screenshot="(memberId) => emit('screenshot', memberId)"
+      @screenshot="(memberId, picks) => emit('screenshot', memberId, picks)"
     />
 
     <!-- 状态信息面板 (HUD) -->
@@ -470,7 +470,7 @@
         :rich-text-style-options="agentConfigForDetail.richTextStyleOptions"
         :initial-position="detailPopupState.initialPosition"
         @close="closeDetailPopup"
-        @screenshot="emit('screenshot', $event)"
+        @screenshot="(memberId, picks) => emit('screenshot', memberId, picks)"
       />
     </Teleport>
 
@@ -606,6 +606,7 @@
 </template>
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { getBrowserClipboard } from "@/platform/browser";
 
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
@@ -651,7 +652,7 @@ import { useLlmChatStore } from "../../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useChatSettings } from "../../../composables/settings/useChatSettings";
 import { useUserProfileStore } from "../../../stores/userProfileStore";
-import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
+import { messageStyle } from "@/tools/llm-chat/utils/messageStyle";
 import GraphNode from "./components/GraphNode.vue";
 import GraphNodeToolbar from "./components/GraphNodeToolbar.vue";
 import GraphNodeDetailPopup from "./components/GraphNodeDetailPopup.vue";
@@ -679,7 +680,7 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
-  (e: "screenshot", messageId: string): void;
+  (e: "screenshot", messageId: string, picks?: ScreenshotSelection): void;
 }>();
 
 const wrapperRef = ref<HTMLDivElement | null>(null);
@@ -1051,15 +1052,12 @@ const agentConfigForDetail = computed(() => {
   const profile = userProfileStore.getEffectiveProfile(
     message?.metadata?.userProfileId || agent?.userProfileId
   );
-  const userStyle =
-    message?.role === "user" && profile?.richTextStyleBehavior === "custom"
-      ? profile.richTextStyleOptions
-      : agent?.richTextStyleOptions;
   return {
     llmThinkRules: agent?.llmThinkRules,
-    richTextStyleOptions: mergeStyleOptions(
+    richTextStyleOptions: messageStyle(
       chatSettings.value.uiPreferences.markdownStyle,
-      userStyle
+      agent?.richTextStyleOptions,
+      message?.role === "user" ? profile : undefined
     ),
   };
 });

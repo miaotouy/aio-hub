@@ -20,6 +20,7 @@ import {
 import { prepareBackgroundRuntime } from "./prepare-background-runtime";
 import { prepareElectronSidecars } from "./prepare-electron-sidecars";
 import { prepareNativeContextRuntime } from "./prepare-context-runtime";
+import { prepareNativeBuild } from "./native-build";
 import { writeBundledTokenizerAssets } from "./vite/tokenizerAssetPlugin";
 import { mkdir, copyFile, rm } from "node:fs/promises";
 import { rmSync } from "node:fs";
@@ -108,6 +109,7 @@ let closeBackgroundWatcher: (() => void) | undefined;
 let restartingHost = false;
 let ownsDevSession = false;
 async function buildHost() {
+  prepareNativeBuild(mode === "dev" ? "dev" : "build");
   await mkdir(output, { recursive: true });
   backgroundInputs = (
     await prepareBackgroundRuntime({

@@ -399,8 +399,8 @@ onBeforeUnmount(() => {
           @mouseenter="pauseTimer(message)"
           @mouseleave="resumeTimer(message)"
           @click="copyMessage(message)"
-          @keydown.enter.prevent="copyMessage(message)"
-          @keydown.space.prevent="copyMessage(message)"
+          @keydown.enter.self.prevent="copyMessage(message)"
+          @keydown.space.self.prevent="copyMessage(message)"
         >
           <div class="top-message__main">
             <div class="top-message__icon" aria-hidden="true">
@@ -455,7 +455,6 @@ onBeforeUnmount(() => {
           <div
             v-if="message.duration > 0"
             class="top-message__progress"
-            :class="{ 'is-paused': message.paused }"
             aria-hidden="true"
           >
             <span
@@ -517,6 +516,13 @@ onBeforeUnmount(() => {
 
 .top-message--success {
   --top-message-accent: var(--el-color-success);
+}
+
+.top-message--file {
+  background: color-mix(in srgb, var(--top-message-accent) 12%, var(--card-bg));
+}
+.top-message--file .top-message__main {
+  align-items: center;
 }
 
 .top-message--warning {
@@ -624,11 +630,6 @@ onBeforeUnmount(() => {
   height: 100%;
   background: var(--top-message-accent);
   transform-origin: left center;
-  transition: transform 16ms linear;
-}
-
-.top-message__progress.is-paused .top-message__progress-fill {
-  transition: none;
 }
 
 .top-message-transition-enter-active,
@@ -650,8 +651,7 @@ onBeforeUnmount(() => {
   .top-message-transition-leave-active,
   .top-message-transition-move,
   .top-message__copy,
-  .top-message__close,
-  .top-message__progress-fill {
+  .top-message__close {
     transition: none;
   }
 }

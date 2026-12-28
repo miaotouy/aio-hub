@@ -41,6 +41,27 @@ export type ModelParameterGroup =
   | (typeof CONTEXT_PARAMETER_GROUPS)[number];
 export type ParameterEditorPresentation = "sidebar" | "settings";
 
+// 聊天时常改的参数按操作顺序排列；输出上限只展示当前生效的字段。
+export function sidebarParameterKeys(
+  parameters: LlmParameters,
+  support: LlmParameterSupport
+): (keyof LlmParameters)[] {
+  const useCompletion =
+    support.maxCompletionTokens &&
+    (!support.maxTokens ||
+      (parameters.enabledParameters?.includes("maxCompletionTokens") &&
+        typeof parameters.maxCompletionTokens === "number"));
+  return [
+    useCompletion ? "maxCompletionTokens" : "maxTokens",
+    "temperature",
+    "topP",
+    "reasoningEffort",
+    "thinkingEnabled",
+    "thinkingBudget",
+    "webSearchEnabled",
+  ];
+}
+
 export interface ParameterEditorContext {
   parameters: LlmParameters;
   supportedParameters: LlmParameterSupport;

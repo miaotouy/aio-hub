@@ -22,6 +22,7 @@ import StreamingIndicator from "./StreamingIndicator.vue";
 import ChatMessage from "./ChatMessage.vue";
 import CompressionMessage from "./CompressionMessage.vue";
 import ToolCallMessage from "./ToolCallMessage.vue";
+import { toolActivityHeading } from "../../utils/toolActivityHeading";
 import ToolResultMedia from "./ToolResultMedia.vue";
 import MessageExternalAvatar from "./MessageExternalAvatar.vue";
 import MessageHeader from "./MessageHeader.vue";
@@ -30,6 +31,8 @@ import MessageStatistics from "./MessageStatistics.vue";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
 import type { MessageEditHandler } from "../../utils/messageEditAttempt";
+
+type RowEditHandler = MessageEditHandler<string | ChatMessageNode["content"]>;
 
 const props = defineProps<{
   sessionIndex: ChatSessionIndex | null;
@@ -53,13 +56,26 @@ const props = defineProps<{
   group: MessagePresentationGroup;
   characterCounts: Map<string, number>;
   actions?: Record<string, (...args: any[]) => unknown> & {
-    edit?: MessageEditHandler;
-    "save-to-branch"?: MessageEditHandler;
+    edit?: RowEditHandler;
+    "save-to-branch"?: RowEditHandler;
   };
   embedded?: boolean;
+  processTitle?: string;
   toolbarHost?: HTMLElement | null;
   pairedToolResult?: ChatMessageNode;
 }>();
+const activityHeading = computed(() => {
+  const parent = props.sessionDetail?.nodes[props.message.parentId ?? ""];
+  const heading = toolActivityHeading(parent);
+  return heading && !props.processTitle?.includes(heading) ? heading : undefined;
+});
+// Keep the reasoning disclosure and timing, but avoid echoing a title-only summary.
+const headingOnly = computed(() =>
+  !!props.pairedToolResult &&
+  props.message.content.length === 1 &&
+  !props.message.content[0].text.trim().includes("\n") &&
+  !!toolActivityHeading(props.message)
+);
 const inlineResultImages = computed(() =>
   props.message.role === "assistant"
     ? projectMessageMedia(props.message).images
@@ -75,6 +91,12 @@ const content = shallowRef<{
 const grouped = computed(
   () => props.bubbleLayout.continuous && props.presentation.grouped
 );
+// 紧凑分组可能只占一行（折叠过程），首尾装饰此时都落在同一行。
+const groupPosition = computed(() => {
+  const { first, last } = props.presentation;
+  if (!grouped.value || (first && last)) return "single";
+  return first ? "first" : last ? "last" : "middle";
+});
 const interactive = computed(
   () => grouped.value && !props.readonly && !props.screenshotMode
 );
@@ -208,7 +230,6 @@ const forwardedActions = computed(() => {
   const compression = new Set([
     "toggle-enabled",
     "delete",
-    "update-content",
     "update-role",
   ]);
   return Object.fromEntries(
@@ -216,11 +237,10 @@ const forwardedActions = computed(() => {
       props.message.metadata?.isCompressionNode
         ? compression.has(name)
         : ![
-            "update-content",
             "update-role",
-            ...(props.message.role === "tool"
-              ? ["reparse-tools"]
-              : ["edit", "save-to-branch"]),
+            "edit",
+            "save-to-branch",
+            ...(props.message.role === "tool" ? ["reparse-tools"] : []),
           ].includes(name)
     )
   );
@@ -239,9 +259,11 @@ const common = computed(() => ({
 </script>
 <template>
   <div
+    class="chat-message-row"
     :class="{
       'message-slot': !embedded,
       'process-step': embedded,
+      'heading-only': headingOnly,
       'is-continuous': bubbleLayout.continuous,
       'grouped-segment': grouped,
       'interactive-segment': selectable,
@@ -252,6 +274,9 @@ const common = computed(() => ({
     :data-message-id="message.id"
     :data-group-id="group.id"
     :data-role="layout.role"
+    :data-actor-role="grouped ? group.actor.role : layout.role"
+    :data-group-position="groupPosition"
+    :data-avatar-inline="!embedded && !hideHeaderAvatar && !outsideHeader"
     :data-align="layout.align"
     :data-layout-mode="bubbleLayout.mode"
     :data-avatar-placement="bubbleLayout.avatarPlacement"
@@ -272,7 +297,7 @@ const common = computed(() => ({
     />
     <div
       ref="messageBody"
-      class="message-body"
+      class="message-body chat-message-body"
       :class="{ 'has-external-header': outsideHeader }"
     >
       <MessageHeader
@@ -289,16 +314,20 @@ const common = computed(() => ({
       />
       <div
         class="segment-surface"
-        :class="{ 'compact-frame': compactFrame && !embedded }"
+        :class="
+          compactFrame && !embedded
+            ? 'compact-frame chat-message-surface chat-message-layout'
+            : undefined
+        "
       >
         <div
           v-if="grouped && !embedded"
-          class="segment-backdrop segment-tint message-background-container"
+          class="segment-backdrop segment-tint message-background-container chat-message-background"
           aria-hidden="true"
         />
         <MessageBackdrop
           v-else-if="bubbleLayout.continuous && !embedded"
-          class="segment-backdrop"
+          class="segment-backdrop chat-message-background"
         />
         <MessageHeader
           v-if="compactHeader && !embedded"
@@ -313,7 +342,7 @@ const common = computed(() => ({
           :readonly="readonly"
         />
         <div
-          class="segment-content"
+          class="segment-content chat-message-segment"
           :tabindex="interactive ? 0 : undefined"
           @keydown.enter.self="selectable && emit('select-segment', message.id)"
           @keydown.space.self.prevent="
@@ -339,17 +368,21 @@ const common = computed(() => ({
           <CompressionMessage
             v-else-if="message.metadata?.isCompressionNode"
             v-bind="common"
+            :on-edit="(content, operation) => actions?.edit?.(content, undefined, undefined, undefined, operation)"
             v-on="forwardedActions"
           />
           <ToolCallMessage
             ref="content"
             v-else-if="message.role === 'tool'"
+            :activity-heading="activityHeading"
             v-bind="common"
             :toolbar-target="toolbarTarget"
             :siblings="siblingInfo.siblings"
             :current-sibling-index="siblingInfo.currentIndex"
             :hide-statistics="grouped"
             :compact-actions="grouped && !presentation.last"
+            :on-edit="(content, operation) => actions?.edit?.(content, undefined, undefined, undefined, operation)"
+            :on-save-to-branch="(content, operation) => actions?.['save-to-branch']?.(content, undefined, undefined, undefined, operation)"
             v-on="forwardedActions"
           />
           <ChatMessage
@@ -427,6 +460,9 @@ const common = computed(() => ({
   </div>
 </template>
 <style scoped>
+.heading-only :deep(.chat-message-thinking .think-preview) {
+  display: none;
+}
 .message-body {
   min-width: 0;
 }

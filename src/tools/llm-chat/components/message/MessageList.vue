@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import {
   ref,
   shallowRef,
@@ -340,6 +341,7 @@ provide(rendererLayoutRevisionKey, layoutRevision);
 
 // 当前可见的消息索引 (1-based)
 const currentVisibleIndex = ref(0);
+const isAtBottom = ref(true);
 
 // -------------------- ResizeObserver：内容高度变化时自动跟随底部 --------------------
 let resizeObserver: ResizeObserver | null = null;
@@ -511,6 +513,7 @@ const scrollToPrev = () => scrollToNavigation("prev");
 // 更新当前可见索引
 const updateVisibleIndex = () => {
   if (!messagesContainer.value || props.messages.length === 0) {
+    isAtBottom.value = true;
     currentVisibleIndex.value = 0;
     navigationIndex.value = 0;
     if (crossedCompressionIds.value.size)
@@ -523,6 +526,7 @@ const updateVisibleIndex = () => {
   const referenceY = containerRect.top + MESSAGE_NAVIGATION_OFFSET + 2;
   const atBottom =
     container.scrollHeight - container.clientHeight - container.scrollTop <= 2;
+  isAtBottom.value = atBottom;
   updateCompressionCrossings(referenceY, atBottom);
   if (
     isNearBottom.value &&
@@ -803,7 +807,7 @@ async function changeBranch(
 }
 
 interface ListEmits {
-  (e: "screenshot", messageId: string): void;
+  (e: "screenshot", messageId: string, picks?: ScreenshotSelection): void;
 }
 const emit = defineEmits<ListEmits>();
 
@@ -886,7 +890,7 @@ function createMessageActions(msg: ChatMessageNode) {
     },
     "reparse-tools": (options: Parameters<typeof handleReparseTools>[1]) =>
       handleReparseTools(msg.id, options),
-    screenshot: () => emit("screenshot", msg.id),
+    screenshot: (picks?: ScreenshotSelection) => emit("screenshot", msg.id, picks),
     "compress-to-here": () => {
       if (
         isSessionReadOnly.value ||
@@ -922,13 +926,6 @@ function createMessageActions(msg: ChatMessageNode) {
       guardedStore.updateMessageTranslation(
         msg.id,
         translation,
-        scopedSessionId.value
-      ),
-    "update-content": (content: string) =>
-      guardedStore.editMessage(
-        msg.id,
-        content,
-        undefined,
         scopedSessionId.value
       ),
     "update-role": (role: ChatMessageNode["role"]) =>
@@ -985,7 +982,7 @@ function rowProps(
     llmThinkRules: props.llmThinkRules,
     richTextStyleOptions:
       message.role === "user"
-        ? props.userRichTextStyleOptions || props.richTextStyleOptions
+        ? props.userRichTextStyleOptions
         : props.richTextStyleOptions,
     bubbleLayout: bubbleLayout.value,
     layout,
@@ -993,7 +990,8 @@ function rowProps(
     compressed: compressedNodeIds.value.has(message.id),
     showAvatar: showAvatar.value,
     hideHeaderAvatar: shouldHideHeaderAvatar.value,
-    outsideHeader: !embedded && shouldUseOutsideHeader(message, layout),
+    outsideHeader:
+      !embedded && shouldUseOutsideHeader(row.grouped ? group.actor : message, layout),
     presentation: embedded ? embeddedRow(row, last) : row,
     group,
     characterCounts,
@@ -1042,6 +1040,7 @@ defineExpose({
   scrollToPrev,
   scrollToMessageId,
   getScrollElement,
+  isAtBottom,
   currentVisibleIndex,
   navigationPoints,
   navigationIndex,
@@ -1195,46 +1194,8 @@ defineExpose({
   </div>
 </template>
 
+<style scoped src="./messageListLayout.css"></style>
 <style scoped>
-.message-list-container.has-navigator .message-list {
-  padding-right: 56px;
-}
-
-.message-list-container {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.message-list {
-  flex: 1 1 0%; /* 强制 flex-basis 为 0，防止内容反向撑开 */
-  height: 0; /* 配合 flex: 1，确保高度完全受父级支配 */
-  overflow-y: auto;
-  /* 阅读历史时由浏览器抵消屏外消息从占位高度到真实高度的变化。
-   * 底部跟随与分支定位期间通过内联样式接管滚动。 */
-  overflow-anchor: auto;
-  /* 彻底阻断滚动链传播，防止滚动溢出到 App 容器 */
-  overscroll-behavior: contain;
-  /* 渲染隔离：size 确保内容高度变化不触发父级重排，layout 和 paint 提升渲染性能 */
-  contain: size layout paint;
-  /* 为末条消息下方的浮层操作栏保留完整空间。 */
-  --message-list-bottom-space: 64px;
-  padding: var(--chat-message-top-space, 120px) 20px
-    var(--message-list-bottom-space) 28px;
-}
-
-.messages-container {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.messages-container.continuous-flow {
-  gap: 0;
-}
-
 /*
  * 整行消息使用 content-visibility 开启虚拟渲染，绘制边界覆盖外置操作栏。
  * 在 Vite 8 / Lightning CSS 环境下，确保这些现代属性不被误删或优化掉

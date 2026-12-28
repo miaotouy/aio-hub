@@ -71,10 +71,11 @@ const iconSvg = computed(() => {
 
 <style scoped>
 .markdown-alert {
-  margin: 12px 0;
+  margin-block: var(--md-alert-margin-block, 12px);
+  box-shadow: var(--md-alert-box-shadow, none);
   padding: 8px 16px;
   border: var(--border-width) solid;
-  border-radius: 8px;
+  border-radius: var(--md-alert-border-radius, 8px);
   font-size: 14px;
   backdrop-filter: blur(var(--ui-blur));
 }

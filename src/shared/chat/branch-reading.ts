@@ -22,6 +22,7 @@ import {
 } from "./export-content";
 import { projectReadingSteps } from "./reading-steps";
 import { messageAssetPattern } from "../agents/asset-bindings";
+import { hasAssetReference } from "../agents/asset-refs";
 import { portableSessionPart } from "./content";
 import { cloneVirtualAttachments } from "./virtual-attachments";
 import { materializePresetMessage } from "./preset-content";
@@ -124,12 +125,15 @@ export function createBranchReader(ports: BranchReadingPorts) {
     detail: ChatSessionDetail
   ) {
     const resolve = ports.resolveAssets;
-    if (!resolve || !text.includes("agent-asset://")) return text;
-    const metadata = (part: ProcessableMessage) =>
-      part.sourceType === "session_history" && typeof part.sourceId === "string"
-        ? detail.nodes[part.sourceId]?.metadata
-        : undefined;
-    if (!msg._mergedSources?.length) return resolve(text, metadata(msg));
+    if (!resolve || !hasAssetReference(text)) return text;
+    const resolvePart = (value: string, part: ProcessableMessage) => {
+      const node =
+        part.sourceType === "session_history" && typeof part.sourceId === "string"
+          ? detail.nodes[part.sourceId]
+          : undefined;
+      return resolve(value, node?.metadata, node?.role);
+    };
+    if (!msg._mergedSources?.length) return resolvePart(text, msg);
     // Consecutive replies can share one payload and repeat the exact same self ref.
     // Use the original speakers only if all occurrences still line up after rewriting.
     const originals: Array<{ ref: string; source: ProcessableMessage }> = [];
@@ -150,7 +154,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
       return text;
     let i = 0;
     return text.replace(messageAssetPattern, (ref) =>
-      resolve(ref, metadata(originals[i++].source))
+      resolvePart(ref, originals[i++].source)
     );
   }
 
@@ -283,14 +287,19 @@ export function createBranchReader(ports: BranchReadingPorts) {
       return lines.join("\n");
     }
     const groupCount = groups.size;
+    const presetAssetMessages = new Set<ChatMessageNode>();
     if (includePreset) {
       const presets = projectReadingSteps(
         presetMessages.map(materializePresetMessage),
-        options,
+        { ...options, nodeIds: undefined },
         options.signal
       );
       presetMessages = presets.visible;
-      for (const [head, group] of presets.groups) groups.set(head, group);
+      for (const [head, group] of presets.groups) {
+        groups.set(head, group);
+        for (const node of group.details ?? []) presetAssetMessages.add(node);
+      }
+      for (const node of presetMessages) presetAssetMessages.add(node);
     }
     const lines = boundedLines(
       [
@@ -375,7 +384,7 @@ export function createBranchReader(ports: BranchReadingPorts) {
           lines.push(
             heading(`${role}${nameStr}`, 3),
             "",
-            readingMessageContent(node, options, ports.resolveAssets) +
+            readingMessageContent({ ...node, role: undefined }, options, ports.resolveAssets) +
               readingVirtualAttachments(node.virtualAttachments, options),
             ""
           );
@@ -484,7 +493,11 @@ export function createBranchReader(ports: BranchReadingPorts) {
 
       // 消息内容
       let messageContent =
-        readingMessageContent(node, options, ports.resolveAssets) +
+        readingMessageContent(
+          presetAssetMessages.has(node) ? { ...node, role: undefined } : node,
+          options,
+          ports.resolveAssets
+        ) +
         readingVirtualAttachments(node.virtualAttachments, options);
       // 解析附件并替换占位符/追加内容
       if (
@@ -651,7 +664,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
       const [start, end] = options.range;
       messagePath = messagePath.slice(start - 1, end);
     }
-    messagePath = filterExportMessages(messagePath, options.roles);
+    const ids = options.nodeIds && new Set(options.nodeIds);
+    messagePath = filterExportMessages(messagePath, options.roles, ids);
 
     interface ExportMessage {
       role: string;
@@ -838,42 +852,11 @@ export function createBranchReader(ports: BranchReadingPorts) {
     nodeId: string,
     options: BranchReadingOptions = {}
   ): string => {
-    const branchNodes: Record<string, ChatMessageNode> = {};
-    let currentId: string | null = nodeId;
-    const sessionNodes = detail.nodes;
-
-    while (currentId !== null && sessionNodes) {
-      const node: ChatMessageNode | undefined = sessionNodes[currentId];
-      if (node) {
-        branchNodes[currentId] = node;
-      }
-      currentId = node ? node.parentId : null;
-    }
-
-    // 处理 Raw 格式的范围过滤
-    let finalNodes = branchNodes;
-    if (options.range) {
-      const [start, end] = options.range;
-      // 将节点按回溯顺序排列（从根到叶子的顺序）
-      const nodeIds: string[] = [];
-      let cid: string | null = nodeId;
-      while (cid && detail.nodes[cid]) {
-        nodeIds.unshift(cid);
-        const node: ChatMessageNode = detail.nodes[cid];
-        cid = node.parentId;
-      }
-
-      // 排除根节点
-      const messageNodeIds = nodeIds.filter((id) => id !== detail.rootNodeId);
-      const slicedIds = new Set(messageNodeIds.slice(start - 1, end));
-
-      finalNodes = {};
-      Object.entries(branchNodes).forEach(([id, node]) => {
-        if (slicedIds.has(id)) {
-          finalNodes[id] = node;
-        }
-      });
-    }
+    let path = getBranchExportPath(detail, nodeId, true);
+    if (options.range)
+      path = path.slice(options.range[0] - 1, options.range[1]);
+    const ids = options.nodeIds && new Set(options.nodeIds);
+    const selected = filterExportMessages(path, options.roles, ids);
 
     const rawBranchData = {
       index: portableSessionPart(index),
@@ -881,8 +864,8 @@ export function createBranchReader(ports: BranchReadingPorts) {
         filterSessionExportReasoning(
           filterSessionExportRoles(
             detail,
-            options.roles,
-            new Set(Object.keys(finalNodes))
+            undefined,
+            new Set(selected.map((node) => node.id))
           ),
           options.includeReasoning
         )

@@ -25,7 +25,7 @@
 
 ### 2.1 `ComponentHeader` 在分离/内嵌模式的差异
 
-- **内嵌模式 (`!isDetached`)**：仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)）；传入 `drag-mode="detach"`，鼠标按下由 `ChatAreaHeader` emit `drag-start`，外壳 [ChatWorkspace.vue](../../components/ChatWorkspace.vue) 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动拖拽分离。窗口尺寸与手柄偏移以整个 `.chat-workspace` 为测量范围，覆盖聊天正文与功能区。
+- **内嵌模式 (`!isDetached`)**：仅在 `settings.uiPreferences.enableDetachableHandle === true` 时渲染（[`ChatAreaHeader.vue`](../../components/ChatAreaHeader.vue)）；传入 `position="inline"` 和 `drag-mode="detach"`，左键按下六点手柄时由 `ChatAreaHeader` emit `drag-start`，外壳 [ChatWorkspace.vue](../../components/ChatWorkspace.vue) 的 `handleDragStart` 调用 [`useDetachable.startDetaching(config)`](../../../../composables/useDetachable.ts) 启动拖拽分离。窗口大小取整个 `.chat-workspace`，拖动偏移取按下点相对工作区左上角的位置。主题可以移动手柄或重排顶栏。
 - **分离模式 (`isDetached`)**：始终渲染，传入 `drag-mode="window"`；`ComponentHeader` 的手柄支持原生窗口拖动，头部通过 `-webkit-app-region: drag` 提供窗口拖动区域，交互控件使用 `no-drag`。手柄菜单提供「回归主窗口」与窗口置顶操作。
 - **菜单分离**：内嵌模式下，手柄菜单中的「悬浮窗化」通过 `@detach` 上抛给 [ChatWorkspace.handleDetach](../../components/ChatWorkspace.vue)，由外壳计算工作区尺寸与位置，再调用 `begin_detach_session` 和 `finalize_detach_session` 完成分离。
 
@@ -44,11 +44,19 @@
 
 ### 2.4 响应式收缩策略
 
-[`ChatArea`](../../components/ChatArea.vue) 测量聊天内容区的实际宽度。头部给视图切换、设置和功能区按钮保留空间，智能体、模型、用户档案共享余下宽度；长名称以省略号收尾，头像和图标保留点击区域。聊天区逐渐变窄时，依次隐藏视图文字（≤700px）、模型名（≤560px）、档案名（≤420px）和智能体名（≤300px）。420px 及以下同时收紧按钮间距；仅余图标且一行放不下时，右侧操作整体换行。
+[`ChatArea`](../../components/ChatArea.vue) 在 `.chat-content` 上声明 `container: chat-content / inline-size`，顶栏与视图切换器按容器内容宽度响应。头部给视图切换、设置和功能区按钮保留空间，智能体、模型、用户档案共享余下宽度；长名称以省略号收尾，头像和图标保留点击区域。聊天区逐渐变窄时，依次隐藏视图文字（≤700px）、模型名（≤560px）、档案名（≤420px）和智能体名（≤300px）。420px 及以下同时收紧按钮间距；仅余图标且一行放不下时，右侧操作整体换行。
+
+名称节点保留在 DOM 内，`--chat-topbar-{view,model,profile,agent}-label` 可分别覆盖 `display`。开启标题栏操作后，智能体与模型通过 Teleport 移到标题栏（可用宽度分别达到 220px、380px 时），位置由 `data-location` 标记。
 
 ### 2.5 动态毛玻璃样式
 
-头部 `:style="chatHeaderStyle"` 由 [`chatHeaderStyle` computed](../../components/ChatAreaHeader.vue) 实时生成：以主题 `--card-bg-rgb` 为底色，根据 `settings.uiPreferences.headerBackgroundOpacity` 调用 [`getBlendedBackgroundColor`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再按 `headerBlurIntensity` 设置 `backdrop-filter: blur(...)`。[默认设置](../../../../shared/chat/default-settings.ts)中的不透明度为 `0.3`、模糊强度为 `12px`；组件对缺失值分别回退到 `0.7` 和 `12px`。头部透明度与模糊强度可单独调整。
+头部 `:style="chatHeaderStyle"` 由 [聊天窗口和外观预览共用的 `useChatTopbarLayout`](../../composables/ui/useChatAreaLayout.ts) 实时生成：以主题 `--card-bg-rgb` 为底色，根据 `settings.uiPreferences.headerBackgroundOpacity` 调用 [`getBlendedBackgroundColor`](../../../../composables/useThemeAppearance.ts) 合成包含颜色叠加效果的背景色，再按 `headerBlurIntensity` 设置 `backdrop-filter: blur(...)`。[默认设置](../../../../shared/chat/default-settings.ts)中的不透明度为 `0.3`、模糊强度为 `12px`；组件对缺失值分别回退到 `0.7` 和 `12px`。头部透明度与模糊强度可单独调整。内置预设通过 `--_topbar-opacity` 和 `--_topbar-blur` 读取这两个值。「初雪来信」只将 `.chat-topbar-background` 向左右各延伸一个 `--chat-gutter`，按钮仍按内容边距排列。
+
+### 2.6 主题布局与浮层
+
+[夜航电台](../../../../config/css-presets/chat-radio.css) 使用 `--chat-topbar-groups: contents` 把两个分组展开到同一网格。顶栏切到正常文档流时，同步调整 `--chat-message-top-space` 和 `--chat-transcript-fade`。主界面用 `.chat-root`，独立聊天窗从 `.chat-workspace` 开始，独立输入窗从 `.chat-input` 开始。
+
+左栏的 `.chat-nav-item` 放在虚拟列表测量节点内，缩进步长由 `--chat-nav-session-indent-step` 控制。右栏 `.chat-pane` 通过 `data-mode` 和 `data-view` 区分展开方式与当前面板；立绘预览优先读取 `.chat-pane-body` 实测高度。聊天模型选择器通过 `dialogClass` 标记本次打开来源，其他入口沿用通用样式。自定义样式挂在 `body`，让同优先级的规则排在懒加载组件的 `head` 样式之后。具体选择器见[样式覆盖手册](../../../../../docs/user-guide/settings/custom-css.md)。
 
 ## 3. 消息列表与渲染 (Message List & Rendering)
 
@@ -142,6 +150,8 @@
 
 共享 `projectMessageMedia` 统一消息行、工具卡片与过程折叠的媒体来源判断：本地文件读取随步骤折叠，资产和 VCP 交付卡片保持可见；连续布局展示图片查看结果，普通工具卡片展示工具摘要。模型回放资格由发送管道决定。工具名称计数和前三类摘要格式由 `shared/chat/tool-summary.ts` 提供，过程投影负责合并请求与结果计数。
 
+工具卡片和紧凑步骤组从发起调用的助手消息读取活动标题。`toolActivityHeading.ts` 取最后一个非空推理块首行的 Markdown 标题或整行加粗短语，最长 96 个字符。同一批并行调用共用标题。运行时显示当前批次，完成后跨多个批次的分组沿用整体统计，展开后可查看各批标题。模型省略标题时沿用工具名、次数或用时。
+
 ### 4.5 消息展示与操作
 
 画布拓扑和预览由 `useFlowTreeGraph` 按节点维护。`GraphNodeContent` 同时接收对应的消息引用，通过共享 `getMessageStatusPresentation` 和 `MessageStatistics` 响应状态、诊断、缓存用量与性能字段变化；这些字段的读取局限于各自卡片。头像与状态遵循聊天显示偏好，错误详情可展开和复制。
@@ -160,6 +170,14 @@
 - **工具栏与面板**：[MessageInputToolbar.vue](../../components/message-input/MessageInputToolbar.vue) 提供输入设置、宏变量、会话、工具、Knowledge 和画布等操作，复用公共输入面板容器。快捷操作按 Agent、用户档案与全局绑定合并显示；管理入口打开快捷操作管理器。
 - **跨工具调用**：[llmChatService](../../services/llmChatService.ts) 提供读写输入、附件与草稿的接口。
 - **编辑器生命周期**：CodeMirror 卸载时销毁实例并清理引用，后续 watch 跳过已销毁的编辑器。
+
+### 输入区布局与主题覆盖
+
+`.chat-input-content` 是名为 `chat-input` 的宽度容器。队列、面板和附件使用整行。`.chat-input-layout` 通过 `--chat-input-grid` 排列编辑器、悬浮手柄和工具栏，各区域名见[输入区选择器](../../../../../docs/user-guide/settings/custom-css.md#_5-重排聊天输入区)。两种编辑器共用动态组件入口，切换时同步更新附件占位符替换所用的编辑器引用。
+
+`MessageInputToolbar` 的根节点用 `display: contents` 让快捷操作、工具、处理进度、状态和发送组直接参加网格布局。原来按 `.input-bottom-bar` 定位的规则可改用对应区域。`ToolbarStatusCapsules` 按 `statusIds` 顺序渲染思考控件与其他状态。固定工具与更多按钮共用尺寸，`visibleToolbarActionCount` 按工具区内容宽度、更多按钮边框盒宽度和间距计算可见数量。间距由独立测量元素跟随主题变化。
+
+`ComponentHeader` 的 `inline` 布局把拖动柄和菜单并排放在 `handle` 区，菜单浮在工具上方。内嵌时以鼠标按下位置计算分离偏移，悬浮时手柄和输入区空白分别由 `ComponentHeader` 和 `MessageInput` 处理窗口移动。
 
 ## 6. 窗口分离与同步 (Detached Window & Sync)
 
@@ -214,7 +232,7 @@
 
 消息头独占一行，卡片中的时间统一右对齐。悬停消息、选中分段或拖选文字时，整组外框高亮。悬停中间消息或折叠区内的步骤时显示该段上下边界，单击选中后，段下方按显示偏好列出字数、Token 和性能数据。组尾正文始终沿用组底部的统计，点击正文可清除之前的分段选中。通过省略号或右键可打开该条消息的操作菜单，分支切换和停止生成在消息处直接操作。截图可分别覆盖外观和连续紧凑，选区重新分组并在首段补全身份。
 
-紧凑模式下，卡片和气泡的外框统一管理四周 16px 的内边距。连续消息逐行测高，组首留出顶距，组尾留出底距，相邻两段间隔 8px。折叠思考与工具摘要的最小行高为 26px。正文里的 VCP 工具与日记沿用同一摘要行高，展开后缩进显示详情。在可交互的消息组中，末段直接显示错误或空回复诊断；前面各段在选中时显示详情与复制按钮，切换分段或按 Esc 后收起。
+紧凑模式下，卡片和气泡的外框统一管理内边距，默认 16px。连续消息逐行测高，组首留出顶距，组尾留出底距，相邻两段间隔 8px。折叠思考与工具摘要的最小行高为 26px。正文里的 VCP 工具与日记沿用同一摘要行高，展开后缩进显示详情。在可交互的消息组中，末段直接显示错误或空回复诊断；前面各段在选中时显示详情与复制按钮，切换分段或按 Esc 后收起。
 
 助手回合缺少思考、正文及附件时，保留原消息行并显示淡色占位：带工具请求的回合显示“（调用了工具）”，其余显示“（回复内容为空）”，沿用分段选中与菜单操作。生成期间显示流式状态；已有上游工具调用详情、错误或恢复提示时由相应内容承载该回合。
 
@@ -268,14 +286,21 @@
 - 消息行间距统一由列表 `gap` 控制，列表内工具卡片清除自身上下 margin。
 - 气泡操作栏使用 inline-size containment，按钮宽度与短消息的气泡尺寸独立。
 
-### 8.7 镜像化适配（`row-reverse` 应用范围）
+### 8.7 消息头布局与镜像
 
-右对齐场景下，[messageRowLayout.css](../../components/message/messageRowLayout.css) 对以下三个位置应用 `row-reverse`：
+[MessageHeader.vue](../../components/message/MessageHeader.vue) 为卡片、气泡和外置头部共用一份字段模板。卡片用 Grid 把时间和状态放到行尾，气泡把状态与名字编成一行，模型、渠道和时间在下一行自动换行。右对齐时由消息头交换头像和信息列，外置头像继续由 [MessageRow.vue](../../components/message/MessageRow.vue) 定位。连续分组的身份取自组首，运行状态可来自组内的活动消息。
 
-- **消息头部** (`.message-header:not(.external-header)`)：头部与 `.header-left` 使用 `row-reverse`；`.header-right` 的自动外边距移至右侧，`.message-info` 使用 `align-items: flex-end; text-align: right`，名称、模型与渠道详情靠右排列。
-- **工具调用** (`.tool-call-message`)：整条使用 `row-reverse`，让装饰条 `.tool-bar` 贴到气泡右侧；内部 `.tool-header` 与 `.tool-header .header-left` 同步反转。
-- **错误提示** (`.message-meta .error-info`)：内部按钮与文本通过 `row-reverse` 和 `text-align: right` 镜像。
-- **外置头部**: `.external-header` 使用 column 布局（名字在上、操作在下），右侧对齐由 `align-self: flex-end` 控制。
+主题以 `.chat-message-row` 和 `.chat-message-header` 为入口。`--chat-header-groups: contents` 展开名字行、详情行与来源分组，`--chat-header-grid` 指定各字段的位置。旧主题中依赖 `.header-left`、`.header-right`、`.message-info` 层级的规则可迁移到[消息头字段选择器](../../../../../docs/user-guide/settings/custom-css.md#_3-重排聊天消息头)。`.message-header` 仍供消息列表识别头部交互。
+
+[messageRowLayout.css](../../components/message/messageRowLayout.css) 负责行级对齐。右侧气泡的外置头像、工具调用装饰条和错误提示沿用 `row-reverse` 镜像。
+
+#### 正文与主题覆盖
+
+普通消息由 `ChatMessage` 的 `.message-surface` 与 `.message-inner` 分别承担 `.chat-message-surface` 和 `.chat-message-layout`。连续模式由 `MessageRow` 的 `.compact-frame` 同时承担这两个职责，内部消息沿用自己的编辑、渲染和测高逻辑。外框的 `::after` 用于边框或悬停反馈，`::before` 留给主题装饰。
+
+[海岸手记](../../../../config/css-presets/chat-shore.css) 是可直接编辑的 CSS 示例。它把内置消息头设为 `display: contents`，让头像、名字行、来源行和正文参加同一个 Grid。后续段根据 `data-avatar-inline` 与 `data-group-position` 预留头像列。主列表和截图按组内发言人确定头部位置，工具段也沿用组首的缩进。
+
+`.chat-message-row` 的 `data-role` 沿用布局角色，`data-actor-role` 供整组着色。背景分片与连续段都读取 `--chat-message-bg`。独立的 `.chat-message-group` 负责连续组的模糊与高亮，和行节点共享 `data-actor-role`，按角色设置圆角时应同时选中这两类节点。
 
 ### 8.8 样式驱动架构（`bubbleLayoutVars` 字段映射表）
 

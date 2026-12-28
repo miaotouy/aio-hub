@@ -24,7 +24,9 @@ LLM 回复文本 ──→ [解析] ──→ ParsedToolRequest[] ──→ [执
 2. **执行 (Execute)**: 将解析出的请求路由到对应的工具方法并执行。
 3. **格式化 (Format)**: 将执行结果格式化为协议规定的文本，回注到对话上下文中供 LLM 继续推理。
 
-本地聊天用于模型回注的工具正文单条最多 128 KiB，一批合计 256 KiB；后台任务保留原始结果。VCP 分布式结果在节点出口限制文本和内联媒体。当前回合的原生工具交互和声明纳入发送预算；模型与 Agent 均没有正数上下文上限时使用 32,000 输入 Token 的本地兜底。关闭自动裁剪只保留历史，发送前检查仍生效。普通聊天的 Base64 媒体单项最多 12 MiB，整次最多 16 MiB；超限要求用户缩小附件。
+本地聊天回传给模型的工具正文单条最多 128 KiB，一批合计 256 KiB。后台任务保留原始结果。工具附件按 Base64 编码后的大小计算，单项最多 12 MiB，合计最多 16 MiB。资产库中的工具附件超限时，聊天保留工具回执和文件提示。用户上传的附件单独处理，详见[上下文管道](../llm-chat/docs/architecture/context-pipeline.md)第 5.2 节。VCP 分布式结果在节点出口限制文本和内联媒体。
+
+当前回合的原生工具交互和声明纳入发送预算。模型与 Agent 均没有正数上下文上限时使用 32,000 输入 Token 的本地兜底。关闭自动裁剪后保留历史，发送前仍检查 Token 用量。
 
 同步工具的对象结果可通过 `ToolResultWithLocalMedia.localMedia` 返回本地媒体路径引用；`ToolMethodResult` 信封也支持该字段。执行器将引用提取到 `ToolExecutionResult.localMedia`，并在 JSON 文本中保留其余返回字段。聊天编排器把引用保存到工具消息节点的 `localMedia`；发送时由统一媒体解析管道按需安全读取原文件。带媒体引用的工具消息在上下文中使用 `user` 角色，以兼容模型媒体输入。原生工具回放保留原始调用和结果，并在工具结果之后追加 `user` 媒体消息；本地文件、资产库和 VCP 媒体均沿用此路径，`receipt` 仅保留回执。VCP 分布式调用通过节点协议层安全读取引用，在同次 `tool_result.result.content` 中返回 data URL 媒体块，详见 [分布式媒体结果](../vcp-connector/ARCHITECTURE.md#242-分布式媒体结果)。
 
@@ -69,15 +71,14 @@ VCP 分布式请求通过私有 `vcpTools.submit` 复用后台任务。后台解
 | 字段                 | 类型                      | 说明                                                                    |
 | -------------------- | ------------------------- | ----------------------------------------------------------------------- |
 | `enabled`            | `boolean`                 | 总开关                                                                  |
-| `approveAll`         | `boolean`                 | 全部通过：直接批准工具与领域权限请求，跳过审批模型、人工确认及进程拒绝规则 |
-| `mode`               | `"auto" \| "manual"`      | 自动批准总开关（auto=开启，manual=关闭）                                |
+| `approveAll`         | `boolean`                 | 不审批，授权与底层禁止检查仍生效 |
+| `mode`               | `"auto" \| "manual"`      | 规则自动或手动，approveAll 优先                                |
 | `toolToggles`        | `Record<string, boolean>` | 按工具 ID 的独立启用开关                                                |
 | `autoApproveTools`   | `Record<string, boolean>` | 按工具 ID 的独立自动批准开关                                            |
 | `defaultToolEnabled` | `boolean`                 | 未在 toolToggles 中指定的工具的默认状态                                 |
 | `defaultAutoApprove` | `boolean`                 | 未在 autoApproveTools 中指定的工具的默认自动批准状态                    |
 | `maxIterations`      | `number`                  | 最大迭代轮次（防止死循环）                                              |
 | `timeout`            | `number`                  | 普通方法默认执行时长（ms），方法默认值和领域计时优先；旧值 0 使用 30 秒 |
-| `parallelExecution`  | `boolean`                 | 同一轮次多个请求是否并行执行                                            |
 | `protocol`           | `"vcp"`                   | 使用的通信协议                                                          |
 
 请求、执行结果、审批安全上下文与协议接口归 `src/shared/tool-calling/{types,protocol}.ts`，Agent 的 `ToolCallConfig` 直接引用 `src/shared/agents/types.ts`，异步任务契约直接引用 `src/shared/runtime/async-task.ts`。工作台持有 Vue 适配、目录展示与人工操作。
@@ -126,7 +127,7 @@ tool-calling/
 
 内部接受将会话／生成归属写入持久工具任务并参与操作指纹。父生成停止或释放时显式取消所属任务，等待迟到接受回执与真实调用租约收尾；窗口结束观察继续沿原任务生命周期处理。并行待审批任务共同决定生成的等待状态，决策仍走持久审批命令。完整聊天发送及规则／JEV／LLM／人工审批策略、审计已由同一后台执行；模型审批设置由下述版本化仓储提供保存态。
 
-聊天工具节点中的调用在提交前使用 `pending`（排队中），节点保持执行态；收到后台 `waitingApproval` 回执后才投影为 `awaiting_approval`。串行执行中后续调用排队期间，整组状态沿正在执行的调用显示。普通视图和紧凑视图的标题均显示当前状态，执行中附带转圈图标；展开列表按调用分别显示“执行中”“排队中”“等待确认”等状态，全部调用排队时整组显示“排队中”。
+聊天工具节点中的调用在提交前使用 `pending`（排队中），节点保持执行态；收到后台 `waitingApproval` 回执后才投影为 `awaiting_approval`。同轮普通调用一起发起审批，已批准的后续调用在前序任务结束前保持排队。普通视图和紧凑视图的标题均显示当前状态，执行中附带转圈图标；展开列表按调用分别显示“执行中”“排队中”“等待确认”等状态，全部调用排队时整组显示“排队中”。
 
 ### 3.2. 审批模型配置
 
@@ -286,7 +287,7 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 ### 4.5. 执行器 (`core/executor.ts`)
 
-`executeToolRequests()` 保留串行／并行提交及协议结果呈现，业务执行在 Bun：
+同轮普通请求由 `executeToolRequests()` 一起提交给 Bun，通用审批可逐个处理或批量处理。工具实际执行按请求顺序排队，前序请求被拒绝或校验失败时跳过该项。排队和等待审批期间暂停执行计时。一次性进程命令在自身审批后排队；会话 Shell 的审批依赖前序命令执行后的实际目录，随命令依次处理。
 
 1. 为调用分配客户端 `operationId`；模型的 `request_id` 继续用于消息关联。复用同一请求对象重试时沿用回执，不同轮次独立提交。
 2. 将 JSON 参数和已保存 Agent 标识提交给 `tools.submitAgent`；工具测试的显式用户操作走 `tools.submitUser`。
@@ -303,11 +304,11 @@ Bun 内部的 `BackendToolDiscovery.createScope()` 将 Agent 和目录固定为�
 
 `process.run` 按参数数组启动外部程序。`process.run_js` 在智能体的「进程与脚本」中单独启用后，可直接提交 JS/TS 正文，用于处理 JSON、文本和文件。后台用自身的 Bun 可执行文件启动独立进程，复用 `run` 的程序与参数精确匹配规则；审批展示完整代码和工作目录。`process.shell` 适用于 Shell 管道、Bash 脚本和 Windows 管理任务，一次性和会话 PowerShell 都以 UTF-8 处理控制台和原生命令管道输入。
 
-`process.shell_session` 需要在保存态智能体上单独启用。共享后台以智能体和可信聊天会话标识持有内存态 PowerShell；同一会话串行完成解析、权限决定和执行。会话脚本复用 `shell` 规则，以当前实际目录匹配；完全访问保留显式拒绝，其余命令直接执行；逐次确认交给人工，按规则或沿用原审批时可由激进模式的 AI 审批处理权限请求。每段脚本单独保留任务回执。关闭、超时、运行中的取消或服务退出会回收所属进程树；目录、变量和函数随进程结束清除。
+`process.shell_session` 需要在保存态智能体上单独启用。共享后台以智能体和可信聊天会话标识持有内存态 PowerShell；同一会话串行完成解析、权限决定和执行。会话脚本按当前实际目录匹配 `shell` 规则，所有模式下拒绝优先。角色选择规则自动时，完全访问直接执行，逐次确认交给人工，按规则或沿用原审批时可由激进模式的 AI 审批处理权限请求。每段脚本单独保留任务回执。关闭、超时、运行中的取消或服务退出会回收所属进程树；目录、变量和函数随进程结束清除。
 
 参数合并顺序为领域默认值 → 全局工具设置 → Agent 预设 → 显式参数，然后补齐方法参数默认值。配置在接受时捕获，待审批期间修改全局设置或 Agent 保持原调用含义；知识库权限从已保存 Agent 解析到 `ToolCallContext.agent`。同一操作的回执匹配早于 Agent 读取，删除 Agent 后仍可重取已接受任务。
 
-`manual` 模式创建常规待审批；`auto` 模式按方法、工具和默认规则放行。领域权限审批在两种模式下均保留。后台审批服务执行 JEV 或普通 LLM 仲裁。聊天工具结果保存本次任务的 `approvalAudit`，展开详情时按该回执展示最终审批来源。
+`manual` 逐次人工确认，暂停 AI。仅 `auto` 使用放行规则、进程权限档位和配置的 JEV 或普通 LLM 仲裁。`approveAll` 优先于上述两档，跳过确认。进程始终在允许、询问或逐次确认前检查拒绝规则。文件工具在通用审批前预检路径，进入操作队列后按最新路径策略复核。聊天工具结果保存本次任务的 `approvalAudit`，展开详情时按该回执展示最终审批来源。
 
 前端信号只结束观察。取消任务使用 `tools.cancel`；停止服务和宿主退出由后台结束租约与审批。旧前端预览 hook、`method.call`、TaskManager 提交与主窗口转发已退出此执行链；画布预览、文件提交与任务工作台均由对应后台所有者提供投影。
 
@@ -359,9 +360,23 @@ async function processToolCallCycle(assistantText, options): Promise<ToolCallCyc
 
 ### 目录精简和脚本读取查询结果
 
-[原生工具目录](../../backend/chat/execution/native-directory.ts)在授权过滤后分组。工作区管理与媒体路径、持久 Shell、子任务管理、媒体模型查询按需加载。候选方法少于三个、只有待加载方法或只允许一轮工具调用时直接平铺。角色自定义说明的方法常驻。`load_tools({group})` 在本次生成的后续请求中追加对应声明，重复加载同组沿用当前目录。加载本身由聊天循环处理，实际方法依旧提交后台任务；下次生成从初始目录开始。历史调用重跑使用当下授权重新解析。文本协议和已注册的外部工具沿用原目录。
+后台和角色编辑器共用[方法筛选](../../shared/tool-calling/native-parameters.ts)、[原生目录](../../shared/tool-calling/native-directory.ts)和[动作映射](../../shared/tool-calling/native-actions.ts)。方法先按角色、可见范围和原开关筛选，再按 `methodDelivery` 划分。方法元数据 `nativeDirectory` 提供组名、默认投递方式和检索词。沿用 `workspace`、`shell_session`、`tasks`、`workflows` 和 `models`。缺省按需方法少于三个、全部方法缺省按需或角色只允许调用一轮时，直接平铺。显式按需优先于小目录优化。自定义说明默认常驻。VCP 桥接和外部插件使用各自的声明。
 
-[查询交给脚本](../../backend/tools/query-files.ts)：文件搜索、目录清单、`query_assets` 和 `searchWeb` 支持 `saveResult: true`。可写会话工作区的角色会看到该参数。查询与写入都获准后，模型收到 `result` 工作区引用、`relativePath`、数组名 `key`、`count` 和首项字段 `fields`。素材保留 `total`、`next_offset` 和可用的收藏额度；网页结果按 `needContent` 选择正文。每次只保存当前页，沿用原查询的分页和扫描上限。例如 `const rows = (await Bun.file(receipt.relativePath).json())[receipt.key]`。未选择保存时沿用原回执。
+[`load_tools`](../../backend/chat/execution/native-directory.ts) 接受 `group`、`groups`、`methods` 和 `query`，中文显示名与方法短名须唯一，也可指定 `工具ID:方法名`。查询示例来自本轮可发现目录。精确标识和具体用途优先，通用动词或弱匹配返回未命中。已常驻的方法提示直接调用，按需方法按目录顺序追加，重选沿用已加载的声明。加载状态随本次生成结束。合并搜索只有一个来源时由当轮绑定补齐来源，已失效的显式来源会报错。按需单独加载的来源保留原方法。编排优先使用已声明的 `search`，同名的独立方法用 `工具ID:方法名`。
+
+同次投递且动作齐备时，素材保存、分组、删除与恢复、独立脚本、媒体模型查询和工作流查询按动作映射到原方法。局部授权、单独点名、说明覆盖或参数类型冲突时保留独立声明。历史原生调用按原方法和当前授权重新解析。合并入口拆开后，保留的动作仍可从历史重跑。工作流关键词唯一命中时，列表和参数查询各受理一次，执行工作流另行提交。
+
+[多文件补丁与工具编排](../../backend/chat/execution/native-batch.ts)由聊天循环拆为独立任务，复用当前会话身份、授权、审批和取消。每步保存原方法、任务号、状态与审批来源。`apply_patch` 逐文件执行，见[文件工具](../aio-file-operator/ARCHITECTURE.md#52-写入与覆盖策略)。
+
+角色开启 `nativeOrchestration` 后可使用 `orchestrate`。每次创建一个 [QuickJS WASM 上下文](../../backend/chat/execution/tool-script.ts)，通过 `await call(方法名, 参数对象)` 交换 JSON。方法名可直接复制声明中的完整函数名，也可用唯一的短名或 `工具ID:方法名`。脚本显式返回结果，完整中间值留在子任务和本次计算中。宿主 JS、Shell 等需要单独的原方法权限。
+
+每次最多 256 个子调用，入队时扣减，`remainingCalls()` 返回剩余额度。唯一工作流的自动详情查询也计一次。逐次 `await` 保持顺序，独立请求可用 `Promise.all` 或 `Promise.allSettled`，最多三路并发，有空位即补。脚本内存上限 64 MiB，栈 512 KiB，每段计算限 500 毫秒。工具沿用各自的执行时限，等待审批时暂停工具计时，父任务可随时取消。
+
+主脚本返回后停止派发，已启动的任务按原规则收尾。仍有排队调用时，编排返回错误，正文和 `metadata.undispatched` 列出未派发总数、方法名及各方法次数。`metadata.steps` 只记录已派发的子任务。捕获 `Promise.all` 的首个错误后，如果脚本继续等待其他调用，调度器仍会按入队顺序补位。需要完整结果时用 `await Promise.allSettled(...)`。
+
+普通业务失败以 Promise 拒绝返回，可读取错误的 `message`、`code` 和 `taskId`。审批拒绝、撤权、取消、超时或超限会停止后续派发，并向本次编排中仍在等待或运行的子任务发送取消信号。失败回执按方法和状态汇总已派发步骤，附最近的任务标识；完整记录见 `metadata.steps`。已成功操作继续生效。
+
+[批量保存素材](../llm-chat/docs/architecture/agent-assets.md#同一素材库批量保存)支持两条路径。编排脚本在内存里整理查询结果，通过 `await call("save_asset", {action: "update", items})` 一次提交。工作区脚本生成 JSON 清单后，可以传 `sourceFile` 直接提交文件。每批最多 256 项，只计一次子调用，按动作检查 `update_asset` 或 `collect_asset` 的授权与审批。
 
 ### 工具投递与执行归属
 

@@ -20,7 +20,7 @@
 -->
 
 <script setup lang="ts">
-import CanvasCandidateDiff from "@/tools/web-canvas/components/CanvasCandidateDiff.vue";
+import SubAgentApprovals from "./SubAgentApprovals.vue";
 import { computed, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import {
@@ -31,15 +31,10 @@ import {
   PictureInPicture2,
   Send,
 } from "lucide-vue-next";
-import {
-  type BackgroundTaskApprovalRecord,
-  type BackgroundTaskSnapshot,
-} from "@/services/background-tasks/types";
-import { describeArbitration } from "@/services/decision-arbiter";
+import { type BackgroundTaskSnapshot } from "@/services/background-tasks/types";
 import { subAgentTasks } from "@/services/backend-sub-agents-client";
-import { useSubAgentApprovals } from "../composables/useSubAgentApprovals";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import { cancelBackgroundTask } from "../composables/useBackgroundTaskSync";
+import { confirmCancelTask } from "../composables/confirmCancelTask";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import Avatar from "@/components/common/Avatar.vue";
 import { formatDateTime, formatRelativeTime } from "@/utils/time";
@@ -190,80 +185,6 @@ const canCancel = computed(
   () => !!props.task && isActiveTaskState(props.task.state)
 );
 
-const {
-  approvals,
-  history: settledApprovals,
-  error: approvalError,
-  busy: approvalBusy,
-  refresh: refreshApprovals,
-  resolve: resolveApproval,
-} = useSubAgentApprovals(
-  computed(() => props.task?.taskId),
-  computed(() => props.task?.approvals)
-);
-const pendingApprovals = computed(() =>
-  approvals.value.filter((item) => item.approval.status === "pending")
-);
-
-const APPROVAL_ORIGIN_LABELS: Record<string, string> = {
-  rule: "规则自动放行",
-  jev: "JEV 仲裁",
-  llm: "LLM 自动审批",
-  manual: "人工确认",
-  timeout: "审批超时",
-  cancelled: "已取消",
-};
-
-function approvalOriginLabel(origin: string): string {
-  return APPROVAL_ORIGIN_LABELS[origin] ?? origin;
-}
-
-function approvalActionLabel(action: string): string {
-  return (
-    (
-      { approve: "批准", deny: "拒绝", escalate: "建议人工确认" } as Record<
-        string,
-        string
-      >
-    )[action] ?? action
-  );
-}
-
-function approvalRiskText(record: BackgroundTaskApprovalRecord): string {
-  if (record.riskLevel)
-    return { low: "低风险", medium: "中风险", high: "高风险" }[
-      record.riskLevel
-    ];
-  if (record.risk === null || record.risk === undefined) return "";
-  return `风险 ${Math.round(Math.min(1, Math.max(0, record.risk)) * 100)}%`;
-}
-
-const pendingApprovalViews = computed(() =>
-  pendingApprovals.value.map((item) => {
-    const audit = item.approval.audit;
-    // Manual escalation keeps its model evidence alongside the final human origin.
-    const arbiter = describeArbitration(
-      audit?.arbiter
-        ? { ...audit, origin: audit.arbiter.engine === "llm" ? "llm" : "jev" }
-        : audit
-    );
-    return {
-      ...item,
-      id: item.approval.id,
-      argsText: JSON.stringify(
-        item.approval.kind === "tool" &&
-          item.approval.details.args !== undefined
-          ? item.approval.details.args
-          : item.approval.details,
-        null,
-        2
-      ),
-      arbiter:
-        arbiter?.kind === "jev" || arbiter?.kind === "llm" ? arbiter : null,
-    };
-  })
-);
-
 const showAppendInput = ref(false);
 const appendDraft = ref("");
 const isAppending = ref(false);
@@ -295,7 +216,7 @@ async function handleAppendMessage(): Promise<void> {
       appendDraft.value = "";
       showAppendInput.value = false;
     }
-    customMessage.success("已追加到子会话，可在后续对话中查看");
+    customMessage.success("已保存，下次派发时生效");
   } catch (error) {
     logger.warn("向子会话追加指导失败", { taskId: task.taskId, error });
     customMessage.error(
@@ -306,39 +227,9 @@ async function handleAppendMessage(): Promise<void> {
   }
 }
 
-/** 用户确认后向共享后台发送取消命令。 */
-async function handleCancelTask(): Promise<void> {
-  const task = props.task;
-  if (!task || !canCancel.value) {
-    return;
-  }
-
-  try {
-    await ElMessageBox.confirm(
-      `确定要取消「${targetAgentName.value}」的后台任务吗？取消后子会话的生成会被立即中止。`,
-      "取消后台任务",
-      {
-        type: "warning",
-        confirmButtonText: "取消任务",
-        cancelButtonText: "保留任务",
-        lockScroll: false,
-      }
-    );
-  } catch {
-    // 用户放弃取消
-    return;
-  }
-
-  try {
-    const cancelled = await cancelBackgroundTask(task.taskId);
-    if (cancelled) customMessage.success("已取消后台任务");
-    else customMessage.warning("任务已结束，无需取消");
-  } catch (error) {
-    logger.warn("取消后台任务失败", { taskId: task.taskId, error });
-    customMessage.error(
-      error instanceof Error ? error.message : "取消失败，请稍后重试"
-    );
-  }
+function handleCancelTask() {
+  if (props.task && canCancel.value)
+    return confirmCancelTask(props.task, targetAgentName.value);
 }
 </script>
 
@@ -374,7 +265,7 @@ async function handleCancelTask(): Promise<void> {
             </span>
           </div>
           <div
-            v-if="props.task.lastOperationSummary"
+            v-if="canCancel && props.task.lastOperationSummary"
             class="detail-summary"
             :title="props.task.lastOperationSummary"
           >
@@ -392,7 +283,7 @@ async function handleCancelTask(): Promise<void> {
           :disabled="!canOpenChild"
           :title="
             canOpenChild
-              ? '在右侧只读伴生栏中透视子会话'
+              ? '在右侧伴生栏中打开子会话'
               : '该任务没有可透视的子会话'
           "
           @click="handlePeek('sheet')"
@@ -406,9 +297,7 @@ async function handleCancelTask(): Promise<void> {
           :class="{ 'action-btn-active': isPeekActive('pip') }"
           :disabled="!canOpenChild"
           :title="
-            canOpenChild
-              ? '在悬浮只读窗口中透视子会话'
-              : '该任务没有可透视的子会话'
+            canOpenChild ? '在悬浮窗口中打开子会话' : '该任务没有可透视的子会话'
           "
           @click="handlePeek('pip')"
         >
@@ -437,7 +326,7 @@ async function handleCancelTask(): Promise<void> {
           @click="showAppendInput = !showAppendInput"
         >
           <MessageSquarePlus :size="14" />
-          <span>追加指导</span>
+          <span>补充下轮要求</span>
         </button>
 
         <button
@@ -466,7 +355,7 @@ async function handleCancelTask(): Promise<void> {
           @keydown.ctrl.enter.prevent="handleAppendMessage"
         />
         <div class="append-footer">
-          <span>写入子会话供后续对话查看 · Ctrl+Enter 追加</span>
+          <span>下次派发时生效 · Ctrl+Enter 保存</span>
           <button
             type="button"
             class="append-submit"
@@ -536,149 +425,7 @@ async function handleCancelTask(): Promise<void> {
         </div>
       </section>
 
-      <!-- 工具审批：逐项批准 / 拒绝与仲裁记录 -->
-      <section
-        v-if="
-          approvalError ||
-          pendingApprovals.length > 0 ||
-          settledApprovals.length > 0
-        "
-        class="detail-section"
-      >
-        <h4 class="detail-section-title">
-          工具审批
-          <span v-if="pendingApprovals.length > 0" class="detail-section-hint">
-            {{ pendingApprovals.length }} 项待处理
-          </span>
-        </h4>
-
-        <div v-if="approvalError" class="approval-item-error" role="alert">
-          {{ approvalError }}
-          <button type="button" @click="refreshApprovals">重试</button>
-        </div>
-        <div
-          v-for="item in pendingApprovalViews"
-          :key="item.id"
-          class="approval-item"
-          data-testid="task-pending-approval"
-        >
-          <div class="approval-item-main">
-            <div class="approval-item-head">
-              <span class="approval-item-tool">
-                {{ item.approval.title }}
-              </span>
-              <span
-                v-if="item.approval.phase === 'arbitrating'"
-                class="approval-item-desc"
-                >正在审核…</span
-              >
-            </div>
-            <CanvasCandidateDiff
-              v-if="
-                item.approval.details.type === 'canvasFileEdit' &&
-                typeof item.approval.details.candidateId === 'string'
-              "
-              :candidate-id="item.approval.details.candidateId"
-            />
-            <pre v-else-if="item.argsText" class="approval-item-args">{{
-              item.argsText
-            }}</pre>
-            <div
-              v-if="item.arbiter"
-              class="approval-item-jev"
-              :class="{ 'is-degraded': item.arbiter.degraded }"
-              :data-testid="
-                item.arbiter.kind === 'llm'
-                  ? 'task-approval-llm'
-                  : 'task-approval-jev'
-              "
-            >
-              <span class="approval-item-jev-dot" />
-              <template v-if="item.arbiter.degraded">
-                {{
-                  item.arbiter.kind === "llm"
-                    ? "LLM 审核暂不可用 · 需人工确认"
-                    : "Jev 离线 · 安全兜底"
-                }}
-              </template>
-              <template v-else>
-                {{ item.arbiter.kind === "llm" ? "LLM" : "Jev" }} 建议人工确认
-                <template v-if="item.arbiter.riskLabel">
-                  · {{ item.arbiter.riskLabel }}</template
-                >
-                <template v-if="item.arbiter.riskPercent != null">
-                  · 风险 {{ item.arbiter.riskPercent }}%
-                </template>
-                <template v-if="item.arbiter.intentPercent != null">
-                  · 意图 {{ item.arbiter.intentPercent }}%
-                </template>
-              </template>
-            </div>
-            <div v-if="item.arbiter?.reason" class="approval-item-jev-reason">
-              {{ item.arbiter.reason }}
-            </div>
-          </div>
-          <div
-            v-if="item.approval.phase !== 'arbitrating'"
-            class="approval-item-actions"
-          >
-            <button
-              type="button"
-              class="approval-approve"
-              data-testid="task-approval-approve"
-              :disabled="approvalBusy.has(item.id)"
-              @click="resolveApproval(item, 'approve')"
-            >
-              允许
-            </button>
-            <button
-              type="button"
-              class="approval-reject"
-              data-testid="task-approval-reject"
-              :disabled="approvalBusy.has(item.id)"
-              @click="resolveApproval(item, 'deny')"
-            >
-              拒绝
-            </button>
-          </div>
-        </div>
-
-        <ul v-if="settledApprovals.length > 0" class="approval-history">
-          <li
-            v-for="record in settledApprovals"
-            :key="record.requestId"
-            class="approval-history-item"
-            data-testid="task-approval-record"
-          >
-            <span
-              class="approval-history-dot"
-              :class="
-                record.decision === 'approved' ? 'is-approved' : 'is-rejected'
-              "
-            />
-            <span class="approval-history-tool">
-              {{ record.toolName || record.methodName }}
-            </span>
-            <span class="approval-history-origin">
-              {{ approvalOriginLabel(record.origin) }}
-            </span>
-            <span
-              v-if="record.arbiterAction || record.jevAction"
-              class="approval-history-jev"
-            >
-              {{ record.arbiterEngine === "llm" ? "LLM" : "JEV" }}
-              {{
-                approvalActionLabel(
-                  record.arbiterAction || record.jevAction || ""
-                )
-              }}
-            </span>
-            <span v-if="approvalRiskText(record)" class="approval-history-risk">
-              {{ approvalRiskText(record) }}
-            </span>
-          </li>
-        </ul>
-      </section>
+      <SubAgentApprovals :task="props.task" />
 
       <!-- 活动流水 -->
       <section class="detail-section">
@@ -1092,180 +839,10 @@ async function handleCancelTask(): Promise<void> {
   border-color: color-mix(in srgb, var(--danger-color) 50%, transparent);
 }
 
-/* ---------- 工具审批 ---------- */
-.approval-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: var(--border-width) solid
-    color-mix(in srgb, var(--warning-color) 50%, var(--border-color));
-  background-color: color-mix(in srgb, var(--warning-color) 8%, var(--card-bg));
-}
-
-.approval-item + .approval-item {
-  margin-top: 6px;
-}
-
-.approval-item-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.approval-item-tool {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-color);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.approval-item-desc {
-  font-size: 11px;
-  color: var(--text-color-light);
-  font-family: var(--font-mono, monospace);
-}
-
-.approval-item-head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
 .approval-item-error {
   font-size: 11px;
   color: var(--danger-color);
   word-break: break-word;
-}
-
-.approval-item-args {
-  font-size: 11px;
-  color: var(--text-color-light);
-  font-family: var(--font-mono, monospace);
-  margin: 0;
-  max-height: 160px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.approval-item-jev {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 1px 7px;
-  border-radius: 4px;
-  font-size: 11px;
-  color: var(--warning-color);
-  background-color: color-mix(in srgb, var(--warning-color) 14%, transparent);
-}
-
-.approval-item-jev.is-degraded {
-  color: var(--info-color);
-  background-color: color-mix(in srgb, var(--info-color) 14%, transparent);
-}
-
-.approval-item-jev-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background-color: currentColor;
-  flex-shrink: 0;
-}
-
-.approval-item-jev-reason {
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-color-light);
-  word-break: break-word;
-}
-
-.approval-item-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.approval-approve,
-.approval-reject {
-  padding: 4px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-
-.approval-approve {
-  color: var(--success-color);
-  background-color: color-mix(in srgb, var(--success-color) 10%, transparent);
-  border-color: var(--success-color);
-}
-
-.approval-approve:hover {
-  background-color: color-mix(in srgb, var(--success-color) 20%, transparent);
-}
-
-.approval-reject {
-  color: var(--danger-color);
-  background-color: color-mix(in srgb, var(--danger-color) 10%, transparent);
-  border-color: var(--danger-color);
-}
-
-.approval-reject:hover {
-  background-color: color-mix(in srgb, var(--danger-color) 20%, transparent);
-}
-
-.approval-history {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.approval-history-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 4px;
-  font-size: 12px;
-  color: var(--text-color-light);
-}
-
-.approval-history-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background-color: var(--info-color);
-}
-
-.approval-history-dot.is-approved {
-  background-color: var(--success-color);
-}
-
-.approval-history-dot.is-rejected {
-  background-color: var(--danger-color);
-}
-
-.approval-history-tool {
-  color: var(--text-color);
-  font-weight: 500;
-}
-
-.approval-history-jev,
-.approval-history-risk {
-  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 活动流水 ---------- */

@@ -8,6 +8,8 @@ import type {
   ComfyApp,
   ComfyConnection,
   ComfyRun,
+  WorkflowFields,
+  WorkflowSpec,
 } from "@/shared/runtime/comfyui";
 import ComfyConnectionDialog from "../ComfyConnectionDialog.vue";
 import ComfyWorkspace from "../ComfyWorkspace.vue";
@@ -103,6 +105,35 @@ const record: ComfyRun = {
   target: first,
   promptId: "remote-task",
 };
+const workflowFields: WorkflowFields = {
+  inputs: [
+    {
+      node: "1",
+      widget: "text",
+      label: "提示词",
+      kind: "text",
+      selected: true,
+    },
+    {
+      node: "2",
+      widget: "image",
+      label: "原图",
+      kind: "image",
+      selected: false,
+    },
+    {
+      node: "3",
+      widget: "seed",
+      label: "种子",
+      kind: "integer",
+      selected: false,
+    },
+  ],
+  outputs: [
+    { node: "4", label: "预览", selected: true },
+    { node: "5", label: "最终作品", selected: false },
+  ],
+};
 let router: ReturnType<typeof createRouter>;
 let wrapper: VueWrapper;
 const button = (name: string) => {
@@ -170,6 +201,145 @@ beforeEach(async () => {
 afterEach(() => {
   wrapper.unmount();
   vi.restoreAllMocks();
+});
+
+it("扫描后复用同端口的连接，选择新实例只在确认保存时新增连接", async () => {
+  await click("管理连接");
+  const instances = [
+    { kind: "portable", port: 8190, name: "ComfyUI_Max", online: false },
+    { kind: "desktop", port: 8000, name: "工作室", online: false },
+  ];
+  mocks.query.mockResolvedValueOnce(instances);
+  await click("扫描本机");
+  await click("查看已有连接");
+  expect(input("本机端口").element.value).toBe("8190");
+  mocks.execute.mockResolvedValueOnce({ api: { ok: true, message: "在线" } });
+  await click("测试连接");
+  expect(calls("testConnection")).toEqual([
+    { connectionId: second.connectionId },
+  ]);
+  mocks.query.mockResolvedValueOnce(instances);
+  await click("扫描本机");
+  await click("填入连接");
+  expect(calls("saveConnection")).toEqual([]);
+  mocks.execute.mockResolvedValueOnce({
+    ...local(8000, "new"),
+    name: "工作室",
+  });
+  await click("保存连接");
+  expect(calls("saveConnection")).toEqual([
+    { kind: "local", name: "工作室", port: 8000 },
+  ]);
+});
+
+it("编辑刚发布的工作流时校验重名，保存后按新字段更新桌面表单并可再次编辑", async () => {
+  const published = { ...app, appId: "published", name: "改图工作流" };
+  publishedApp.value = published;
+  await flushPromises();
+  await wrapper
+    .findAll(".library .row")
+    .find((row) => row.text().includes(published.name))!
+    .trigger("click");
+  await location().setValue("b");
+
+  const checkbox = (label: string) => {
+    const match = wrapper
+      .get('[role="dialog"]')
+      .findAll("label")
+      .find(
+        (item) =>
+          item.text() === label || item.text().startsWith(label + " 节点 ")
+      );
+    if (!match) throw Error(`找不到选项：${label}`);
+    return match.get<HTMLInputElement>('input[type="checkbox"]');
+  };
+  mocks.query.mockResolvedValueOnce(workflowFields);
+  await click("给 Agent 的说明");
+  const dialog = wrapper.get('[role="dialog"]');
+  await dialog.get("input").setValue("改图/加细节");
+  await dialog.findAll("input")[1].setValue("按原图补充细节");
+  await dialog.get("textarea").setValue("适用于立绘。\n保留人物轮廓。");
+  await checkbox("原图").setValue(true);
+  expect(checkbox("必填").element.checked).toBe(false);
+  const imageRequired = dialog
+    .findAll("label")
+    .filter((label) => label.text() === "必填")[1]
+    .get<HTMLInputElement>('input[type="checkbox"]');
+  expect(imageRequired.element.checked && imageRequired.element.disabled).toBe(
+    true
+  );
+  await input("原图的调用名").setValue(" 提示词 ");
+  await click("保存说明");
+  expect(dialog.get('[role="alert"]').text()).toContain("调用名不能重复");
+  expect(calls("configureWorkflow")).toEqual([]);
+
+  await input("原图的调用名").setValue("素材");
+  await input("原图的说明").setValue("使用本轮要修改的图");
+  await checkbox("提示词").setValue(false);
+  await checkbox("种子").setValue(true);
+  await checkbox("传入 -1 时随机取值").setValue(true);
+  await checkbox("预览").setValue(false);
+  await checkbox("最终作品").setValue(true);
+  const spec: WorkflowSpec = {
+    workflow: "改图/加细节",
+    summary: "按原图补充细节",
+    guide: "适用于立绘。\n保留人物轮廓。",
+    inputs: {
+      素材: {
+        node: "2",
+        widget: "image",
+        description: "使用本轮要修改的图",
+        required: true,
+      },
+      种子: { node: "3", widget: "seed", required: false, randomValue: -1 },
+    },
+    outputs: ["5"],
+  };
+  mocks.execute.mockResolvedValueOnce({
+    ...published,
+    agent: spec,
+    inputs: [
+      { label: "素材", kind: "image", initial: "" },
+      { label: "种子", kind: "integer", initial: 12 },
+    ],
+  });
+  await click("保存说明");
+  expect(calls("configureWorkflow")).toEqual([
+    { appId: published.appId, spec },
+  ]);
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  expect(wrapper.get(".params").text()).toContain("素材");
+  expect(wrapper.find('input[aria-label="提示词"]').exists()).toBe(false);
+  expect(location().element.value).toBe("b");
+
+  mocks.query.mockResolvedValueOnce(workflowFields);
+  await click("给 Agent 的说明");
+  expect(input("原图的调用名").element.value).toBe("素材");
+  expect(checkbox("提示词").element.checked).toBe(false);
+  expect(checkbox("预览").element.checked).toBe(false);
+  expect(checkbox("最终作品").element.checked).toBe(true);
+});
+
+it("刷新后可选 Agent 新发布的工作流，保留当前输入、运行位置和已有结果", async () => {
+  const published = { ...app, appId: "agent-published", name: "Agent 新作" };
+  await click("运行应用");
+  await input("提示词").setValue("在表单中修改");
+  await location().setValue("b");
+  mocks.query.mockResolvedValueOnce([published, { ...app }]);
+  await wrapper.get('button[aria-label="刷新应用"]').trigger("click");
+  await flushPromises();
+  expect(input("提示词").element.value).toBe("在表单中修改");
+  expect(location().element.value).toBe("b");
+  expect(wrapper.get(".stage img").attributes("src")).toBe("run.png");
+  mocks.query.mockResolvedValueOnce(workflowFields);
+  await wrapper
+    .findAll(".library .row")
+    .find((row) => row.text().includes(published.name))!
+    .trigger("click");
+  await click("给 Agent 的说明");
+  expect(mocks.query).toHaveBeenLastCalledWith("comfyui", "workflowFields", {
+    appId: published.appId,
+  });
 });
 
 describe("ComfyUI 运行位置", () => {

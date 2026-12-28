@@ -22,8 +22,7 @@ export type { InputToolbarSettings } from "../../stores/messageInputStore";
 <script setup lang="ts">
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { useResizeObserver } from "@vueuse/core";
-import { ArrowUp, MoreHorizontal, LoaderCircle } from "lucide-vue-next";
+import { MoreHorizontal, LoaderCircle } from "lucide-vue-next";
 import { WebCanvasIcon } from "@aiohub/tool-icons";
 import MacroInputPanel from "./MacroInputPanel.vue";
 import MiniCanvasControl from "./MiniCanvasControl.vue";
@@ -40,21 +39,20 @@ import {
   type ToolbarUsage,
 } from "@/shared/chat/context-usage-display";
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
-import ToolbarThinkingControl from "./toolbar/ToolbarThinkingControl.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
+import StickerInputPanel from "./StickerInputPanel.vue";
+import SlashCommandPanel from "./SlashCommandPanel.vue";
+import type { SlashCommandItem } from "../../types/slash-command";
+import type { ChatMaterial } from "../materials/chatMaterials";
 import type { ContextPreviewData } from "../../../../shared/chat/context";
 import { useQuickActionStore } from "../../stores/quickActionStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
-import ToolbarActionButton from "./toolbar/ToolbarActionButton.vue";
+import ToolbarSurface from "./toolbar/ToolbarSurface.vue";
 import {
   resolveInputToolbarActions,
   type ToolbarAction,
 } from "./toolbar/inputToolbarActions";
-import {
-  normalizeInputToolbarLayout,
-  partitionToolbarActions,
-  visibleToolbarActionCount,
-} from "../../../../shared/chat/input-toolbar";
+import { normalizeInputToolbarLayout } from "../../../../shared/chat/input-toolbar";
 import { useActiveQuickActionSets } from "../../composables/input/useActiveQuickActionSets";
 import { CHAT_WORKSPACE_CONTEXT } from "../../types/workspaceContext";
 import { useChatWorkspace } from "../../composables/ui/useChatWorkspace";
@@ -88,6 +86,7 @@ const quickActionManagerVisible = ref(false);
 interface Props {
   isDetached?: boolean;
   isExpanded: boolean;
+  compactStatistics: boolean;
   isStreamingEnabled: boolean;
   contextStats: ContextPreviewData["statistics"] | null;
   requestUsage?: ToolbarUsage;
@@ -103,6 +102,10 @@ interface Props {
   isInputHeightLocked?: boolean;
   searchOpen?: boolean;
   searchAvailable?: boolean;
+  selectSticker: (image: ChatMaterial) => Promise<string | undefined>;
+  saveStickerSelection: () => void;
+  closeStickers: () => void;
+  runSlashCommand: (item: SlashCommandItem) => Promise<void>;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -217,11 +220,18 @@ const canvasBindingInfo = computed(() => {
   }
 });
 
-const handleOpenAdvanced = (location: AgentEditorLocation | undefined) => {
+const handleOpenAdvanced = async (
+  location: AgentEditorLocation | undefined
+) => {
   panel.close();
   if (props.isDetached) {
-    bus.requestAction("llm-chat:open-agent-settings", { location });
-    customMessage.info("正在主窗口中打开智能体设置...");
+    // ChatArea 和聊天同步服务通常同窗，总线会忽略本窗口转发的消息。
+    try {
+      await bus.requestAction("llm-chat-ui:open-agent-settings", { location });
+      customMessage.info("已在聊天窗口打开智能体设置");
+    } catch (error) {
+      toolbarErrorHandler.error(error, "打开智能体设置失败，请重试");
+    }
   } else {
     emit("open-agent-settings", location);
   }
@@ -237,24 +247,13 @@ const handleOpenQuickActionManager = () => {
   }
 };
 
-const toolActionsRef = ref<HTMLElement>();
-const bottomBarRef = ref<HTMLElement>();
 const moreButtonRef = ref<HTMLButtonElement>();
 const moreMenuRef = ref<InstanceType<typeof ToolbarMoreMenu>>();
-const availableWidth = ref(0);
-const bottomWidth = ref(0);
-useResizeObserver(toolActionsRef, (entries) => {
-  availableWidth.value = entries[0]?.contentRect.width ?? 0;
-});
-useResizeObserver(bottomBarRef, (entries) => {
-  bottomWidth.value = entries[0]?.contentRect.width ?? 0;
-});
-const compactStatistics = computed(() => bottomWidth.value < 650);
 const layout = computed(() =>
   normalizeInputToolbarLayout(chatSettings.value.uiPreferences.inputToolbar)
 );
 const compactTokenStatistics = computed(() => {
-  if (!compactStatistics.value) return undefined;
+  if (!props.compactStatistics) return undefined;
   const showContext = layout.value.statusIds.includes("context-tokens");
   const showInput = layout.value.statusIds.includes("input-tokens");
   const summary = describeContext(props.requestUsage, props.contextStats);
@@ -317,30 +316,6 @@ const actions = computed(() =>
       : action
   )
 );
-const actionPlacement = computed(() =>
-  partitionToolbarActions(actions.value, layout.value.pinnedActionIds)
-);
-const visiblePinnedCount = computed(() =>
-  visibleToolbarActionCount(
-    availableWidth.value,
-    actionPlacement.value.pinned.length
-  )
-);
-const pinnedActions = computed(() =>
-  actionPlacement.value.pinned.slice(0, visiblePinnedCount.value)
-);
-const overflowActions = computed(() =>
-  actionPlacement.value.pinned.slice(visiblePinnedCount.value)
-);
-const hasCollectedActivity = computed(() =>
-  [...actionPlacement.value.menu, ...overflowActions.value].some(
-    (action) =>
-      action.busy ||
-      (action.id === "tool-settings" &&
-        (action.active || isVcpChannel.value)) ||
-      (action.id === "knowledge" && action.active)
-  )
-);
 function closePanels() {
   panel.close();
 }
@@ -361,6 +336,60 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
   const current = actions.value.find((item) => item.id === action.id);
   if (!current || !current.visible || current.disabled) return;
   moreMenuRef.value?.close();
+  if (action.id === "slash-commands") {
+    panel.toggle(
+      {
+        id: action.id,
+        title: action.label,
+        icon: action.icon,
+        component: SlashCommandPanel,
+        scroll: "layout",
+        maxHeight: 270,
+        props: {
+          agentId: currentAgentId,
+          disabled,
+          selectCommand: async (item: SlashCommandItem) => {
+            if (disabled.value) return;
+            panel.close();
+            try {
+              await props.runSlashCommand(item);
+            } catch (error) {
+              toolbarErrorHandler.error(error, "命令执行失败，请重试");
+            }
+          },
+        },
+      },
+      () => (anchor?.isConnected ? anchor : moreButtonRef.value)
+    );
+    return;
+  }
+  if (action.id === "stickers") {
+    if (panel.activePanel.value?.id === "stickers") {
+      if (panel.collapsed.value) panel.collapsed.value = false;
+      else props.closeStickers();
+      return;
+    }
+    if (!anchor || document.activeElement === anchor) props.closeStickers();
+    panel.open({
+      id: "stickers",
+      title: action.label,
+      icon: action.icon,
+      component: StickerInputPanel,
+      focusOnOpen: false,
+      scroll: "layout",
+      maxHeight: 300,
+      props: {
+        selectImage: props.selectSticker,
+        saveSelection: props.saveStickerSelection,
+        returnToEditor: props.closeStickers,
+        openMaterials: () => {
+          panel.close();
+          libraryOpen.value = true;
+        },
+      },
+    });
+    return;
+  }
   const component = panelComponents[action.id];
   if (component) {
     panel.toggle(
@@ -481,66 +510,71 @@ onBeforeUnmount(closePanels);
 </script>
 
 <template>
-  <div
-    class="input-toolbar-container"
-    @contextmenu.self.prevent="openCustomizer"
+  <ToolbarSurface
+    :actions="actions"
+    :pinned-ids="layout.pinnedActionIds"
+    :more-button="moreButtonRef"
+    :is-vcp-channel="isVcpChannel"
+    :is-sending="isSending"
+    :disabled="
+      disabled ||
+      props.isProcessingAttachments ||
+      (!props.inputText.trim() && !props.hasAttachments)
+    "
+    @send="send?.()"
+    @abort="abort?.()"
+    @customize="openCustomizer"
+    @execute="executeAction"
   >
-    <QuickActionsBar
-      v-if="activeActionSets.length"
-      :active-action-sets="activeActionSets"
-      :group-quick-actions-by-set="layout.groupQuickActionsBySet"
-      @execute-quick-action="inputStore.handleQuickAction($event)"
-    />
-    <div ref="bottomBarRef" class="input-bottom-bar">
-      <div
-        ref="toolActionsRef"
-        class="tool-actions"
-        @contextmenu.self.prevent="openCustomizer"
+    <template #quick>
+      <QuickActionsBar
+        v-if="activeActionSets.length"
+        class="chat-input-quick"
+        :active-action-sets="activeActionSets"
+        :group-quick-actions-by-set="layout.groupQuickActionsBySet"
+        @execute-quick-action="inputStore.handleQuickAction($event)"
+      />
+    </template>
+    <template #more="{ menu, overflowActions, hasCollectedActivity }">
+      <ToolbarMoreMenu
+        ref="moreMenuRef"
+        :is-detached="props.isDetached"
+        :actions="menu"
+        :overflow-actions="overflowActions"
+        :statistics="compactTokenStatistics"
+        @execute="executeAction"
+        @open-materials="
+          closePanels();
+          libraryOpen = true;
+        "
+        @open-input-settings="openInputSettings"
+        @open-quick-action-manager="handleOpenQuickActionManager"
+        @customize="openCustomizer"
+        @visible-change="moreMenuVisible = $event"
       >
-        <ToolbarActionButton
-          v-for="action in pinnedActions"
-          :key="action.id"
-          :action="action"
-          @execute="executeAction"
-        />
-        <ToolbarMoreMenu
-          ref="moreMenuRef"
-          :is-detached="props.isDetached"
-          :actions="actionPlacement.menu"
-          :overflow-actions="overflowActions"
-          :statistics="compactTokenStatistics"
-          @execute="executeAction"
-          @open-materials="
-            closePanels();
-            libraryOpen = true;
-          "
-          @open-input-settings="openInputSettings"
-          @open-quick-action-manager="handleOpenQuickActionManager"
-          @customize="openCustomizer"
-          @visible-change="moreMenuVisible = $event"
+        <button
+          ref="moreButtonRef"
+          type="button"
+          class="more-button chat-input-tool chat-input-more"
+          :class="{ active: moreMenuVisible }"
+          aria-label="更多工具"
+          title="更多工具"
+          data-testid="chat-toolbar-more"
+          :aria-expanded="moreMenuVisible"
+          aria-haspopup="menu"
         >
-          <button
-            ref="moreButtonRef"
-            type="button"
-            class="more-button"
-            :class="{ active: moreMenuVisible }"
-            aria-label="更多工具"
-            title="更多工具"
-            data-testid="chat-toolbar-more"
-            :aria-expanded="moreMenuVisible"
-            aria-haspopup="menu"
-          >
-            <MoreHorizontal :size="16" /><span
-              v-if="hasCollectedActivity"
-              class="activity-dot"
-            ></span>
-          </button>
-        </ToolbarMoreMenu>
-      </div>
+          <MoreHorizontal :size="16" /><span
+            v-if="hasCollectedActivity"
+            class="activity-dot"
+          ></span>
+        </button>
+      </ToolbarMoreMenu>
+    </template>
+    <template #activity>
       <GenerationPreparationStatus />
       <div
         v-if="props.isProcessingAttachments || props.isCompressing"
-        class="processing-status"
+        class="processing-status chat-input-processing"
         role="status"
         aria-live="polite"
         aria-atomic="true"
@@ -563,75 +597,28 @@ onBeforeUnmount(closePanels);
           </button>
         </span>
       </div>
-      <div class="input-actions">
-        <VcpConnectionWarning
-          :agent="currentAgent"
-          :vcp-channel="usesVcpChannel"
-          :is-detached="props.isDetached"
-        />
-        <div
-          class="toolbar-statuses"
-          :style="{ maxWidth: Math.max(80, bottomWidth * 0.42) + 'px' }"
-        >
-          <ToolbarStatusCapsules
-            :is-detached="props.isDetached"
-            :compact="false"
-            :status-ids="
-              layout.statusIds.filter((id) => id !== 'thinking-control')
-            "
-            :is-canvas-enabled="isCanvasEnabled"
-            :canvas-binding-info="canvasBindingInfo"
-            :has-canvas-pending-changes="hasCanvasPendingChanges"
-            :context-stats="props.contextStats"
-            :request-usage="props.requestUsage"
-            :context-stats-error="props.contextStatsError"
-            :context-stats-loading="props.contextStatsLoading"
-            @retry-context-stats="emit('retry-context-stats')"
-            @open-canvas="openCanvasPanel"
-          />
-        </div>
-        <ToolbarThinkingControl
-          v-if="layout.statusIds.includes('thinking-control')"
-          :compact="compactStatistics"
-        />
-        <!-- 停止 & 发送 -->
-        <button
-          v-show="isSending"
-          @click="abort?.()"
-          class="btn-abort"
-          data-testid="chat-stop-generation"
-          title="停止生成"
-        >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-          </svg>
-        </button>
-        <button
-          @click="send?.()"
-          :disabled="
-            disabled ||
-            props.isProcessingAttachments ||
-            (!props.inputText.trim() && !props.hasAttachments)
-          "
-          class="btn-send"
-          data-testid="chat-send-message"
-          title="发送 (Ctrl/Cmd + Enter)"
-        >
-          <ArrowUp :size="20" />
-        </button>
-      </div>
-    </div>
-  </div>
+      <VcpConnectionWarning
+        :agent="currentAgent"
+        :vcp-channel="usesVcpChannel"
+        :is-detached="props.isDetached"
+      />
+    </template>
+    <template #status>
+      <ToolbarStatusCapsules
+        :compact-thinking="props.compactStatistics"
+        :status-ids="layout.statusIds"
+        :is-canvas-enabled="isCanvasEnabled"
+        :canvas-binding-info="canvasBindingInfo"
+        :has-canvas-pending-changes="hasCanvasPendingChanges"
+        :context-stats="props.contextStats"
+        :request-usage="props.requestUsage"
+        :context-stats-error="props.contextStatsError"
+        :context-stats-loading="props.contextStatsLoading"
+        @retry-context-stats="emit('retry-context-stats')"
+        @open-canvas="openCanvasPanel"
+      />
+    </template>
+  </ToolbarSurface>
   <ChatMaterialsDialog
     v-if="libraryOpen && triggerAttachment"
     :attach="triggerAttachment"
@@ -644,50 +631,9 @@ onBeforeUnmount(closePanels);
 </template>
 
 <style scoped>
-.input-toolbar-container {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
+.chat-input-quick {
+  grid-area: quick;
   min-width: 0;
-}
-.input-bottom-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 4px 2px;
-  min-width: 0;
-}
-.tool-actions {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  flex: 1 1 auto;
-  min-width: 32px;
-  overflow: hidden;
-}
-.more-button {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 32px;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-color-secondary);
-  cursor: pointer;
-}
-.more-button.active,
-.more-button:hover {
-  background: color-mix(in srgb, var(--primary-color) 10%, transparent);
-  color: var(--primary-color);
-}
-.more-button:focus-visible {
-  outline: 2px solid var(--primary-color);
-  outline-offset: -2px;
 }
 .activity-dot {
   position: absolute;
@@ -698,78 +644,13 @@ onBeforeUnmount(closePanels);
   border-radius: 50%;
   background: var(--primary-color);
 }
-.input-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 28px;
-  max-width: calc(100% - 42px);
-}
-.toolbar-statuses {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-.toolbar-statuses :deep(.temporary-model-indicator) {
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.toolbar-statuses :deep(.model-name) {
-  min-width: 0;
-  flex: 1;
-}
-.toolbar-statuses :deep(svg),
-.toolbar-statuses :deep(.clear-btn) {
-  flex: none;
-}
-.btn-send,
-.btn-abort {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.btn-send {
-  background: var(--primary-color);
-  color: var(--el-color-white);
-}
-.btn-send:hover:not(:disabled) {
-  background: var(--primary-hover-color);
-}
-.btn-send:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.btn-abort {
-  background: var(--error-color);
-  color: var(--el-color-white);
-}
-.btn-abort:hover {
-  opacity: 0.85;
-}
-/* 临时状态参与工具栏单行布局，文字随剩余宽度收缩。 */
-.input-bottom-bar :deep(.preparation-status) {
-  max-width: 40%;
-}
 .processing-status {
   display: flex;
   align-items: center;
   flex: 0 1 auto;
   gap: 8px;
   min-width: 0;
-  max-width: 40%;
+  max-width: 100%;
   overflow: hidden;
   font-size: 12px;
   line-height: 20px;

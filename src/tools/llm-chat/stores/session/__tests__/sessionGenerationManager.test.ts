@@ -154,13 +154,15 @@ beforeEach(() => {
     timestamp: 1,
   });
 });
-it("clears only the captured submitted draft after acceptance and waits for backend observation without writing generated trees", async () => {
+it("clears the captured draft on acceptance even while session sync is pending and waits for backend observation", async () => {
   const f = fixture(),
     accepted = deferred<ChatGenerationReceipt>(),
+    synced = deferred<void>(),
     finished = deferred<ChatGenerationSnapshot>();
   f.client.submit.mockReturnValueOnce(accepted.promise);
   f.observer.watch.mockReturnValue(finished.promise);
   f.storage.applyRuntimeSession.mockImplementationOnce(async () => {
+    await synced.promise;
     f.detail.nodes.answer = f.node("answer", "user", "assistant");
     return true;
   });
@@ -178,8 +180,9 @@ it("clears only the captured submitted draft after acceptance and waits for back
   await vi.waitFor(() =>
     expect(draft.clearSubmittedDraft).toHaveBeenCalledWith("session", original)
   );
+  synced.resolve();
+  await vi.waitFor(() => expect(draft.flushDrafts).toHaveBeenCalledOnce());
   expect(f.storage.persistSession).toHaveBeenCalledTimes(1);
-  expect(draft.flushDrafts).toHaveBeenCalledOnce();
   finished.resolve(completed);
   await sending;
   expect(f.detail.activeLeafId).toBe("answer");
@@ -517,6 +520,24 @@ it("retries the original uncertain send after the local leaf and revision change
   expect(f.client.submit.mock.calls[1][0]).toEqual(original);
   expect(f.storage.persistSession).toHaveBeenCalledOnce();
   expect(f.detail.activeLeafId).toBe("new-reading-leaf");
+});
+it("retries a preparation conflict with the original branch, draft and operation identity", async () => {
+  const f = fixture();
+  f.client.submit.mockImplementationOnce(async () => {
+    f.detail.activeLeafId = "root";
+    throw Object.assign(new Error("Concurrent checkpoint"), {
+      code: "SESSION_REVISION_CONFLICT",
+    });
+  });
+  await f.manager.sendMessage("question", {
+    temporaryModel: { profileId: "profile", modelId: "temporary" },
+  });
+  expect(f.client.submit).toHaveBeenCalledTimes(2);
+  const [[first], [second]] = f.client.submit.mock.calls;
+  expect(second).toEqual(first);
+  expect(second.targetNodeId).toBe("user");
+  expect(f.detail.activeLeafId).toBe("root");
+  expect(draft.clearSubmittedDraft).toHaveBeenCalledOnce();
 });
 it("preserves a concurrent reading selection and declines to overwrite an unconfirmed edit", async () => {
   const f = fixture(),

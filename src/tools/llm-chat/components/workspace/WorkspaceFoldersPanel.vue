@@ -354,12 +354,11 @@ async function openEntry({ name, kind }: WorkspaceEntry, reveal = false) {
           />
           <span class="name">{{ entry.name }}</span>
           <ChevronRight v-if="entry.kind === 'folder'" :size="14" />
-          <span v-else-if="entry.kind === 'locate'" class="hint">定位</span>
         </button>
         <button
           type="button"
-          v-if="entry.kind !== 'locate'"
           class="reveal"
+          :tabindex="entry.kind === 'locate' ? -1 : 0"
           title="在文件管理器中定位"
           :aria-label="`在文件管理器中定位 ${entry.name}`"
           @click="openEntry(entry, true)"
@@ -490,17 +489,15 @@ input {
   gap: 6px;
   height: 28px;
 }
-.count,
-.hint {
+.count {
   flex: none;
   font-size: 12px;
-}
-.count {
   margin: 0 5px;
 }
-.hint,
 p {
   color: var(--text-color-light);
+  text-align: center;
+  margin: 18px 0;
 }
 .files {
   margin: -6px 0 0;
@@ -541,9 +538,5 @@ svg {
 }
 li:not(:hover, :focus-within) .reveal {
   opacity: 0;
-}
-p {
-  text-align: center;
-  margin: 18px 0;
 }
 </style>

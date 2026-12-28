@@ -1,8 +1,55 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { SessionDocument } from "../../shared/runtime/sessions";
-import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
+import type {
+  ChatGenerationCommand,
+  ChatGenerationSnapshot,
+} from "../../shared/runtime/chat-generation";
 import { reparentTreeNode } from "../../shared/chat/treeMutations";
+import { composerPath } from "../../shared/chat/composer-branch";
+import { fail, fingerprint } from "./document";
+
+/** Append to the branch seen at send time. An explicit earlier parent stays pinned. */
+export function resolveComposerPosition(
+  command: ChatGenerationCommand,
+  session: SessionDocument
+) {
+  const expectedSessionRevision = session.repositoryRevision!;
+  if (command.mode !== "send" || !command.branchQueue) {
+    if (command.expectedSessionRevision !== expectedSessionRevision)
+      fail("SESSION_REVISION_CONFLICT", "会话内容已变化，请确认操作位置后重试");
+    return;
+  }
+  let target = session.nodes[command.targetNodeId];
+  if (!target)
+    fail("SESSION_NODE_NOT_FOUND", "原发送位置已删除，请选择消息后再发送");
+  if (target.isEnabled === false)
+    fail("SESSION_BRANCH_CHANGED", "原发送位置已停用，请选择消息后再发送");
+  if (
+    command.composer &&
+    command.composer.path !== fingerprint(composerPath(session, target.id))
+  )
+    fail(
+      "SESSION_BRANCH_CHANGED",
+      "这条分支的历史消息已修改，已保留输入。确认后可再次发送"
+    );
+  if (command.composer?.followTail) {
+    while (target.childrenIds.length) {
+      const children = target.childrenIds
+        .map((id) => session.nodes[id])
+        .filter((node) => node.isEnabled !== false);
+      if (!children.length) break;
+      if (children.length > 1)
+        fail(
+          "SESSION_BRANCH_CHANGED",
+          "这里出现了多条回复，请选择要继续的分支"
+        );
+      target = children[0];
+    }
+  }
+  return { expectedSessionRevision, targetNodeId: target.id };
+}
+
 function pendingInputPath(
   run: ChatGenerationSnapshot,
   session: SessionDocument

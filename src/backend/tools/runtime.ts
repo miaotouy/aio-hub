@@ -3,6 +3,11 @@
 
 import { isAgentId } from "../../shared/agents/identity";
 import {
+  MEDIA_AGENT_TOOL_ID,
+  MEDIA_GENERATE,
+  MEDIA_TASK_STATUS,
+} from "../../shared/runtime/media-generation";
+import {
   isProcessPermissions,
   matchesProcessRule,
   maxProcessRules,
@@ -63,6 +68,7 @@ import {
   type AgentToolAdmission,
   type ToolAgentRepository,
   assertAgentBinding,
+  isAgentMethodEnabled,
   isRuleApproved,
   resolveSavedAgent,
 } from "./agent-policy";
@@ -72,8 +78,11 @@ import {
   ToolRuntimeError,
   ToolRecoveryError,
   type ToolMediaScope,
+  type ToolCallContext,
 } from "./types";
 import type { ApprovalConversationContext } from "../../shared/chat/approval-context";
+
+type ChatToolScope = ToolMediaScope & Pick<ToolCallContext, "waitForTurn">;
 
 class ToolStateSaveError extends ToolRuntimeError {
   constructor(readonly cause: unknown) {
@@ -605,7 +614,7 @@ export class BackendToolRuntime {
     command: ToolAgentTaskCommand,
     owner: ToolTaskOwner,
     recentUserMessage?: string,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     this.validateAgentCommand(command);
@@ -653,7 +662,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     validateArguments(command);
@@ -700,7 +709,7 @@ export class BackendToolRuntime {
     owner?: ToolTaskOwner,
     recentUserMessage?: string,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     conversation?: ApprovalConversationContext
   ): Promise<ToolTaskSnapshot> {
     if (
@@ -719,6 +728,8 @@ export class BackendToolRuntime {
     const referenceScope =
       owner && mediaScope
         ? {
+            waitForTurn: mediaScope.waitForTurn,
+            effectiveUserProfileId: mediaScope.effectiveUserProfileId,
             referenceMediaAssetIds: mediaScope.referenceMediaAssetIds?.slice(),
           }
         : undefined;
@@ -836,6 +847,8 @@ export class BackendToolRuntime {
           ? {}
           : policy?.toolSettings?.[input.toolId]),
       });
+      // Background generation requires a per-call choice, never a saved override.
+      if (input.toolId === MEDIA_AGENT_TOOL_ID) delete executionSettings.async;
       // Validate the same effective arguments that will be used for approval and invocation.
       let requestArgs = input.args;
       if (caller)
@@ -846,9 +859,16 @@ export class BackendToolRuntime {
           executionSettings,
           caller === "vcp" ? "distributed" : "protocol"
         ).args;
-      const companion = companionMethod(input.toolId, input.method, requestArgs);
+      const companion = companionMethod(
+        input.toolId,
+        input.method,
+        requestArgs
+      );
       if (companion && boundary)
-        throw new ToolRuntimeError("METHOD_NOT_ALLOWED", "分布式调用请分别使用已分享的方法");
+        throw new ToolRuntimeError(
+          "METHOD_NOT_ALLOWED",
+          "分布式调用请分别使用已分享的方法"
+        );
       if (companion && policy)
         assertAgentBinding(policy, companion[0], companion[1]);
       const selectedSummary = await this.registry.summarizeRequest(
@@ -934,7 +954,7 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope,
+    mediaScope?: ChatToolScope,
     releaseRequest?: () => void | Promise<void>
   ) {
     const controller = new AbortController();
@@ -1032,9 +1052,16 @@ export class BackendToolRuntime {
     caller?: "agent" | "user" | "vcp",
     admission?: AgentToolAdmission,
     boundary?: DistributedTaskBoundary,
-    mediaScope?: ToolMediaScope
+    mediaScope?: ChatToolScope
   ) {
     const policy = admission?.policy;
+    const savedProcessPermissions = policy?.processPermissions;
+    const processPermissions: ProcessPermissions | undefined =
+      policy?.approveAll === true
+        ? { mode: "full", rules: savedProcessPermissions?.rules ?? [] }
+        : policy?.mode === "manual"
+          ? { mode: "confirm", rules: savedProcessPermissions?.rules ?? [] }
+          : savedProcessPermissions;
     let outcome: Partial<ToolTaskSnapshot>;
     let recordRecovery = false;
     try {
@@ -1050,17 +1077,21 @@ export class BackendToolRuntime {
           signal: controller.signal,
           chatSessionId: this.current(id).owner?.sessionId,
           chatGenerationId: this.current(id).owner?.generationId,
+          ...(command.toolId === MEDIA_AGENT_TOOL_ID &&
+            caller === "agent" &&
+            this.current(id).owner &&
+            policy && {
+              allowAsyncMedia:
+                isAgentMethodEnabled(policy, command.toolId, MEDIA_GENERATE) &&
+                isAgentMethodEnabled(policy, command.toolId, MEDIA_TASK_STATUS),
+            }),
           ...mediaScope,
           ...(admission
             ? {
                 agent: structuredClone(admission.agent),
                 ...(command.toolId === "process" && !boundary
                   ? {
-                      processPermissions: structuredClone(
-                        policy?.approveAll === true
-                          ? { mode: "full" as const, rules: [] }
-                          : admission.policy.processPermissions
-                      ),
+                      processPermissions: structuredClone(processPermissions),
                     }
                   : {}),
               }
@@ -1082,17 +1113,24 @@ export class BackendToolRuntime {
                 beforeInvoke: async (
                   args: ToolArguments,
                   method: import("../../shared/runtime/tools").ToolMethodDescriptor,
-                  signal: AbortSignal
+                  signal: AbortSignal,
+                  checkAccess?: () => Promise<void>
                 ) => {
                   await boundary?.authorize();
                   if (!policy) return;
-                  const companion = companionMethod(command.toolId, command.method, args);
+                  const companion = companionMethod(
+                    command.toolId,
+                    command.method,
+                    args
+                  );
                   if (
                     method.approval === "always" ||
                     (isRuleApproved(policy, command.toolId, command.method) &&
-                      (!companion || isRuleApproved(policy, companion[0], companion[1])))
+                      (!companion ||
+                        isRuleApproved(policy, companion[0], companion[1])))
                   )
                     return;
+                  await checkAccess?.();
                   const tool = this.registry
                     .list()
                     .find((tool) => tool.id === command.toolId)!;
@@ -1769,6 +1807,7 @@ export class BackendToolRuntime {
     const arbitrating =
       !manualOnly &&
       backendOwned &&
+      admission.policy.mode === "auto" &&
       admission.policy.decisionArbitration?.enabled === true &&
       !!this.approvalPolicy;
     let manualTimeout = backendOwned

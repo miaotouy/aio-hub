@@ -14,6 +14,7 @@ import {
 } from "vue";
 import type { AstNode } from "../types";
 import { MOBILE_RICH_TEXT_CONTEXT_KEY, type MobileRichTextContext } from "../types";
+import { isAssetReference } from "@shared/shared/agents/asset-refs";
 
 // 移动端专用业务叶子组件
 import CodeBlock from "./CodeBlock.vue";
@@ -23,6 +24,7 @@ import AlertBlock from "./AlertBlock.vue";
 import VcpBlock from "./VcpBlock.vue";
 import MermaidDiagram from "./MermaidDiagram.vue";
 import RichTextMediaNode from "./RichTextMediaNode.vue";
+import LibraryImage from "./LibraryImage.vue";
 
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
@@ -182,6 +184,15 @@ export const AstNodeRenderer = defineComponent({
             if (mediaItem) {
               return h(RichTextMediaNode, { key: node.id, item: mediaItem });
             }
+          }
+
+          if (isAssetReference(src)) {
+            return h(LibraryImage, {
+              key: node.id,
+              source: src,
+              alt,
+              resolve: context.resolveLibraryImage,
+            });
           }
 
           // 常规图片渲染，若提供 resolveAsset 则解析

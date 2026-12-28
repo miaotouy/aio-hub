@@ -143,6 +143,8 @@ export interface ChatSettings {
   /** UI 偏好设置 */
   uiPreferences: {
     titleBarActions: boolean;
+    chatAppearance?: import("../appearance").AppearanceBook;
+    /** 旧构图由外观编辑器按角色读取，首次编辑后写入角色方案。 */
     sidebarPortraits: Record<string, SidebarPortraitSettings>;
     contextUsageDisplay: "number" | "ring";
     simplifyContextUsage: boolean;

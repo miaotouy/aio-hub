@@ -25,7 +25,6 @@ import {
   shallowRef,
   watch,
 } from "vue";
-import { ElMessageBox } from "element-plus";
 import {
   Ban,
   ChevronRight,
@@ -33,17 +32,12 @@ import {
   PanelRight,
   PictureInPicture2,
   MessageSquarePlus,
-  Send,
+  Save,
 } from "lucide-vue-next";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
-import {
-  type BackgroundTaskActivity,
-  type BackgroundTaskLinkSnapshot,
-  type BackgroundTaskState,
-  type BackgroundTaskResult,
-  type MessageOrigin,
-} from "@/services/background-tasks/types";
-import { cancelBackgroundTask } from "../composables/useBackgroundTaskSync";
+import type { BackgroundTaskActivity } from "@/services/background-tasks/types";
+import { confirmCancelTask } from "../composables/confirmCancelTask";
+import { dispatchLinks, resolveDispatch } from "./taskDispatch";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatSettings } from "@/tools/llm-chat/composables/settings/useChatSettings";
 import BackgroundTaskAgentAvatar from "./BackgroundTaskAgentAvatar.vue";
@@ -58,7 +52,7 @@ import {
   getActivityActorName,
   getOriginDisplayName,
   getTaskStatePresentation,
-  getTaskSummary,
+  getTaskPreview,
   isActiveTaskState,
   getTaskDispatchAnchorId,
 } from "./backgroundTaskPresentation";
@@ -90,45 +84,7 @@ const dispatchAvatarLayoutStyle = computed(() => ({
   "--dispatch-avatar-gap": `${settings.value.uiPreferences.bubbleLayout.avatarGap}px`,
 }));
 
-/** 派遣卡片渲染项：优先来自 后台实时快照，缺失时回落工具节点内嵌快照。 */
-interface DispatchDisplayTask {
-  title?: string;
-  parentSessionId: string | null;
-  taskId: string;
-  childSessionId: string;
-  state: BackgroundTaskState;
-  callerAgent: MessageOrigin;
-  targetAgent: MessageOrigin;
-  lastOperationSummary: string;
-  result?: BackgroundTaskResult;
-  resultClearedAt?: string;
-  recentActivity: BackgroundTaskActivity[];
-  /** 是否存在可用的 后台实时快照；false 表示仅内嵌快照降级展示 */
-  live: boolean;
-}
-
-/** 从工具节点解析出的任务关系；旧消息可能只有 taskId/childSessionId。 */
-interface TaskLink {
-  title?: string;
-  taskId: string;
-  childSessionId: string;
-  snapshot?: BackgroundTaskLinkSnapshot;
-}
-
-/** 判断 resultMetadata 中的 backgroundTask 是否为自包含关系快照。 */
-function isLinkSnapshot(
-  candidate: Record<string, unknown>
-): candidate is Record<string, unknown> & BackgroundTaskLinkSnapshot {
-  const hasAgent = (value: unknown): boolean =>
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { kind?: unknown }).kind === "string";
-  return (
-    typeof candidate.state === "string" &&
-    hasAgent(candidate.callerAgent) &&
-    hasAgent(candidate.targetAgent)
-  );
-}
+type DispatchDisplayTask = NonNullable<ReturnType<typeof resolveDispatch>>;
 
 /** 透视：同一任务、同一形态再次点击会收起，切换任务时保持当前形态。 */
 function handlePeek(
@@ -150,100 +106,26 @@ function isPeekActive(
   return isPanelActive(task.taskId, requestedMode);
 }
 
-// 只接受工具执行器写入的结构化关系；消息正文中出现的 ID 不作为跳转依据。
-const links = computed(() => {
-  const calls =
-    props.message.metadata?.toolCalls ??
-    (props.message.metadata?.toolCall ? [props.message.metadata.toolCall] : []);
-  const unique = new Map<string, TaskLink>();
-  for (const call of calls) {
-    const link = call.resultMetadata?.backgroundTask;
-    if (!link || typeof link !== "object") continue;
-    const candidate = link as Record<string, unknown>;
-    if (
-      typeof candidate.taskId === "string" &&
-      typeof candidate.childSessionId === "string"
-    ) {
-      const request = call.rawArgs?.message;
-      unique.set(candidate.taskId, {
-        title:
-          typeof request === "string"
-            ? request.trim().split(/\r?\n/, 1)[0]
-            : undefined,
-        taskId: candidate.taskId,
-        childSessionId: candidate.childSessionId,
-        snapshot: isLinkSnapshot(candidate) ? candidate : undefined,
-      });
-    }
-  }
-  return unique;
-});
-
+const links = computed(() => dispatchLinks(props.message));
 const tasks = shallowRef<DispatchDisplayTask[]>([]);
 function refresh(): void {
   const next: DispatchDisplayTask[] = [];
   for (const link of links.value.values()) {
-    const live = subAgentTasks.getSnapshot(link.taskId);
-    if (live && live.childSessionId === link.childSessionId) {
-      next.push({
-        title: link.title,
-        taskId: live.taskId,
-        childSessionId: live.childSessionId,
-        parentSessionId: live.parentSessionId,
-        state: live.state,
-        callerAgent: live.callerAgent,
-        targetAgent: live.targetAgent,
-        lastOperationSummary: live.lastOperationSummary,
-        result: live.result,
-        resultClearedAt: live.resultClearedAt,
-        recentActivity: [...live.recentActivity],
-        live: true,
-      });
-      continue;
-    }
-    // 实时快照不可用（历史消息、任务已被淘汰、后台尚未连接）时降级展示
-    if (link.snapshot) {
-      next.push({
-        title: link.title,
-        taskId: link.snapshot.taskId,
-        childSessionId: link.snapshot.childSessionId,
-        parentSessionId: link.snapshot.parentSessionId,
-        state: link.snapshot.state,
-        callerAgent: link.snapshot.callerAgent,
-        targetAgent: link.snapshot.targetAgent,
-        lastOperationSummary: link.snapshot.lastOperationSummary ?? "",
-        recentActivity: [],
-        live: false,
-      });
-    }
+    const task = resolveDispatch(link, subAgentTasks.getSnapshot(link.taskId));
+    if (task) next.push(task);
   }
   tasks.value = next;
 }
 
+// 由投影批量刷新，历史任务由 observedIds 定向补齐。
 let unsubscribe: (() => void) | undefined;
-let mounted = false;
-function subscribeIfLinked(): void {
-  if (!mounted || links.value.size === 0 || unsubscribe) return;
+onMounted(() => {
+  refresh();
   unsubscribe = subAgentTasks.subscribe(refresh, () => links.value.keys());
   void subAgentTasks.refresh().catch(() => {});
-  for (const link of links.value.values())
-    void subAgentTasks.ensure(link.taskId).catch(() => {});
-}
-onMounted(() => {
-  mounted = true;
-  refresh();
-  subscribeIfLinked();
 });
-onUnmounted(() => {
-  mounted = false;
-  unsubscribe?.();
-});
-watch(links, () => {
-  for (const link of links.value.values())
-    void subAgentTasks.ensure(link.taskId).catch(() => {});
-  refresh();
-  subscribeIfLinked();
-});
+onUnmounted(() => unsubscribe?.());
+watch(links, refresh);
 
 async function openChild(task: DispatchDisplayTask): Promise<void> {
   try {
@@ -258,16 +140,11 @@ function recentActivities(task: DispatchDisplayTask): BackgroundTaskActivity[] {
   return [...task.recentActivity].reverse();
 }
 
-function hasActivity(task: DispatchDisplayTask): boolean {
-  return task.recentActivity.length > 0;
-}
-
-/** 单行 Ticker 展示最近一条活动摘要；无活动时回落到状态摘要 */
-function tickerSummary(task: DispatchDisplayTask): string {
-  if (task.resultClearedAt) return getTaskSummary(task);
-  const latest = task.recentActivity[task.recentActivity.length - 1];
-  const summary = latest?.summary?.trim();
-  return summary || getTaskSummary(task);
+function taskSubtitle(task: DispatchDisplayTask): string {
+  const agent = getOriginDisplayName(task.targetAgent);
+  return [task.title && task.title !== agent ? agent : "", getTaskPreview(task)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const expandedTaskIds = ref<Set<string>>(new Set());
@@ -301,41 +178,11 @@ function toggleWhisper(taskId: string): void {
   whisperOpenTaskId.value = taskId;
 }
 
-/** 用户确认后向共享后台发送取消命令。 */
-async function handleHalt(task: DispatchDisplayTask): Promise<void> {
-  if (!task.live || !isActiveTaskState(task.state)) return;
-
-  try {
-    await ElMessageBox.confirm(
-      `确定要叫停「${getOriginDisplayName(task.targetAgent)}」的后台任务吗？叫停后子会话的生成会被立即中止。`,
-      "叫停后台任务",
-      {
-        type: "warning",
-        confirmButtonText: "叫停任务",
-        cancelButtonText: "保留任务",
-        lockScroll: false,
-      }
-    );
-  } catch {
-    // 用户放弃叫停
-    return;
-  }
-
-  try {
-    const cancelled = await cancelBackgroundTask(task.taskId);
-    if (cancelled) customMessage.success("已叫停后台任务");
-    else customMessage.warning("任务已结束，无需叫停");
-  } catch (error) {
-    logger.warn("叫停后台任务失败", { taskId: task.taskId, error });
-    customMessage.error(
-      error instanceof Error ? error.message : "叫停失败，请稍后重试"
-    );
-  }
+function handleHalt(task: DispatchDisplayTask): void {
+  if (task.live && isActiveTaskState(task.state))
+    void confirmCancelTask(task, getOriginDisplayName(task.targetAgent));
 }
 
-/**
- * 插话 Whisper：append-only 追加到子会话，不触发下一轮生成。
- */
 async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   const message = (whisperDrafts[task.taskId] ?? "").trim();
   if (
@@ -351,12 +198,12 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   try {
     const result = await subAgentTasks.appendGuidance(task.taskId, message);
     if (!result.appended) {
-      customMessage.warning("任务已结束，请打开子会话继续对话");
+      customMessage.warning("任务已结束，请在子会话中补充要求");
       return;
     }
     whisperDrafts[task.taskId] = "";
     whisperOpenTaskId.value = null;
-    customMessage.success("已追加到子会话，可在后续对话中查看");
+    customMessage.success("已补充要求，下轮派发时生效");
   } catch (error) {
     logger.warn("从派遣卡片向子会话追加指导失败", {
       taskId: task.taskId,
@@ -405,27 +252,14 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
         />
         <div class="dispatch-info">
           <div class="dispatch-heading">
-            <BackgroundTaskAgentAvatar
-              :actor-id="
-                task.callerAgent.kind === 'agent'
-                  ? task.callerAgent.actorId
-                  : null
-              "
-              :alt="getOriginDisplayName(task.callerAgent)"
-              :size="18"
-              shape="circle"
-              :radius="9"
-            />
-            <span class="dispatch-caller">{{
-              getOriginDisplayName(task.callerAgent)
-            }}</span>
-            <span class="dispatch-arrow">→</span>
-            <strong>{{ getOriginDisplayName(task.targetAgent) }}</strong>
+            <strong
+              :title="task.title || getOriginDisplayName(task.targetAgent)"
+            >
+              {{ task.title || getOriginDisplayName(task.targetAgent) }}
+            </strong>
             <span
               class="dispatch-state"
-              :class="{
-                'dispatch-state-active': isActiveTaskState(task.state),
-              }"
+              :class="`dispatch-state-${getTaskStatePresentation(task.state).tone}`"
             >
               <span
                 v-if="isActiveTaskState(task.state)"
@@ -434,31 +268,74 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
               {{ getTaskStatePresentation(task.state).label }}
             </span>
           </div>
-          <div v-if="task.title" class="dispatch-title" :title="task.title">
-            {{ task.title }}
+          <div class="dispatch-summary" :title="taskSubtitle(task)">
+            {{ taskSubtitle(task) }}
           </div>
-          <div class="dispatch-summary">{{ getTaskSummary(task) }}</div>
-
-          <!-- 活动 Ticker：单行摘要，点击向下展开微抽屉时间轴 -->
-          <button
-            v-if="hasActivity(task)"
-            type="button"
-            class="dispatch-ticker"
-            :class="{ 'is-open': isTickerOpen(task.taskId) }"
-            :aria-expanded="isTickerOpen(task.taskId)"
-            :title="tickerSummary(task)"
-            @click="toggleTicker(task.taskId)"
-          >
-            <ChevronRight :size="12" class="dispatch-ticker-caret" />
-            <span class="dispatch-ticker-text">{{ tickerSummary(task) }}</span>
-          </button>
-          <div v-else class="dispatch-ticker is-static">
-            <span class="dispatch-ticker-text">{{ tickerSummary(task) }}</span>
+          <div v-if="!screenshotMode" class="dispatch-actions">
+            <button
+              type="button"
+              class="dispatch-action dispatch-peek"
+              :class="{ 'action-btn-active': isPeekActive(task, 'sheet') }"
+              title="在侧栏查看对应任务"
+              @click="handlePeek(task, 'sheet')"
+            >
+              <PanelRight :size="12" />
+              <span>{{
+                isPeekActive(task, "sheet")
+                  ? "收起侧栏"
+                  : task.state === "completed"
+                    ? "查看完整结果"
+                    : task.state === "awaiting_approval"
+                      ? "处理审批"
+                      : "查看过程"
+              }}</span>
+            </button>
+            <button
+              type="button"
+              class="dispatch-action dispatch-peek"
+              :class="{ 'action-btn-active': isPeekActive(task, 'pip') }"
+              title="在悬浮只读窗口中透视子会话"
+              @click="handlePeek(task, 'pip')"
+            >
+              <PictureInPicture2 :size="12" />
+              <span>悬浮透视</span>
+            </button>
+            <button
+              v-if="task.live && isActiveTaskState(task.state)"
+              type="button"
+              class="dispatch-action dispatch-halt"
+              title="停止这次子任务"
+              @click="handleHalt(task)"
+            >
+              <Ban :size="12" />
+              <span>停止</span>
+            </button>
+            <button
+              v-if="task.live && isActiveTaskState(task.state)"
+              type="button"
+              class="dispatch-action dispatch-whisper-toggle"
+              :aria-expanded="whisperOpenTaskId === task.taskId"
+              title="补充要求，供下轮派发使用"
+              @click="toggleWhisper(task.taskId)"
+            >
+              <MessageSquarePlus :size="12" />
+              <span>补充下轮要求</span>
+            </button>
+            <button
+              v-if="task.recentActivity.length"
+              type="button"
+              class="dispatch-ticker"
+              :class="{ 'is-open': isTickerOpen(task.taskId) }"
+              :aria-expanded="isTickerOpen(task.taskId)"
+              @click="toggleTicker(task.taskId)"
+            >
+              <ChevronRight :size="12" class="dispatch-ticker-caret" />
+              近期活动
+            </button>
           </div>
           <div
-            v-if="hasActivity(task)"
+            v-if="!screenshotMode && isTickerOpen(task.taskId)"
             class="dispatch-drawer"
-            :class="{ 'is-open': isTickerOpen(task.taskId) }"
           >
             <ol class="dispatch-drawer-inner">
               <li
@@ -478,56 +355,6 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
             </ol>
           </div>
 
-          <!-- 卡片内控制：透视（只读） / 叫停 / 插话（仅活动态开放后两者） -->
-          <div v-if="!screenshotMode" class="dispatch-actions">
-            <button
-              type="button"
-              class="dispatch-action dispatch-peek"
-              :class="{ 'action-btn-active': isPeekActive(task, 'sheet') }"
-              title="在侧栏查看对应任务"
-              @click="handlePeek(task, 'sheet')"
-            >
-              <PanelRight :size="12" />
-              <span>{{
-                isPeekActive(task, "sheet")
-                  ? "收起侧栏"
-                  : task.state === "completed"
-                    ? "查看完整结果"
-                    : "查看过程"
-              }}</span>
-            </button>
-            <button
-              type="button"
-              class="dispatch-action dispatch-peek"
-              :class="{ 'action-btn-active': isPeekActive(task, 'pip') }"
-              title="在悬浮只读窗口中透视子会话"
-              @click="handlePeek(task, 'pip')"
-            >
-              <PictureInPicture2 :size="12" />
-              <span>悬浮透视</span>
-            </button>
-            <button
-              v-if="task.live && isActiveTaskState(task.state)"
-              type="button"
-              class="dispatch-action dispatch-halt"
-              title="叫停该后台任务并中止子会话生成"
-              @click="handleHalt(task)"
-            >
-              <Ban :size="12" />
-              <span>叫停</span>
-            </button>
-            <button
-              v-if="task.live && isActiveTaskState(task.state)"
-              type="button"
-              class="dispatch-action dispatch-whisper-toggle"
-              :aria-expanded="whisperOpenTaskId === task.taskId"
-              title="向子会话追加指导（仅追加，不触发下一轮）"
-              @click="toggleWhisper(task.taskId)"
-            >
-              <MessageSquarePlus :size="12" />
-              <span>插话</span>
-            </button>
-          </div>
           <div
             v-if="
               !screenshotMode &&
@@ -541,12 +368,12 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
               v-model="whisperDrafts[task.taskId]"
               class="dispatch-whisper-input"
               rows="2"
-              placeholder="写下要追加给子智能体的内容…"
+              placeholder="补充下一轮的要求…"
               :disabled="whisperSendingTaskId === task.taskId"
               @keydown.ctrl.enter.prevent="sendWhisper(task)"
             />
             <div class="dispatch-whisper-footer">
-              <span>追加到子会话供后续查看 · Ctrl+Enter 发送，回车换行</span>
+              <span>下轮派发时生效 · Ctrl+Enter 保存</span>
               <button
                 type="button"
                 class="dispatch-whisper-send"
@@ -556,9 +383,9 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
                 "
                 @click="sendWhisper(task)"
               >
-                <Send :size="12" />
+                <Save :size="12" />
                 <span>{{
-                  whisperSendingTaskId === task.taskId ? "发送中…" : "发送"
+                  whisperSendingTaskId === task.taskId ? "保存中…" : "保存"
                 }}</span>
               </button>
             </div>
@@ -625,7 +452,6 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
 
 .dispatch-heading {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-width: 0;
@@ -633,17 +459,13 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   color: var(--text-color);
 }
 
-.dispatch-heading strong,
-.dispatch-caller {
+.dispatch-heading strong {
+  flex: 1;
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dispatch-arrow {
-  color: var(--text-color-light);
 }
 
 .dispatch-state {
@@ -664,7 +486,7 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   background-color: currentColor;
 }
 
-.dispatch-state-active .dispatch-state-dot {
+.dispatch-state-running .dispatch-state-dot {
   animation: dispatch-state-pulse 1.4s ease-in-out infinite;
 }
 
@@ -681,17 +503,22 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dispatch-state-active .dispatch-state-dot {
+  .dispatch-state-running .dispatch-state-dot {
     animation: none;
   }
 }
 
-.dispatch-title {
-  color: var(--text-color);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.dispatch-state-warning {
+  color: var(--warning-color);
+}
+.dispatch-state-danger {
+  color: var(--danger-color);
+}
+.dispatch-state-success {
+  color: var(--success-color);
+}
+.dispatch-state-info {
+  color: var(--text-color-light);
 }
 
 .dispatch-summary {
@@ -699,7 +526,7 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-color-light);
 }
 
@@ -728,14 +555,11 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   );
 }
 
-/* ---------- 活动 Ticker 与微抽屉 ---------- */
+/* ---------- 活动记录 ---------- */
 .dispatch-ticker {
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: 4px;
   padding: 2px 4px;
   border: 0;
   border-radius: 4px;
@@ -747,11 +571,7 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
   cursor: pointer;
 }
 
-.dispatch-ticker.is-static {
-  cursor: default;
-}
-
-.dispatch-ticker:not(.is-static):hover {
+.dispatch-ticker:hover {
   background-color: color-mix(in srgb, var(--primary-color) 8%, transparent);
 }
 
@@ -763,28 +583,6 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
 
 .dispatch-ticker.is-open .dispatch-ticker-caret {
   transform: rotate(90deg);
-}
-
-.dispatch-ticker-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dispatch-drawer {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 0.22s ease,
-    opacity 0.22s ease;
-}
-
-.dispatch-drawer.is-open {
-  grid-template-rows: 1fr;
-  opacity: 1;
 }
 
 .dispatch-drawer-inner {
@@ -827,7 +625,6 @@ async function sendWhisper(task: DispatchDisplayTask): Promise<void> {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dispatch-drawer,
   .dispatch-ticker-caret {
     transition: none;
   }

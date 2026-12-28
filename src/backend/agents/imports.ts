@@ -6,6 +6,7 @@ import {
   AgentRepositoryError,
   type AgentRepository,
 } from "./repository";
+import type { ImageLibraries } from "./image-libraries";
 import type { AgentPrivateAssets } from "./private-assets";
 import {
   validateWorldbookContent,
@@ -204,7 +205,9 @@ export class AgentImports {
   constructor(
     private agents: AgentRepository,
     private assets: AgentPrivateAssets,
-    private worldbooks: Pick<WorldbooksRepository, "importMany"> | undefined
+    private worldbooks: Pick<WorldbooksRepository, "importMany"> | undefined,
+    private listLibraryIdentities: ImageLibraries["identities"] = () =>
+      agents.listAssetIdentities()
   ) {}
   private async plan(
     entries: AgentImportEntry[],
@@ -229,6 +232,9 @@ export class AgentImports {
       readAgentSchemaVersion(config);
       const exchange = readAgentAssetExchange(config);
       clearExchangeMetadata(config);
+      // 外部包的 CSS 能加载远端资源、遮挡控件。保留作者源码，由用户在外观页确认启用。
+      if (config.chatAppearance)
+        config.chatAppearance = { ...config.chatAppearance, disabled: true };
       // 包内条目属于来源角色；确认与目标角色的本地素材相同时再沿用本地身份。
       const oldEntryIds = config.assets?.map((asset) => asset.entryId);
       for (const asset of config.assets ?? []) asset.entryId = randomUUID();
@@ -399,9 +405,9 @@ export class AgentImports {
         return target;
       });
       const local = new Map(
-        (await this.agents.listAssetIdentities()).map((agent) => [
-          agent.id,
-          agentAssetIdentity(agent),
+        (await this.listLibraryIdentities()).map((library) => [
+          library.id,
+          agentAssetIdentity(library),
         ])
       );
       const references = plans.map((plan, index) =>

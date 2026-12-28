@@ -146,17 +146,20 @@ const handleToggleFavorite = () => {
 
 <template>
   <div
-    :class="[
-      'session-item',
-      {
-        active,
-        compact,
-        'secondary-active': secondaryActive,
-        'path-only': pathOnly,
-        'menu-open': menuVisible,
-      },
-    ]"
+    class="session-item chat-nav-item"
+    :class="{
+      active,
+      compact,
+      'secondary-active': secondaryActive,
+      'path-only': pathOnly,
+      'menu-open': menuVisible,
+    }"
     data-testid="chat-session-item"
+    data-kind="session"
+    :data-selected="active"
+    :data-depth="depth ?? 0"
+    :data-favorite="!!session.isFavorite"
+    :data-running="!!running"
     :data-session-id="session.id"
     :data-session-active="active"
     :aria-current="active ? true : undefined"
@@ -170,8 +173,8 @@ const handleToggleFavorite = () => {
     @keydown.context-menu.prevent.stop="handleContextMenu"
     @contextmenu.prevent.stop="handleContextMenu"
   >
-    <div class="session-content">
-      <div class="session-title">
+    <div class="session-content chat-nav-item-content">
+      <div class="session-title chat-nav-item-heading">
         <template v-if="displayAgent">
           <el-tooltip
             :content="`当前使用: ${displayAgent.displayName || displayAgent.name}`"
@@ -179,6 +182,7 @@ const handleToggleFavorite = () => {
             :show-after="50"
           >
             <Avatar
+              class="chat-nav-avatar"
               :src="resolveAgentAvatarPath(displayAgent) || ''"
               :alt="displayAgent.displayName || displayAgent.name"
               :size="compact ? 16 : 20"
@@ -193,7 +197,10 @@ const handleToggleFavorite = () => {
           :show-after="1000"
           :disabled="!title"
         >
-          <span :class="['title-text', { generating: isGenerating }]">
+          <span
+            class="title-text chat-nav-title"
+            :class="{ generating: isGenerating }"
+          >
             {{ title }}
           </span>
         </el-tooltip>
@@ -203,11 +210,15 @@ const handleToggleFavorite = () => {
           placement="top"
           :show-after="200"
         >
-          <span class="session-running" role="img" aria-label="运行中" />
+          <span
+            class="session-running chat-nav-running"
+            role="img"
+            aria-label="运行中"
+          />
         </el-tooltip>
       </div>
 
-      <div v-if="childCount" class="child-summary">
+      <div v-if="childCount" class="child-summary chat-nav-details">
         <span v-if="childCount" class="child-count"
           >{{ childCount }} 个子会话</span
         >
@@ -220,7 +231,10 @@ const handleToggleFavorite = () => {
       </div>
 
       <!-- 搜索匹配详情 -->
-      <div v-if="filteredMatches.length > 0" class="match-details">
+      <div
+        v-if="filteredMatches.length > 0"
+        class="match-details chat-nav-matches"
+      >
         <div
           v-for="(match, index) in filteredMatches"
           :key="index"
@@ -242,106 +256,114 @@ const handleToggleFavorite = () => {
         </div>
       </div>
 
-      <div class="session-info">
-        <span v-if="(depth ?? 0) > 2" class="session-depth"
-          >{{ depth }} 级</span
-        >
-        <span
-          v-if="session.subAgent && agentName"
-          class="session-agent"
-          :title="agentName"
-          >{{ agentName }}</span
-        >
-        <span v-else class="message-count">{{ messageCount }} 条</span>
-        <span class="session-time">{{
-          formatRelativeTime(sessionListTime(session), now)
-        }}</span>
-        <el-dropdown
-          :persistent="false"
-          ref="menuRef"
-          :virtual-ref="menuReference"
-          :show-arrow="false"
-          @visible-change="handleMenuVisibleChange"
-          @command="handleCommand"
-          trigger="click"
-          class="menu-dropdown"
-        >
-          <div
-            @click.stop
-            @keydown.stop
-            @pointerdown="menuReference = undefined"
-            @keydown.capture="menuReference = undefined"
+      <div class="session-info chat-nav-item-bottom">
+        <div class="chat-nav-meta">
+          <span v-if="(depth ?? 0) > 2" class="session-depth"
+            >{{ depth }} 级</span
           >
-            <el-tooltip content="更多操作" placement="top" :show-after="500">
+          <span
+            v-if="session.subAgent && agentName"
+            class="session-agent"
+            :title="agentName"
+            >{{ agentName }}</span
+          >
+          <span v-else class="message-count">{{ messageCount }} 条</span>
+          <span class="session-time chat-nav-time">{{
+            formatRelativeTime(sessionListTime(session), now)
+          }}</span>
+        </div>
+        <div class="chat-nav-item-actions">
+          <el-dropdown
+            :persistent="false"
+            ref="menuRef"
+            :virtual-ref="menuReference"
+            :show-arrow="false"
+            popper-class="chat-nav-popper chat-nav-item-menu chat-nav-session-menu"
+            @visible-change="handleMenuVisibleChange"
+            @command="handleCommand"
+            trigger="click"
+            class="menu-dropdown"
+          >
+            <div
+              @click.stop
+              @keydown.stop
+              @pointerdown="menuReference = undefined"
+              @keydown.capture="menuReference = undefined"
+            >
+              <el-tooltip content="更多操作" placement="top" :show-after="500">
+                <el-button
+                  :icon="MoreFilled"
+                  size="small"
+                  text
+                  class="btn-menu"
+                  aria-label="更多操作"
+                />
+              </el-tooltip>
+            </div>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-if="allowOpenFullSession && session.subAgent"
+                  command="open-full-session"
+                  :icon="Operation"
+                >
+                  打开完整会话
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="generate-name"
+                  :icon="MagicStick"
+                  :disabled="isGenerating"
+                >
+                  {{ isGenerating ? "生成中..." : "生成标题" }}
+                </el-dropdown-item>
+                <el-dropdown-item command="rename" :icon="Edit">
+                  重命名
+                </el-dropdown-item>
+                <el-dropdown-item command="move-to-folder" :icon="FolderAdd">
+                  移动到收藏夹
+                </el-dropdown-item>
+                <el-dropdown-item command="export" :icon="Operation">
+                  导出会话
+                </el-dropdown-item>
+                <el-dropdown-item
+                  command="reload"
+                  :icon="Refresh"
+                  :disabled="isGenerating"
+                >
+                  重新加载会话
+                </el-dropdown-item>
+                <el-dropdown-item command="open-directory" :icon="FolderOpened">
+                  打开目录
+                </el-dropdown-item>
+                <el-dropdown-item command="delete" :icon="Delete">
+                  删除会话
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <div @click.stop @keydown.stop>
+            <el-tooltip
+              :content="session.isFavorite ? '取消收藏' : '收藏会话'"
+              placement="top"
+              :show-after="500"
+            >
               <el-button
-                :icon="MoreFilled"
-                size="small"
                 text
-                class="btn-menu"
-                aria-label="更多操作"
-              />
+                size="small"
+                :class="[
+                  'favorite-star',
+                  { 'is-favorite': session.isFavorite },
+                ]"
+                :aria-label="session.isFavorite ? '取消收藏' : '收藏会话'"
+                @click="handleToggleFavorite"
+              >
+                <el-icon>
+                  <StarFilled v-if="session.isFavorite" />
+                  <Star v-else />
+                </el-icon>
+              </el-button>
             </el-tooltip>
           </div>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                v-if="allowOpenFullSession && session.subAgent"
-                command="open-full-session"
-                :icon="Operation"
-              >
-                打开完整会话
-              </el-dropdown-item>
-              <el-dropdown-item
-                command="generate-name"
-                :icon="MagicStick"
-                :disabled="isGenerating"
-              >
-                {{ isGenerating ? "生成中..." : "生成标题" }}
-              </el-dropdown-item>
-              <el-dropdown-item command="rename" :icon="Edit">
-                重命名
-              </el-dropdown-item>
-              <el-dropdown-item command="move-to-folder" :icon="FolderAdd">
-                移动到收藏夹
-              </el-dropdown-item>
-              <el-dropdown-item command="export" :icon="Operation">
-                导出会话
-              </el-dropdown-item>
-              <el-dropdown-item
-                command="reload"
-                :icon="Refresh"
-                :disabled="isGenerating"
-              >
-                重新加载会话
-              </el-dropdown-item>
-              <el-dropdown-item command="open-directory" :icon="FolderOpened">
-                打开目录
-              </el-dropdown-item>
-              <el-dropdown-item command="delete" :icon="Delete">
-                删除会话
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <div @click.stop @keydown.stop>
-          <el-tooltip
-            :content="session.isFavorite ? '取消收藏' : '收藏会话'"
-            placement="top"
-            :show-after="500"
-          >
-            <el-button
-              text
-              size="small"
-              :class="['favorite-star', { 'is-favorite': session.isFavorite }]"
-              :aria-label="session.isFavorite ? '取消收藏' : '收藏会话'"
-              @click="handleToggleFavorite"
-            >
-              <el-icon>
-                <StarFilled v-if="session.isFavorite" />
-                <Star v-else />
-              </el-icon>
-            </el-button>
-          </el-tooltip>
         </div>
       </div>
     </div>
@@ -586,8 +608,20 @@ const handleToggleFavorite = () => {
   color: var(--text-color-light);
 }
 
-.menu-dropdown {
-  margin-left: auto;
+.chat-nav-meta,
+.chat-nav-item-actions {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.chat-nav-meta {
+  min-width: 0;
+}
+
+.chat-nav-item-actions {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .message-count {
@@ -626,12 +660,16 @@ const handleToggleFavorite = () => {
   font-size: 11px;
 }
 
-.compact .session-time {
-  margin-left: auto;
+.compact .chat-nav-meta {
+  flex: 1;
 }
 
-.compact .menu-dropdown {
-  margin-left: 0;
+.compact .session-time {
+  margin-inline-start: auto;
+}
+
+.compact .chat-nav-item-actions {
+  margin-inline-start: 0;
 }
 
 .compact .message-count {

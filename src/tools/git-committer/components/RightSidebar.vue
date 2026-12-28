@@ -609,7 +609,10 @@ const handleCommitMenuAction = async (
       await copyTextToClipboard(commit.hash, "已复制提交哈希");
       break;
     case "commit:copy-message":
-      await copyTextToClipboard(commit.message, "已复制提交信息");
+      await copyTextToClipboard(
+        commit.full_message ?? commit.message,
+        "已复制提交信息"
+      );
       break;
     case "commit:open-remote": {
       const info = await getRemoteInfo(currentRepoPath.value);
@@ -710,6 +713,7 @@ const formatTime = (dateStr: string) => {
 .git-committer-right-sidebar {
   display: flex;
   flex-direction: column;
+  background-color: color-mix(in srgb, var(--card-bg) 55%, transparent);
   height: 100%;
   flex-shrink: 0;
   border-left: var(--border-width) solid var(--border-color);

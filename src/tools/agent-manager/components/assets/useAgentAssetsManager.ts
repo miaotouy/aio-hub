@@ -445,16 +445,12 @@ export function useAgentAssetsManager(props: Props, emit: Emit) {
         : `确定要删除分组“${group.displayName}”吗？`;
 
     try {
-      await ElMessageBox.confirm(
-        message + "如果此分组已开启自动收藏，删除时会关闭收藏授权。",
-        "删除分组",
-        {
-          confirmButtonText: "确定删除",
-          cancelButtonText: "取消",
-          type: "warning",
-          lockScroll: false,
-        }
-      );
+      await ElMessageBox.confirm(message, "删除分组", {
+        confirmButtonText: "确定删除",
+        cancelButtonText: "取消",
+        type: "warning",
+        lockScroll: false,
+      });
     } catch {
       return;
     }

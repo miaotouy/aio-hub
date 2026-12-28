@@ -4,7 +4,10 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { reactive } from "vue";
 import ElementPlus from "element-plus";
 import { beforeEach, expect, it, vi } from "vitest";
-import { DEFAULT_AGENT_EXTENSION_CONFIG } from "@/shared/agents/types";
+import {
+  DEFAULT_AGENT_EXTENSION_CONFIG,
+  type AgentExtensionConfig,
+} from "@/shared/agents/types";
 import type { ToolDescriptor } from "@/shared/runtime/tools";
 const probe = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock("@/services/tool-catalog", async () => {
@@ -38,7 +41,7 @@ function fixture() {
   const form = reactive({
     extensionConfig: {
       ...structuredClone(DEFAULT_AGENT_EXTENSION_CONFIG),
-      enabled: true,
+      enabled: false,
       extensionToggles: {
         available: true,
         missing: true,
@@ -57,7 +60,7 @@ beforeEach(() => {
   toolCatalog.error.value = undefined;
   probe.refresh.mockReset().mockResolvedValue(undefined);
 });
-it("lets users disable one or all missing bindings while preserving valid and inactive choices", async () => {
+it("lets users disable one or all missing bindings with environment enhancement off", async () => {
   const { form, wrapper } = fixture();
   try {
     await flushPromises();
@@ -82,7 +85,39 @@ it("lets users disable one or all missing bindings while preserving valid and in
       another: false,
       disabled: false,
     });
+    expect(form.extensionConfig.enabled).toBe(false);
     expect(wrapper.findAll(".unavailable-binding")).toHaveLength(0);
+  } finally {
+    wrapper.unmount();
+  }
+});
+it("stores plugin and default choices before first enabling environment enhancement", async () => {
+  const form = reactive<{ extensionConfig?: AgentExtensionConfig }>({});
+  const wrapper = mount(EnvironmentSection, {
+    global: { plugins: [ElementPlus], provide: { "agent-edit-form": form } },
+  });
+  try {
+    await flushPromises();
+    expect(form.extensionConfig).toBeUndefined();
+    await wrapper
+      .get('[role="switch"][aria-label="available"]')
+      .trigger("click");
+    expect(form.extensionConfig).toEqual({
+      ...DEFAULT_AGENT_EXTENSION_CONFIG,
+      enabled: false,
+      extensionToggles: { available: false },
+    });
+    await wrapper
+      .get('[role="switch"][aria-label="默认启用新插件"]')
+      .trigger("click");
+    await wrapper
+      .get('[role="switch"][aria-label="环境增强"]')
+      .trigger("click");
+    expect(form.extensionConfig).toEqual({
+      enabled: true,
+      defaultExtensionEnabled: false,
+      extensionToggles: { available: false },
+    });
   } finally {
     wrapper.unmount();
   }

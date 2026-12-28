@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { loadAssetLibraries } from "../../shared/agents/asset-refs";
+import type { MessageOrigin } from "../../services/background-tasks/types";
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import {
@@ -46,7 +47,10 @@ import type {
 import { assertArguments, assertJson } from "../tools/types";
 import { fail, identity, normalizeDocument, fingerprint } from "./document";
 import { resetTreeHistory } from "../../shared/chat/history";
-import { bindMessageAssets } from "../../shared/agents/asset-bindings";
+import {
+  bindMessageAssets,
+  messageAssetPattern,
+} from "../../shared/agents/asset-bindings";
 import type { ChatAgent } from "../../shared/agents/types";
 export interface GenerationJournalPorts {
   getAgent?(id: string): Promise<ChatAgent | null>;
@@ -85,7 +89,16 @@ export interface ChatGenerationCheckpoint {
   expectedOutput?: Record<string, GenerationOwnedOutput>;
 }
 export interface ChatGenerationSeed {
-  subAgentOwner?: { taskId: string; epoch: string | undefined };
+  /** Resolved by the session owner before preparing a delayed composer send. */
+  composerPosition?: Pick<
+    ChatGenerationCommand,
+    "targetNodeId" | "expectedSessionRevision"
+  >;
+  subAgentOwner?: {
+    taskId: string;
+    epoch: string | undefined;
+    inputOrigin?: MessageOrigin;
+  };
   session: SessionDocument;
   assistantNodeId: string;
   deferredAssistant?: boolean;
@@ -413,17 +426,21 @@ export class ChatGenerationJournal {
     seed: ChatGenerationSeed | undefined,
     ownerId: string
   ): Promise<ChatGenerationReceipt> {
-    const command = generationCommand(value);
+    const original = generationCommand(value);
     identity(ownerId);
     const frozen = seed ? clone(seed) : undefined;
     return this.ports.track(async () => {
       await this.ports.ready();
-      return this.ports.accepted(command, "chatGeneration", () => {
+      // Receipt replay always compares the exact command persisted by the window.
+      return this.ports.accepted(original, "chatGeneration", () => {
         if (!frozen)
           fail(
             "CHAT_GENERATION_NOT_PREPARED",
             "生成配置尚未准备完成，请重新发送"
           );
+        const command = frozen.composerPosition
+          ? { ...original, ...frozen.composerPosition }
+          : original;
         if (frozen.subAgentOwner) {
           const row = this.db
             .prepare("SELECT body_json FROM sub_agent_tasks WHERE id=?")
@@ -530,8 +547,10 @@ export class ChatGenerationJournal {
             : command.mode === "reply"
               ? assistant.parentId !== expectedParent ||
                 !!current.document.nodes[assistant.id]
-              : (command.mode === "continue" && assistant.id !== command.targetNodeId) ||
-                  (command.mode === "reparse" && command.nativeReparseRequestIds?.length)
+              : (command.mode === "continue" &&
+                    assistant.id !== command.targetNodeId) ||
+                  (command.mode === "reparse" &&
+                    command.nativeReparseRequestIds?.length)
                 ? !!current.document.nodes[assistant.id] ||
                   assistant.parentId !==
                     current.document.nodes[command.targetNodeId].parentId ||
@@ -1069,18 +1088,19 @@ export class ChatGenerationJournal {
           command.ownerId
         );
         const draft = command.session;
-        const hasRefs = (node: Pick<ChatMessageNode, "content">) =>
-          getMessageText(node).includes("agent-asset://");
-        if (
-          projection.some(({ parts }) => hasRefs({ content: parts })) ||
-          (command.nodeIds ?? run.nodeIds).some(
-            (id) => draft.nodes[id] && hasRefs(draft.nodes[id])
-          )
-        )
+        const refs = [
+          ...projection.map(({ parts }) => getMessageText({ content: parts })),
+          ...(command.nodeIds ?? run.nodeIds).map((id) =>
+            draft.nodes[id] ? getMessageText(draft.nodes[id]) : ""
+          ),
+        ].flatMap((text) => text.match(messageAssetPattern) ?? []);
+        if (refs.length)
           author = await this.ports.getAgent(run.binding.agentId);
         if (author?.assetLibraries?.length)
-          libraries = await loadAssetLibraries(author, (id) =>
-            this.ports.getAgent!(id)
+          libraries = await loadAssetLibraries(
+            author,
+            (id) => this.ports.getAgent!(id),
+            refs
           );
       }
       return this.ports.atomic(() => {

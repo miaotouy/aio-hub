@@ -1,6 +1,21 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { agentModuleContributions } from "./module-contributions";
+
+/** Compare private paths with avatar and module URLs before recycling a file. */
+export function agentResourceKey(agentId: string) {
+  const appdataPrefixes = ["agent-manager", "llm-chat"].map(
+    (tool) => `appdata://${tool}/agents/${agentId.toLowerCase()}/`
+  );
+  return (path: string) => {
+    const normalized = path.trim().replace(/\\/g, "/").toLowerCase();
+    const prefix = appdataPrefixes.find((base) => normalized.startsWith(base));
+    return prefix
+      ? normalized.slice(prefix.length).split("?", 1)[0]
+      : normalized;
+  };
+}
+
 /** Explicit resource slots only; prompts, descriptions and extension data remain opaque. */
 export interface AgentResourceChange {
   slot: string;

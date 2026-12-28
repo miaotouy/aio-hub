@@ -23,6 +23,7 @@ interface Props {
   config: ParameterConfig;
   modelValue: any;
   disabled?: boolean;
+  compact?: boolean;
   // 动态覆盖配置（例如 maxTokens 的最大值）
   overrides?: Partial<ParameterConfig>;
   // 是否启用配置
@@ -37,6 +38,14 @@ const emit = defineEmits<{
   (e: "update:modelValue", value: any): void;
   (e: "update:enabled", value: boolean): void;
 }>();
+
+const quickSwitch = computed(
+  () => props.compact && props.config.type === "switch"
+);
+function selectSwitch(value: string | number | boolean | undefined) {
+  if (value === "default") emit("update:enabled", false);
+  else if (typeof value === "boolean") emit("update:modelValue", value);
+}
 
 // 合并配置
 const activeConfig = computed(() => ({
@@ -114,11 +123,30 @@ const showReset = computed(() => {
 </script>
 
 <template>
-  <div class="param-group" :class="{ disabled: !enabled }">
+  <div class="param-group" :class="{ compact, disabled: !enabled }">
     <!-- Header: Label + Controls -->
-    <div class="param-header">
-      <span class="param-label">{{ activeConfig.label }}</span>
-      <div class="param-controls">
+    <div class="param-header" :class="{ inline: quickSwitch }">
+      <span
+        class="param-label"
+        :title="compact ? activeConfig.description : undefined"
+        >{{ activeConfig.label }}</span
+      >
+      <el-radio-group
+        v-if="quickSwitch"
+        :model-value="
+          enabled && typeof modelValue === 'boolean' ? modelValue : 'default'
+        "
+        :aria-label="activeConfig.label"
+        :disabled="disabled"
+        size="small"
+        @update:model-value="selectSwitch"
+      >
+        <el-radio-button value="default">默认</el-radio-button>
+        <el-radio-button :value="true">开</el-radio-button>
+        <el-radio-button :value="false">关</el-radio-button>
+      </el-radio-group>
+      <div v-else class="param-controls">
+        <span v-if="compact && !enabled" class="default-label">模型默认</span>
         <!-- Reset Button -->
         <el-popconfirm
           v-if="showReset"
@@ -143,6 +171,7 @@ const showReset = computed(() => {
         <el-switch
           v-if="!activeConfig.hideSwitch"
           :model-value="enabled"
+          :aria-label="activeConfig.label"
           @update:model-value="handleEnabledChange"
           :disabled="disabled"
           size="small"
@@ -151,7 +180,11 @@ const showReset = computed(() => {
     </div>
 
     <!-- Body: Input Controls (Only if enabled) -->
-    <div v-if="enabled" class="param-body">
+    <div
+      v-if="enabled && !quickSwitch"
+      class="param-body"
+      :class="{ numeric: config.type === 'slider' }"
+    >
       <!-- Slider Type -->
       <template v-if="config.type === 'slider'">
         <el-select
@@ -278,33 +311,39 @@ const showReset = computed(() => {
       </template>
 
       <!-- Description (for non-switch types, switch description is inline) -->
-      <div v-if="config.type !== 'switch'" class="param-desc">
+      <div v-if="!compact && config.type !== 'switch'" class="param-desc">
         {{ activeConfig.description }}
         <slot name="description-suffix"></slot>
       </div>
     </div>
 
     <!-- Disabled State Description Hint -->
-    <div v-else class="param-desc disabled-hint">
+    <div v-else-if="!compact" class="param-desc disabled-hint">
       {{ activeConfig.description }} (使用模型默认值)
     </div>
   </div>
 </template>
 
 <style scoped>
-.param-group {
-  padding: 12px;
-  margin-bottom: 16px;
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border: 1px solid var(--border-color-light);
-  transition: all 0.3s ease;
+.default-label {
+  font-size: 12px;
+  color: var(--text-color-secondary);
 }
 
-.param-group.disabled {
-  opacity: 0.7;
-  background-color: var(--bg-color-soft);
+.param-header.inline,
+.compact.disabled .param-header {
+  margin-bottom: 0;
+}
+
+.compact .param-body.numeric {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  align-items: center;
+  column-gap: 14px;
+}
+
+.compact .param-slider {
+  order: -1;
 }
 
 .param-header {

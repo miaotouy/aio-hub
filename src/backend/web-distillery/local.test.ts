@@ -128,33 +128,16 @@ beforeAll(async () => {
     encoding: "utf8",
     windowsHide: true,
   }).trim();
-  execFileSync(
-    "cargo",
-    [
-      "build",
-      "--release",
-      "--locked",
-      "--manifest-path",
-      "native/knowledge-addon/Cargo.toml",
-    ],
-    { windowsHide: true, stdio: "pipe" }
-  );
-  const target = process.env.CARGO_TARGET_DIR
-    ? path.resolve(process.env.CARGO_TARGET_DIR)
-    : path.resolve("native/knowledge-addon/target");
-  const binary =
-    process.platform === "win32"
-      ? "aiohub_knowledge_addon.dll"
-      : process.platform === "darwin"
-        ? "libaiohub_knowledge_addon.dylib"
-        : "libaiohub_knowledge_addon.so";
   await fs.writeFile(
     path.join(root, "probe-secret.js"),
     'parent.postMessage("managed-file-fixture", "*");'
   );
   await fs.mkdir(path.join(root, "native-runtime"));
   await fs.copyFile(
-    path.join(target, "release", binary),
+    path.join(
+      process.env.AIO_FILE_METADATA_RUNTIME_ROOT!,
+      "native-runtime/knowledge-addon.node"
+    ),
     path.join(root, "native-runtime/knowledge-addon.node")
   );
   await fs.mkdir(path.join(root, "app-settings"));

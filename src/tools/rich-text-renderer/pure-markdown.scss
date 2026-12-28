@@ -1,0 +1,66 @@
+// Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
+@use "markdown";
+
+.pure-markdown-renderer {
+  @for $level from 1 through 6 {
+    :deep(h#{$level}) {
+      @include markdown.heading($level);
+    }
+  }
+  :deep(blockquote) {
+    @include markdown.quotation;
+  }
+  :deep(blockquote p) {
+    @include markdown.quoted-paragraph;
+  }
+  @each $tag, $key, $color, $weight, $style,
+    $decoration in (p, paragraph, var(--text-color), inherit, inherit, none),
+    (strong, strong, inherit, 600, inherit, none),
+    (em, em, inherit, inherit, italic, none),
+    (s, strikethrough, inherit, inherit, inherit, line-through),
+    (a, link, var(--primary-color), inherit, inherit, underline),
+    (
+      "code:not(pre code)",
+      inline-code,
+      var(--primary-color),
+      inherit,
+      inherit,
+      none
+    )
+  {
+    :deep(#{$tag}) {
+      @include markdown.typography($key, $color, $weight, $style, $decoration);
+      background-color: var(--md-#{$key}-bg-color, transparent);
+      border: 1px solid var(--md-#{$key}-border-color, transparent);
+      border-radius: var(--md-#{$key}-border-radius, 0);
+      box-shadow: var(--md-#{$key}-box-shadow, none);
+    }
+  }
+  :deep(a:hover) {
+    color: var(
+      --md-link-hover-color,
+      var(--md-link-color, var(--primary-color))
+    );
+  }
+  :deep(p) {
+    margin-block: var(--md-paragraph-margin-block, 0);
+  }
+  :deep(:is(ul, ol)) {
+    padding-inline-start: var(--md-list-indent, 2em);
+    margin-block: var(--md-list-margin-block, 8px);
+  }
+  :deep(th) {
+    background: var(--md-table-header-bg, var(--card-bg));
+  }
+  @each $tag, $key in (table, table), (pre, code-block) {
+    :deep(#{$tag}) {
+      background: var(--md-#{$key}-bg-color, transparent);
+      border: var(--border-width)
+        solid
+        var(--md-#{$key}-border-color, var(--border-color));
+      border-radius: var(--md-#{$key}-border-radius, 6px);
+      margin-block: var(--md-#{$key}-margin-block, 12px);
+      box-shadow: var(--md-#{$key}-box-shadow, none);
+    }
+  }
+}

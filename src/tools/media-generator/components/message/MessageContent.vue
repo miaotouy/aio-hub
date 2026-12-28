@@ -600,7 +600,9 @@ const generationMetaForRenderer = computed(() => {
   background: var(--input-bg);
   backdrop-filter: blur(var(--ui-blur));
   margin-bottom: 8px;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .edit-mode.is-dragging {
@@ -621,7 +623,10 @@ const generationMetaForRenderer = computed(() => {
   resize: vertical;
   min-height: 120px;
   box-sizing: border-box;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .edit-textarea:focus {

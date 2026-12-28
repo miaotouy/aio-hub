@@ -195,13 +195,13 @@ const highlightText = (text: string, query: string) => {
 
 <template>
   <Transition name="search-fade" appear>
-    <div class="search-overlay" @click.self="emit('close')">
+    <div class="search-overlay chat-search-overlay" @click.self="emit('close')">
       <div
-        class="search-container"
+        class="search-container chat-search-panel"
         :class="{ 'has-results': searchQuery.trim() }"
       >
         <!-- 简洁搜索框 -->
-        <div class="search-bar">
+        <div class="search-bar chat-search-bar">
           <div class="search-input-wrapper">
             <Search class="search-icon" :size="20" />
             <input
@@ -209,13 +209,14 @@ const highlightText = (text: string, query: string) => {
               v-model="searchQuery"
               type="text"
               placeholder="搜索聊天记录..."
-              class="search-input"
+              class="search-input chat-search-input"
             />
           </div>
 
-          <div class="search-actions">
+          <div class="search-actions chat-search-actions">
             <!-- 角色筛选 -->
             <el-dropdown
+              popper-class="chat-menu chat-search-filter"
               trigger="click"
               @command="(c: any) => (filterRole = c)"
             >
@@ -254,7 +255,7 @@ const highlightText = (text: string, query: string) => {
 
         <!-- 动态结果容器 -->
         <div v-if="searchQuery.trim()" class="results-container">
-          <div ref="resultsList" class="search-results">
+          <div ref="resultsList" class="search-results chat-search-results">
             <div v-if="searchResults.length === 0" class="no-results">
               <p>未找到与 "{{ searchQuery }}" 匹配的内容</p>
               <span v-if="filterRole" class="filter-hint"
@@ -265,13 +266,15 @@ const highlightText = (text: string, query: string) => {
             <div
               v-for="(result, index) in searchResults"
               :key="result.id"
-              class="search-result-item"
+              class="search-result-item chat-search-result"
+              :data-role="result.role"
+              :data-selected="index === selectedIndex"
               :class="{ active: index === selectedIndex }"
               @click="handleSelect(result.id)"
               @mouseenter="selectedIndex = index"
             >
-              <div class="result-meta">
-                <span class="role-tag" :class="result.role">
+              <div class="result-meta chat-search-meta">
+                <span class="role-tag chat-search-role" :class="result.role">
                   <User v-if="result.role === 'user'" :size="12" />
                   <Bot v-else :size="12" />
                   {{ result.displayName }}
@@ -281,7 +284,7 @@ const highlightText = (text: string, query: string) => {
                   {{ formatTime(result.timestamp) }}
                 </span>
               </div>
-              <div class="result-snippet">
+              <div class="result-snippet chat-search-snippet">
                 <template
                   v-for="(part, partIndex) in highlightText(
                     result.snippet,
@@ -299,7 +302,7 @@ const highlightText = (text: string, query: string) => {
             </div>
           </div>
 
-          <div class="search-footer">
+          <div class="search-footer chat-search-footer">
             <div class="key-hint">
               <span><kbd>↑↓</kbd> 选择</span>
               <span><kbd>Enter</kbd> 跳转</span>
@@ -324,13 +327,15 @@ const highlightText = (text: string, query: string) => {
   bottom: 0;
   display: flex;
   justify-content: center;
-  padding-top: 80px;
+  padding: var(--chat-search-inset, min(80px, 12vh) 8px 8px);
   z-index: 1000;
 }
 
 .search-container {
-  width: 640px;
-  max-width: 90vw;
+  width: var(--chat-search-width, 640px);
+  max-width: min(90vw, 100%);
+  max-height: 100%;
+  box-sizing: border-box;
   background: var(--floating-card-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 16px;
@@ -357,6 +362,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .search-input-wrapper {
+  min-width: 0;
   flex: 1;
   display: flex;
   align-items: center;
@@ -369,6 +375,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .search-input {
+  min-width: 0;
   flex: 1;
   background: transparent;
   border: none;
@@ -427,6 +434,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .results-container {
+  min-height: 0;
   border-top: var(--border-width) solid var(--border-color);
   display: flex;
   flex-direction: column;
@@ -481,7 +489,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .search-result-item {
-  padding: 10px 12px;
+  padding: 10px 32px 10px 12px;
   border-radius: 8px;
   cursor: pointer;
   position: relative;
@@ -500,6 +508,8 @@ const highlightText = (text: string, query: string) => {
 
 .result-meta {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 12px;
   margin-bottom: 6px;
@@ -569,6 +579,8 @@ const highlightText = (text: string, query: string) => {
 }
 
 .search-footer {
+  flex-wrap: wrap;
+  gap: 6px;
   padding: 10px 18px;
   background: var(--hover-bg);
   border-top: var(--border-width) solid var(--border-color);
@@ -581,6 +593,7 @@ const highlightText = (text: string, query: string) => {
 }
 
 .key-hint {
+  flex-wrap: wrap;
   display: flex;
   gap: 16px;
 }

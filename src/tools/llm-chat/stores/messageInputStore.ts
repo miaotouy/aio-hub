@@ -22,6 +22,7 @@ import {
 } from "../../../shared/chat/virtual-attachments";
 import { defineStore } from "pinia";
 import { ref, computed, h } from "vue";
+import { captureComposer } from "../services/composerFeedback";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatInputTokenPreview } from "../composables/input/useChatInputTokenPreview";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -258,6 +259,7 @@ export const useMessageInputStore = defineStore(
     const handleSelectTemporaryModel = async () => {
       const currentSelection = getCurrentModelSelection(temporaryModel);
       const result = await openModelSelectDialog({
+        dialogClass: "chat-model-dialog",
         current: currentSelection,
         initialCapabilities: { embedding: false, rerank: false },
       });
@@ -278,6 +280,7 @@ export const useMessageInputStore = defineStore(
 
       const currentSelection = getCurrentModelSelection(continuationModel);
       const result = await openModelSelectDialog({
+        dialogClass: "chat-model-dialog",
         current: currentSelection,
         initialCapabilities: { embedding: false, rerank: false },
       });
@@ -320,13 +323,20 @@ export const useMessageInputStore = defineStore(
         return;
       }
       const sessionId = chatStore.currentSessionId || undefined;
-      const parentId = chatStore.currentSessionDetail?.activeLeafId;
+      const detail = chatStore.currentSessionDetail;
+      const parentId = detail?.activeLeafId;
+      const composer =
+        detail && parentId
+          ? await captureComposer(detail, parentId)
+          : undefined;
       if (isDetached.value && sessionId && !parentId) {
         customMessage.info("正在同步当前分支，请稍后发送");
         return;
       }
       await inputManager.ready;
       if ((chatStore.currentSessionId || undefined) !== sessionId) return;
+      // 先修复占位符，让发送正文与随后捕获的草稿使用相同的资产 ID。
+      inputManager.scanAndFixPlaceholders();
       const content = inputText.value.trim();
       const hasAttachmentsVal = hasAttachments.value;
 
@@ -376,9 +386,6 @@ export const useMessageInputStore = defineStore(
         }
       }
 
-      // 发送前兜底：修复可能因竞态遗漏的 uploading 占位符
-      inputManager.scanAndFixPlaceholders();
-
       const attachmentsVal =
         inputManager.attachmentCount.value > 0
           ? [...attachments.value]
@@ -396,6 +403,7 @@ export const useMessageInputStore = defineStore(
         disableMacroParsing,
         sessionId,
         parentId,
+        composer,
       };
 
       if (isDetached.value) {
@@ -410,6 +418,7 @@ export const useMessageInputStore = defineStore(
             disableMacroParsing: payload.disableMacroParsing,
             sessionId: payload.sessionId ?? sessionId,
             parentId: payload.parentId ?? parentId,
+            composer: payload.composer,
           },
         });
         // 主窗口在用户消息保存后同步清理已提交的草稿。

@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { savePreviewFile } from "@/composables/useFileDownload";
 import { useAgentAssetContext } from "@/tools/agent-manager/composables/useAgentAssetContext";
 import { getBrowserClipboard } from "@/platform/browser";
 
@@ -105,6 +106,10 @@ import {
   resolveAgentAssetUrlSync,
 } from "@/tools/agent-manager/utils/agentAssetUtils";
 import type { ChatAgent } from "@/shared/agents/types";
+import {
+  correctedRelativeAssetRef,
+  isAssetReference,
+} from "@/shared/agents/asset-refs";
 import {
   messageResourcesKey,
   isResourceMedia,
@@ -150,12 +155,14 @@ let currentAbortController: AbortController | null = null;
  * 加载失败时展示的资源标识：智能体资产使用请求文件名，其他图片优先 alt，
  * 便于在占位中直接看到尝试请求的资源名。
  */
-const displayResourceName = computed(() =>
-  resolveResourceLabel(
+const displayResourceName = computed(() => {
+  const corrected = correctedRelativeAssetRef(props.src);
+  if (corrected) return `试试 ${corrected}`;
+  return resolveResourceLabel(
     props.src,
-    props.src.startsWith("agent-asset://") ? "" : props.alt
-  )
-);
+    isAssetReference(props.src) ? "" : props.alt
+  );
+});
 
 const releaseOwnedObjectUrl = () => {
   if (ownedObjectUrl) {
@@ -186,7 +193,7 @@ const resolveUrl = async () => {
     // 1. 优先尝试 Agent 资产解析 (Chat 专用)
     if (context?.resolveAsset) {
       src = context.resolveAsset(props.src);
-    } else if (src.startsWith("agent-asset://")) {
+    } else if (isAssetReference(src)) {
       // 降级使用同步解析（依赖缓存）
       const agent = currentAgent?.value;
       if (agent) {
@@ -198,13 +205,13 @@ const resolveUrl = async () => {
         );
       } else {
         console.warn(
-          `[ImageNode] No agent context or resolveAsset hook for agent-asset:// URL: ${src}`
+          `[ImageNode] No agent context or resolveAsset hook for asset URL: ${src}`
         );
       }
     }
 
     // 资产解析后仍保留协议前缀，说明资源缺失；直接展示资源名，避免无效请求。
-    if (src.startsWith("agent-asset://")) {
+    if (isAssetReference(src)) {
       hasError.value = true;
       return;
     }
@@ -354,7 +361,7 @@ watch(
   () => [currentAgent?.value, assetBindings?.value, assetLibraries.value],
   () => {
     if (!isActive) return; // 组件已停用，跳过
-    if (props.src.startsWith("agent-asset://")) {
+    if (isAssetReference(props.src)) {
       resolveUrl();
     }
   }
@@ -384,7 +391,7 @@ const convertToPreviewUrl = async (src: string): Promise<string> => {
   let finalSrc = src;
 
   // 1. 处理 Agent 资产
-  if (finalSrc.startsWith("agent-asset://")) {
+  if (isAssetReference(finalSrc)) {
     if (context?.resolveAsset) {
       finalSrc = context.resolveAsset(finalSrc);
     } else {
@@ -501,21 +508,13 @@ const handleDownload = async () => {
   try {
     const response = await fetch(resolvedSrc.value);
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-
-    const a = document.createElement("a");
-    a.href = url;
     // 尝试从 alt 或 src 中获取文件名，默认为 image.png
     let filename = props.alt || "image";
     if (!filename.includes(".")) {
       const type = blob.type.split("/")[1] || "png";
       filename += `.${type}`;
     }
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    await savePreviewFile(blob, filename);
   } catch (error) {
     console.error("下载图片失败:", error);
     customMessage.error("下载图片失败");

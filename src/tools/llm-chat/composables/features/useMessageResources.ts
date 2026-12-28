@@ -11,6 +11,7 @@ import { copyFile } from "@/platform/native/fs";
 import { showSaveDialog } from "@/platform/modules/dialog";
 import { toLocalAssetUrl } from "@/platform/modules/assets";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
   attachmentId,
@@ -125,7 +126,7 @@ export async function saveMessageFile(file: MessageFile) {
     const { path } = await file.resolve();
     if (path.replace(/\\/g, "/") === target.replace(/\\/g, "/")) return;
     await copyFile(path, target);
-    customMessage.success("已保存文件");
+    showFileSaved(target);
   } catch (error) {
     errors.error(error, "保存失败，请检查原文件和保存位置");
   }

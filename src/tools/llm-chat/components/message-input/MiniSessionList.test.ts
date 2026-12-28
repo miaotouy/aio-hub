@@ -82,6 +82,7 @@ function render() {
   view = shallowMount(MiniSessionList, {
     global: {
       stubs: {
+        InputPanelHeader: false,
         ElInput: {
           props: ["modelValue"],
           emits: ["update:modelValue"],

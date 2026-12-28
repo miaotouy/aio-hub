@@ -103,6 +103,7 @@ export function useModelReselection() {
     options: ModelSelectionFallbackOptions = {}
   ): Promise<ModelSelection | null> => {
     return openModelSelectDialog({
+      dialogClass: "chat-model-dialog",
       current: resolveSelection(target, options),
       initialCapabilities: { embedding: false, rerank: false },
     });

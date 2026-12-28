@@ -74,6 +74,13 @@ vi.mock("../assets/AgentGreetingEditor.vue", () => ({
     template: '<input v-model="form.name" aria-label="草稿" />',
   },
 }));
+vi.mock("./sections/DeliverySection.vue", () => ({
+  __esModule: true,
+  default: {
+    template:
+      '<div data-setting-id="execution.nativeOrchestration"><input type="checkbox" /></div>',
+  },
+}));
 const scroll = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
@@ -219,4 +226,36 @@ it("searches greetings with its full path and navigates from the selected result
   expect(count.classes()).toContain("setting-highlight");
   expect(count.isVisible()).toBe(true);
   wrapper.unmount();
+});
+
+it("routes orchestration aliases to the delivery switch and transfers keyboard focus", async () => {
+  const wrapper = mountEditor();
+  const search = wrapper.findComponent(autocomplete);
+  try {
+    for (const term of [
+      "JS编排",
+      "JS 编排",
+      "JS 工具编排",
+      "QuickJS",
+      "orchestrate",
+    ]) {
+      let result;
+      search.props("fetchSuggestions")(term, (matches: any[]) => {
+        result = matches[0];
+      });
+      expect(result).toMatchObject({
+        sectionId: "abilities.delivery",
+        id: "execution.nativeOrchestration",
+      });
+      search.vm.$emit("select", result);
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          wrapper.get('[data-setting-id="execution.nativeOrchestration"] input')
+            .element
+        )
+      );
+    }
+  } finally {
+    wrapper.unmount();
+  }
 });

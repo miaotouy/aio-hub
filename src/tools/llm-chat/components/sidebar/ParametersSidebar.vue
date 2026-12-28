@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 
+import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import { ref, computed } from "vue";
 import { useChatParameterActions } from "../../composables/ui/useChatParameterActions";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -45,7 +46,7 @@ import type { AgentEditData } from "../../../../shared/agents/types";
 import type { LlmModelInfo } from "@/types/llm-profiles";
 import { Edit, Setting, ChatLineRound, Refresh } from "@element-plus/icons-vue";
 
-const { currentAgentId } = useLlmChatUiState();
+const { currentAgentId, presetMessagesExpanded } = useLlmChatUiState();
 const agentStore = useAgentStore();
 const chatStore = useLlmChatStore();
 const { revision } = useLlmProfiles();
@@ -145,8 +146,6 @@ async function editParameters(value: LlmParameters, previous: LlmParameters) {
       delete parameterDrafts.value[agentId];
   }
 }
-// 折叠状态管理 - 使用 useLlmChatUiState
-const { presetMessagesExpanded } = useLlmChatUiState();
 
 // The preset editor keeps its opened Agent while a message draft is visible.
 const presetMessages = computed(() =>
@@ -191,7 +190,9 @@ const modelEditTarget = ref<{
 } | null>(null);
 
 // 打开编辑弹窗
-const openEditDialog = () => {
+const editLocation = ref<AgentEditorLocation>();
+const openEditDialog = (location?: AgentEditorLocation) => {
+  editLocation.value = location;
   editingAgent.value = currentAgent.value;
   showEditDialog.value = true;
 };
@@ -310,7 +311,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
               size="small"
               :icon="Edit"
               circle
-              @click="openEditDialog"
+              @click="openEditDialog()"
             />
           </el-tooltip>
         </div>
@@ -362,17 +363,15 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
           :icon="ChatLineRound"
           v-model:expanded="presetMessagesExpanded"
         >
-          <div class="preset-messages-compact">
-            <AgentPresetEditor
-              :model-value="presetMessages"
-              :save-preset-messages="savePresetMessages"
-              @editing="presetPinnedAgentId = $event ? currentAgentId : null"
-              :compact="true"
-              :save-preset-message="savePresetMessage"
-              :agent="presetAgent"
-              height="400px"
-            />
-          </div>
+          <AgentPresetEditor
+            :model-value="presetMessages"
+            :save-preset-messages="savePresetMessages"
+            @editing="presetPinnedAgentId = $event ? currentAgentId : null"
+            :compact="true"
+            :save-preset-message="savePresetMessage"
+            :agent="presetAgent"
+            height="fit-content"
+          />
         </ConfigSection>
 
         <!-- 模型参数 - 使用独立组件 -->
@@ -380,6 +379,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
           :key="currentAgent.id"
           :model-value="modelParameters"
           @update:model-value="editParameters"
+          @open-settings="openEditDialog"
           :provider-type="currentProviderType"
           :model-id="currentAgent.modelId"
           :capabilities="currentModel?.capabilities"
@@ -404,6 +404,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
       v-model:visible="showEditDialog"
       mode="edit"
       :agent="editingAgent"
+      :initial-location="editLocation"
       sync-to-chat
       :save-agent="handleSaveEdit"
     />
@@ -425,6 +426,21 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+}
+
+/* 侧栏整面已做背景模糊，内联控件沿用各自的主题底色。 */
+.parameters-sidebar-content
+  :deep(
+    :is(
+      .el-button,
+      .el-input,
+      .el-select,
+      .el-slider__runway,
+      .el-tag,
+      .el-progress-bar__outer
+    )
+  ) {
+  backdrop-filter: none;
 }
 
 .section-header {
@@ -513,7 +529,7 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
 }
 
 .param-group {
-  margin-bottom: 24px;
+  margin-bottom: 12px;
 }
 
 .param-label {
@@ -539,125 +555,5 @@ const handleSaveModelEdit = async (updatedModel: LlmModelInfo) => {
 
 .model-edit-btn {
   flex-shrink: 0;
-}
-
-.override-badge {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 6px;
-  font-size: 10px;
-  font-weight: normal;
-  background-color: var(--primary-color);
-  color: white;
-  border-radius: 3px;
-}
-
-.param-value {
-  font-family: "Consolas", "Monaco", monospace;
-  color: var(--primary-color);
-}
-
-.param-slider {
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  outline: none;
-  -webkit-appearance: none;
-  appearance: none;
-  background: var(--container-bg);
-  border: var(--border-width) solid var(--border-color);
-}
-
-.param-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--primary-color);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.param-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
-}
-
-.param-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--primary-color);
-  cursor: pointer;
-  border: none;
-  transition: all 0.2s;
-}
-
-.param-slider::-moz-range-thumb:hover {
-  transform: scale(1.2);
-}
-
-.param-desc {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--text-color-light);
-  line-height: 1.4;
-}
-
-.param-textarea {
-  width: 100%;
-  padding: 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
-  background-color: var(--container-bg);
-  color: var(--text-color);
-  resize: vertical;
-  font-family: inherit;
-  transition: border-color 0.2s;
-}
-
-.param-textarea:focus {
-  outline: none;
-  border-color: var(--primary-color);
-}
-
-.param-textarea::placeholder {
-  color: var(--text-color-light);
-}
-
-.preset-buttons {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-/* 滚动条样式 */
-.scroll-container::-webkit-scrollbar {
-  width: 6px;
-}
-
-.scroll-container::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.scroll-container::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb-color);
-  border-radius: 3px;
-}
-
-.scroll-container::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover-color);
-}
-
-/* 预设消息紧凑版容器 */
-.preset-messages-compact {
-  margin-top: 8px;
-  border: 1px solid var(--border-color-light);
-  border-radius: 6px;
-  overflow: hidden;
-  background: var(--container-bg);
-  /* 高度由组件自身 height prop 控制，这里只需要容器样式 */
 }
 </style>

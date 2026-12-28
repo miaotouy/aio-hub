@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { FFmpegParams } from "../../../shared/ffmpeg/types";
+import { audioFormats, usesAudioBitrate } from "../../../shared/ffmpeg/audio";
 import { resolveVideoQuality } from "../../../shared/ffmpeg/execution-plan";
 import { hasTrimRange, trimNameTag } from "../../../shared/ffmpeg/trim";
 
@@ -34,15 +35,7 @@ const AUDIO_CODEC_CONTAINER: Record<string, string> = {
   pcm_f32le: "wav",
   alac: "m4a",
   ac3: "ac3",
-  eac3: "ac3",
-};
-
-const AUDIO_ENCODER_CONTAINER: Record<string, string> = {
-  aac: "m4a",
-  libmp3lame: "mp3",
-  flac: "flac",
-  libopus: "ogg",
-  pcm_s16le: "wav",
+  eac3: "eac3",
 };
 
 const CUSTOM_FORMAT_CONTAINER: Record<string, string> = {
@@ -117,7 +110,8 @@ export function buildParamsSuffix(params: FFmpegParams): string {
     tags.push("audio_only");
     if (params.audioEncoder && params.audioEncoder !== "none") {
       tags.push(params.audioEncoder.replace("lib", ""));
-      if (params.audioBitrate) tags.push(params.audioBitrate);
+      if (usesAudioBitrate(params.audioEncoder) && params.audioBitrate)
+        tags.push(params.audioBitrate);
     }
   } else if (params.mode === "video" || params.mode === "convert") {
     if (params.videoEncoder) {
@@ -148,7 +142,8 @@ export function buildParamsSuffix(params: FFmpegParams): string {
       tags.push("muted");
     } else if (params.audioEncoder && params.audioEncoder !== "copy") {
       tags.push(params.audioEncoder.replace("lib", ""));
-      if (params.audioBitrate) tags.push(params.audioBitrate);
+      if (usesAudioBitrate(params.audioEncoder) && params.audioBitrate)
+        tags.push(params.audioBitrate);
     }
   }
 
@@ -163,7 +158,11 @@ export function resolveContainer(
   params: FFmpegParams,
   context: NamingContext
 ): string {
-  const explicit = params.container?.trim();
+  const fastAudioTrim =
+    params.mode === "extract_audio" &&
+    hasTrimRange(params) &&
+    params.trimMode !== "precise";
+  const explicit = fastAudioTrim ? undefined : params.container?.trim();
   if (explicit && explicit.toLowerCase() !== "auto") {
     return explicit.replace(/^\./, "").toLowerCase();
   }
@@ -178,16 +177,16 @@ export function resolveContainer(
   }
 
   if (params.mode === "extract_audio") {
-    if (params.audioEncoder === "copy") {
+    if (params.audioEncoder === "copy" || fastAudioTrim) {
       const codec = context.sourceAudioCodec?.toLowerCase();
       const mapped = codec ? AUDIO_CODEC_CONTAINER[codec] : undefined;
       return mapped || context.sourceContainer || "m4a";
     }
 
-    const mapped = params.audioEncoder
-      ? AUDIO_ENCODER_CONTAINER[params.audioEncoder]
-      : undefined;
-    return mapped || "m4a";
+    return (
+      audioFormats.find((item) => item.encoder === params.audioEncoder)
+        ?.containers[0] ?? "m4a"
+    );
   }
 
   if (

@@ -29,6 +29,7 @@ import { computed, inject, type ComputedRef } from "vue";
 import DOMPurify from "dompurify";
 import { artifactScopeKey } from "../../composables/artifactScope";
 import { processMessageAssetsSync } from "@/tools/agent-manager/utils/agentAssetUtils";
+import { hasAssetReference } from "@/shared/agents/asset-refs";
 import type { ChatAgent } from "@/shared/agents/types";
 import { processHtmlStyles, generateSimpleId } from "../../utils/cssUtils";
 import {
@@ -315,7 +316,7 @@ const sanitizedContent = computed(() => {
 
   // 先解析资产，再统一净化最终 HTML，保留缺失占位并过滤原内容中的危险标签与属性。
   const prepared = prepareResourceHtml(props.content, resources);
-  const content = prepared.includes("agent-asset://")
+  const content = hasAssetReference(prepared)
     ? processMessageAssetsSync(
         prepared,
         currentAgent?.value,

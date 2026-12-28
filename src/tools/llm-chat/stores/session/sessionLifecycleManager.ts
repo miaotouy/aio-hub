@@ -39,12 +39,14 @@ import {
   saveNewSessionDraft,
 } from "../../composables/storage/useNewSessionDraftStorage";
 import { clearRetrievalCache } from "@/tools/recall/services/api";
+import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { createModuleLogger } from "@/utils/logger";
 import type { createSessionHistoryManager } from "./sessionHistoryManager";
 import type { createSessionRuntimeManager } from "./sessionRuntimeManager";
 import { estimateDetailBytes } from "./sessionDetailCache";
 
 const logger = createModuleLogger("llm-chat/session-lifecycle");
+const errors = createModuleErrorHandler("llm-chat/session-lifecycle");
 
 export interface LifecycleState {
   sessionIndexMap: Ref<Map<string, ChatSessionIndex>>;
@@ -755,6 +757,29 @@ export function createSessionLifecycleManager(
     });
   }
 
+  async function patchSidebar(
+    index: ChatSessionIndex,
+    changes: Partial<
+      Pick<ChatSessionIndex, "name" | "isFavorite" | "favoriteFolderId">
+    >
+  ) {
+    const detail = state.sessionDetailMap.value.get(index.id);
+    if (isSessionVolatile(index.id)) {
+      Object.assign(index, changes);
+      if (detail) await saveNewSessionDraft({ index, detail });
+      return;
+    }
+    try {
+      const storage = await getStorage();
+      await storage.patchSessionIndex(index, detail, changes);
+    } catch (error) {
+      errors.handle(error, {
+        userMessage: "会话列表修改保存失败，请稍后重试",
+        showToUser: true,
+      });
+    }
+  }
+
   async function updateSession(
     sessionId: string,
     updates: Partial<ChatSessionIndex & ChatSessionDetail>
@@ -763,6 +788,11 @@ export function createSessionLifecycleManager(
       "update-session",
       { sessionId, updates },
       async () => {
+        if (updates.name !== undefined && Object.keys(updates).length === 1) {
+          const index = state.sessionIndexMap.value.get(sessionId);
+          if (index) await patchSidebar(index, { name: updates.name });
+          return;
+        }
         const sessionManager = getSessionManager();
 
         // 如果更新了智能体绑定，尝试同步切换开场白
@@ -1122,13 +1152,25 @@ export function createSessionLifecycleManager(
       const index = state.sessionIndexMap.value.get(sessionId);
       if (!index) return;
 
-      index.isFavorite = !index.isFavorite;
-      if (!index.isFavorite) {
-        index.favoriteFolderId = null;
-      }
-      index.updatedAt = new Date().toISOString();
-      persistSessions();
+      return patchSidebar(
+        index,
+        index.isFavorite
+          ? { isFavorite: false, favoriteFolderId: null }
+          : { isFavorite: true }
+      );
     });
+  }
+
+  async function persistFolders() {
+    try {
+      const storage = await getStorage();
+      await storage.saveFolders(state.favoriteFolders.value);
+    } catch (error) {
+      errors.handle(error, {
+        userMessage: "收藏夹保存失败，请稍后重试",
+        showToUser: true,
+      });
+    }
   }
 
   async function createFavoriteFolder(
@@ -1138,7 +1180,7 @@ export function createSessionLifecycleManager(
     return managers.executeOrProxy(
       "create-favorite-folder",
       { name, icon },
-      () => {
+      async () => {
         const now = new Date().toISOString();
         const folder: FavoriteFolder = {
           id: createFavoriteFolderId(),
@@ -1149,7 +1191,7 @@ export function createSessionLifecycleManager(
         };
 
         state.favoriteFolders.value = [...state.favoriteFolders.value, folder];
-        persistSessions();
+        await persistFolders();
         return folder.id;
       }
     );
@@ -1162,7 +1204,7 @@ export function createSessionLifecycleManager(
     return managers.executeOrProxy(
       "rename-favorite-folder",
       { folderId, name },
-      () => {
+      async () => {
         const folder = state.favoriteFolders.value.find(
           (item) => item.id === folderId
         );
@@ -1170,7 +1212,7 @@ export function createSessionLifecycleManager(
 
         folder.name = name.trim();
         folder.updatedAt = new Date().toISOString();
-        persistSessions();
+        await persistFolders();
       }
     );
   }
@@ -1179,16 +1221,16 @@ export function createSessionLifecycleManager(
     return managers.executeOrProxy(
       "delete-favorite-folder",
       { folderId },
-      () => {
+      async () => {
         state.favoriteFolders.value = state.favoriteFolders.value.filter(
           (folder) => folder.id !== folderId
         );
         for (const session of state.sessionIndexMap.value.values()) {
           if (session.favoriteFolderId === folderId) {
-            session.favoriteFolderId = null;
+            await patchSidebar(session, { favoriteFolderId: null });
           }
         }
-        persistSessions();
+        await persistFolders();
       }
     );
   }
@@ -1211,10 +1253,10 @@ export function createSessionLifecycleManager(
         const index = state.sessionIndexMap.value.get(sessionId);
         if (!index) return;
 
-        index.isFavorite = true;
-        index.favoriteFolderId = folderId;
-        index.updatedAt = new Date().toISOString();
-        persistSessions();
+        return patchSidebar(index, {
+          isFavorite: true,
+          favoriteFolderId: folderId,
+        });
       }
     );
   }
@@ -1226,7 +1268,7 @@ export function createSessionLifecycleManager(
     return managers.executeOrProxy(
       "batch-move-sessions-to-folder",
       { sessionIds, folderId },
-      () => {
+      async () => {
         if (
           folderId !== null &&
           !state.favoriteFolders.value.some((folder) => folder.id === folderId)
@@ -1234,16 +1276,14 @@ export function createSessionLifecycleManager(
           return;
         }
 
-        const now = new Date().toISOString();
         for (const sessionId of new Set(sessionIds)) {
           const index = state.sessionIndexMap.value.get(sessionId);
-          if (!index) continue;
-          index.isFavorite = true;
-          index.favoriteFolderId = folderId;
-          index.updatedAt = now;
+          if (index)
+            await patchSidebar(index, {
+              isFavorite: true,
+              favoriteFolderId: folderId,
+            });
         }
-
-        persistSessions();
         logger.info("已批量移动会话到收藏夹", {
           count: sessionIds.length,
           folderId,
@@ -1256,7 +1296,7 @@ export function createSessionLifecycleManager(
     return managers.executeOrProxy(
       "reorder-favorite-folders",
       { folderIds },
-      () => {
+      async () => {
         const newFolders: FavoriteFolder[] = [];
         for (const id of folderIds) {
           const folder = state.favoriteFolders.value.find((f) => f.id === id);
@@ -1266,7 +1306,7 @@ export function createSessionLifecycleManager(
           (f) => !folderIds.includes(f.id)
         );
         state.favoriteFolders.value = [...newFolders, ...remaining];
-        persistSessions();
+        await persistFolders();
       }
     );
   }

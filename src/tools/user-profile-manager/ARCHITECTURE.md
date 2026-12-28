@@ -79,7 +79,11 @@ storage 适配器按具体草稿串行保存。确认丢失后先结算原命令
 
 `utils/profileAssetUtils.ts` 解析相对头像名称和历史 `appdata://llm-chat/user-profiles/` 引用。运行期二进制读取复用 `avatarImageCache.ts` 与平台文件接口；上传继续使用共享 `AvatarSelector` 的宿主能力。后台接管档案选择和配置接受，头像选择器完整业务仍沿原资产调用链运行。
 
-用户资产沿用 `llm-chat/materials/profile-{编码后的档案 ID}/`，由 `src/services/imageLibrary.ts` 统一读写。编辑器使用正在编辑的档案 ID，聊天选图使用当前生效档案。图片操作即时落盘，`portraitAsset` 随档案草稿保存，值为该档案图库中的文件名。场景通过 `resolveProfilePortrait(profile)` 取得图片路径和展示地址，未设置或文件缺失时返回 `undefined`。构图和站位由各场景管理。档案中心删除时默认保留图库；用户勾选清理后，先等待档案删除成功，再按确认时列出的图片逐张移至回收站。
+「我的资产」通过 [imageLibrary.ts](../../services/imageLibrary.ts) 调用后台 [ImageLibraries](../../backend/agents/image-libraries.ts)。用户与公共图库沿用 `llm-chat/materials/profile-{编码后的档案 ID}/` 和 `public/`。后台将库短码、分组身份、条目及回收批次保存到同级 `libraries.json`。扫描时复用旧文件，跳过回收批次保留的原件。
+
+图片编辑即时提交。头像、历史裁剪来源 `avatarSources` 和默认立绘 `portraitEntryId` 随档案草稿保存。旧档案按原文件名 `portraitAsset` 查找，换图后保留这个关联。聊天选图使用当前生效档案，场景通过 `resolveProfilePortrait(profile)` 取得原图。
+
+删除档案默认保留图库。勾选清图后，档案删除成功再将确认过的条目记入「最近删除」，可从「全部库」另存到其他图库。
 
 现有前端消费方通过本模块 Store 读取；`llm-chat/stores/userProfileStore.ts` 保留 re-export。
 

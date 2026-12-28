@@ -53,6 +53,8 @@ export function summarizeFileRequest(
   args: Readonly<ToolArguments>
 ): ToolArguments {
   const summary: ToolArguments = {};
+  if (args.previewOnly === true) summary["操作"] = "预检";
+  if (typeof args.ticket === "string") summary["操作"] = "修正草稿";
   if (typeof args.mode === "string" && modeLabels.has(args.mode))
     summary["操作"] = modeLabels.get(args.mode)!;
   for (const [field, label] of [

@@ -49,13 +49,11 @@ watch(
         class="release-notes-panel"
         role="dialog"
         aria-modal="true"
-        aria-label="更新档案"
+        aria-labelledby="release-notes-panel-title"
         tabindex="-1"
       >
         <header class="release-notes-panel__header">
-          <div>
-            <span>更新档案</span>
-          </div>
+          <h2 id="release-notes-panel-title">更新档案</h2>
           <button type="button" aria-label="关闭版本说明" @click="viewer.close">
             <X :size="18" />
           </button>
@@ -82,11 +80,12 @@ watch(
   justify-content: flex-end;
   overflow: hidden;
   background: rgba(var(--backdrop-bg-rgb), 0.24);
-  backdrop-filter: blur(calc(var(--ui-blur) * 0.5));
-  -webkit-backdrop-filter: blur(calc(var(--ui-blur) * 0.5));
+  backdrop-filter: blur(var(--ui-blur));
+  -webkit-backdrop-filter: blur(var(--ui-blur));
 }
 
 .release-notes-panel {
+  --archive-inline-padding: clamp(16px, 3vw, 24px);
   display: flex;
   width: min(860px, calc(100vw - 24px));
   min-width: 0;
@@ -94,7 +93,7 @@ watch(
   flex-direction: column;
   overflow: hidden;
   border-left: var(--border-width) solid var(--border-color);
-  background: color-mix(in srgb, var(--container-bg) 96%, transparent);
+  background-color: var(--floating-card-bg);
   box-shadow: -20px 0 56px rgb(0 0 0 / 18%);
   outline: none;
 }
@@ -102,25 +101,18 @@ watch(
 .release-notes-panel__header {
   display: flex;
   flex: none;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
   border-bottom: 1px solid var(--border-color);
-  padding: 20px clamp(18px, 3vw, 30px);
-  background: color-mix(in srgb, var(--card-bg) 68%, transparent);
+  padding: 10px var(--archive-inline-padding);
 }
 
-.release-notes-panel__header > div {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-.release-notes-panel__header span {
-  color: var(--primary-color);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+.release-notes-panel__header h2 {
+  margin: 0;
+  color: var(--text-color);
+  font-size: 17px;
+  font-weight: 600;
 }
 
 .release-notes-panel__header button {
@@ -148,9 +140,7 @@ watch(
   flex: 1;
   flex-direction: column;
   overflow: hidden;
-  padding: clamp(18px, 3vw, 30px);
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  padding: 16px var(--archive-inline-padding);
 }
 
 @media (max-width: 620px) {
@@ -164,10 +154,6 @@ watch(
   .release-notes-viewer {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-  }
-
-  .release-notes-panel {
-    background: var(--container-bg);
   }
 }
 </style>

@@ -17,7 +17,12 @@ import { invoke } from "@/platform/native/core";
 import { writeClipboardText } from "@/platform/modules/clipboard";
 import { createOpenAiHeaders } from "@/llm-apis/adapters/openai/headers";
 import type { LlmProfile } from "@/types/llm-profiles";
-import { copyGitFileContent, generateCommitMessage } from "./useGitCommitterRunner";
+import {
+  copyGitFileContent,
+  generateCommitMessage,
+  stageFiles,
+  unstageFiles,
+} from "./useGitCommitterRunner";
 import type { CommitFileDiff, GitDiffSide } from "../types";
 import {
   addRepository,
@@ -63,6 +68,36 @@ beforeEach(() => {
     original: "const value = 1;",
     modified: "const value = 2;",
     isBinary: false,
+  });
+});
+
+describe("部分暂存文件的批量操作", () => {
+  it.each([
+    { action: "暂存", run: stageFiles, target: "staged" },
+    { action: "取消暂存", run: unstageFiles, target: "unstaged" },
+  ] as const)("$action 后，等待 Git 刷新期间每个路径只显示一次", async ({ run, target }) => {
+    const repo = "C:/work/demo";
+    const file = (path: string) => ({ path, status: "M", isBinary: false });
+    const status = {
+      branch: "main",
+      headCommitHash: "abc",
+      ahead: 0,
+      behind: 0,
+      staged: [file("a"), file("b")],
+      unstaged: [file("b"), file("c")],
+    };
+    repoStatuses.value[repo] = status;
+    const source = target === "staged" ? "unstaged" : "staged";
+    vi.mocked(invoke).mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+      ...status,
+      [source]: [],
+      [target]: [file("a"), file("b"), file("c")],
+    });
+
+    const pending = run(repo, status[source].map((f) => f.path));
+    const paths = repoStatuses.value[repo][target].map((f) => f.path);
+    await pending;
+    expect(paths.sort()).toEqual(["a", "b", "c"]);
   });
 });
 

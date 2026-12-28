@@ -15,6 +15,7 @@ import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { THINKING_PARAMETER_KEYS } from "@/shared/chat/parameter-config";
 type AgentUpdates = Partial<Omit<ChatAgent, "parameters">>;
 export type ChatParameterAction =
+  | { kind: "appearance"; agentId: string; profileId: string }
   | { kind: "update-agent"; agentId: string; updates: AgentUpdates }
   | {
       kind: "edit-parameters";
@@ -115,6 +116,17 @@ export async function executeChatParameterAction(action: ChatParameterAction) {
           }
           return;
         }
+        case "appearance":
+          return agents.saveAgentDraft(action.agentId, (current) => {
+            const book = current.chatAppearance;
+            if (
+              !book ||
+              book.disabled ||
+              !book.profiles.some((p) => p.id === action.profileId)
+            )
+              throw new Error("该外观已移除或停用，请重新选择");
+            return { chatAppearance: { ...book, activeId: action.profileId } };
+          });
         case "save-agent":
           return agents.saveAgentFromEditor(action.data, action.agentId);
         case "preset":
@@ -177,6 +189,8 @@ export function useChatParameterActions() {
     return receipt.result;
   }
   return {
+    selectAppearance: (agentId: string, profileId: string) =>
+      request({ kind: "appearance", agentId, profileId }),
     editParameters: (
       agentId: string,
       edit: ParameterEdit,

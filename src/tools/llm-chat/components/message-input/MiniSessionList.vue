@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { computed, ref, watch, nextTick } from "vue";
 import { useMeasuredVirtualizer } from "@/composables/useMeasuredVirtualizer";
@@ -150,7 +151,16 @@ watch(
 </script>
 
 <template>
-  <div class="mini-session-list">
+  <div
+    class="mini-session-list"
+    :style="{
+      height: filtersOpen
+        ? 'var(--session-available)'
+        : 'min(var(--session-available), ' +
+          (displaySessions.length ? totalSize + 8 : 58) +
+          'px)',
+    }"
+  >
     <div class="session-body" :class="{ 'filters-open': filtersOpen }">
       <div class="list-container" ref="listRef">
         <div v-if="chatStore.sessions.length === 0" class="empty-state">
@@ -215,84 +225,86 @@ watch(
       "
     />
 
-    <div class="header">
-      <el-tooltip content="新建对话" placement="top" :show-after="500">
-        <el-button
-          :icon="Plus"
+    <InputPanelHeader
+      ><div class="header">
+        <el-tooltip content="新建对话" placement="top" :show-after="500">
+          <el-button
+            :icon="Plus"
+            size="small"
+            circle
+            data-testid="chat-new-session"
+            @click="handleNewSession"
+          />
+        </el-tooltip>
+        <el-input
+          v-model="searchQuery"
+          placeholder="搜索会话..."
+          :prefix-icon="Search"
           size="small"
-          circle
-          data-testid="chat-new-session"
-          @click="handleNewSession"
-        />
-      </el-tooltip>
-      <el-input
-        v-model="searchQuery"
-        placeholder="搜索会话..."
-        :prefix-icon="Search"
-        size="small"
-        clearable
-        class="search-input"
-      >
-        <template #suffix v-if="showLoadingIndicator">
-          <el-icon class="is-loading"><Loading /></el-icon>
-        </template>
-      </el-input>
-      <el-dropdown
-        trigger="click"
-        @command="handleMatchModeChange"
-        placement="top-end"
-      >
-        <div>
-          <el-tooltip
-            :content="`搜索模式: ${matchModeOptions.find((o) => o.value === matchMode)?.desc}`"
-            placement="top"
-            :show-after="400"
+          clearable
+          class="search-input"
+        >
+          <template #suffix v-if="showLoadingIndicator">
+            <el-icon class="is-loading"><Loading /></el-icon>
+          </template>
+        </el-input>
+        <el-dropdown
+          trigger="click"
+          @command="handleMatchModeChange"
+          placement="top-end"
+        >
+          <div>
+            <el-tooltip
+              :content="`搜索模式: ${matchModeOptions.find((o) => o.value === matchMode)?.desc}`"
+              placement="top"
+              :show-after="400"
+            >
+              <el-button
+                size="small"
+                :type="matchMode !== 'exact' ? 'primary' : ''"
+                plain
+                class="match-mode-btn"
+              >
+                {{ currentModeLabel }}
+              </el-button>
+            </el-tooltip>
+          </div>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="opt in matchModeOptions"
+                :key="opt.value"
+                :command="opt.value"
+                :class="{ 'is-active': matchMode === opt.value }"
+              >
+                <span>{{ opt.label }}</span>
+                <span class="mode-desc">{{ opt.desc }}</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button
+          size="small"
+          class="filter-toggle"
+          :icon="filtersOpen ? ArrowLeft : Operation"
+          :aria-expanded="filtersOpen"
+          :type="filtersOpen || hasActiveFilters ? 'primary' : undefined"
+          plain
+          @click="filtersOpen = !filtersOpen"
+        >
+          <template v-if="filtersOpen"
+            ><span class="wide-label">收起筛选</span
+            ><span class="narrow-label">返回列表</span>（{{
+              displaySessions.length
+            }}）</template
           >
-            <el-button
-              size="small"
-              :type="matchMode !== 'exact' ? 'primary' : ''"
-              plain
-              class="match-mode-btn"
-            >
-              {{ currentModeLabel }}
-            </el-button>
-          </el-tooltip>
-        </div>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item
-              v-for="opt in matchModeOptions"
-              :key="opt.value"
-              :command="opt.value"
-              :class="{ 'is-active': matchMode === opt.value }"
-            >
-              <span>{{ opt.label }}</span>
-              <span class="mode-desc">{{ opt.desc }}</span>
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <el-button
-        size="small"
-        class="filter-toggle"
-        :icon="filtersOpen ? ArrowLeft : Operation"
-        :aria-expanded="filtersOpen"
-        :type="filtersOpen || hasActiveFilters ? 'primary' : undefined"
-        plain
-        @click="filtersOpen = !filtersOpen"
-      >
-        <template v-if="filtersOpen"
-          ><span class="wide-label">收起筛选</span
-          ><span class="narrow-label">返回列表</span>（{{
-            displaySessions.length
-          }}）</template
-        >
-        <template v-else
-          ><span class="wide-label">排序与筛选</span
-          ><span class="narrow-label">筛选</span></template
-        >
-      </el-button>
-    </div>
+          <template v-else
+            ><span class="wide-label">排序与筛选</span
+            ><span class="narrow-label">筛选</span></template
+          >
+        </el-button>
+      </div></InputPanelHeader
+    >
   </div>
 </template>
 
@@ -301,7 +313,10 @@ watch(
   container: mini-sessions / inline-size;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  --session-available: max(
+    0px,
+    calc(var(--input-panel-max-height, 360px) - 16px)
+  );
   min-height: 0;
   width: 100%;
 }
@@ -311,8 +326,7 @@ watch(
   flex-shrink: 0;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 0 0;
-  border-top: var(--border-width) solid var(--border-color);
+
   align-items: center;
 }
 
@@ -360,6 +374,8 @@ watch(
     border: none;
     padding: 4px;
   }
+}
+@container input-panel (width < 820px) {
   .wide-label {
     display: none;
   }
@@ -375,11 +391,15 @@ watch(
   padding: 4px;
 }
 
+.list-container :deep(.session-item) {
+  backdrop-filter: none;
+}
+
 .empty-state {
   display: flex;
   justify-content: center;
   align-items: center;
-  height: 100px;
+  height: 50px;
   color: var(--text-color-light);
   font-size: 12px;
 }

@@ -4,9 +4,19 @@
 import type { createBackendToolsClient } from "../../shared/runtime/tool-client";
 export type ToolRequestClient = Pick<
   ReturnType<typeof createBackendToolsClient>,
-  "submitAgent" | "submitUser" | "waitForTask"
->;
-import type { ToolArguments, ToolTaskSnapshot } from "@/shared/runtime/tools";
+  "submitUser" | "waitForTask"
+> & {
+  queuesAfterApproval?: true;
+  submitAgent(
+    command: ToolAgentTaskCommand,
+    after?: Promise<void>
+  ): Promise<ToolTaskSnapshot>;
+};
+import type {
+  ToolAgentTaskCommand,
+  ToolArguments,
+  ToolTaskSnapshot,
+} from "@/shared/runtime/tools";
 import type {
   ToolContext,
   ToolMethodResult,
@@ -23,6 +33,8 @@ import type { ToolCallConfig } from "../../shared/agents/types";
 import { stringifyToolResult } from "../../utils/toolResult";
 
 export interface ExecutorOptions {
+  /** Only native composition needs the unformatted JSON of each child. */
+  captureResult?: boolean;
   config: ToolCallConfig;
   agent?: ToolContext["agent"];
   /** Explicit user action in the tool tester; chat always supplies a saved Agent. */
@@ -98,7 +110,7 @@ function present(
   task: ToolTaskSnapshot,
   request: ParsedToolRequest,
   started: number,
-  caller: ExecutorOptions["caller"]
+  { caller, captureResult }: ExecutorOptions
 ): ToolExecutionResult {
   const output =
     caller !== "user" &&
@@ -116,6 +128,7 @@ function present(
       task.error?.code ?? task.status,
       task.id
     );
+    if (captureResult && task.status !== "failed") result.interrupted = true;
     if (output) result.result += "\n" + output.text;
     result.metadata = {
       ...result.metadata,
@@ -156,6 +169,7 @@ function present(
     toolName: request.toolName,
     status: failed ? "error" : "success",
     result: output?.text ?? stringifyToolResult(value),
+    ...(captureResult ? { structuredResult: value } : {}),
     durationMs: Date.now() - started,
     ...(localMedia?.length ? { localMedia } : {}),
     metadata: {
@@ -171,9 +185,12 @@ async function executeSingle(
   request: ParsedToolRequest,
   options: ExecutorOptions,
   client: ToolRequestClient,
-  index: number
+  index: number,
+  after?: Promise<void>
 ): Promise<ToolExecutionResult> {
   const started = Date.now();
+  let taskId: string | undefined;
+  let queued = false;
   if (request.validation && !request.validation.isValid)
     return failure(
       request,
@@ -198,16 +215,35 @@ async function executeSingle(
       throw Object.assign(new Error("请选择已保存的智能体后调用工具"), {
         code: "AGENT_REQUIRED",
       });
+    let waiting = !!after;
+    after?.then(() => {
+      waiting = false;
+      if (queued && !options.signal?.aborted)
+        options.onStatusChange?.(
+          request.requestId,
+          "executing",
+          undefined,
+          index,
+          { startedAt: Date.now() }
+        );
+    });
     const receipt =
       options.caller === "user"
         ? await client.submitUser(command)
-        : await client.submitAgent({
-            ...command,
-            agent: { id: options.agent!.id },
-          });
+        : await client.submitAgent(
+            {
+              ...command,
+              agent: { id: options.agent!.id },
+            },
+            after
+          );
+    taskId = receipt.id;
     const task = await client.waitForTask(receipt.id, {
       signal: options.signal,
       onProgress: (current) => {
+        queued =
+          waiting &&
+          (current.status === "accepted" || current.status === "running");
         const data = current.progress?.data;
         const dispatch =
           current.toolId === "sub-agent" &&
@@ -228,7 +264,9 @@ async function executeSingle(
             request.requestId,
             current.status === "waitingApproval"
               ? "awaiting_approval"
-              : "executing",
+              : queued
+                ? "pending"
+                : "executing",
             dispatch,
             index,
             { startedAt: started }
@@ -273,7 +311,7 @@ async function executeSingle(
           }
         : {}),
     });
-    const result = present(task, request, started, options.caller);
+    const result = present(task, request, started, options);
     options.onStatusChange?.(
       request.requestId,
       result.status === "success" ? "completed" : "error",
@@ -283,18 +321,22 @@ async function executeSingle(
     );
     return result;
   } catch (error) {
+    queued = false;
     const durationMs = Date.now() - started;
     options.onStatusChange?.(request.requestId, "error", undefined, index, {
       durationMs,
     });
-    return failure(
+    const result = failure(
       request,
       error instanceof Error ? error.message : String(error),
       durationMs,
       error && typeof error === "object" && "code" in error
         ? String(error.code)
-        : undefined
+        : undefined,
+      taskId
     );
+    if (options.captureResult) result.interrupted = true;
+    return result;
   }
 }
 /** Shared submission, approval observation and result presentation for Bun-owned calls. */
@@ -303,14 +345,21 @@ export function createToolRequestExecutor(client: ToolRequestClient) {
     requests: ParsedToolRequest[],
     options: ExecutorOptions
   ): Promise<ToolExecutionResult[]> {
-    // An explicit protocol request ID may be reused in the same message.
-    const execute = (request: ParsedToolRequest, index: number) =>
-      executeSingle(request, options, client, index);
-    if (options.config.parallelExecution)
-      return Promise.all(requests.map(execute));
-    const results: ToolExecutionResult[] = [];
-    for (const [index, request] of requests.entries())
-      results.push(await execute(request, index));
-    return results;
+    // Only the chat owner can queue an accepted request inside the backend.
+    if (!client.queuesAfterApproval || options.caller === "user") {
+      const results = [];
+      for (const [index, request] of requests.entries())
+        results.push(await executeSingle(request, options, client, index));
+      return results;
+    }
+    // Submit together for review. A rejected or invalid middle request can finish
+    // early, so each execution must still wait for all its predecessors.
+    let after: Promise<void> | undefined;
+    const results = requests.map((request, index) => {
+      const task = executeSingle(request, options, client, index, after);
+      after = Promise.allSettled([after, task]).then(() => {});
+      return task;
+    });
+    return Promise.all(results);
   };
 }

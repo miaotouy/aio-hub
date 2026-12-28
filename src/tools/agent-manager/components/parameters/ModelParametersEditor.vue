@@ -41,6 +41,7 @@ import { initLocalParams } from "../../utils/parameterEdits";
 
 import {
   getParameterSettingGroup,
+  sidebarParameterKeys,
   isEditorParameterVisible,
   isSafetySettingsVisible,
   type ModelParameterGroup,
@@ -100,6 +101,10 @@ const emit = defineEmits<{
   (e: "update:modelValue", value: LlmParameters, previous: LlmParameters): void;
   (e: "retry-context-stats"): void;
   (e: "open-tool-settings"): void;
+  (
+    e: "open-settings",
+    location: { sectionId: "model.generation" | "model.context" }
+  ): void;
 }>();
 
 const { getSupportedParameters } = useLlmProfiles();
@@ -181,6 +186,17 @@ const updateParameter = <K extends keyof LlmParameters>(
   value: LlmParameters[K]
 ) => {
   const nextParams = { ...localParams.value, [key]: value };
+  // 侧栏的三态开关一次写入显式选择和启用状态，回到默认时只移除启用标记。
+  if (
+    sidebar &&
+    (key === "thinkingEnabled" || key === "webSearchEnabled") &&
+    !isParameterEnabled(key)
+  ) {
+    nextParams.enabledParameters = [
+      ...(nextParams.enabledParameters ?? []),
+      key,
+    ];
+  }
   const changedOutput =
     key === "maxCompletionTokens"
       ? nextParams.maxCompletionTokens
@@ -255,49 +271,24 @@ const toggleParameterEnabled = (key: keyof LlmParameters, enabled: boolean) => {
 };
 
 // 设置页独立管理展开状态，侧边栏沿用持久化的折叠偏好。
-const expandedState =
-  props.presentation === "sidebar"
-    ? useLlmChatUiState()
-    : {
-        basicParamsExpanded: ref(true),
-        advancedParamsExpanded: ref(true),
-        contextManagementExpanded: ref(true),
-        contextCompressionExpanded: ref(true),
-        cacheOptimizationExpanded: ref(true),
-        postProcessingExpanded: ref(true),
-        safetySettingsExpanded: ref(true),
-        specialFeaturesExpanded: ref(true),
-        customParamsExpanded: ref(true),
-      };
-const {
-  basicParamsExpanded,
-  advancedParamsExpanded,
-  contextManagementExpanded,
-  contextCompressionExpanded,
-  cacheOptimizationExpanded,
-  postProcessingExpanded,
-  safetySettingsExpanded,
-  specialFeaturesExpanded,
-  customParamsExpanded,
-} = expandedState;
-
-// 图片压缩配置的折叠状态（本地，不持久化）
-const imageCompressionExpanded = ref(props.presentation === "settings");
+const sidebar = props.presentation === "sidebar" ? useLlmChatUiState() : null;
 const editorRef = ref<HTMLElement | null>(null);
 const expandedGroups = {
-  basic: basicParamsExpanded,
-  advanced: advancedParamsExpanded,
-  contextManagement: contextManagementExpanded,
-  contextCompression: contextCompressionExpanded,
-  contextPostProcessing: postProcessingExpanded,
-  contextCacheOptimization: cacheOptimizationExpanded,
-  imageCompression: imageCompressionExpanded,
-  safetySettings: safetySettingsExpanded,
-  special: specialFeaturesExpanded,
-  custom: customParamsExpanded,
+  basic: sidebar?.basicParamsExpanded ?? ref(true),
+  advanced: ref(true),
+  contextManagement: sidebar?.contextManagementExpanded ?? ref(true),
+  contextCompression: ref(true),
+  contextPostProcessing: ref(true),
+  contextCacheOptimization: ref(true),
+  imageCompression: ref(true),
+  safetySettings: ref(true),
+  special: ref(true),
+  custom: ref(true),
 };
 const showGroup = (group: ModelParameterGroup) =>
-  !props.groups || props.groups.includes(group);
+  sidebar
+    ? group === "basic" || group === "contextManagement"
+    : !props.groups || props.groups.includes(group);
 const revealSetting = async (settingId: string) => {
   const group = getParameterSettingGroup(settingId);
   if (!group || !showGroup(group)) return settingId;
@@ -324,11 +315,22 @@ const updateImageCompression = (path: string, value: any) => {
 
 // --- 参数配置分组 ---
 
-const basicConfigs = computed(() =>
-  processedConfigs.value.filter(
+const basicConfigs = computed(() => {
+  if (sidebar) {
+    return sidebarParameterKeys(localParams.value, supportedParameters.value)
+      .filter(shouldShowParameter)
+      .filter(
+        (key) =>
+          key !== "thinkingBudget" || isParameterEnabled("thinkingEnabled")
+      )
+      .map((key) =>
+        processedConfigs.value.find((config) => config.key === key)!
+      );
+  }
+  return processedConfigs.value.filter(
     (c) => c.group === "basic" && shouldShowParameter(c.key)
-  )
-);
+  );
+});
 
 const advancedConfigs = computed(() =>
   processedConfigs.value.filter(
@@ -453,12 +455,15 @@ const hasActivePostProcessingRules = computed(() => {
     <ConfigSection
       v-if="showGroup('basic')"
       data-setting-id="parameters.basic"
-      title="基础参数"
+      :title="sidebar ? '生成参数' : '基础参数'"
+      :action-label="sidebar ? '全部参数' : undefined"
+      @action="emit('open-settings', { sectionId: 'model.generation' })"
       :icon="Setting"
-      v-model:expanded="basicParamsExpanded"
+      v-model:expanded="expandedGroups.basic.value"
     >
       <ParameterItem
         v-for="config in basicConfigs"
+        :compact="!!sidebar"
         :key="config.key"
         :config="config"
         :data-setting-id="`parameters.${config.key}`"
@@ -479,7 +484,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.advanced"
       title="高级参数"
       :icon="Tools"
-      v-model:expanded="advancedParamsExpanded"
+      v-model:expanded="expandedGroups.advanced.value"
     >
       <ParameterItem
         v-for="config in advancedConfigs"
@@ -499,8 +504,10 @@ const hasActivePostProcessingRules = computed(() => {
       v-if="showGroup('contextManagement')"
       data-setting-id="parameters.contextManagement"
       title="上下文管理"
+      :action-label="sidebar ? '压缩与处理' : undefined"
+      @action="emit('open-settings', { sectionId: 'model.context' })"
       :icon="Document"
-      v-model:expanded="contextManagementExpanded"
+      v-model:expanded="expandedGroups.contextManagement.value"
     >
       <!-- 当前上下文统计 -->
       <ContextStatsCard
@@ -528,6 +535,7 @@ const hasActivePostProcessingRules = computed(() => {
         <label class="param-label">
           <span>自动裁剪历史</span>
           <el-switch
+            :size="sidebar ? 'small' : 'default'"
             :model-value="localParams.contextManagement?.enabled !== false"
             @update:model-value="
               updateParameter('contextManagement', {
@@ -549,7 +557,12 @@ const hasActivePostProcessingRules = computed(() => {
         class="param-group context-limit-setting"
         data-setting-id="parameters.contextManagement.maxContextTokens"
       >
-        <div class="param-label">上下文上限</div>
+        <div class="param-label">
+          上下文上限
+          <span class="param-value"
+            >{{ inputBudget.toLocaleString() }} Token</span
+          >
+        </div>
         <el-radio-group
           v-model="contextLimitMode"
           aria-label="上下文上限方式"
@@ -583,10 +596,10 @@ const hasActivePostProcessingRules = computed(() => {
             </div>
           </el-option>
         </el-select>
-        <div class="context-limit-effective">
-          当前生效 <strong>{{ inputBudget.toLocaleString() }}</strong> Token
-        </div>
-        <div class="param-desc">
+        <div
+          v-if="!sidebar || contextLimitMode === 'custom' || !modelContextLimit"
+          class="param-desc"
+        >
           <template v-if="modelContextLimit">
             模型设置上限 {{ modelContextLimit.toLocaleString() }} Token。
             <template v-if="contextLimitMode === 'custom'"
@@ -602,7 +615,7 @@ const hasActivePostProcessingRules = computed(() => {
 
       <!-- 截断保留字符数 -->
       <ParameterItem
-        v-if="localParams.contextManagement?.enabled !== false"
+        v-if="!sidebar && localParams.contextManagement?.enabled !== false"
         :config="retainedCharactersConfig"
         data-setting-id="parameters.contextManagement.retainedCharacters"
         :model-value="localParams.contextManagement?.retainedCharacters"
@@ -636,7 +649,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.contextCompression"
       title="上下文压缩"
       :icon="Files"
-      v-model:expanded="contextCompressionExpanded"
+      v-model:expanded="expandedGroups.contextCompression.value"
     >
       <ContextCompressionConfigPanel
         :model-value="localParams.contextCompression || {}"
@@ -653,7 +666,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.contextCacheOptimization"
       title="上下文缓存优化"
       :icon="Connection"
-      v-model:expanded="cacheOptimizationExpanded"
+      v-model:expanded="expandedGroups.contextCacheOptimization.value"
     >
       <div class="param-group">
         <label class="param-label">
@@ -713,7 +726,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.contextPostProcessing"
       title="上下文后处理"
       :icon="Connection"
-      v-model:expanded="postProcessingExpanded"
+      v-model:expanded="expandedGroups.contextPostProcessing.value"
     >
       <PostProcessingPanel
         :model-value="localParams.contextPostProcessing?.rules"
@@ -729,7 +742,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.imageCompression"
       title="图片压缩"
       :icon="Image"
-      v-model:expanded="imageCompressionExpanded"
+      v-model:expanded="expandedGroups.imageCompression.value"
     >
       <div class="param-group">
         <label class="param-label">
@@ -864,7 +877,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.safetySettings"
       title="Gemini 安全设置"
       :icon="Shield"
-      v-model:expanded="safetySettingsExpanded"
+      v-model:expanded="expandedGroups.safetySettings.value"
     >
       <SafetySettingsPanel
         :model-value="localParams.safetySettings"
@@ -878,7 +891,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.special"
       title="特殊功能"
       :icon="MagicStick"
-      v-model:expanded="specialFeaturesExpanded"
+      v-model:expanded="expandedGroups.special.value"
     >
       <ParameterItem
         v-for="config in specialConfigs"
@@ -904,7 +917,7 @@ const hasActivePostProcessingRules = computed(() => {
       data-setting-id="parameters.custom"
       title="自定义参数"
       :icon="CirclePlus"
-      v-model:expanded="customParamsExpanded"
+      v-model:expanded="expandedGroups.custom.value"
     >
       <CustomParamsPanel
         :model-value="localParams.custom"
@@ -922,22 +935,10 @@ const hasActivePostProcessingRules = computed(() => {
   font-size: 12px;
 }
 
-.param-group {
-  padding: 12px;
-  margin-bottom: 20px;
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-}
-
-:deep(.param-group) {
-  padding: 12px;
-  margin-bottom: 16px;
-  border-radius: 8px;
-  background-color: var(--card-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border: 1px solid var(--border-color-light);
-  transition: all 0.3s ease;
+.param-group:not(:first-child) {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: var(--border-width) solid var(--border-color);
 }
 
 .param-label {
@@ -964,12 +965,7 @@ const hasActivePostProcessingRules = computed(() => {
 }
 
 .param-hint {
-  margin-bottom: 16px;
-  padding: 12px;
-  background-color: var(--container-bg);
-  backdrop-filter: blur(var(--ui-blur));
-  border: 1px dashed var(--border-color);
-  border-radius: 6px;
+  margin-top: 12px;
   font-size: 12px;
   color: var(--text-color-light);
   line-height: 1.5;
@@ -991,17 +987,6 @@ const hasActivePostProcessingRules = computed(() => {
   color: var(--text-color-secondary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.context-limit-effective {
-  margin-top: 12px;
-  color: var(--text-color);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.context-limit-effective strong {
-  color: var(--el-color-primary);
 }
 
 .empty-hint {

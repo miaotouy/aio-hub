@@ -42,7 +42,7 @@ onBeforeUnmount(() => stop?.());
 <template>
   <div
     ref="root"
-    class="process-step-shell"
+    class="process-step-shell chat-message-process-step"
     :style="mounted ? undefined : { height: height + 'px' }"
     @pointerdown.capture="engaged = true"
     @keydown.capture="engaged = true"
@@ -58,6 +58,6 @@ onBeforeUnmount(() => stop?.());
   display: flow-root;
 }
 .process-step-shell + .process-step-shell {
-  margin-top: 6px;
+  margin-top: var(--chat-message-process-step-gap, 6px);
 }
 </style>

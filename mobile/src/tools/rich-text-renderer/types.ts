@@ -49,6 +49,7 @@ import type { MediaItem } from "@/components/media/types";
 export interface MobileRichTextContext {
   resolveAsset?: (content: string) => string;
   resolveMediaItem?: (source: string) => MediaItem | null;
+  resolveLibraryImage?: (source: string) => Promise<Blob | null>;
   isStreaming?: boolean;
   disableThinkParsing?: boolean;
   disableVcpParsing?: boolean;

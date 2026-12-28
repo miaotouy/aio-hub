@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import {
   ref,
@@ -25,7 +27,6 @@ import {
   shallowRef,
   defineAsyncComponent,
 } from "vue";
-import { useElementSize } from "@vueuse/core";
 import type { ChatMessageNode } from "../../../shared/chat/types/message";
 import { getBranchExportPath } from "@/shared/chat/export-content";
 import type { Asset } from "@/types/asset-management";
@@ -53,14 +54,16 @@ import FlowTreeGraph from "./conversation-tree-graph/flow/FlowTreeGraph.vue";
 import ChatSearchPanel from "./search/ChatSearchPanel.vue";
 import ShareScreenshotDialog from "./screenshot/ShareScreenshotDialog.vue";
 // 获取智能体和模型信息
+import { useChatContentWidth } from "../composables/ui/useChatAreaLayout";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../stores/llmChatStore";
 import { useMessageInputStore } from "../stores/messageInputStore";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
-import { mergeStyleOptions } from "@/tools/rich-text-renderer/utils/styleUtils";
+import { messageStyle } from "@/tools/llm-chat/utils/messageStyle";
 import { isEqual } from "lodash-es";
 import { initAgentAssetCache } from "../utils/agentAssetUtils";
+import { useTaskReceiptMessages } from "../composables/ui/useTaskReceiptMessages";
 import { provideChatAreaContext } from "../composables/useChatAreaContext";
 
 const QuickActionManagerDialog = defineAsyncComponent(
@@ -111,8 +114,6 @@ const props = withDefaults(defineProps<Props>(), {
 });
 const emit = defineEmits<Emits>();
 
-const chatContentRef = ref<HTMLDivElement>();
-const { width: chatContentWidth } = useElementSize(chatContentRef);
 const chatAreaHeaderRef = ref<InstanceType<typeof ChatAreaHeader>>();
 const messageListRef = ref<InstanceType<typeof MessageList>>();
 const treeGraphRef = ref<InstanceType<typeof FlowTreeGraph>>();
@@ -120,12 +121,15 @@ const treeGraphRef = ref<InstanceType<typeof FlowTreeGraph>>();
 const screenshotDialogVisible = ref(false);
 const screenshotFocusMessageId = ref<string | undefined>(undefined);
 const screenshotMessages = shallowRef<ChatMessageNode[]>([]);
-const handleScreenshot = (messageId: string) => {
+const screenshotSelection = shallowRef<ScreenshotSelection>();
+const handleScreenshot = (messageId: string, picks?: ScreenshotSelection) => {
+  screenshotSelection.value = picks;
   const session = llmChatStore.currentSessionDetail;
   screenshotMessages.value =
-    session && !finalMessages.value.some((message) => message.id === messageId)
+    picks?.messages ??
+    (session && !finalMessages.value.some((message) => message.id === messageId)
       ? getBranchExportPath(session, messageId, true)
-      : finalMessages.value;
+      : finalMessages.value);
   screenshotFocusMessageId.value = messageId;
   screenshotDialogVisible.value = true;
 };
@@ -148,7 +152,7 @@ const { loadSettings, settings } = useChatSettings();
 // ----- 消息事件处理 -----
 // ChatArea 现在是一个纯粹的视图组件，只负责接收 props 和发出 emits
 // 所有分离逻辑都由 DetachedComponentContainer 通过适配器注入
-const finalMessages = toRef(props, "messages");
+const finalMessages = useTaskReceiptMessages(() => props.messages);
 const finalIsSending = toRef(props, "isSending");
 const screenshotDefaultFileName = computed(() => {
   const session = llmChatStore.currentSession;
@@ -177,25 +181,19 @@ const {
   handleSaveAgent,
 } = chatAreaContext;
 
-// 计算用户消息的样式配置
-const userRichTextStyleOptions = computed(() => {
-  const profile = effectiveUserProfile.value;
-  // 如果用户档案设置为自定义样式，则使用档案中的配置（合并全局样式）
-  if (profile && profile.richTextStyleBehavior === "custom") {
-    const globalStyle = settings.value.uiPreferences.markdownStyle;
-    const userStyle = profile.richTextStyleOptions;
-    return mergeStyleOptions(globalStyle, userStyle);
-  }
-  // 否则返回 undefined，MessageList 会自动回退到智能体样式
-  return undefined;
-});
-
-// 计算最终的消息样式配置（合并全局设置和 Agent 设置）
-const finalMessageStyleOptions = computed(() => {
-  const globalStyle = settings.value.uiPreferences.markdownStyle;
-  const agentStyle = currentAgent.value?.richTextStyleOptions;
-  return mergeStyleOptions(globalStyle, agentStyle);
-});
+const finalMessageStyleOptions = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    currentAgent.value?.richTextStyleOptions
+  )
+);
+const userRichTextStyleOptions = computed(() =>
+  messageStyle(
+    settings.value.uiPreferences.markdownStyle,
+    currentAgent.value?.richTextStyleOptions,
+    effectiveUserProfile.value
+  )
+);
 
 const { detachedComponents } = useDetachedManager();
 const searchMessages = computed(() => {
@@ -297,17 +295,7 @@ const handleCompleteInput = (
 ) => emit("complete-input", content, options);
 
 // ----- 内容宽度限制样式 -----
-const contentWidthStyle = computed(() => {
-  if (!settings.value.uiPreferences.enableContentWidthLimit) {
-    return {};
-  }
-  const maxWidth = settings.value.uiPreferences.contentMaxWidth ?? 800;
-  return {
-    width: "100%",
-    maxWidth: `${maxWidth}px`,
-    alignSelf: "center",
-  };
-});
+const contentWidthStyle = useChatContentWidth();
 
 // ----- MessageNavigator 相关 -----
 // 获取滚动容器引用
@@ -317,11 +305,11 @@ const scrollElement = computed(() => {
 
 // 追踪是否有新消息
 const hasNewMessages = ref(false);
-const previousMessageCount = ref(props.messages?.length ?? 0);
+const previousMessageCount = ref(finalMessages.value.length);
 
 // 监听消息变化以更新新消息标记
 watch(
-  () => props.messages?.length ?? 0,
+  () => finalMessages.value.length,
   (newCount) => {
     if (newCount > previousMessageCount.value) {
       // 检查是否在底部附近
@@ -474,7 +462,9 @@ defineExpose({
 <template>
   <div
     v-if="isReady"
-    class="chat-area-container"
+    class="chat-area-container chat-area"
+    :data-view="viewMode"
+    :data-detached="props.isDetached"
     tabindex="0"
     @keydown="handleKeyDown"
     @scroll="handleContainerScroll"
@@ -482,20 +472,17 @@ defineExpose({
     <!-- 主内容区 -->
     <div class="main-content">
       <!-- 对话内容区 -->
-      <div
-        ref="chatContentRef"
-        class="chat-content"
-        :class="{ 'has-child-session': fullChild }"
-      >
+      <div class="chat-content" :class="{ 'has-child-session': fullChild }">
+        <AppearanceSlot name="area.background" />
+        <AppearanceSlot name="area.foreground" />
         <ChatAreaHeader
           ref="chatAreaHeaderRef"
-          :container-width="chatContentWidth"
           :is-detached="props.isDetached"
           @drag-start="emit('drag-start', $event)"
           @detach="emit('detach')"
         />
 
-        <div v-if="fullChild" class="child-session-banner">
+        <div v-if="fullChild" class="child-session-banner chat-child-banner">
           <el-button
             v-if="parentSession"
             text
@@ -525,7 +512,9 @@ defineExpose({
           embedded
           @choose="ensureChatEntryReady({ promptForModel: true })"
         />
-        <div v-else class="message-list-wrapper">
+        <div v-else class="message-list-wrapper chat-transcript">
+          <AppearanceSlot name="transcript.background" />
+          <AppearanceSlot name="transcript.foreground" />
           <!-- 根据 viewMode 动态渲染不同的视图 -->
           <template v-if="viewMode === 'linear'">
             <!-- 消息列表 -->
@@ -588,6 +577,7 @@ defineExpose({
         <MessageInput
           v-if="isInputVisible && !fullChild"
           class="chat-message-input"
+          :reading-history="messageListRef?.isAtBottom === false"
           :disabled="finalDisabled"
           @send="handleSendMessage"
           @abort="emit('abort', $event)"
@@ -648,6 +638,7 @@ defineExpose({
       :session-index="llmChatStore.currentSession"
       :session-detail="llmChatStore.currentSessionDetail"
       :initial-focus-message-id="screenshotFocusMessageId"
+      :initial-selection="screenshotSelection"
       :llm-think-rules="stableLlmThinkRules"
       :rich-text-style-options="stableMessageStyleOptions"
       :user-rich-text-style-options="stableUserRichTextStyleOptions"
@@ -660,6 +651,7 @@ defineExpose({
   </div>
 </template>
 
+<style scoped src="./chatAreaLayout.css"></style>
 <style scoped>
 .has-child-session {
   --chat-message-top-space: 24px;
@@ -668,7 +660,7 @@ defineExpose({
 .has-child-session :deep(.chat-header) {
   position: relative;
   flex: none;
-  margin-inline: -12px;
+  margin-inline: calc(-1 * var(--chat-gutter, 12px));
 }
 .has-child-session .message-list-wrapper::before {
   height: 22px;
@@ -721,49 +713,6 @@ defineExpose({
 
 .main-content {
   overflow: hidden;
-}
-
-/* 消息列表容器 - 弹性增长，占据所有剩余空间 */
-.message-list-wrapper {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0%; /* 强制 flex-basis 为 0 */
-  min-height: 0;
-  height: 0; /* 确保在 flex 布局中高度被严格限制 */
-  overflow: hidden; /* 防止内容溢出 */
-  /* 布局隔离：防止内部滚动传播到上层容器 */
-  overscroll-behavior: contain;
-  contain: size layout style;
-}
-
-/* 使用伪元素叠加层实现顶部渐隐，避免 mask 与 backdrop-filter 冲突 */
-.message-list-wrapper::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 60px; /* 渐变的高度 */
-  /* 关键：从 var(--card-bg) 开始渐变，它本身就包含了UI透明度 */
-  background: linear-gradient(to bottom, var(--card-bg) 20%, transparent 100%);
-  pointer-events: none; /* 允许鼠标事件穿透 */
-  z-index: 2; /* 确保在消息列表内容之上 */
-}
-
-.chat-content {
-  flex-direction: column;
-  padding: 0 12px 12px; /* 左右和底部保留边距 */
-  /* overflow: hidden; */ /* 解除限制，让 MessageList 可以滚动 */
-}
-
-/* MessageInput 两侧边距，增强层次感 */
-.chat-message-input {
-  margin-left: 8px;
-  margin-right: 8px;
-  padding-left: 8px;
-  padding-right: 8px;
-  flex-shrink: 0; /* 关键：防止输入框被压缩 */
 }
 
 .conversation-tree-graph-box {

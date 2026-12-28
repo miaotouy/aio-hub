@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { flushPromises, mount } from "@vue/test-utils";
+import { writeClipboardText } from "@/platform/modules/clipboard";
 import { invoke } from "@/platform/native/core";
 import { defineComponent, h, KeepAlive, nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,8 +24,14 @@ import {
   setRepoStatus,
 } from "../composables/useGitCommitterState";
 import { createTag, loadRepoOverview } from "../composables/useGitOverview";
+import { provideGitContextMenu } from "../composables/useGitContextMenu";
 import type { GitCommitSummary, GitTagItem } from "../types";
+import GitContextMenu from "./GitContextMenu.vue";
 import RightSidebar from "./RightSidebar.vue";
+
+vi.mock("@/platform/modules/clipboard", () => ({
+  writeClipboardText: vi.fn(),
+}));
 
 vi.mock("../composables/useGitCommitterRunner", () => ({
   openCommitChangesTab: vi.fn(),
@@ -73,6 +80,44 @@ describe("RightSidebar", () => {
     currentRepoPath.value = "";
     repoStatuses.value = {};
     await loadRepoOverview("");
+  });
+
+  it("copies the full commit message from the history context menu", async () => {
+    const commit = {
+      ...makeCommit("local-tip"),
+      message: "feat: 添加示例",
+      full_message: "feat: 添加示例\n\n第一段正文\n\n第二段正文",
+    };
+    invokeMock.mockImplementation(async (command) =>
+      command === "git_get_incremental_commits" ? [commit] : []
+    );
+    const Host = defineComponent({
+      setup() {
+        const menu = provideGitContextMenu();
+        return () => [
+          h(RightSidebar),
+          h(GitContextMenu, {
+            state: menu.state,
+            onSelect: (id) => menu.state.value.context.dispatch?.(id),
+            onHide: menu.hide,
+          }),
+        ];
+      },
+    });
+    const wrapper = mount(Host, {
+      global: { stubs: { ...stubs, Teleport: true } },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get(".commit-node").trigger("contextmenu");
+      const copyAction = wrapper
+        .findAll(".git-context-menu__item")
+        .find((item) => item.text() === "复制提交信息");
+      await copyAction!.trigger("click");
+      expect(writeClipboardText).toHaveBeenCalledWith(commit.full_message);
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it("moves the upstream marker on status refresh without reloading history", async () => {

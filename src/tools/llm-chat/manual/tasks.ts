@@ -16,7 +16,7 @@ export const toolCalling = group(
     action(
       "tools.configure",
       "开启 AIO 工具和所需方法",
-      "在输入框工具栏点扳手「工具调用设置」，未固定时从「更多工具」进入。开启「AIO 工具」，搜索工具名或方法名，展开工具后用电源按钮启用需要的方法。",
+      "在输入框工具栏点扳手「工具调用设置」，未固定时从「更多工具」进入。搜索工具名或方法名，展开后选择按需或常驻，桥接方法使用电源按钮。预配后再打开工具及总开关。",
       "为当前智能体提供选定的方法。工具本身和目标方法都需要启用，依赖技能、模型或其他绑定的方法还需完成对应配置。",
       {
         condition: "先选择要配置的智能体。",
@@ -25,13 +25,26 @@ export const toolCalling = group(
       }
     ),
     action(
+      "tools.orchestration",
+      "打开 JS 编排",
+      "在扳手面板标题栏打开「JS 编排」。在齿轮菜单选「投递与编排」查看角色投递方式和编排是否可用，也可搜索「JS 编排」或「QuickJS」定位。",
+      "使用原生投递且已加载支持编排的 AIO 方法时，模型可以用 JavaScript 串联这些方法。",
+      {
+        persistence: "扳手面板开关直接保存到当前智能体。",
+        sources: [
+          `${input}/MiniToolCallingSettings.vue`,
+          "src/tools/agent-manager/components/agent-editor/sections/DeliverySection.vue",
+        ],
+      }
+    ),
+    action(
       "tools.approval-settings",
-      "配置自动批准或逐次审批",
-      "在同一面板使用「自动批准」和工具或方法旁的闪电按钮。需要调整 AI 审批、迭代或超时时，点底部「高级设置」，在智能体编辑器进入「能力与执行 → 执行与权限」。",
-      "开启自动批准时，命中已允许规则的调用可直接执行，其他调用进入审批。关闭时，普通工具调用进入审批。若角色已开启「全部通过」，该角色会跳过 AI 和人工审核，进程拒绝规则也会被跳过。",
+      "设置工具审批模式",
+      "在标题栏选择手动、规则自动或不审批。点击工具或方法旁的闪电可预设放行规则。齿轮菜单中的「工具详情」打开方法和权限设置，「审批与限制」打开 AI 审批、迭代、超时和请求间隔设置。",
+      "手动模式逐次确认，规则自动使用放行规则与角色的 AI 审批配置，不审批会跳过人工与 AI 确认。三档均保留底层拒绝规则。",
       {
         persistence:
-          "快捷面板改动自动保存。编辑器内的角色设置点击「保存修改」，公共审批模型在其独立弹窗保存。",
+          "快捷面板改动自动保存。编辑已有角色时关闭编辑器保存，公共审批模型在独立弹窗保存。",
         sources: [
           `${input}/MiniToolCallingSettings.vue`,
           "src/tools/agent-manager/components/agent-editor/sections/ExecutionSection.vue",

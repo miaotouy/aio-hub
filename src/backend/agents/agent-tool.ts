@@ -4,7 +4,11 @@ import { sheetRequest, type SheetRequest } from "../../shared/sticker-sheet";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { lookup } from "mime-types";
-import type { ChatAgent, AgentAsset } from "../../shared/agents/types";
+import {
+  createNewAgentToolConfig,
+  type ChatAgent,
+  type AgentAsset,
+} from "../../shared/agents/types";
 import { textMessageParts } from "../../shared/chat/content";
 import { buildAgentAssetRef } from "../../shared/agents/asset-refs";
 import {
@@ -76,8 +80,6 @@ function merge(base: ToolArguments, patch: ToolArguments): ToolArguments {
 function config(value: JsonValue | undefined): ToolArguments {
   const result = value ?? {};
   assertArguments(result);
-  if ("assetCollection" in result)
-    invalid("请由用户在角色设置中配置自主收藏权限");
   if ("assetLibraries" in result)
     invalid("请由用户在角色设置中授权读取其他角色的素材库");
   if (
@@ -270,6 +272,10 @@ export function createAgentManagementTool(ports: Ports): ToolService {
     ...(query ? { kind: "query" as const } : { completionBound: true }),
     metadata: {
       name,
+      nativeDirectory: {
+        group: "agent-manager",
+        keywords: ["智能体", "角色卡", "人设", "制作角色"],
+      },
       displayName,
       description,
       parameters,
@@ -417,6 +423,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             {
               id: `agent-${randomUUID()}`,
               name: text(args.name, "name"),
+              toolCallConfig: createNewAgentToolConfig(),
               createdAt: new Date().toISOString(),
               profileId: caller?.profileId ?? "",
               modelId: caller?.modelId ?? "",

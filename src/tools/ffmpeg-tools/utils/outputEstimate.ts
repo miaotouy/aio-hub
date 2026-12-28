@@ -27,22 +27,22 @@ export function estimateFromBitrate(
   const duration = plan.totalDuration;
   if (!duration || duration <= 0) return undefined;
   const args = plan.outputArgs;
+  const audioOnly =
+    args.includes("-vn") || argValue(args, "-disposition:v") === "attached_pic";
   const copyAll =
     argValue(args, "-c") === "copy" ||
     (argValue(args, "-c:v") === "copy" &&
       (!source.hasAudio || argValue(args, "-c:a") === "copy"));
   if (
     copyAll &&
-    !args.includes("-vn") &&
+    !audioOnly &&
     !args.includes("-an") &&
     source.size &&
     source.duration
   ) {
     return (source.size * duration) / source.duration;
   }
-  const videoRate = args.includes("-vn")
-    ? 0
-    : parseBitrate(argValue(args, "-b:v"));
+  const videoRate = audioOnly ? 0 : parseBitrate(argValue(args, "-b:v"));
   const audioRate =
     !source.hasAudio || args.includes("-an")
       ? 0

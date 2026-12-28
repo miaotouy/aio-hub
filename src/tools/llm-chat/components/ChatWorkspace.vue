@@ -1,6 +1,8 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy) -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
+import { useChatAppearance } from "@/appearance/useChatAppearance";
 import { ref, computed, provide, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
@@ -10,6 +12,7 @@ import { useWindowResize } from "@/composables/useWindowResize";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
+import { canSplitPane, paneWidthLimit } from "../types/workspace";
 import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
 import ChatArea from "./ChatArea.vue";
 import ChatSidePane from "./workspace/ChatSidePane.vue";
@@ -17,18 +20,19 @@ defineOptions({ inheritAttrs: false });
 const props = withDefaults(defineProps<{ isDetached?: boolean }>(), {
   isDetached: false,
 });
+const appearance = props.isDetached ? useChatAppearance(true) : undefined;
 const logger = createModuleLogger("ChatWorkspace");
 const errorHandler = createModuleErrorHandler("ChatWorkspace");
 const { settings } = useChatSettings();
 const workspace = useChatWorkspace();
 const containerRef = ref<HTMLElement>();
+const paneRef = ref<InstanceType<typeof ChatSidePane>>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
 defineExpose({
   scrollToMessage: (id: string) => chatAreaRef.value?.scrollToMessage(id),
 });
 const { width, height } = useElementSize(containerRef);
-const minChatWidth = 380;
-const canSplit = computed(() => width.value >= 840);
+const canSplit = computed(() => canSplitPane(width.value));
 const overlayOpen = ref(workspace.workspaceUi.value.revealRequest > 0);
 watch(canSplit, () => {
   overlayOpen.value = false;
@@ -44,9 +48,7 @@ const paneVisible = computed(
     workspace.workspaceUi.value.expanded &&
     (canSplit.value || overlayOpen.value)
 );
-const maxPaneWidth = computed(() =>
-  canSplit.value ? width.value - minChatWidth : Math.max(0, width.value - 24)
-);
+const maxPaneWidth = computed(() => paneWidthLimit(width.value));
 const paneWidth = computed(() =>
   Math.min(workspace.workspaceUi.value.preferredWidth, maxPaneWidth.value)
 );
@@ -55,7 +57,9 @@ function revealPane() {
 }
 provide(CHAT_WORKSPACE_CONTEXT, {
   paneWidth,
-  paneBodyHeight: computed(() => Math.max(0, height.value - 44)),
+  paneBodyHeight: computed(
+    () => paneRef.value?.bodyHeight || Math.max(0, height.value - 44)
+  ),
   paneVisible,
   revealPane,
   beforeReattach: workspace.flush,
@@ -66,7 +70,7 @@ const { createResizeHandler } = useWindowResize();
 const handleResizeStart = createResizeHandler("SouthEast");
 
 const handleDragStart = (e: MouseEvent) => {
-  if (props.isDetached) return;
+  if (props.isDetached || e.button !== 0) return;
 
   const headerRef = chatAreaRef.value?.headerRef?.headerRef;
   if (headerRef) {
@@ -77,11 +81,8 @@ const handleDragStart = (e: MouseEvent) => {
       config.width = rect.width;
       config.height = rect.height;
 
-      // 重新计算手柄偏移量，使其相对于整体容器
-      const headerEl = headerRef.$el as HTMLElement;
-      const headerRect = headerEl.getBoundingClientRect();
-      config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-      config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+      config.handleOffsetX = e.clientX - rect.left;
+      config.handleOffsetY = e.clientY - rect.top;
     }
 
     // 应用开发者设置：强制允许原生缩放
@@ -147,11 +148,14 @@ const handleDetach = async () => {
   <div
     ref="containerRef"
     class="chat-workspace"
+    v-bind="appearance ?? {}"
+    :data-detached="isDetached"
+    :data-pane="paneVisible ? (canSplit ? 'split' : 'overlay') : 'closed'"
     :class="{ 'detached-mode': isDetached }"
   >
-    <div
+    <ChatWallpaper
       v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
-      class="detached-wallpaper"
+      host="workspace"
     />
     <ChatArea
       ref="chatAreaRef"
@@ -163,10 +167,11 @@ const handleDetach = async () => {
     />
     <div
       v-if="paneVisible && !canSplit"
-      class="pane-scrim"
+      class="pane-scrim chat-pane-scrim"
       @click="workspace.setExpanded(false)"
     />
     <ChatSidePane
+      ref="paneRef"
       :visible="paneVisible"
       :overlay="!canSplit"
       :width="paneWidth"
@@ -191,7 +196,10 @@ const handleDetach = async () => {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: var(--border-width) solid var(--border-color);
+  border: var(
+    --chat-workspace-border,
+    var(--border-width) solid var(--border-color)
+  );
 }
 .workspace-chat {
   flex: 1;
@@ -215,23 +223,6 @@ const handleDetach = async () => {
     0 4px 16px rgba(0, 0, 0, 0.15);
   /* 分离模式下使用专用的底层背景，提供遮罩能力 */
   background-color: var(--detached-base-bg, var(--container-bg));
-}
-
-/* 分离模式壁纸层 */
-.detached-wallpaper {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 0;
-  background-image: var(--wallpaper-url);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  opacity: var(--wallpaper-opacity);
-  pointer-events: none;
-  border-radius: inherit; /* 继承容器圆角 */
 }
 
 /* 右下角调整大小手柄 - 仅在分离模式下显示 */

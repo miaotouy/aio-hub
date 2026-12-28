@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { nativeToolSupport } from "../../../shared/chat/native-tool-adapter";
 import { resolveChannelCandidates } from "@aiohub/llm-core";
 import type { ToolCallConfig } from "../../../shared/agents/types";
 import type { ContextCompressionConfig } from "../../../shared/chat/llm";
@@ -193,30 +194,15 @@ export function resolveChatToolPlan({
     );
   if (mode === "text") return textPlan();
 
-  const adapterId = resolveNativeToolAdapter(profile, modelId);
-  const model = profile.models.find((entry) => entry.id === modelId);
+  const support = nativeToolSupport(profile, modelId, isVcpTextChannel);
   const unavailable = (warning: string) => {
     if (mode === "native") return blocked(warning);
     const result = textPlan();
     if (!result.delivery.conflict) result.delivery.warning = warning;
     return result;
   };
-  if (
-    isVcpTextChannel &&
-    adapterId !== "openai-chat-completions" &&
-    adapterId !== "openai-responses"
-  )
-    return unavailable(
-      "经 VCP 使用 AIO 原生工具需要物理渠道，并为模型选择 Chat Completions 或 Responses 协议。"
-    );
-  if (!adapterId)
-    return unavailable(
-      "当前渠道缺少原生工具续轮支持。请使用支持的物理渠道，或改用 VCP 文本。"
-    );
-  if (model?.capabilities?.toolUse !== true)
-    return unavailable(
-      "当前模型未启用工具调用能力。请检查模型能力设置，或改用 VCP 文本。"
-    );
+  if ("warning" in support) return unavailable(support.warning);
+  const { adapterId } = support;
 
   const compaction = compression?.enabled === true;
   const methods = definitions ?? discover();

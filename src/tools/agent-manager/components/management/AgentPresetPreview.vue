@@ -4,6 +4,7 @@
 import { computed } from "vue";
 import type { AgentBaseConfig } from "@/shared/agents/types";
 import { CONTEXT_ANCHORS } from "@/shared/chat/anchors";
+import { buildEffectiveParameters } from "@/shared/chat/parameter-config";
 import { instructionSide } from "../../services/presetDifferences";
 
 const props = defineProps<{ config: AgentBaseConfig; section: string }>();
@@ -18,6 +19,31 @@ const sourceName = (id?: string) =>
 const tools = computed(() => props.config.toolCallConfig);
 const enabledTools = computed(
   () => Object.values(tools.value?.toolToggles ?? {}).filter(Boolean).length
+);
+const approval = computed(() => {
+  const config = tools.value;
+  if (config?.approveAll) return "不审批";
+  return config?.mode === "manual" ? "手动" : "规则自动";
+});
+const enabledPresets = computed(() => {
+  const { presetGroups, presetMessages } = props.config;
+  const disabled = new Set(
+    presetGroups?.filter((g) => g.enabled === false).map((g) => g.id)
+  );
+  return (
+    presetMessages?.filter(
+      (m) => m.isEnabled !== false && !(m.groupId && disabled.has(m.groupId))
+    ).length ?? 0
+  );
+});
+const regexPresets = computed(() => {
+  const presets = props.config.regexConfig?.presets;
+  return Array.isArray(presets)
+    ? presets.filter((p) => p?.enabled).map((p) => p.name)
+    : [];
+});
+const parameters = computed(() =>
+  buildEffectiveParameters(props.config.parameters ?? {})
 );
 const messages = computed(() =>
   props.config.presetMessages?.map((m, i) =>
@@ -53,12 +79,19 @@ const messages = computed(() =>
       <p v-if="!config.greetings?.length" class="caption">暂无独立开局</p>
     </template>
     <template v-else>
-      <p>{{ config.description }}</p>
+      <p v-if="section === '概览'">{{ config.description }}</p>
       <dl>
         <dt>预设消息</dt>
-        <dd>{{ config.presetMessages?.length ?? 0 }} 条</dd>
+        <dd>
+          启用 {{ enabledPresets }} /
+          {{ config.presetMessages?.length ?? 0 }} 条
+        </dd>
         <dt>独立开局</dt>
         <dd>{{ config.greetings?.length ?? 0 }} 条</dd>
+        <template v-if="regexPresets.length">
+          <dt>启用的正则预设</dt>
+          <dd>{{ regexPresets.join("、") }}</dd>
+        </template>
         <dt>工具调用</dt>
         <dd>
           {{
@@ -71,22 +104,20 @@ const messages = computed(() =>
         </dd>
         <template v-if="tools?.enabled">
           <dt>审批</dt>
-          <dd>
-            {{
-              tools.approveAll
-                ? "全部自动批准"
-                : tools.mode === "manual"
-                  ? "手动批准"
-                  : "按工具和方法设置"
-            }}
-          </dd>
+          <dd>{{ approval }}</dd>
         </template>
         <dt>最大输出</dt>
-        <dd>{{ config.parameters?.maxTokens ?? "默认" }}</dd>
+        <dd>
+          {{ parameters.maxCompletionTokens ?? parameters.maxTokens ?? "默认" }}
+        </dd>
         <dt>温度</dt>
-        <dd>{{ config.parameters?.temperature ?? "默认" }}</dd>
+        <dd>{{ parameters.temperature ?? "默认" }}</dd>
         <dt>Top P</dt>
-        <dd>{{ config.parameters?.topP ?? "默认" }}</dd>
+        <dd>{{ parameters.topP ?? "默认" }}</dd>
+        <template v-if="parameters.reasoningEffort">
+          <dt>推理等级</dt>
+          <dd>{{ parameters.reasoningEffort }}</dd>
+        </template>
       </dl>
     </template>
   </section>

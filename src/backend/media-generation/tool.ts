@@ -1,9 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import {
-  imageParamError,
-  resolveModelExecution,
-} from "@aiohub/llm-core";
+import { imageParamError, resolveModelExecution } from "@aiohub/llm-core";
 import { imageParamProtocol } from "../../llm-apis/adapters/openai/image-params";
 import {
   DEFAULT_MEDIA_TIMEOUT,
@@ -11,7 +8,7 @@ import {
 } from "../../llm-apis/types";
 import type { BeforeModelRequest } from "../../llm-apis/execution/modelRequestCheck";
 import type { LlmProfile, LlmModelInfo } from "../../types/llm-profiles";
-import { AGENT_ASSET_PROTOCOL } from "../../shared/agents/asset-refs";
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import {
   imageBackgroundRule,
   imageTransparency,
@@ -19,6 +16,7 @@ import {
 import type { createImageInfoReader } from "../agents/image-inspection";
 import type { ImageInfo } from "../../background-runtime/context/image-inspection";
 import type { AgentImageReader } from "../agents/image-access";
+import type { workspaceImageReader } from "../agents/workspace-image";
 import {
   imageReferenceCapabilities,
   maxReferenceImages,
@@ -29,6 +27,8 @@ import type { LocalMediaReference } from "../../types/local-media";
 import {
   MEDIA_AGENT_KINDS,
   MEDIA_GENERATE,
+  MEDIA_CANCEL,
+  MEDIA_TASK_STATUS,
   MEDIA_AGENT_IMAGE_RETURN_SETTING,
   MEDIA_AGENT_MODELS,
   MEDIA_AGENT_TOOL_ID,
@@ -42,7 +42,7 @@ import type {
   ToolParameter,
 } from "../../shared/runtime/tools";
 import type { ChannelTaskChatOptions } from "../../background-runtime/channel-task-protocol";
-import type { MediaFileExports } from "./file-export";
+import type { MediaFileExports, PreparedMediaExport } from "./file-export";
 import { useMediaGenParamRules } from "../../tools/media-generator/composables/useMediaGenParamRules";
 import {
   ToolRuntimeError,
@@ -53,6 +53,7 @@ import {
 
 export interface MediaAgentPorts {
   agentImages?: AgentImageReader;
+  readWorkspaceImage?: ReturnType<typeof workspaceImageReader>;
   imageInfo?: ReturnType<typeof createImageInfoReader>;
   exports?: Pick<MediaFileExports, "prepare">;
   settings(): Promise<Readonly<ToolArguments>>;
@@ -67,6 +68,7 @@ export interface MediaAgentPorts {
     taskId: string | undefined,
     context: ToolCallContext
   ): Promise<JsonValue>;
+  cancelTask(taskId: string, context: ToolCallContext): Promise<JsonValue>;
   readReferenceImage(
     id: string,
     signal: AbortSignal
@@ -102,7 +104,8 @@ function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
   if (
     typeof id !== "string" ||
     !id.trim() ||
-    id.startsWith(AGENT_ASSET_PROTOCOL) ||
+    isAssetReference(id) ||
+    id.startsWith("workspace:") ||
     id.startsWith("agent-asset-entry://")
   )
     throw new ToolRuntimeError(
@@ -114,7 +117,7 @@ function chatImage(id: JsonValue, position: string, context: ToolCallContext) {
   } catch (error) {
     throw referenceError(position, error);
   }
-  return { id, position, agent: false };
+  return { id, position };
 }
 
 function validateReferences(
@@ -184,10 +187,9 @@ async function prepareReferenceImages(
     if (!mixed) return chatImage(item, position, context);
     if (
       typeof item === "string" &&
-      item.startsWith(AGENT_ASSET_PROTOCOL) &&
-      item.length > AGENT_ASSET_PROTOCOL.length
+      (item.startsWith("workspace:") || isAssetReference(item))
     )
-      return { id: item, position, agent: true };
+      return { id: item, position };
     if (
       item &&
       typeof item === "object" &&
@@ -198,19 +200,41 @@ async function prepareReferenceImages(
       return chatImage(item.asset_id, position, context);
     throw new ToolRuntimeError(
       "INVALID_ARGUMENTS",
-      `${position}：请使用角色素材地址或 {"asset_id":"聊天图片ID"}`
+      `${position}：请使用 workspace:相对路径、角色素材地址或 {"asset_id":"聊天图片ID"}`
     );
   });
   const mask =
-    maskId === undefined ? undefined : chatImage(maskId, maskIdField, context);
+    maskId === undefined
+      ? undefined
+      : maskId.startsWith("workspace:")
+        ? { id: maskId, position: maskIdField }
+        : chatImage(maskId, maskIdField, context);
   const prepared = new Map<string, ReferenceImage>();
-  async function read({ id, position, agent }: (typeof sources)[number]) {
+  async function read({ id, position }: (typeof sources)[number]) {
     context.signal.throwIfAborted();
     const cached = prepared.get(id);
     if (cached) return cached;
     let image: ReferenceImage | null;
     try {
-      if (agent) {
+      if (id.startsWith("workspace:")) {
+        if (!ports.readWorkspaceImage)
+          throw new ToolRuntimeError(
+            "REFERENCE_IMAGE_UNAVAILABLE",
+            "当前环境无法读取工作区图片"
+          );
+        const { bytes, mimeType, ext } = await ports.readWorkspaceImage(
+          id,
+          context
+        );
+        // Workspace files are transient inputs, with no reusable asset ID.
+        image = {
+          type: "image",
+          name: `reference.${ext}`,
+          mimeType,
+          size: bytes.length,
+          b64: `data:${mimeType};base64,${bytes.toString("base64")}`,
+        };
+      } else if (isAssetReference(id)) {
         if (!ports.agentImages)
           throw new ToolRuntimeError(
             "REFERENCE_IMAGE_UNAVAILABLE",
@@ -337,6 +361,13 @@ const selectionFields: ToolParameter[] = [
 const generationFields: ToolParameter[] = [
   ...selectionFields,
   {
+    name: "async",
+    type: "boolean",
+    required: false,
+    description:
+      "默认等待成品。仅本地角色聊天可填 true 先取 task_id，稍后在原会话用 get_task_status 取回成品。结束对话后任务继续。",
+  },
+  {
     name: "prompt",
     type: "string",
     required: true,
@@ -347,7 +378,7 @@ const generationFields: ToolParameter[] = [
     type: "object",
     required: false,
     description:
-      '仅图片，角色素材直接用 query_assets 返回的 ref。例如 {"reference_images":[{"asset_id":"聊天图片ID"},"agent-asset://k7m3x9pa/setting/标准立绘"],"mask_asset_id":"遮罩ID"}',
+      '仅图片。工作区图片可直接用 workspace:相对路径，角色素材用 query_assets 返回的 ref。例如 {"reference_images":["workspace:草稿.png",{"asset_id":"聊天图片ID"}],"mask_asset_id":"workspace:遮罩.png"}',
   },
   {
     name: "params",
@@ -374,14 +405,14 @@ const imageInputs: ToolParameter[] = [
     name: referenceImagesField,
     type: "array",
     required: false,
-    description: `按顺序混用 query_assets 返回的 ref 与 {"asset_id":"聊天图片ID"}，重复项保留。每次最多 ${maxReferenceImages} 张，模型可能有更低的上限。`,
+    description: `按顺序混用当前会话的 "workspace:相对路径"、query_assets 返回的 ref 与 {"asset_id":"聊天图片ID"}，重复项保留。每次最多 ${maxReferenceImages} 张，模型可能有更低的上限。`,
   },
   {
     name: maskIdField,
     type: "string",
     required: false,
     description:
-      "本轮聊天中遮罩图片的 asset_id，原图填入 reference_images。透明区域表示待编辑部分。",
+      "遮罩填 workspace:相对路径或本轮聊天图片 ID，原图放在 reference_images 首位。透明区域表示待编辑部分。",
   },
 ];
 const acceptedImageInputs: ToolParameter[] = [
@@ -496,6 +527,7 @@ function buildMethods(
       kind: "query",
       metadata: {
         name: "list_models",
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询可用模型",
         description: "列出各类型的模型、渠道和默认项。",
         agentCallable: true,
@@ -508,17 +540,23 @@ function buildMethods(
       kind: "query",
       metadata: {
         name: "get_model_parameters",
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询模型参数",
-        description: "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
+        description:
+          "查询模型的 params 和图片 inputs，含默认值、可选值与限制。",
         agentCallable: true,
         parameters: selectionFields,
         returnType: "object",
       },
-      invoke(args) {
+      invoke(args, context) {
         const { info, kind, model, parameters, protocol } = choose(args);
         return {
           ...info,
           parameters: [
+            ...generationFields
+              .filter(
+                (field) => field.name === "async" && context.allowAsyncMedia
+              ),
             ...(kind === "image"
               ? imageInputs.map((field) => ({
                   ...field,
@@ -562,12 +600,20 @@ function buildMethods(
             : String(args.kind ?? ""),
           模型: entry?.info.modelName ?? "未绑定",
           提示词: String(args.prompt ?? "").slice(0, 500),
+          ...(args.async === true && { 异步: true }),
           ...(typeof args.export_path === "string"
             ? { 导出路径: args.export_path.slice(0, 4096) }
             : {}),
         };
       },
       async invoke(args, context) {
+        if (args.async !== undefined && typeof args.async !== "boolean")
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "async 需要布尔值");
+        if (args.async && !context.allowAsyncMedia)
+          throw new ToolRuntimeError(
+            "ASYNC_MEDIA_UNAVAILABLE",
+            "请在本地角色聊天中启用生成媒体和查询生成任务，或省略 async 等待成品"
+          );
         const { kind, model, profile, parameters, protocol } = choose(args);
         const prompt =
           typeof args.prompt === "string" ? args.prompt.trim() : "";
@@ -575,6 +621,11 @@ function buildMethods(
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "请输入生成提示词");
         const inputs = objectField(args, "inputs");
         const params = objectField(args, "params");
+        if (params.async !== undefined)
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请把 params.async 移到顶层 async"
+          );
         validateFields(
           inputs,
           kind === "image" ? acceptedImageInputs : [],
@@ -582,7 +633,9 @@ function buildMethods(
         );
         for (const field of [...acceptedImageInputs, ...parameters]) {
           if (args[field.name] !== undefined) {
-            const group = acceptedImageInputs.includes(field) ? "inputs" : "params";
+            const group = acceptedImageInputs.includes(field)
+              ? "inputs"
+              : "params";
             throw new ToolRuntimeError(
               "INVALID_ARGUMENTS",
               `请把 ${field.name} 放入 ${group}.${field.name}`
@@ -610,6 +663,21 @@ function buildMethods(
           prompt
         );
         if (protocol === "openai-responses") options.n = 1;
+        // Keep the same context for private reference reads and their dispatch guard.
+        // Carry the receipt through later queue, provider and export progress updates.
+        let accepted = false;
+        if (args.async) {
+          const report = context.reportProgress;
+          context = {
+            ...context,
+            reportProgress(message, value, data) {
+              report(message, value, {
+                mediaAccepted: accepted,
+                ...(data !== undefined && { detail: data }),
+              });
+            },
+          };
+        }
         const beforeModelRequest =
           kind === "image"
             ? await prepareReferenceImages(inputs, context, ports, options)
@@ -626,46 +694,22 @@ function buildMethods(
           options.n ?? 1,
           context
         );
+        context.signal.throwIfAborted();
+        if (args.async) {
+          accepted = true;
+          context.reportProgress("已受理媒体生成", 0);
+        }
         const { assets, assetIds, timing } = beforeModelRequest
           ? await ports.generate(options, kind, context, beforeModelRequest)
           : await ports.generate(options, kind, context);
-        const returnImages =
-          context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false;
-        const localMedia: LocalMediaReference[] = [];
-        const measured = new Map<string, ImageInfo>();
-        for (const asset of assets) {
-          if (
-            asset.type !== "image" &&
-            asset.type !== "video" &&
-            asset.type !== "audio"
-          )
-            continue;
-          const path = await ports.resolveAssetPath(asset.path, context.signal);
-          if (asset.type === "image" && ports.imageInfo) {
-            const info = await ports.imageInfo(path, context.signal);
-            if (info) measured.set(asset.id, info);
-          }
-          localMedia.push({
-            id: asset.id,
-            type: asset.type,
-            name: asset.name,
-            mimeType: asset.mimeType,
-            size: asset.size,
-            path,
-            assetPath: asset.path,
-            ...(kind === "image" && asset.type === "image"
-              ? {
-                  agentImageResult: returnImages ? "auto" : "receipt",
-                }
-              : {}),
-          });
-        }
-        const exported = await exportPlan?.save(assets);
-        const paths = new Map(
-          localMedia.map((media) => [media.id, media.path])
-        );
-        const exportPaths = new Map(
-          exported?.files.map((file) => [file.assetId, file.path])
+        const receipt = await mediaReceipt(
+          assets,
+          assetIds,
+          kind,
+          context,
+          ports,
+          context.settings[MEDIA_AGENT_IMAGE_RETURN_SETTING] !== false,
+          exportPlan
         );
         const requestedSize = options.providerParams?.size ?? options.size;
         return {
@@ -679,40 +723,17 @@ function buildMethods(
           type: kind,
           task_id: context.taskId,
           count: assetIds.length,
-          assets: assets.map((asset) => ({
-            id: asset.id,
-            name: asset.name,
-            type: asset.type,
-            mimeType: asset.mimeType,
-            path: `appdata://${asset.path}`,
-            ...(asset.type === "image"
-              ? {
-                  ...measured.get(asset.id),
-                  ...(asset.metadata?.width && asset.metadata.height
-                    ? {
-                        actual_size: `${asset.metadata.width}x${asset.metadata.height}`,
-                      }
-                    : {}),
-                  display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
-                }
-              : {}),
-            ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
-            ...(exportPaths.has(asset.id)
-              ? { exportPath: exportPaths.get(asset.id)! }
-              : {}),
-          })),
-          ...(exported ? { export: exported } : {}),
-          assetIds,
-          localMedia,
+          ...receipt,
         } as unknown as JsonValue;
       },
     },
     {
       metadata: {
-        name: "get_task_status",
+        name: MEDIA_TASK_STATUS,
+        nativeDirectory: { group: "models", delivery: "deferred" },
         displayName: "查询生成任务",
         description:
-          "查当前会话本角色的进度、资产 ID、路径和导出结果。省略 ID 列最近 20 项。",
+          "查当前会话本角色的进度、资产 ID、路径和导出结果。指定任务 ID 取回成品，省略 ID 列最近 20 项。",
         agentCallable: true,
         parameters: [
           {
@@ -729,6 +750,31 @@ function buildMethods(
           typeof args.task_id === "string" ? args.task_id.trim() : undefined,
           context
         ),
+    },
+    {
+      metadata: {
+        name: MEDIA_CANCEL,
+        displayName: "取消异步生成",
+        description: "取消当前会话本角色已受理的异步媒体任务，返回任务状态。",
+        agentCallable: true,
+        parameters: [
+          {
+            name: "task_id",
+            type: "string",
+            required: true,
+            description: "异步生成回执中的任务 ID",
+          },
+        ],
+        returnType: "object",
+      },
+      invoke(args, context) {
+        if (typeof args.task_id !== "string" || !args.task_id.trim())
+          throw new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请提供异步生成任务 ID"
+          );
+        return ports.cancelTask(args.task_id.trim(), context);
+      },
     },
   ];
 }
@@ -961,4 +1007,78 @@ function generationParameters(
     add("make_instrumental", "boolean", "生成纯音乐");
   }
   return result;
+}
+
+export async function mediaReceipt(
+  assets: MediaAssetResult["assets"],
+  assetIds: string[],
+  kind: MediaAgentKind,
+  context: ToolCallContext,
+  ports: Pick<MediaAgentPorts, "resolveAssetPath" | "imageInfo">,
+  returnImages: boolean,
+  exportPlan?: PreparedMediaExport
+) {
+  const localMedia: LocalMediaReference[] = [];
+  const measured = new Map<string, ImageInfo>();
+  for (const asset of assets) {
+    if (
+      asset.type !== "image" &&
+      asset.type !== "video" &&
+      asset.type !== "audio"
+    )
+      continue;
+    const path = await ports.resolveAssetPath(asset.path, context.signal);
+    if (asset.type === "image" && ports.imageInfo) {
+      const info = await ports.imageInfo(path, context.signal);
+      if (info) measured.set(asset.id, info);
+    }
+    localMedia.push({
+      id: asset.id,
+      type: asset.type,
+      name: asset.name,
+      mimeType: asset.mimeType,
+      size: asset.size,
+      path,
+      assetPath: asset.path,
+      ...(kind === "image" && asset.type === "image"
+        ? {
+            agentImageResult: returnImages ? "auto" : "receipt",
+          }
+        : {}),
+    });
+  }
+
+  const exported = await exportPlan?.save(assets);
+  const paths = new Map(localMedia.map((media) => [media.id, media.path]));
+  const exportPaths = new Map(
+    exported?.files.map((file) => [file.assetId, file.path])
+  );
+  return {
+    assets: assets.map((asset) => ({
+      id: asset.id,
+      name: asset.name,
+      type: asset.type,
+      mimeType: asset.mimeType,
+      path: `appdata://${asset.path}`,
+      ...(asset.type === "image"
+        ? {
+            ...measured.get(asset.id),
+            ...(asset.metadata?.width && asset.metadata.height
+              ? {
+                  actual_size: `${asset.metadata.width}x${asset.metadata.height}`,
+                }
+              : {}),
+            display: `<img src="${generateAssetPlaceholder(asset.id).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")}" alt="生成图片">`,
+          }
+        : {}),
+      ...(paths.has(asset.id) ? { localPath: paths.get(asset.id)! } : {}),
+      ...(exportPaths.has(asset.id)
+        ? { exportPath: exportPaths.get(asset.id)! }
+        : {}),
+    })),
+
+    ...(exported ? { export: exported } : {}),
+    assetIds,
+    localMedia,
+  };
 }

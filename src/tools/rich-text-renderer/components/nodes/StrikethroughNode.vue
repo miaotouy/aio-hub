@@ -28,7 +28,9 @@ defineProps<{
 
 <style scoped>
 .markdown-strikethrough {
-  text-decoration: line-through;
+  font-weight: var(--md-strikethrough-font-weight, inherit);
+  font-style: var(--md-strikethrough-font-style, inherit);
+  text-decoration: var(--md-strikethrough-text-decoration, line-through);
   color: var(--md-strikethrough-color, inherit);
   background-color: var(--md-strikethrough-bg-color, transparent);
   text-shadow: var(--md-strikethrough-text-shadow, none);

@@ -1327,7 +1327,9 @@ const wallpaperPreviewStyle = computed(() => {
   align-items: center;
   color: var(--text-color-light);
   background-color: var(--card-bg);
-  transition: all 0.3s ease;
+  transition:
+    border-color 0.3s ease,
+    background-color 0.3s ease;
   flex-shrink: 0; /* 防止在列布局中收缩 */
 }
 

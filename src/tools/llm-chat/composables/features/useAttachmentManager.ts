@@ -47,6 +47,7 @@ const errorHandler = createModuleErrorHandler("AttachmentManager");
 export interface AddAttachmentsOptions {
   /** 是否显示添加过程中的浮动提示 */
   notify?: boolean;
+  inlineImage?: { id: string; isCurrent: () => boolean };
 }
 
 export interface AttachmentAddFailure {
@@ -383,7 +384,10 @@ export function useAttachmentManager(
    * 创建待导入的占位 Asset 对象
    * 用于立即显示预览，不阻塞 UI
    */
-  const createPendingAsset = async (path: string): Promise<Asset | null> => {
+  const createPendingAsset = async (
+    path: string,
+    inlineId?: string
+  ): Promise<Asset | null> => {
     try {
       // 获取文件元数据（文件名、大小等）
       const metadata = await invoke<{ size: number }>("get_file_metadata", {
@@ -393,8 +397,9 @@ export function useAttachmentManager(
 
       // 使用新的文件类型检测工具
       const { mimeType, assetType } = await detectFileType(path, fileName);
+      if (inlineId && assetType !== "image") return null;
 
-      const tempId = nanoid();
+      const tempId = inlineId ?? nanoid();
       const pendingAsset: Asset = {
         id: tempId, // 初始 ID
         uploadingId: tempId, // 记录下这个原始的占位符 ID，作为后续替换的唯一凭证
@@ -408,6 +413,7 @@ export function useAttachmentManager(
         origins: [], // 待导入状态，暂无来源信息
         importStatus: "pending",
         originalPath: path, // 保存原始路径
+        inlineOnly: inlineId ? true : undefined,
       };
 
       return pendingAsset;
@@ -473,7 +479,8 @@ export function useAttachmentManager(
    */
   const importPendingAsset = async (
     pendingAsset: Asset,
-    notify: boolean
+    notify: boolean,
+    isCurrent?: () => boolean
   ): Promise<"duplicate" | "added" | undefined> => {
     if (!pendingAsset.originalPath) {
       errorHandler.handle(new Error("缺少原始路径，无法导入"), {
@@ -489,6 +496,7 @@ export function useAttachmentManager(
       pendingAsset.importStatus = "importing";
       pendingAsset.importPhase = "queued";
       await ensureProgressListener();
+      if (isCurrent && !isCurrent()) return;
 
       // 调用资产管理引擎导入
       const importResult = await assetManagerEngine.importAssetFromPathResult(
@@ -499,6 +507,7 @@ export function useAttachmentManager(
           sourceModule: "llm-chat",
         }
       );
+      if (isCurrent && !isCurrent()) return;
       const importedAsset = importResult.asset;
       if (notify) {
         for (const warning of importResult.warnings) {
@@ -514,13 +523,18 @@ export function useAttachmentManager(
       const existingIndex = attachments.value.findIndex(
         (a) =>
           a.id !== pendingAsset.id &&
-          a.metadata?.sha256 &&
-          importedAsset.metadata?.sha256 &&
-          a.metadata.sha256 === importedAsset.metadata.sha256
+          (a.id === importedAsset.id ||
+            (a.metadata?.sha256 &&
+              importedAsset.metadata?.sha256 &&
+              a.metadata.sha256 === importedAsset.metadata.sha256))
       );
 
       if (existingIndex !== -1) {
-        const existingAsset = attachments.value[existingIndex];
+        let existingAsset = attachments.value[existingIndex];
+        if (!pendingAsset.inlineOnly && existingAsset.inlineOnly) {
+          existingAsset = { ...existingAsset, inlineOnly: undefined };
+          attachments.value.splice(existingIndex, 1, existingAsset);
+        }
         // 发现重复，移除当前的 pending 资产
         const index = attachments.value.findIndex(
           (a) => a.id === pendingAsset.id
@@ -554,6 +568,7 @@ export function useAttachmentManager(
           // 关键：保留原始的 uploadingId，确保输入框中的占位符能够被找到并替换
           uploadingId: pendingAsset.uploadingId,
           importStatus: "complete" as AssetImportStatus,
+          inlineOnly: pendingAsset.inlineOnly,
         };
         // 删除 originalPath 属性（如果存在）
         if ("originalPath" in updatedAsset) {
@@ -576,12 +591,23 @@ export function useAttachmentManager(
         return "added";
       }
     } catch (error) {
-      // 标记为错误状态
-      pendingAsset.importStatus = "error";
-      pendingAsset.importError =
-        error instanceof Error ? error.message : "导入失败";
+      if (isCurrent && !isCurrent()) return;
+      const index = attachments.value.findIndex(
+        (asset) => asset.id === pendingAsset.id
+      );
+      if (index >= 0) {
+        attachments.value.splice(index, 1, {
+          ...attachments.value[index],
+          importStatus: "error",
+          importError: error instanceof Error ? error.message : "导入失败",
+        });
+      }
 
-      errorHandler.error(error, "导入失败", { assetName: pendingAsset.name });
+      errorHandler.handle(error, {
+        userMessage: "导入失败",
+        showToUser: notify,
+        context: { assetName: pendingAsset.name },
+      });
     }
   };
 
@@ -595,7 +621,7 @@ export function useAttachmentManager(
    */
   const addAttachments = async (
     paths: string[],
-    { notify = true }: AddAttachmentsOptions = {}
+    { notify = true, inlineImage }: AddAttachmentsOptions = {}
   ): Promise<AttachmentAddFailure[]> => {
     const failures: AttachmentAddFailure[] = [];
     if (isFull.value) {
@@ -625,7 +651,7 @@ export function useAttachmentManager(
       const isValid = await validateFile(path, notify, failures);
       if (!isValid) continue;
 
-      const pendingAsset = await createPendingAsset(path);
+      const pendingAsset = await createPendingAsset(path, inlineImage?.id);
       if (pendingAsset) {
         pendingAssets.push(pendingAsset);
       } else {
@@ -633,6 +659,13 @@ export function useAttachmentManager(
       }
     }
 
+    if (inlineImage && !inlineImage.isCurrent()) return [];
+    if (inlineImage && isFull.value) {
+      return paths.map((path) => ({
+        path,
+        reason: `附件数量已达上限（${maxCount} 个）`,
+      }));
+    }
     if (pendingAssets.length === 0) {
       return failures;
     }
@@ -659,6 +692,24 @@ export function useAttachmentManager(
       for (const warning of uniqueWarnings) {
         customMessage.warning(warning);
       }
+    }
+
+    // 表情选区需要等到实际导入结束，才能决定保留图片还是恢复原文。
+    if (inlineImage) {
+      const pending = pendingAssets[0];
+      const result = await importPendingAsset(
+        pending,
+        notify,
+        inlineImage.isCurrent
+      );
+      if (!result && inlineImage.isCurrent()) {
+        const failed = attachments.value.find((item) => item.id === pending.id);
+        failures.push({
+          path: pending.originalPath!,
+          reason: failed?.importError || "图片导入失败，请重试",
+        });
+      }
+      return failures;
     }
 
     // 第二阶段：异步导入到存储系统（不阻塞 UI）
@@ -726,7 +777,7 @@ export function useAttachmentManager(
     }
 
     // 检查是否已存在
-    const isDuplicate = attachments.value.some(
+    const duplicateIndex = attachments.value.findIndex(
       (existing) =>
         existing.id === asset.id ||
         (existing.metadata?.sha256 &&
@@ -734,7 +785,13 @@ export function useAttachmentManager(
           existing.metadata.sha256 === asset.metadata.sha256)
     );
 
-    if (isDuplicate) {
+    if (duplicateIndex !== -1) {
+      const existing = attachments.value[duplicateIndex];
+      if (existing.inlineOnly && !asset.inlineOnly)
+        attachments.value.splice(duplicateIndex, 1, {
+          ...existing,
+          inlineOnly: undefined,
+        });
       logger.info("跳过重复资产", { assetId: asset.id });
       return false;
     }

@@ -106,7 +106,10 @@ onBeforeUnmount(() => observer?.disconnect());
 
 <template>
   <section
-    class="message-process"
+    class="message-process chat-message-process"
+    :data-kind="process.kind"
+    :data-state="process.expanded ? 'expanded' : 'collapsed'"
+    :data-active="process.active ? 'true' : undefined"
     :class="{
       'is-expanded': process.expanded,
       'is-bounded': process.bounded,
@@ -115,7 +118,8 @@ onBeforeUnmount(() => observer?.disconnect());
   >
     <button
       type="button"
-      class="process-toggle"
+      class="process-toggle chat-message-process-header"
+      data-action="toggle-process"
       :aria-expanded="!!process.expanded"
       :aria-controls="process.bounded ? contentId : undefined"
       @click="emit('toggle', $event.currentTarget as HTMLElement)"
@@ -141,7 +145,7 @@ onBeforeUnmount(() => observer?.disconnect());
       v-show="process.expanded"
       :id="contentId"
       ref="viewport"
-      class="process-viewport"
+      class="process-viewport chat-message-process-viewport"
       :style="liveHeight ? { '--live-height': liveHeight + 'px' } : undefined"
       @click.capture="liveHeight = null"
       :class="{ 'has-above': top, 'has-below': bottom }"
@@ -154,7 +158,9 @@ onBeforeUnmount(() => observer?.disconnect());
       @pointerdown="following = false"
       @keydown="keydown"
     >
-      <div ref="content" class="process-steps"><slot /></div>
+      <div ref="content" class="process-steps chat-message-process-content">
+        <slot />
+      </div>
     </div>
   </section>
 </template>
@@ -164,20 +170,23 @@ onBeforeUnmount(() => observer?.disconnect());
   min-width: 0;
 }
 .message-process.is-expanded.is-bounded {
-  padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--text-color) 8%, transparent);
+  padding-bottom: var(--chat-message-process-padding-bottom, 6px);
+  border-bottom: var(
+    --chat-message-process-border-bottom,
+    1px solid color-mix(in srgb, var(--text-color) 8%, transparent)
+  );
 }
 .process-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--chat-message-process-header-gap, 6px);
   max-width: 100%;
   min-height: 24px;
-  padding: 2px 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-color-light);
+  padding: var(--chat-message-process-header-padding, 2px 0);
+  border: var(--chat-message-process-header-border, 0);
+  border-radius: var(--chat-message-process-header-radius, 4px);
+  background: var(--chat-message-process-header-bg, transparent);
+  color: var(--chat-message-process-header-color, var(--text-color-light));
   font: inherit;
   font-size: 12.5px;
   line-height: 1.4;
@@ -186,7 +195,7 @@ onBeforeUnmount(() => observer?.disconnect());
 }
 .process-toggle:hover,
 .process-toggle:focus-visible {
-  color: var(--text-color);
+  color: var(--chat-message-process-header-hover-color, var(--text-color));
 }
 .process-toggle:focus-visible {
   outline: 1px solid var(--primary-color);
@@ -224,7 +233,7 @@ onBeforeUnmount(() => observer?.disconnect());
   overflow-x: hidden;
   overscroll-behavior-y: auto;
   scrollbar-gutter: stable;
-  margin-top: 4px;
+  margin-top: var(--chat-message-process-content-gap, 4px);
   --fade-top: 0px;
   --fade-bottom: 0px;
   mask-image: linear-gradient(
@@ -259,10 +268,12 @@ onBeforeUnmount(() => observer?.disconnect());
   --fade-bottom: 18px;
 }
 .process-steps {
-  border-inline-start: 1px solid
-    color-mix(in srgb, var(--text-color) 16%, transparent);
-  margin-inline-start: 5px;
-  padding: 2px 8px 4px 12px;
+  border-inline-start: var(
+    --chat-message-process-content-border,
+    1px solid color-mix(in srgb, var(--text-color) 16%, transparent)
+  );
+  margin-inline-start: var(--chat-message-process-content-indent, 5px);
+  padding: var(--chat-message-process-content-padding, 2px 8px 4px 12px);
 }
 .process-steps :deep(.process-step + .process-step) {
   margin-top: 6px;
@@ -284,7 +295,7 @@ onBeforeUnmount(() => observer?.disconnect());
 }
 .process-steps :deep(.llm-think-node.is-collapsed > .llm-think-header) {
   min-height: 24px;
-  gap: 8px;
+  gap: var(--chat-message-thinking-header-gap, 8px);
 }
 .process-steps :deep(.llm-think-node.is-collapsed .llm-think-title) {
   gap: 6px;

@@ -90,15 +90,21 @@ afterEach(async () => {
   }
 });
 it.each(["run", "permission"])(
-  "executes %s with all approvals allowed, then restores the saved manual policy when switched off",
+  "switches %s from no approval to saved manual policy and then to rules",
   async (method) => {
-    const review = vi.fn<ToolApprovalPolicy["review"]>();
+    const review = vi.fn<ToolApprovalPolicy["review"]>().mockResolvedValue({
+      action: "approve",
+      engine: "llm",
+      reason: "Accepted",
+      audit: null,
+    });
     const getManualTimeout = vi.fn(async () => 1000);
     const f = setup({ review, getManualTimeout });
     const config = {
       ...f.saved.toolCallConfig!,
       mode: "manual" as const,
       approveAll: true,
+      defaultAutoApprove: true,
     };
     f.saveAgent({ ...f.saved, toolCallConfig: config });
     const receipt = await f.submit(method);
@@ -123,7 +129,6 @@ it.each(["run", "permission"])(
       toolCallConfig: {
         ...config,
         approveAll: false,
-        decisionArbitration: { ...config.decisionArbitration!, enabled: false },
       },
     });
     const pending = await f.submit(method);
@@ -131,16 +136,51 @@ it.each(["run", "permission"])(
       () => f.runtime.listApprovals(),
       (tasks) => tasks.some((task) => task.id === pending.id)
     );
+    expect(review).not.toHaveBeenCalled();
     expect(f.invoke).toHaveBeenCalledOnce();
+    f.saveAgent({
+      ...f.saved,
+      toolCallConfig: {
+        ...config,
+        mode: "auto",
+        approveAll: false,
+        defaultAutoApprove: false,
+      },
+    });
+    const waiting = (await f.runtime.read(pending.id)).snapshot;
+    expect(waiting.approval?.phase).toBe("manual");
     await f.runtime.resolveApproval({
       taskId: pending.id,
-      approvalId: (await f.runtime.read(pending.id)).snapshot.approval!.id,
+      approvalId: waiting.approval!.id,
       decision: "approve",
     });
     expect(await f.client.waitForTask(pending.id)).toMatchObject({
       status: "completed",
     });
     expect(f.invoke).toHaveBeenCalledTimes(2);
+
+    const auto = await f.submit(method);
+    if (method === "permission") {
+      const tasks = await until(
+        () => f.runtime.listApprovals(),
+        (tasks) => tasks.some((task) => task.id === auto.id)
+      );
+      const manual = tasks.find((task) => task.id === auto.id)!;
+      expect(manual.approval?.phase).toBe("manual");
+      expect(review).not.toHaveBeenCalled();
+      await f.runtime.resolveApproval({
+        taskId: auto.id,
+        approvalId: manual.approval!.id,
+        decision: "approve",
+      });
+    }
+    expect(
+      await f.client.waitForTask(auto.id, { signal: AbortSignal.timeout(3000) })
+    ).toMatchObject({
+      status: "completed",
+      approvalOrigin: method === "run" ? "llm" : "manual",
+    });
+    expect(review).toHaveBeenCalledTimes(method === "run" ? 1 : 0);
   }
 );
 it("cancels the old timer, renews changed durations and times out using the latest manual policy", async () => {

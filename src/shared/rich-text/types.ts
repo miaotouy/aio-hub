@@ -847,6 +847,16 @@ export interface TesterProfile {
  * 用于生成 CSS 变量，支持颜色、发光等效果
  */
 export interface MarkdownStyleOption {
+  /** 旧版角色按整个元素替换，新建的覆盖保留上层未修改的属性。 */
+  inherit?: boolean;
+  fontFamily?: string;
+  fontSize?: string;
+  markerColor?: string;
+  markerWeight?: string | number;
+  hoverColor?: string;
+  paddingInlineStart?: string;
+  headerBackground?: string;
+  marginBlock?: string;
   enabled?: boolean; // 是否启用此样式配置（false 时保留配置但不应用）
   color?: string;
   backgroundColor?: string;
@@ -872,6 +882,9 @@ export interface RichTextRendererStyleOptions {
   quote?: MarkdownStyleOption;
   blockquote?: MarkdownStyleOption;
   alert?: MarkdownStyleOption;
+  list?: MarkdownStyleOption;
+  table?: MarkdownStyleOption;
+  codeBlock?: MarkdownStyleOption;
   inlineCode?: MarkdownStyleOption;
   link?: MarkdownStyleOption;
   // 标题样式

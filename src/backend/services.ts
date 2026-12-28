@@ -15,7 +15,10 @@ import { SESSION_BACKUP_MAX_BYTES } from "../shared/chat/session-backup";
 import { QUICK_ACTION_IMPORT_MAX_BYTES } from "../shared/runtime/quick-action-transfers";
 import { QuickActionTransfers } from "./quick-actions/transfers";
 import { createAgentImageAccess } from "./agents/image-access";
-import { workspaceImageReader } from "./agents/workspace-image";
+import {
+  workspaceImageReader,
+  workspaceJsonReader,
+} from "./agents/workspace-image";
 import {
   createAgentImageInspector,
   createImageInfoReader,
@@ -25,6 +28,8 @@ import { createCharacterCardFiles } from "./agents/character-card";
 import { splitStickerSheet } from "../background-runtime/context/sticker-sheet";
 import { createAgentManagementTool } from "./agents/agent-tool";
 import { enableQueryFiles } from "./tools/query-files";
+import { ImageLibraries } from "./agents/image-libraries";
+import { isImageLibrary } from "../shared/agents/library";
 import { createAgentAssetTool } from "./agents/asset-library";
 import { AgentImports } from "./agents/imports";
 import { AgentCopies } from "./agents/copies";
@@ -184,8 +189,15 @@ import {
   type AssetMediaPorts,
 } from "./file-operator/inspect-media";
 import { MediaFileExports } from "./media-generation/file-export";
-import { queryMediaTask } from "./media-generation/task-status";
-import { MEDIA_AGENT_TOOL_ID } from "../shared/runtime/media-generation";
+import {
+  cancelMediaTask,
+  chatMediaReceipt,
+  queryMediaTask,
+} from "./media-generation/task-status";
+import {
+  MEDIA_AGENT_TOOL_ID,
+  MEDIA_AGENT_IMAGE_RETURN_SETTING,
+} from "../shared/runtime/media-generation";
 import { createProcessTool } from "./tools/process";
 import { createRecallTool, type BackendRecallPorts } from "./tools/recall";
 import { ChatContextConfiguration } from "./chat/context-configuration";
@@ -210,7 +222,10 @@ export interface BackendServicesOptions {
   skills?: SkillManagementPorts;
   assets?: AssetManagementPort;
   importVcpToolAsset?: VcpRuntimePorts["importToolAsset"];
-  mediaAgent?: Omit<MediaAgentPorts, "settings" | "queryTask" | "exports">;
+  mediaAgent?: Omit<
+    MediaAgentPorts,
+    "settings" | "queryTask" | "cancelTask" | "exports"
+  >;
   assetMedia?: AssetMediaPorts;
   fetchResource?: (url: string, init: RequestInit) => Promise<Response>;
   publishVcpSettingsChanged?: () => void;
@@ -282,6 +297,7 @@ export class BackendServices {
   readonly chatTools: ChatToolCycleRuntime;
   readonly visualPreviews: VisualPreviews;
   private canvasFiles?: CanvasFiles;
+  readonly imageLibraries: ImageLibraries;
   readonly userProfiles: UserProfileRepository;
   readonly quickActions: QuickActionRepository;
   readonly agents: AgentRepository;
@@ -448,7 +464,7 @@ export class BackendServices {
       async () => (await this.fileSettings.read()).config
     ));
     const sessions = (this.sessions = new SessionRepository(root, (id) =>
-      this.agents.get(id)
+      this.imageLibraries.viewer(id)
     ));
     const quickActions = (this.quickActions = new QuickActionRepository(
       root,
@@ -461,6 +477,13 @@ export class BackendServices {
     const agents = (this.agents = new AgentRepository(
       root,
       publishAgentsChanged
+    ));
+    const libraries = (this.imageLibraries = new ImageLibraries(
+      root,
+      agents,
+      this.userProfiles,
+      publishUserProfilesChanged,
+      agentAssetPorts ? (file) => agentAssetPorts.trashItem(file) : undefined
     ));
     const registry = (this.registry = new BackendToolRegistry(
       createModuleLogger("backend/tools")
@@ -683,7 +706,12 @@ export class BackendServices {
         this.fileSettings.archiveScope(action, mode === "restore"),
       (paths) => this.fileSettings.validateArchive(paths)
     );
-    this.discovery = new BackendToolDiscovery(this.agents, registry, tools);
+    this.discovery = new BackendToolDiscovery(
+      this.agents,
+      registry,
+      tools,
+      subAgents ? () => subAgents().listAgents() : undefined
+    );
     const startupTiming = createStartupTiming();
     const startupLogger = createModuleLogger("backend/startup");
     const filePreparation = (this.filePreparation = startupTiming
@@ -713,19 +741,24 @@ export class BackendServices {
       const privateAssets = new AgentPrivateAssets(
         root,
         agentAssetPorts,
-        replacementJournals
+        replacementJournals,
+        (id) => agents.heldFiles(id)
       );
       await startupTiming.measure("agentAssetStaging", () =>
         privateAssets.initializeInputs()
       );
-      const images = createAgentImageAccess(
-        (id) => agents.get(id),
-        privateAssets
-      );
-      const readWorkspaceImage = workspaceImageReader(
-        root,
-        loadPolicy ?? (async () => (await this.fileSettings.read()).config)
-      );
+      libraries.start();
+      const images = createAgentImageAccess((id) => libraries.viewer(id), {
+        readImage: (id, entry, signal) =>
+          (isImageLibrary(id) ? libraries : privateAssets).readImage(
+            id,
+            entry,
+            signal
+          ),
+      });
+      const workspacePolicy =
+        loadPolicy ?? (async () => (await this.fileSettings.read()).config);
+      const readWorkspaceImage = workspaceImageReader(root, workspacePolicy);
       const imageInfo = createImageInfoReader(nativeRuntimeRoot);
       const inspectImage = createAgentImageInspector({
         readWorkspaceImage,
@@ -804,7 +837,12 @@ export class BackendServices {
       repositoryArchives.registerFileScope((action) =>
         canvasRuntime.archiveScope(() => canvasFiles.archiveScope(action))
       );
-      const imports = new AgentImports(agents, privateAssets, importWorldbooks);
+      const imports = new AgentImports(
+        agents,
+        privateAssets,
+        importWorldbooks,
+        () => libraries.identities()
+      );
       const chatOutputs = new ChatOutputFiles(root, sessions);
       await startupTiming.measure("chatOutputStaging", () =>
         chatOutputs.initializeInputs()
@@ -812,7 +850,7 @@ export class BackendServices {
       const processExecution = new ProcessExecutionService();
       const definitions = [
         new BranchExports(root, sessions, {
-          getAgent: (id) => this.agents.get(id),
+          getAgent: (id) => libraries.viewer(id),
           getUser: (id) => this.userProfiles.get(id),
           profiles: readExportProfiles,
           preview: (command, signal) => {
@@ -833,7 +871,7 @@ export class BackendServices {
           },
         }).tool(),
         new SessionExports(root, sessions, readExportProfiles, (id) =>
-          this.agents.get(id)
+          libraries.viewer(id)
         ).tool(),
         chatOutputs.tool(),
         new SessionTransfers(
@@ -880,7 +918,9 @@ export class BackendServices {
         assetDescriptions.tool(),
         enableQueryFiles(
           createAgentAssetTool({
+            libraries,
             readWorkspaceImage,
+            readWorkspaceJson: workspaceJsonReader(root, workspacePolicy),
             agents,
             assets: privateAssets,
             readImage: mediaAgent?.readReferenceImage,
@@ -929,7 +969,9 @@ export class BackendServices {
             (async () => {
               throw Error("世界书服务暂未就绪，请稍后重试");
             }),
-          nativeRuntimeRoot ?? root
+          nativeRuntimeRoot ?? root,
+          undefined,
+          () => libraries.identities()
         ).tool(),
         createProcessTool(root, replacementJournals, processExecution),
         enableQueryFiles(createDistilleryTool(distilleryExecution), registry),
@@ -947,6 +989,26 @@ export class BackendServices {
         ...(assets && mediaAgent
           ? [
               createComfyTool(root, {
+                agent: {
+                  images,
+                  imageInfo,
+                  resolveAssetPath: mediaAgent.resolveAssetPath,
+                  policy:
+                    loadPolicy ??
+                    (async () => (await this.fileSettings.read()).config),
+                  async returnImages(id) {
+                    const agent = await agents.get(id);
+                    const override =
+                      agent?.toolCallConfig?.toolSettings?.[
+                        MEDIA_AGENT_TOOL_ID
+                      ]?.[MEDIA_AGENT_IMAGE_RETURN_SETTING];
+                    return (
+                      (override ??
+                        (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID))
+                          .settings[MEDIA_AGENT_IMAGE_RETURN_SETTING]) !== false
+                    );
+                  },
+                },
                 credentialCrypto,
                 assets,
                 readImage: mediaAgent.readReferenceImage,
@@ -961,6 +1023,7 @@ export class BackendServices {
               createMediaAgentTool({
                 ...mediaAgent,
                 imageInfo,
+                readWorkspaceImage,
                 agentImages: images.read,
                 generate: (options, kind, context, check) =>
                   mediaAgent.generate(
@@ -977,6 +1040,8 @@ export class BackendServices {
                   mediaAgent.resolveAssetPath
                 ),
                 queryTask: (id, context) => queryMediaTask(tools, id, context),
+                cancelTask: (id, context) =>
+                  cancelMediaTask(tools, id, context),
                 settings: async () =>
                   (await tools.getToolSettings(MEDIA_AGENT_TOOL_ID)).settings,
               }),
@@ -1079,8 +1144,12 @@ export class BackendServices {
       tools,
       registry,
       createToolTaskWaiter({
-        read: (id, cursor) =>
-          this.withRepositoryAccess(() => tools.read(id, cursor)),
+        read: async (id, cursor) => {
+          const read = await this.withRepositoryAccess(() =>
+            tools.read(id, cursor)
+          );
+          return { ...read, snapshot: chatMediaReceipt(read.snapshot) };
+        },
         resolveApproval: (input) =>
           this.withRepositoryAccess(() => tools.resolveApproval(input)),
         wait: (task, cursor, signal) =>
@@ -2096,6 +2165,7 @@ export class BackendServices {
       () => this.fileReplacements?.close(),
       () => this.sessions.close(),
       () => this.quickActions.close(),
+      () => this.imageLibraries.close(),
       () => this.userProfiles.close(),
       () => this.fileSettings.close(),
       () => this.vcpSettings.shutdown(),

@@ -24,6 +24,8 @@ import type { DetachableConfig } from "@/composables/useDetachable";
 import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
+  ChevronRight,
+  GripVertical,
   CornerDownLeft,
   Pin,
   ExternalLink,
@@ -36,7 +38,7 @@ const errorHandler = createModuleErrorHandler("ComponentHeader");
 
 interface Props {
   id?: string;
-  position?: "top" | "bottom" | "left" | "right";
+  position?: "top" | "bottom" | "left" | "right" | "inline";
   collapsible?: boolean;
   title?: string;
   dragMode?: "window" | "detach";
@@ -100,6 +102,7 @@ const tooltipPlacement = computed(() => {
   switch (props.position) {
     case "top":
       return "bottom";
+    case "inline":
     case "bottom":
       return "top";
     case "left":
@@ -110,6 +113,11 @@ const tooltipPlacement = computed(() => {
       return "bottom";
   }
 });
+
+const menuLabel = computed(() =>
+  props.position === "inline" ? "悬浮窗菜单" : "菜单"
+);
+const pinLabel = computed(() => (isPinned.value ? "取消置顶" : "置顶窗口"));
 
 const dragTooltip = computed(() => {
   return props.dragMode === "window"
@@ -261,6 +269,7 @@ defineExpose({
           <div class="drag-handle">
             <slot>
               <span v-if="title" class="title">{{ title }}</span>
+              <GripVertical v-else-if="position === 'inline'" :size="16" />
               <i-ep-rank v-else class="drag-icon" />
             </slot>
           </div>
@@ -288,9 +297,9 @@ defineExpose({
       </template>
 
       <!-- Menu Button -->
-      <div class="menu-container">
+      <div class="menu-container" @keydown.esc="closeMenu">
         <el-tooltip
-          content="菜单"
+          :content="menuLabel"
           :placement="tooltipPlacement"
           :show-arrow="false"
           :offset="10"
@@ -298,11 +307,15 @@ defineExpose({
           :show-after="500"
         >
           <button
+            type="button"
+            :aria-label="menuLabel"
+            :aria-expanded="showMenu"
             @click="toggleMenu"
             class="action-btn"
             :class="{ active: showMenu }"
           >
-            <i-ep-menu />
+            <ChevronRight v-if="position === 'inline'" />
+            <i-ep-menu v-else />
           </button>
         </el-tooltip>
 
@@ -320,14 +333,16 @@ defineExpose({
                 :show-after="500"
               >
                 <button
+                  aria-label="回归主窗口"
                   @click="handleMenuReattach"
                   class="action-btn menu-action-btn"
                 >
                   <CornerDownLeft :size="16" />
+                  <span v-if="position === 'inline'">回归主窗口</span>
                 </button>
               </el-tooltip>
               <el-tooltip
-                :content="isPinned ? '取消置顶' : '置顶窗口'"
+                :content="pinLabel"
                 :placement="tooltipPlacement"
                 :show-arrow="false"
                 :offset="10"
@@ -335,11 +350,13 @@ defineExpose({
                 :show-after="500"
               >
                 <button
+                  :aria-label="pinLabel"
                   @click="togglePin"
                   class="action-btn menu-action-btn"
                   :class="{ pinned: isPinned }"
                 >
                   <Pin :size="16" :fill="isPinned ? 'currentColor' : 'none'" />
+                  <span v-if="position === 'inline'">{{ pinLabel }}</span>
                 </button>
               </el-tooltip>
             </template>
@@ -354,10 +371,12 @@ defineExpose({
                 :show-after="500"
               >
                 <button
+                  aria-label="悬浮窗化"
                   @click="handleMenuDetach"
                   class="action-btn menu-action-btn"
                 >
                   <ExternalLink :size="16" />
+                  <span v-if="position === 'inline'">悬浮窗化</span>
                 </button>
               </el-tooltip>
             </template>
@@ -603,6 +622,51 @@ defineExpose({
   bottom: 0;
   z-index: 1000;
   background: transparent;
+}
+
+/* 内嵌在工具行，展开菜单时避免挤走相邻的常用操作。 */
+.position-inline {
+  align-items: center;
+  justify-self: start;
+  color: var(--text-color-secondary);
+  border-radius: 7px;
+}
+.position-inline:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--primary-color) 6%, transparent);
+}
+.position-inline .drag-handle,
+.position-inline .menu-container > .action-btn {
+  justify-content: center;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+}
+.position-inline .drag-handle:hover {
+  color: var(--primary-color);
+}
+.position-inline .expanded-menu {
+  position: absolute;
+  inset-inline-start: calc(100% + 4px);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: var(--border-width) solid var(--border-color);
+  background: var(--floating-container-bg);
+  backdrop-filter: blur(var(--ui-blur));
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.position-inline .menu-action-btn {
+  width: auto;
+  gap: 4px;
+  padding-inline: 6px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+@container (max-width: 250px) {
+  .position-inline .menu-action-btn span {
+    display: none;
+  }
 }
 
 /* --- Collapsed State --- */

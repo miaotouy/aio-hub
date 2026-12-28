@@ -6,6 +6,8 @@ import JSZip from "jszip";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { createFileOperatorTool, type FileOperatorPorts } from "./runtime";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
+import { runNativeBatch } from "../chat/execution/native-batch";
 import type { ToolCallContext } from "../tools/types";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import type { ToolArguments } from "../../shared/runtime/tools";
@@ -13,7 +15,8 @@ import type { ChatAgent } from "../../shared/agents/types";
 import { DEFAULT_AGENT_KNOWLEDGE_ACCESS } from "../../shared/agents/knowledge-access";
 import { stringifyToolResult } from "../../utils/toolResult";
 import { createAgentImageAccess } from "../agents/image-access";
-import { deferred } from "../tools/__tests__/fixture";
+import { createToolFixture, deferred } from "../tools/__tests__/fixture";
+import { DEFAULT_TOOL_CALL_CONFIG } from "../../shared/agents/types";
 let root: string,
   allowed: string,
   policy: ContextFilePolicy,
@@ -265,6 +268,35 @@ it("keeps workspace references inside the current session while preserving absol
   ).toBe("allowed absolute file");
 });
 
+it("copies parallel role images into a new workspace directory", async () => {
+  ports.agentImages = async (ref) => ({
+    bytes: Buffer.from(ref),
+    mimeType: "image/png",
+    extension: "png",
+  });
+  const names = ["a", "b", "c", "d"];
+  const copies = await Promise.allSettled(
+    names.map((name) =>
+      invoke(
+        "transfer",
+        {
+          mode: "copy",
+          sourcePath: `agent-asset://self/wardrobe/${name}`,
+          targetPath: `workspace:refs/${name}.png`,
+        },
+        { ...context(), chatSessionId: "chat" }
+      )
+    )
+  );
+  for (const [index, copy] of copies.entries()) {
+    if (copy.status === "rejected") throw copy.reason;
+    const target = copy.value.data.targetPath;
+    expect(path.basename(target)).toBe(`${names[index]}.png`);
+    expect(await fs.readFile(target, "utf8")).toBe(
+      `agent-asset://self/wardrobe/${names[index]}`
+    );
+  }
+});
 it("copies authorized role images through transfer and keeps destination policy and rollback", async () => {
   const bytes = Buffer.from([137, 80, 78, 71, 0, 255]);
   const viewer: ChatAgent = {
@@ -411,6 +443,354 @@ it("applies the shared search/replace algorithm with CRLF preservation and rejec
     })
   ).rejects.toMatchObject({ code: "FILE_CHANGED" });
   expect(await fs.readFile(file("notes.md"), "utf8")).toContain("replacement");
+});
+it.each([
+  ["## Test mode ON", "## Test mode OFF"],
+  ["const enabled = true", "const enabled = false"],
+])(
+  "leaves the file byte-for-byte intact when only similar text exists",
+  async (actual, search) => {
+    const target = file("flags.txt");
+    const original = Buffer.from(`\uFEFF# header\r\n${actual}\n# footer\r\n`);
+    await fs.writeFile(target, original);
+    const read = await invoke("read_file", { path: target });
+    await expect(
+      invoke("apply_diff", {
+        path: target,
+        search,
+        replace: "changed",
+        expectedContentHash: read.data.contentHash,
+      })
+    ).rejects.toMatchObject({
+      code: "DIFF_NOT_FOUND",
+      message: expect.stringContaining(`2 | ${actual}`),
+      details: {
+        editIndex: 1,
+        matchCount: 0,
+        candidates: [{ line: 2, context: expect.stringContaining("# footer") }],
+      },
+    });
+    expect(await fs.readFile(target)).toEqual(original);
+  }
+);
+it("edits original lines and literal matches together, preserving BOM and line separators", async () => {
+  const target = file("lines.md");
+  const original = "\uFEFFintro\r\nold\n\rthird\rtail";
+  await fs.writeFile(target, original);
+  const { data } = await invoke("read_file", {
+    path: target,
+    startLine: 2,
+    endLine: 3,
+  });
+  const edits: ToolArguments[] = [
+    { startLine: 1, endLine: 2, replace: "new\nline\nthree" },
+    { startLine: 3, endLine: 3, replace: "filled" },
+    { search: "tail", startLine: 5, replace: "end" },
+  ];
+  const args = { path: target, expectedContentHash: data.contentHash, edits };
+  await expect(
+    invoke("apply_diff", { path: target, edits })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  for (const [startLine, code] of [
+    [6, "DIFF_RANGE"],
+    [2, "DIFF_OVERLAP"],
+  ] as const)
+    await expect(
+      invoke("apply_diff", {
+        ...args,
+        edits: [
+          ...edits,
+          { startLine, endLine: startLine, replace: "conflict" },
+        ],
+      })
+    ).rejects.toMatchObject({ code });
+  expect(await fs.readFile(target, "utf8")).toBe(original);
+  await invoke("apply_diff", args);
+  expect(await fs.readFile(target, "utf8")).toBe(
+    "\uFEFFnew\r\nline\r\nthree\nfilled\rthird\rend"
+  );
+  await expect(invoke("apply_diff", args)).rejects.toMatchObject({
+    code: "FILE_CHANGED",
+    details: {
+      reread: [
+        { startLine: 1, endLine: 2 },
+        { startLine: 3, endLine: 3 },
+        { startLine: 5, endLine: 5 },
+      ],
+    },
+  });
+});
+
+async function draftFixture() {
+  const f = createToolFixture(createFileOperatorTool(root, ports));
+  await f.ready;
+  const originalDispose = dispose;
+  dispose = async () => {
+    await f.runtime.shutdown();
+    await originalDispose?.();
+  };
+  const config = {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    enabled: true,
+    defaultToolEnabled: true,
+    defaultAutoApprove: true,
+  };
+  const agent = f.saveAgent({ toolCallConfig: config });
+  const other = f.saveAgent({ toolCallConfig: config });
+  const call = async (
+    args: ToolArguments,
+    { sessionId = "a", id = agent.id, method = "apply_diff", deny = false } = {}
+  ) => {
+    const receipt = await f.runtime.submitOwnedAgent(
+      {
+        operationId: crypto.randomUUID(),
+        toolId: "aio-file-operator",
+        method,
+        args,
+        agent: { id },
+      },
+      { kind: "chatGeneration", sessionId, generationId: crypto.randomUUID() }
+    );
+    return f.client.waitForTask(receipt.id, {
+      onApproval: async () => (deny ? "deny" : "approve"),
+    });
+  };
+  return {
+    call,
+    other,
+    configure: (changes: Partial<typeof config>) =>
+      f.saveAgent({ ...agent, toolCallConfig: { ...config, ...changes } }),
+  };
+}
+it("resolves multiple ambiguities including repeated matches on one line only for the original owner and version", async () => {
+  const { call, other } = await draftFixture();
+  const target = file("choices.txt");
+  const args = {
+    path: target,
+    edits: [
+      { search: "a", replace: "1" },
+      { search: "b", replace: "2" },
+      { search: "c", replace: "3" },
+    ],
+  };
+  await fs.writeFile(target, "a a\nb\nb\nc");
+  const failed = await call(args);
+  expect(failed.result).toMatchObject({
+    ambiguities: [
+      { editIndex: 1, candidates: [{ column: 1 }, { column: 3 }] },
+      { editIndex: 2 },
+    ],
+  });
+  const retry = {
+    ticket: (failed.result as ToolArguments).ticket,
+    fixes: [
+      { editIndex: 1, candidate: 2 },
+      { editIndex: 2, candidate: 1 },
+    ],
+  };
+  for (const owner of [
+    { sessionId: "other" },
+    { id: other.id },
+    { method: "write" },
+  ])
+    expect((await call(retry, owner)).error?.code).toBe("EDIT_TICKET_INVALID");
+  expect((await call(retry)).status).toBe("completed");
+  expect(await fs.readFile(target, "utf8")).toBe("a 1\n2\nb\n3");
+  expect((await call(retry)).error?.code).toBe("EDIT_TICKET_INVALID");
+  const stale = await call({ path: target, search: "absent", replace: "new" });
+  await fs.writeFile(target, "from outside");
+  expect(
+    (
+      await call({
+        ticket: (stale.result as ToolArguments).ticket,
+        fixes: [{ editIndex: 1, search: "outside" }],
+      })
+    ).error?.code
+  ).toBe("FILE_CHANGED");
+  expect(await fs.readFile(target, "utf8")).toBe("from outside");
+});
+it("rechecks method, approval and expiry when correcting a failed anchor and only one draft line", async () => {
+  const { call, configure } = await draftFixture();
+  const target = file("anchor.md");
+  await fs.writeFile(target, "intro\r\nbody\r\n");
+  const prepare = async () => {
+    const task = await call({
+      path: target,
+      search: "bodx",
+      replace: "first\nsecond\nthird",
+    });
+    return {
+      ticket: (task.result as ToolArguments).ticket,
+      fixes: [
+        {
+          editIndex: 1,
+          search: "body",
+          draftEdits: [{ startLine: 2, endLine: 2, replace: "fixed" }],
+        },
+      ],
+    };
+  };
+  const retry = await prepare();
+  configure({ methodToggles: { "aio-file-operator_apply_diff": false } });
+  await expect(call(retry)).rejects.toMatchObject({
+    code: "AGENT_METHOD_DISABLED",
+  });
+  configure({ defaultAutoApprove: false });
+  const blocked = await prepare();
+  policy.blackListRules = [{ path: target, type: "block" }];
+  expect((await call(blocked)).status).toBe("failed");
+  policy.blackListRules = [];
+  const denied = await call(retry, { deny: true });
+  expect(denied.error?.code).toBe("APPROVAL_DENIED");
+  expect(denied.approval?.details.args).toMatchObject({
+    path: target,
+    edits: [{ search: "body", replace: "first\nfixed\nthird" }],
+  });
+  const expired = await prepare();
+  const later = Date.now() + 601000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+  try {
+    expect((await call(expired)).error?.code).toBe("EDIT_TICKET_INVALID");
+  } finally {
+    clock.mockRestore();
+  }
+  expect(await fs.readFile(target, "utf8")).toBe("intro\r\nbody\r\n");
+  expect((await call(await prepare())).status).toBe("completed");
+  expect(await fs.readFile(target, "utf8")).toBe(
+    "intro\r\nfirst\r\nfixed\r\nthird\r\n"
+  );
+});
+it("corrects oversized write drafts and protects a destination created between attempts", async () => {
+  policy.maxFileSize = 12;
+  const { call } = await draftFixture();
+  const target = file("new.txt");
+  const prepare = async () => {
+    const failed = await call(
+      {
+        path: target,
+        content: "first\nway too long\nend",
+        allowOverwrite: true,
+      },
+      { method: "write" }
+    );
+    return {
+      ticket: (failed.result as ToolArguments).ticket,
+      fixes: [
+        {
+          editIndex: 1,
+          draftEdits: [{ startLine: 2, endLine: 2, replace: "ok" }],
+        },
+      ],
+    };
+  };
+  const retry = await prepare();
+  await fs.writeFile(target, "external");
+  expect((await call(retry, { method: "write" })).error?.code).toBe(
+    "FILE_CHANGED"
+  );
+  expect(await fs.readFile(target, "utf8")).toBe("external");
+  expect((await call(await prepare(), { method: "write" })).status).toBe(
+    "completed"
+  );
+  expect(await fs.readFile(target, "utf8")).toBe("first\nok\nend");
+});
+it("requires a unique exact match or explicit scope and counts replace-all hits", async () => {
+  const target = file("repeat.txt");
+  const original = Buffer.from("repeat\r\nkeep\nrepeat\rrepeat");
+  await fs.writeFile(target, original);
+  const args = { path: target, search: "repeat", replace: "updated" };
+  await expect(invoke("apply_diff", args)).rejects.toMatchObject({
+    code: "DIFF_AMBIGUOUS",
+    details: {
+      editIndex: 1,
+      matchCount: 3,
+      candidates: [1, 3, 4].map((line) => expect.objectContaining({ line })),
+    },
+  });
+  await expect(
+    invoke("apply_diff", { ...args, startLine: 2 })
+  ).rejects.toMatchObject({
+    code: "DIFF_NOT_FOUND",
+    details: { editIndex: 1, matchCount: 0 },
+  });
+  expect(await fs.readFile(target)).toEqual(original);
+  const single = await invoke("apply_diff", { ...args, startLine: 3 });
+  expect(single.data).toMatchObject({
+    matchRange: [3, 3],
+    matchCount: 1,
+    duplicateCount: 3,
+  });
+  expect(await fs.readFile(target, "utf8")).toBe(
+    "repeat\r\nkeep\nupdated\rrepeat"
+  );
+  const all = await invoke("apply_diff", { ...args, replaceAll: true });
+  expect(all.data).toMatchObject({
+    matchCount: 2,
+    edits: [{ editIndex: 1, matchCount: 2 }],
+  });
+  expect(stringifyToolResult(all)).toContain("替换 2 处");
+  expect(await fs.readFile(target, "utf8")).toBe(
+    "updated\r\nkeep\nupdated\rupdated"
+  );
+});
+it("preserves mixed line endings and applies batch edits against the same original bytes", async () => {
+  const target = file("batch.txt");
+  const original = Buffer.from("\uFEFF7 | source\r\nnext\nomega\rtail\r\n");
+  await fs.writeFile(target, original);
+  const read = await invoke("read_file", { path: target });
+  const edits = [
+    { search: "next\r\nomega", replace: "7 | source\nadded" },
+    { search: "7 | source", replace: "1 | final" },
+  ];
+  const applied = await invoke("apply_diff", {
+    path: target,
+    edits,
+    expectedContentHash: read.data.contentHash,
+  });
+  expect(applied.data).toMatchObject({
+    matchCount: 2,
+    edits: [
+      { editIndex: 1, matchCount: 1, matchRange: [2, 3] },
+      { editIndex: 2, matchCount: 1, matchRange: [1, 1] },
+    ],
+  });
+  expect(stringifyToolResult(applied)).toContain("第 2 组替换 1 处");
+  const updated = Buffer.from("\uFEFF1 | final\r\n7 | source\nadded\rtail\r\n");
+  expect(await fs.readFile(target)).toEqual(updated);
+  await expect(
+    invoke("apply_diff", {
+      path: target,
+      edits: [{ search: "tail", replace: "stale" }],
+      expectedContentHash: read.data.contentHash,
+    })
+  ).rejects.toMatchObject({ code: "FILE_CHANGED" });
+  expect(await fs.readFile(target)).toEqual(updated);
+});
+it("rejects a missing or overlapping edit group without publishing any edits", async () => {
+  const target = file("atomic.txt");
+  const original = Buffer.from("alpha\r\nbeta\n");
+  await fs.writeFile(target, original);
+  const first = { search: "alpha", replace: "gamma" };
+  await expect(
+    invoke("apply_diff", {
+      path: target,
+      edits: [first, { search: "gamma", replace: "staged-only" }],
+    })
+  ).rejects.toMatchObject({
+    code: "DIFF_NOT_FOUND",
+    details: { editIndex: 2, matchCount: 0 },
+  });
+  expect(await fs.readFile(target)).toEqual(original);
+  await expect(
+    invoke("apply_diff", {
+      path: target,
+      edits: [first, { search: "pha\nbeta", replace: "overlap" }],
+    })
+  ).rejects.toMatchObject({
+    code: "DIFF_OVERLAP",
+    details: { editIndex: 2, conflictingEditIndex: 1, matchCount: 1 },
+  });
+  expect(await fs.readFile(target)).toEqual(original);
 });
 it("uses persisted path policy for block and approval rules, ignoring argument-side grants", async () => {
   const target = file("approve.txt");
@@ -1039,12 +1419,22 @@ it("ends a page at the last complete line within the byte limit", async () => {
   await fs.writeFile(target, completeLines + nextLine);
   const first = await invoke("read_file", { path: target });
   expect(first.data.content).toBe(completeLines);
+  expect(first.data.lineRange).toMatchObject({
+    startLine: 1,
+    endLine: 2,
+    totalLines: 3,
+  });
   expect(first.data.nextOffset).toBe(completeLines.length);
   const second = await invoke("read_file", {
     path: target,
     offset: first.data.nextOffset,
   });
   expect(second.data.content).toBe(nextLine);
+  expect(second.data.lineRange).toMatchObject({
+    startLine: 3,
+    endLine: 3,
+    totalLines: 3,
+  });
   expect(second.data.nextOffset).toBeUndefined();
 });
 
@@ -1123,4 +1513,165 @@ it("reads legacy document snapshots with original content versions and rechecks 
   };
   await expect(invoke("read_file", { path: target })).rejects.toThrow();
   expect(await fs.readFile(target, "utf8")).toBe("new external version");
+});
+
+it("checks every version again before a planned patch, then reports a mid-write failure separately", async () => {
+  const service = createFileOperatorTool(root, ports);
+  const createPlan = () =>
+    createNativeToolPlan("openai-responses", [
+      {
+        toolId: service.id,
+        toolName: service.name,
+        methods: service.methods.map((m) => m.metadata),
+      },
+    ]);
+  const plan = createPlan();
+  const targets = ["a.txt", "b.txt", "c.txt"].map(file);
+  const files = targets.map((path) => ({
+    path,
+    action: "update",
+    edits: [{ search: "before", replace: "after" }],
+  }));
+  const contents = () =>
+    Promise.all(targets.map((t) => fs.readFile(t, "utf8")));
+  for (const target of targets) await fs.writeFile(target, "before\r\n");
+  const run = async (args: ToolArguments, current = plan) => {
+    const [request] = await current.parseCalls([
+      {
+        type: "function",
+        id: crypto.randomUUID(),
+        function: { name: "apply_patch", arguments: JSON.stringify(args) },
+      },
+    ]);
+    return runNativeBatch(
+      request,
+      current,
+      async (child) => {
+        const input = child.nativeArgs!;
+        const structuredResult = await invoke(child.methodName, input);
+        return {
+          requestId: child.requestId,
+          toolName: child.toolName,
+          result: stringifyToolResult(structuredResult),
+          structuredResult,
+          status: "success",
+          durationMs: 0,
+        };
+      },
+      new AbortController().signal,
+      {}
+    );
+  };
+  try {
+    const preview = await run({ preflight: true, files });
+    const { planId, files: checked } = JSON.parse(preview.result);
+    expect(checked[1]).toMatchObject({
+      status: "checked",
+      preview: [{ matchRange: [1, 1], replace: "after" }],
+    });
+    expect(await contents()).toEqual(Array(3).fill("before\r\n"));
+    expect((await run({ planId }, createPlan())).status).toBe("error");
+    await fs.writeFile(targets[1], "before changed");
+    const conflict = await run({ planId });
+    expect(JSON.parse(conflict.result)).toMatchObject([
+      { status: "checked" },
+      { status: "error" },
+      { status: "skipped" },
+    ]);
+    expect(await contents()).toEqual([
+      "before\r\n",
+      "before changed",
+      "before\r\n",
+    ]);
+    const next = JSON.parse((await run({ preflight: true, files })).result);
+    const rename = fs.rename.bind(fs);
+    vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (to === targets[1])
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      return rename(from, to);
+    });
+    const failed = await run({ planId: next.planId });
+    expect(JSON.parse(failed.result)).toMatchObject([
+      { status: "applied" },
+      { status: "error" },
+      { status: "skipped" },
+    ]);
+    expect(await contents()).toEqual([
+      "after\r\n",
+      "before changed",
+      "before\r\n",
+    ]);
+    expect((await run({ planId: next.planId })).status).toBe("error");
+  } finally {
+    await service.dispose?.();
+  }
+});
+it("reports committed, failed and skipped files when a patch encounters an existing add target", async () => {
+  const service = createFileOperatorTool(root, ports);
+  const plan = createNativeToolPlan("openai-responses", [
+    {
+      toolId: service.id,
+      toolName: service.name,
+      methods: service.methods.map((m) => m.metadata),
+    },
+  ]);
+  await fs.writeFile(file("one.txt"), "green and blue");
+  await fs.writeFile(file("two.txt"), "keep");
+  const [request] = await plan.parseCalls([
+    {
+      type: "function",
+      id: "batch",
+      function: {
+        name: "apply_patch",
+        arguments: JSON.stringify({
+          files: [
+            {
+              action: "update",
+              path: file("one.txt"),
+              edits: [
+                { search: "green", replace: "blue" },
+                { search: "blue", replace: "red" },
+              ],
+            },
+            { action: "add", path: file("two.txt"), content: "conflict" },
+            {
+              action: "move",
+              path: file("one.txt"),
+              targetPath: file("later.txt"),
+            },
+          ],
+        }),
+      },
+    },
+  ]);
+  const response = await runNativeBatch(
+    request,
+    plan,
+    async (child) => {
+      const structuredResult = await invoke(
+        child.methodName,
+        child.nativeArgs!
+      );
+      return {
+        requestId: child.requestId,
+        toolName: child.toolName,
+        result: stringifyToolResult(structuredResult),
+        structuredResult,
+        status: "success",
+        durationMs: 0,
+      };
+    },
+    new AbortController().signal,
+    {}
+  );
+  expect(response.status).toBe("error");
+  expect(JSON.parse(response.result)).toMatchObject([
+    { status: "applied", path: file("one.txt") },
+    { status: "error", path: file("two.txt") },
+    { status: "skipped", targetPath: file("later.txt") },
+  ]);
+  expect(await fs.readFile(file("one.txt"), "utf8")).toBe("blue and red");
+  expect(await fs.readFile(file("two.txt"), "utf8")).toBe("keep");
+  expect((await fs.readdir(allowed)).sort()).toEqual(["one.txt", "two.txt"]);
+  await service.dispose?.();
 });

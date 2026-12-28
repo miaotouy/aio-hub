@@ -2,29 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mount, flushPromises } from "@vue/test-utils";
 import { reactive, ref } from "vue";
-import ElementPlus, { ElInputNumber } from "element-plus";
+import ElementPlus, {
+  ElInputNumber,
+  ElMessageBox,
+  ElSelect,
+  ElSlider,
+} from "element-plus";
 import { expect, it, vi } from "vitest";
-import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import {
+  DEFAULT_TOOL_CALL_CONFIG,
+  type ToolCallConfig,
+} from "@/shared/agents/types";
+import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
 import { DEFAULT_DECISION_ARBITRATION_CONFIG } from "@/services/decision-arbiter/types";
-vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
-  useToolCalling: () => ({ getDiscoveredMethods: () => [] }),
-}));
-vi.mock("@/services/tool-catalog", () => ({
-  toolCatalog: {
-    error: { value: "" },
-    isReady: () => true,
-    refresh: async () => {},
-  },
-}));
 vi.mock("@/services/decision-arbiter/channelConfig", () => ({
   getDecisionChannelSettings: () => ({ engine: "jev" }),
   useDecisionChannelSettings: () => ref({ engine: "jev" }),
-}));
-vi.mock("@/presentation/tools", () => ({
-  toolPresentationRegistry: { get: () => undefined },
-}));
-vi.mock("@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue", () => ({
-  default: { template: "<div />" },
 }));
 vi.mock("@/tools/tool-calling/components/ApprovalModelSettings.vue", () => ({
   default: { template: "<div />" },
@@ -32,14 +25,10 @@ vi.mock("@/tools/tool-calling/components/ApprovalModelSettings.vue", () => ({
 import ExecutionSection from "./ExecutionSection.vue";
 import { agentEditorNavigationKey } from "../navigation";
 
-it("persists approve-all from its control and restores the AI policy draft when disabled", async () => {
-  const config = {
+it("keeps the inactive AI draft editable while cycling approval modes", async () => {
+  const config: ToolCallConfig = {
     ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
-    enabled: true,
-    decisionArbitration: {
-      ...DEFAULT_DECISION_ARBITRATION_CONFIG,
-      enabled: true,
-    },
+    mode: "manual",
   };
   const form = reactive({
     toolCallConfig: { ...config, approveAll: false },
@@ -58,20 +47,40 @@ it("persists approve-all from its control and restores the AI policy draft when 
       stubs: { ToolCallingItem: true, DecisionPlayground: true },
     },
   });
-  try {
-    await flushPromises();
-    await wrapper
-      .get('[role="switch"][aria-label="全部通过工具审批"]')
-      .trigger("click");
-    expect(JSON.parse(JSON.stringify(form)).toolCallConfig.approveAll).toBe(
-      true
+  const confirm = vi
+    .spyOn(ElMessageBox, "confirm")
+    .mockResolvedValue(
+      "confirm" as Awaited<ReturnType<typeof ElMessageBox.confirm>>
     );
-    await wrapper
-      .get('[role="switch"][aria-label="全部通过工具审批"]')
-      .trigger("click");
-    expect(form.toolCallConfig).toEqual({ ...config, approveAll: false });
-    expect(wrapper.find(".threshold-header").exists()).toBe(true);
+  try {
+    await wrapper.get("summary").trigger("click");
+    const slider = wrapper.findAllComponents(ElSlider)[0];
+    slider.vm.$emit("update:modelValue", 25);
+    expect(form.toolCallConfig.decisionArbitration).toMatchObject({
+      enabled: false,
+      autoRiskThreshold: 0.25,
+    });
+
+    const choice = wrapper
+      .getComponent(ToolApprovalModeSelect)
+      .getComponent(ElSelect);
+    choice.vm.$emit("change", "auto");
+    expect(form.toolCallConfig).toMatchObject({
+      mode: "auto",
+      approveAll: false,
+    });
+    choice.vm.$emit("change", "skip");
+    await flushPromises();
+    expect(form.toolCallConfig.approveAll).toBe(true);
+    slider.vm.$emit("update:modelValue", 31);
+    choice.vm.$emit("change", "manual");
+    expect(form.toolCallConfig).toMatchObject({
+      mode: "manual",
+      approveAll: false,
+      decisionArbitration: { enabled: false, autoRiskThreshold: 0.31 },
+    });
   } finally {
+    confirm.mockRestore();
     wrapper.unmount();
   }
 });

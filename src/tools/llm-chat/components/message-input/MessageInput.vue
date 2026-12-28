@@ -15,6 +15,9 @@
 -->
 
 <script setup lang="ts">
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
+import { useChatAppearance } from "@/appearance/useChatAppearance";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
@@ -29,8 +32,14 @@ import {
   onBeforeUnmount,
   unref,
 } from "vue";
-import { useElementSize, useWindowSize } from "@vueuse/core";
-import { invoke } from "@/platform/native/core";
+import { TriangleAlert, X } from "lucide-vue-next";
+import {
+  useDebounceFn,
+  useElementSize,
+  useResizeObserver,
+  useWindowSize,
+} from "@vueuse/core";
+import { convertFileSrc, invoke } from "@/platform/native/core";
 import { isNativeRuntime } from "@/platform/core/env";
 import { hasQqRichClipboard } from "@/platform/native/clipboard";
 import { getCurrentWindow, currentMonitor } from "@/platform/native/window";
@@ -55,10 +64,18 @@ import InputPanelHost from "@/components/common/input-panel/InputPanelHost.vue";
 import { provideInputPanel } from "@/composables/useInputPanel";
 import ChatCodeMirrorEditor from "./ChatCodeMirrorEditor.vue";
 import ChatTextareaEditor from "./ChatTextareaEditor.vue";
+import { applyCommand } from "../../services/slashCommandService";
+import type { SlashCommandItem } from "../../types/slash-command";
 import CharacterCardIntake from "./CharacterCardIntake.vue";
 import MessageInputAttachments from "./MessageInputAttachments.vue";
 import BranchQueueDock from "./BranchQueueDock.vue";
 import KnowledgeReferenceChips from "./KnowledgeReferenceChips.vue";
+import { assetManagerEngine } from "@/composables/useAssetManager";
+import {
+  useMaterialOwners,
+  type ChatMaterial,
+} from "../materials/chatMaterials";
+import type { PlaceholderImage } from "./imagePlaceholderWidgets";
 
 // Composables
 import { useMessageInputResize } from "../../composables/input/useMessageInputResize";
@@ -106,6 +123,7 @@ const toggleStreaming = () => {
 interface Props {
   disabled: boolean;
   isDetached?: boolean; // 是否在悬浮窗中
+  readingHistory?: boolean;
   /** 聊天搜索面板是否打开；由 ChatArea 提供 */
   searchOpen?: boolean;
   /** 宿主是否提供聊天搜索；独立分离的输入框窗口不提供 */
@@ -140,6 +158,7 @@ interface Emits {
 }
 
 const props = defineProps<Props>();
+const appearance = props.isDetached ? useChatAppearance(true) : undefined;
 const emit = defineEmits<Emits>();
 
 const textareaRef = ref<
@@ -167,28 +186,73 @@ function completePanel() {
   panel.close();
   void nextTick(() => textareaRef.value?.focus());
 }
+async function runSlashCommand(item: SlashCommandItem) {
+  const context = textareaRef.value?.getSlashCommandContext();
+  if (!context || props.disabled) return;
+  context.focus();
+  await applyCommand(item, context);
+}
 const { height: viewportHeight } = useWindowSize();
 const detachedAvailableHeight = ref(window.screen.availHeight);
 const { height: panelHeight } = useElementSize(
   computed(() => panelHostRef.value?.$el)
 );
 const { height: extraContentHeight } = useElementSize(extraContentRef);
-const { height: containerHeight } = useElementSize(containerRef);
+const { width: containerWidth, height: containerHeight } =
+  useElementSize(containerRef);
 const extraHeight = computed(
   () =>
     extraContentHeight.value + (activePanel.value ? panelHeight.value + 12 : 0)
 );
-const panelMaxHeight = computed(() =>
-  Math.max(
+const panelEnlarged = ref(false);
+watch(
+  () => activePanel.value?.id,
+  () => {
+    panelEnlarged.value = false;
+  }
+);
+const regularLimit = computed(() => activePanel.value?.maxHeight ?? 360);
+const detachedInsets = 92; // component offset, outer padding and bottom buffer
+const fixedHeight = ref(80);
+let measureFrame = 0;
+// Read the three heights in the same layout pass. Separate observers can
+// otherwise combine a new container height with the previous panel height.
+useResizeObserver(
+  () => [containerRef.value, panelHostRef.value?.$el, textareaRef.value?.$el],
+  () => {
+    if (measureFrame || !activePanel.value) return;
+    measureFrame = requestAnimationFrame(() => {
+      measureFrame = 0;
+      const container = containerRef.value;
+      const panel = panelHostRef.value?.$el;
+      const editor = textareaRef.value?.$el;
+      if (container && panel && editor) {
+        fixedHeight.value = Math.max(
+          0,
+          Math.round(
+            container.getBoundingClientRect().height -
+              panel.getBoundingClientRect().height -
+              editor.getBoundingClientRect().height
+          )
+        );
+      }
+    });
+  }
+);
+const panelBudget = computed(() => {
+  const available = props.isDetached
+    ? detachedAvailableHeight.value - detachedInsets
+    : viewportHeight.value - 156;
+  const header = panelHostRef.value?.headerHeight || 36;
+  return Math.max(
     0,
-    Math.min(
-      activePanel.value?.maxHeight ?? 260,
-      (props.isDetached
-        ? detachedAvailableHeight.value * 0.75
-        : viewportHeight.value * 0.6) -
-        extraContentHeight.value -
-        180
-    )
+    Math.floor(available - fixedHeight.value - header - 40 - 4)
+  );
+});
+const panelMaxHeight = computed(() =>
+  Math.min(
+    panelBudget.value,
+    panelEnlarged.value ? Math.max(560, regularLimit.value) : regularLimit.value
   )
 );
 
@@ -201,6 +265,104 @@ let inputUnmounted = false;
 // 使用全局输入管理器
 const inputManager = useChatInputManager();
 const inputText = inputManager.inputText;
+const { profile: materialProfile } = useMaterialOwners();
+let stickerSelection: { start: number; end: number } | undefined;
+watch(
+  () => activePanel.value?.id,
+  () => {
+    stickerSelection = undefined;
+  },
+  { flush: "sync" }
+);
+const assetBasePath = ref("");
+const imageAttachments = computed(() =>
+  inputManager.attachments.value.filter((asset) => asset.type === "image")
+);
+watch(
+  () => imageAttachments.value.some((asset) => !asset.originalPath),
+  async (needsBasePath) => {
+    if (!needsBasePath || assetBasePath.value) return;
+    try {
+      assetBasePath.value = await assetManagerEngine.getAssetBasePath();
+    } catch (error) {
+      errorHandler.handle(error, { showToUser: false });
+    }
+  },
+  { immediate: true }
+);
+const placeholderImages = computed(() => {
+  const images = new Map<string, PlaceholderImage>();
+  for (const asset of imageAttachments.value) {
+    const status: PlaceholderImage["status"] =
+      asset.importStatus === "error"
+        ? "error"
+        : asset.importStatus === "pending" || asset.importStatus === "importing"
+          ? "pending"
+          : undefined;
+    const src = asset.originalPath
+      ? asset.originalPath.startsWith("blob:")
+        ? asset.originalPath
+        : convertFileSrc(asset.originalPath)
+      : assetBasePath.value
+        ? assetManagerEngine.convertToAssetProtocol(
+            asset.thumbnailPath || asset.path,
+            assetBasePath.value
+          )
+        : "";
+    const previewSrc =
+      asset.thumbnailPath && assetBasePath.value
+        ? assetManagerEngine.convertToAssetProtocol(
+            asset.path,
+            assetBasePath.value
+          )
+        : src;
+    const image = { name: asset.name, src, previewSrc, status };
+    images.set(asset.id, image);
+    if (asset.uploadingId) images.set(asset.uploadingId, image);
+  }
+  for (const [id, image] of inputManager.pendingInlineImages.value)
+    images.set(id, { ...image, status: "pending" });
+  return images;
+});
+
+function saveStickerSelection() {
+  stickerSelection = textareaRef.value?.getSelectionRange();
+}
+function dismissStickers() {
+  stickerSelection = undefined;
+  panel.close();
+}
+function closeStickers() {
+  dismissStickers();
+  textareaRef.value?.focus();
+}
+function handleStickerEscape(event: KeyboardEvent) {
+  if (event.isComposing || activePanel.value?.id !== "stickers") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeStickers();
+}
+async function selectSticker(image: ChatMaterial) {
+  const editor = textareaRef.value;
+  if (!editor || props.disabled) return "当前无法插入表情";
+  const selection = stickerSelection ?? editor.getSelectionRange();
+  stickerSelection = undefined;
+  return inputManager.insertInlineImage(
+    image,
+    (text, pending) => {
+      // 预览标记先放在选区末尾，导入成功后再替换原文。
+      editor.insertText(
+        text,
+        pending ? selection.end : selection.start,
+        selection.end,
+        pending
+      );
+      inputText.value = editor.getValue();
+      editor.focus();
+    },
+    editor.getValue().slice(selection.start, selection.end)
+  );
+}
 const hasExtraContent = computed(
   () =>
     !!inputManager.knowledgeReference.value ||
@@ -293,15 +455,60 @@ const {
 });
 
 const { currentAgentId } = useLlmChatUiState();
+watch(
+  [
+    currentAgentId,
+    () => materialProfile.value?.id,
+    () => chatStore.currentSessionId,
+    inputManager.activeSessionId,
+  ],
+  () => {
+    stickerSelection = undefined;
+    inputManager.cancelInlineImageImports();
+    if (activePanel.value?.id === "stickers") panel.close();
+  },
+  { flush: "sync" }
+);
+const toolPromptDismissed = ref(false);
 watch([currentAgentId, () => chatStore.currentSessionId], () => {
+  toolPromptDismissed.value = false;
   if (activePanel.value && activePanel.value.id !== "input-settings")
     panel.close();
 });
 
+const agentStore = useAgentStore();
+const savingToolPrompt = ref(false);
+const showToolPromptHint = computed(() => {
+  const id = currentAgentId.value;
+  if (!id || props.readingHistory || toolPromptDismissed.value) return false;
+  const config = agentStore.getAgentById(id)?.toolCallConfig;
+  return (
+    chatStore.contextStats?.missingToolPrompt &&
+    !chatStore.contextStatsError &&
+    config?.enabled &&
+    config.formatMode !== "native" &&
+    !config.autoInjectIfMacroMissing
+  );
+});
+async function enableToolPrompt() {
+  const id = currentAgentId.value;
+  if (!id || savingToolPrompt.value || !showToolPromptHint.value) return;
+  savingToolPrompt.value = true;
+  try {
+    await agentStore.saveAgentDraft(id, ({ toolCallConfig }) => ({
+      toolCallConfig: { ...toolCallConfig!, autoInjectIfMacroMissing: true },
+    }));
+    customMessage.success("已为该智能体开启保底注入，下次发送时生效");
+  } catch (error) {
+    errorHandler.error(error, "保存工具设置失败，请重试");
+  } finally {
+    savingToolPrompt.value = false;
+  }
+}
+
 /**
  * 检查附件是否会使用转写
  */
-const agentStore = useAgentStore();
 const getWillUseTranscription = (asset: Asset): boolean => {
   let modelId = "";
   let profileId = "";
@@ -461,7 +668,7 @@ const updateDetachedWindowSize = async (
     // 这里的计算需要考虑到 DetachedComponentContainer.vue 中的 padding (32px * 2)
     // 以及组件自身的 top: 12px 定位和底部留出的缓冲空间
     const currentContentHeight = Math.ceil(
-      (containerHeight.value + 12 + 64 + 16) * scale
+      (containerHeight.value + detachedInsets) * scale
     );
 
     let targetHeight;
@@ -501,8 +708,12 @@ const updateDetachedWindowSize = async (
     }
   }
 };
+let stopWatchingPosition: (() => void) | undefined;
 onBeforeUnmount(() => {
   inputUnmounted = true;
+  stopWatchingPosition?.();
+  cancelAnimationFrame(measureFrame);
+  inputManager.cancelInlineImageImports();
   panel.close();
 });
 // 监听菜单状态变化
@@ -555,14 +766,14 @@ watch(
   { immediate: true }
 );
 
-// 初始加载
+// 运行中切换编辑器后，附件占位符替换也要使用当前实例。
+watch(textareaRef, (editor) => inputManager.registerEditor(editor), {
+  flush: "post",
+});
+
 onMounted(async () => {
   inputStore.isDetached = props.isDetached ?? false;
 
-  // 注册编辑器到 inputManager，以便执行精准的文本替换
-  if (textareaRef.value) {
-    inputManager.registerEditor(textareaRef.value);
-  }
   // 注册回调到 Store
   inputStore.registerTextareaRef(textareaRef);
   inputStore.registerSendCallback((payload: any) => {
@@ -585,6 +796,16 @@ onMounted(async () => {
   if (props.isDetached) {
     // 同步设置已就绪时，也需要按渲染后的输入区尺寸初始化窗口。
     setTimeout(() => updateDetachedWindowSize(), 300);
+    const onMove = useDebounceFn(() => updateDetachedWindowSize(), 120);
+    try {
+      const stop = await getCurrentWindow().onMoved(() => {
+        void onMove();
+      });
+      if (inputUnmounted) stop();
+      else stopWatchingPosition = stop;
+    } catch (error) {
+      logger.warn("监听独立输入窗移动失败", error);
+    }
   }
 });
 
@@ -606,11 +827,9 @@ const getDetachConfig = (e?: MouseEvent) => {
     config.width = rect.width + 80;
     config.height = rect.height + 80;
 
-    // 重新计算手柄偏移量
-    const headerEl = headerRef.value.$el as HTMLElement;
-    const headerRect = headerEl.getBoundingClientRect();
-    config.handleOffsetX = headerRect.left - rect.left + headerRect.width / 2;
-    config.handleOffsetY = headerRect.top - rect.top + headerRect.height / 2;
+    // 手柄随主题移动，以实际按下位置为拖动锚点。
+    config.handleOffsetX = e ? e.clientX - rect.left : rect.width / 2;
+    config.handleOffsetY = e ? e.clientY - rect.top : rect.height / 2;
 
     if (!e) {
       // 菜单点击模式，使用中心点
@@ -649,42 +868,20 @@ const handleResizeEast = createResizeHandler("East");
 const handleResizeWest = createResizeHandler("West");
 // ===== 拖拽与分离功能 =====
 const { startDetaching } = useDetachable();
-const handleDragStart = (e: MouseEvent) => {
-  // 排除掉具有交互性的元素，只允许在背景区域触发拖拽
-  const target = e.target as HTMLElement;
-
-  // 0. 排除交互性元素（按钮、输入框等），防止拦截它们的点击事件
+// 手柄自身由 ComponentHeader 处理窗口拖动，空白处也可移动悬浮窗。
+const handleBackgroundDrag = (event: MouseEvent) => {
+  if (!props.isDetached || event.button !== 0 || event.detail > 1) return;
+  const target = event.target as HTMLElement;
   if (
-    target.closest("button") ||
-    target.closest("input") ||
-    target.closest("textarea") ||
-    target.closest(".el-dropdown")
-  ) {
-    return;
-  }
-
-  // 1. 检查是否点击了手柄区域 (ComponentHeader 或显式标记的手柄)
-  const isHandle = target.closest(".detachable-handle");
-
-  // 2. 检查是否点击在非交互的背景区域
-  const isBackground =
     target === containerRef.value ||
-    target.classList.contains("main-content") ||
-    target.classList.contains("input-content") ||
-    target.classList.contains("input-wrapper") ||
-    target.classList.contains("detached-wallpaper");
-
-  if (props.isDetached) {
-    // 分离模式下：手柄或背景区域均可触发原生窗口拖拽
-    if (isHandle || isBackground) {
-      getCurrentWindow().startDragging();
-    }
-    return;
+    target.matches(".input-content, .input-wrapper, .detached-wallpaper")
+  ) {
+    getCurrentWindow().startDragging();
   }
+};
 
-  // 非分离模式下：只有点击手柄区域才允许触发分离拖拽
-  if (!isHandle) return;
-
+const handleDragStart = (e: MouseEvent) => {
+  if (e.button !== 0) return;
   const config = getDetachConfig(e);
   if (!config) {
     errorHandler.error(
@@ -702,175 +899,215 @@ const handleDragStart = (e: MouseEvent) => {
   <div
     ref="containerRef"
     data-testid="chat-message-input"
+    class="chat-input"
+    v-bind="appearance ?? {}"
+    :data-detached="Boolean(isDetached)"
+    :data-expanded="isExpanded"
+    :data-editor="
+      settings.uiPreferences.useNativeTextarea ? 'native' : 'codemirror'
+    "
     :class="[
       'message-input-container',
       { 'detached-mode': isDetached, 'dragging-over': isDraggingOver },
     ]"
-    @mousedown="handleDragStart"
+    @mousedown="handleBackgroundDrag"
+    @keydown.esc.capture="handleStickerEscape"
     @paste.capture="handleQqImagePaste"
   >
+    <div v-if="showToolPromptHint" class="tool-prompt-hint" role="status">
+      <TriangleAlert :size="15" aria-hidden="true" />
+      <span title="模型可能把工具调用直接写进回复"
+        >VCP 文本缺少工具调用说明</span
+      >
+      <el-button
+        link
+        type="primary"
+        size="small"
+        :loading="savingToolPrompt"
+        @click="enableToolPrompt"
+      >
+        开启保底注入
+      </el-button>
+      <button
+        type="button"
+        class="dismiss-hint"
+        aria-label="关闭工具调用提示"
+        @click="toolPromptDismissed = true"
+      >
+        <X :size="14" aria-hidden="true" />
+      </button>
+    </div>
     <div v-if="isDraggingOver" class="file-drop-hint" role="status">
       {{
         isPathOnlyDrop ? "松开插入路径" : "松开添加附件 · 按住 Alt 仅插入路径"
       }}
     </div>
     <!-- 分离模式下的壁纸层 -->
-    <div
+    <ChatWallpaper
       v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
-      class="detached-wallpaper"
-    ></div>
+      host="input"
+    />
 
+    <AppearanceSlot name="input.background" />
+    <AppearanceSlot name="input.top" />
+    <AppearanceSlot name="input.foreground" />
     <!-- 调整高度手柄 - 非悬浮模式下在顶部 -->
     <div
       v-if="!isDetached"
-      class="resize-handle"
+      class="resize-handle chat-input-resize"
       @mousedown="handleInputResizeStart"
       @dblclick="handleResizeDoubleClick"
       title="拖拽调整高度（双击重置）"
     ></div>
 
-    <!-- 主内容区 -->
-    <div class="main-content">
-      <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
-      <ComponentHeader
-        v-if="isDetached || settings.uiPreferences.enableDetachableHandle"
-        ref="headerRef"
-        id="llm-chat:chat-input"
-        position="left"
-        :drag-mode="isDetached ? 'window' : 'detach'"
-        show-actions
-        :collapsible="false"
-        class="detachable-handle"
-        @mousedown="handleDragStart"
-        @detach="handleDetach"
-      />
-
-      <!-- 输入内容区 -->
-      <div class="input-content">
-        <BranchQueueDock />
-        <InputPanelHost
-          v-if="activePanel"
-          ref="panelHostRef"
-          v-model:collapsed="panelCollapsed"
-          :panel="activePanel"
-          :content-id="panel.contentId"
-          :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
+    <div class="main-content input-content chat-input-content">
+      <BranchQueueDock class="chat-input-queue" />
+      <InputPanelHost
+        v-if="activePanel"
+        ref="panelHostRef"
+        class="chat-input-panel"
+        :data-panel-id="activePanel.id"
+        v-model:collapsed="panelCollapsed"
+        v-model:enlarged="panelEnlarged"
+        :can-enlarge="panelBudget > regularLimit && regularLimit < 560"
+        :panel="activePanel"
+        :content-id="panel.contentId"
+        :style="{ '--input-panel-max-height': `${panelMaxHeight}px` }"
+        @close="
+          activePanel?.id === 'stickers' ? closeStickers() : panel.close(true)
+        "
+      >
+        <component
+          :is="activePanel.component"
+          :key="activePanel.id"
+          v-bind="panelProps"
           @close="panel.close(true)"
+          @focus-editor="textareaRef?.focus()"
+          @complete="completePanel"
+          @open-advanced="toolbarRef?.openAdvanced($event)"
+          @customize="toolbarRef?.openCustomizer()"
+        />
+      </InputPanelHost>
+      <div
+        v-show="hasExtraContent"
+        ref="extraContentRef"
+        class="input-extra-content chat-input-extras"
+      >
+        <KnowledgeReferenceChips class="chat-input-references" />
+        <MessageInputAttachments
+          class="chat-input-attachments"
+          v-slot="{ sorting, startSorting }"
+          :attachments="attachmentManager.attachments.value"
+          :count="attachmentManager.count.value"
+          :max-count="attachmentManager.maxAttachmentCount"
+          :text-count="inputManager.virtualAttachments.value.length"
+          :get-will-use-transcription="getWillUseTranscription"
+          :key="inputManager.activeSessionId.value ?? 'draft'"
+          @reorder="inputManager.reorderAttachments"
+          @remove="attachmentManager.removeAttachment"
+          @clear="attachmentManager.clearAttachments"
+          @transcribe-all="inputStore.handleTranscribeAll"
+          @smart-transcribe-all="
+            inputStore.handleSmartTranscribeAll(getWillUseTranscription)
+          "
+          @force-transcribe-all="inputStore.handleForceTranscribeAll"
+          @stop-all="inputStore.handleStopAllTranscriptions"
         >
-          <component
-            :is="activePanel.component"
-            :key="activePanel.id"
-            v-bind="panelProps"
-            @close="panel.close(true)"
-            @focus-editor="textareaRef?.focus()"
-            @complete="completePanel"
-            @open-advanced="toolbarRef?.openAdvanced($event)"
-            @customize="toolbarRef?.openCustomizer()"
+          <VirtualTextAttachments
+            ref="textAttachmentsRef"
+            :sorting="sorting"
+            @sort="startSorting"
+            @reorder="inputManager.virtualAttachments.value = $event"
+            :restore-paste-id="inputStore.restorableTextPasteId"
+            @restore-paste="inputStore.restoreTextPaste"
+            :attachments="inputManager.virtualAttachments.value"
+            draft
+            inline
+            :busy="disabled"
+            :commit="saveTextAttachment"
+            @editing-change="onTextEditing"
+            @remove="inputManager.removeVirtualAttachment($event.id)"
+            @insert="insertTextAttachment"
           />
-        </InputPanelHost>
+        </MessageInputAttachments>
         <div
-          v-show="hasExtraContent"
-          ref="extraContentRef"
-          class="input-extra-content"
+          v-if="inputManager.saveStatus.value === 'error'"
+          class="draft-save-error"
+          role="alert"
         >
-          <KnowledgeReferenceChips />
-          <MessageInputAttachments
-            v-slot="{ sorting, startSorting }"
-            :attachments="attachmentManager.attachments.value"
-            :count="attachmentManager.count.value"
-            :max-count="attachmentManager.maxAttachmentCount"
-            :text-count="inputManager.virtualAttachments.value.length"
-            :get-will-use-transcription="getWillUseTranscription"
-            :key="inputManager.activeSessionId.value ?? 'draft'"
-            @reorder="inputManager.reorderAttachments"
-            @remove="attachmentManager.removeAttachment"
-            @clear="attachmentManager.clearAttachments"
-            @transcribe-all="inputStore.handleTranscribeAll"
-            @smart-transcribe-all="
-              inputStore.handleSmartTranscribeAll(getWillUseTranscription)
-            "
-            @force-transcribe-all="inputStore.handleForceTranscribeAll"
-            @stop-all="inputStore.handleStopAllTranscriptions"
-          >
-            <VirtualTextAttachments
-              ref="textAttachmentsRef"
-              :sorting="sorting"
-              @sort="startSorting"
-              @reorder="inputManager.virtualAttachments.value = $event"
-              :restore-paste-id="inputStore.restorableTextPasteId"
-              @restore-paste="inputStore.restoreTextPaste"
-              :attachments="inputManager.virtualAttachments.value"
-              draft
-              inline
-              :busy="disabled"
-              :commit="saveTextAttachment"
-              @editing-change="onTextEditing"
-              @remove="inputManager.removeVirtualAttachment($event.id)"
-              @insert="insertTextAttachment"
-            />
-          </MessageInputAttachments>
-          <div
-            v-if="inputManager.saveStatus.value === 'error'"
-            class="draft-save-error"
-            role="alert"
-          >
-            草稿保存失败，内容仍保留。
-            <button type="button" @click="retryDraftSave">重试保存</button>
-          </div>
+          草稿保存失败，内容仍保留。
+          <button type="button" @click="retryDraftSave">重试保存</button>
         </div>
-        <div class="input-wrapper">
-          <ChatCodeMirrorEditor
-            v-if="!settings.uiPreferences.useNativeTextarea"
-            ref="textareaRef"
-            v-model:value="inputText"
-            :disabled="disabled"
-            :placeholder="placeholderText"
-            :height="editorHeight"
-            :max-height="editorMaxHeight"
-            :send-key="settings.shortcuts.send"
-            :is-detached="props.isDetached"
-            @submit="inputStore.handleSend()"
-            @paste="inputStore.handlePaste"
-          />
-          <ChatTextareaEditor
-            v-else
-            ref="textareaRef"
-            v-model:value="inputText"
-            :disabled="disabled"
-            :placeholder="placeholderText"
-            :height="editorHeight"
-            :max-height="editorMaxHeight"
-            :send-key="settings.shortcuts.send"
-            :is-detached="props.isDetached"
-            @submit="inputStore.handleSend()"
-            @paste="inputStore.handlePaste"
-          />
-          <MessageInputToolbar
-            ref="toolbarRef"
-            :is-detached="props.isDetached"
-            :is-expanded="isExpanded"
-            :is-streaming-enabled="isStreamingEnabled"
-            :context-stats="chatStore.contextStats"
-            :request-usage="chatStore.requestUsage"
-            :context-stats-error="chatStore.contextStatsError"
-            :context-stats-loading="chatStore.isLoadingContextStats"
-            @retry-context-stats="chatStore.refreshContextStats('retry')"
-            :input-text="inputText"
-            :is-processing-attachments="attachmentManager.isProcessing.value"
-            :has-attachments="attachmentManager.hasAttachments.value"
-            :search-open="props.searchOpen"
-            :search-available="props.searchAvailable"
-            :translation-enabled="settings.translation.enabled"
-            :is-compressing="inputStore.isCompressing"
-            :is-input-height-locked="isCustomHeightLocked"
-            @new-text-attachment="textAttachmentsRef?.openNew()"
-            @toggle-streaming="toggleStreaming"
-            @toggle-expand="toggleExpand"
-            @unlock-input-height="resetCustomHeight"
-            @open-agent-settings="handleOpenAgentSettings"
-            @toggle-search="emit('toggle-search')"
-          />
-        </div>
+      </div>
+      <div class="input-wrapper chat-input-layout">
+        <component
+          :is="
+            settings.uiPreferences.useNativeTextarea
+              ? ChatTextareaEditor
+              : ChatCodeMirrorEditor
+          "
+          class="chat-input-editor"
+          ref="textareaRef"
+          v-model:value="inputText"
+          v-bind="
+            settings.uiPreferences.useNativeTextarea
+              ? {}
+              : { placeholderImages }
+          "
+          :disabled="disabled"
+          :placeholder="placeholderText"
+          :height="editorHeight"
+          :max-height="editorMaxHeight"
+          :send-key="settings.shortcuts.send"
+          :is-detached="props.isDetached"
+          @click="activePanel?.id === 'stickers' && dismissStickers()"
+          @submit="inputStore.handleSend()"
+          @paste="inputStore.handlePaste"
+        />
+        <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
+        <ComponentHeader
+          v-if="isDetached || settings.uiPreferences.enableDetachableHandle"
+          ref="headerRef"
+          id="llm-chat:chat-input"
+          position="inline"
+          :drag-mode="isDetached ? 'window' : 'detach'"
+          show-actions
+          :collapsible="false"
+          class="detachable-handle chat-input-handle"
+          @mousedown="handleDragStart"
+          @detach="handleDetach"
+        />
+
+        <MessageInputToolbar
+          ref="toolbarRef"
+          :compact-statistics="containerWidth < 650"
+          :is-detached="props.isDetached"
+          :is-expanded="isExpanded"
+          :is-streaming-enabled="isStreamingEnabled"
+          :context-stats="chatStore.contextStats"
+          :request-usage="chatStore.requestUsage"
+          :context-stats-error="chatStore.contextStatsError"
+          :context-stats-loading="chatStore.isLoadingContextStats"
+          @retry-context-stats="chatStore.refreshContextStats('retry')"
+          :input-text="inputText"
+          :is-processing-attachments="attachmentManager.isProcessing.value"
+          :has-attachments="attachmentManager.hasAttachments.value"
+          :search-open="props.searchOpen"
+          :search-available="props.searchAvailable"
+          :translation-enabled="settings.translation.enabled"
+          :is-compressing="inputStore.isCompressing"
+          :is-input-height-locked="isCustomHeightLocked"
+          :select-sticker="selectSticker"
+          :save-sticker-selection="saveStickerSelection"
+          :close-stickers="closeStickers"
+          :run-slash-command="runSlashCommand"
+          @new-text-attachment="textAttachmentsRef?.openNew()"
+          @toggle-streaming="toggleStreaming"
+          @toggle-expand="toggleExpand"
+          @unlock-input-height="resetCustomHeight"
+          @open-agent-settings="handleOpenAgentSettings"
+          @toggle-search="emit('toggle-search')"
+        />
       </div>
     </div>
     <CharacterCardIntake ref="cardIntake" />
@@ -891,6 +1128,7 @@ const handleDragStart = (e: MouseEvent) => {
   </div>
 </template>
 
+<style scoped src="./inputLayout.css"></style>
 <style scoped>
 .draft-save-error {
   color: var(--text-secondary);
@@ -908,20 +1146,75 @@ const handleDragStart = (e: MouseEvent) => {
   color: var(--el-color-danger);
 }
 
-.message-input-container {
-  position: relative; /* For resize handle */
+.tool-prompt-hint {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 10px);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  padding: 12px;
-  padding-top: 8px; /* 为拖拽手柄留出空间 */
-  border-radius: 24px;
+  padding: 5px 6px 5px 12px;
   border: var(--border-width) solid var(--border-color);
-  background: var(--container-bg);
+  border-radius: 18px;
+  color: var(--el-text-color-primary);
+  background: var(--floating-container-bg);
   backdrop-filter: blur(var(--ui-blur));
-  transition:
-    border-color 0.2s,
-    background-color 0.2s;
+  box-shadow: var(--el-box-shadow-light);
+  font-size: 12px;
+  line-height: 18px;
+}
+.tool-prompt-hint > svg {
+  flex: none;
+  color: var(--el-color-warning);
+}
+.tool-prompt-hint > span {
+  min-width: 0;
+}
+.tool-prompt-hint .el-button {
+  flex: none;
+  color: color-mix(
+    in srgb,
+    var(--el-color-primary) 70%,
+    var(--el-text-color-primary)
+  );
+}
+.tool-prompt-hint .el-button:hover {
+  text-decoration: underline;
+}
+.dismiss-hint {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.dismiss-hint:hover {
+  color: var(--el-text-color-primary);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.tool-approval-bar + .message-input-container .tool-prompt-hint {
+  display: none;
+}
+/* 分离输入窗顶部只有 32px 的留白。 */
+.detached-mode .tool-prompt-hint {
+  bottom: calc(100% + 4px);
+  padding-block: 1px;
+}
+.detached-mode .tool-prompt-hint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .message-input-container.dragging-over {
@@ -953,68 +1246,17 @@ const handleDragStart = (e: MouseEvent) => {
   bottom: auto;
   height: auto;
   margin: 0;
-  border-bottom: var(--border-width) solid var(--border-color);
-  border-bottom-left-radius: 24px; /* 恢复圆角 */
-  border-bottom-right-radius: 24px;
   box-shadow:
     0 4px 8px rgba(0, 0, 0, 0.3),
     0 2px 4px rgba(0, 0, 0, 0.1);
-  /* 分离模式下使用专用的底层背景 */
-  background-color: var(--detached-base-bg, var(--container-bg));
+  background: transparent;
 }
 
-/* 分离模式壁纸层 */
-.detached-wallpaper {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 0;
-  background-image: var(--wallpaper-url);
-  background-size: cover;
-  background-position: center;
-  background-repeat: no-repeat;
-  opacity: var(--wallpaper-opacity);
-  pointer-events: none;
-  border-radius: inherit;
-}
-
-.main-content {
-  display: flex;
-  flex: 1;
-  gap: 6px;
-  align-items: stretch;
-  min-width: 0;
-  background: transparent; /* Ensure it doesn't have its own background */
-  /* 提升层级，确保在壁纸之上 */
-  position: relative;
-  z-index: 1;
-}
-
-/* 分离手柄的特定样式 */
-.detachable-handle {
-  flex-shrink: 0;
-  width: 26px;
-  padding: 0;
-  /* MessageInput 的手柄是侧边的，补上边框和背景以保持可见性 */
-  border: var(--border-width) solid var(--border-color);
-  cursor: move;
-  border-radius: 8px;
-  align-self: flex-start;
-}
-
-/* 分离模式下，手柄也可以用于拖动窗口 */
-.message-input-container.detached-mode .detachable-handle {
-  cursor: move;
-}
-
-.input-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
+.message-input-container.detached-mode::before {
+  background: var(
+    --chat-input-bg,
+    var(--detached-base-bg, var(--container-bg))
+  );
 }
 
 .input-extra-content {
@@ -1024,24 +1266,8 @@ const handleDragStart = (e: MouseEvent) => {
   gap: 8px;
 }
 
-.input-wrapper {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  border-radius: 8px; /* Slightly smaller radius for nesting */
-}
-
 .message-input-container:focus-within {
-  border-color: var(--primary-color);
-}
-
-/* 分离模式下输入框沉底 */
-.message-input-container.detached-mode .input-content {
-  justify-content: flex-start; /* 分离模式下顶部对齐 */
-}
-
-.message-input-container.detached-mode .input-wrapper {
-  flex: 1; /* 允许占据剩余空间 */
+  border-color: var(--chat-input-focus-color, var(--primary-color));
 }
 
 /* 拖拽调整大小手柄 - 位于顶部 */
@@ -1071,7 +1297,7 @@ const handleDragStart = (e: MouseEvent) => {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -8px; /* 热区超出容器边界 8px，更容易触发 */
+  left: -12px; /* 热区止于内容起点，避开工具行的拖动柄 */
   width: 24px; /* 扩展的热区宽度 */
   cursor: w-resize;
   z-index: 20;

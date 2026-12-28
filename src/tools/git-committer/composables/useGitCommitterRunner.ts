@@ -124,6 +124,23 @@ export async function refreshCurrentStatus(): Promise<void> {
 
 // ===== 暂存 / 取消暂存 =====
 
+// 同一文件暂存后又被修改时，两区都有该路径。乐观移动时保留目标区已有的行，
+// 避免 Git 刷新前出现重复的列表 key，导致旧行残留。
+function moveChanges(
+  status: RepoStatus,
+  files: string[],
+  from: "staged" | "unstaged"
+) {
+  const to = from === "staged" ? "unstaged" : "staged";
+  const selected = new Set(files);
+  const existing = new Set(status[to].map((file) => file.path));
+  const additions = status[from].filter(
+    (file) => selected.has(file.path) && !existing.has(file.path)
+  );
+  status[from] = status[from].filter((file) => !selected.has(file.path));
+  status[to] = [...status[to], ...additions];
+}
+
 export async function stageFiles(
   repoPath: string,
   files: string[]
@@ -135,12 +152,7 @@ export async function stageFiles(
   const backupStaged = status ? [...status.staged] : [];
   const backupUnstaged = status ? [...status.unstaged] : [];
 
-  if (status) {
-    const filesSet = new Set(files);
-    const movingFiles = status.unstaged.filter((f) => filesSet.has(f.path));
-    status.unstaged = status.unstaged.filter((f) => !filesSet.has(f.path));
-    status.staged = [...status.staged, ...movingFiles];
-  }
+  if (status) moveChanges(status, files, "unstaged");
 
   const ok = await errorHandler.wrapAsync(
     async () => {
@@ -176,12 +188,7 @@ export async function unstageFiles(
   const backupStaged = status ? [...status.staged] : [];
   const backupUnstaged = status ? [...status.unstaged] : [];
 
-  if (status) {
-    const filesSet = new Set(files);
-    const movingFiles = status.staged.filter((f) => filesSet.has(f.path));
-    status.staged = status.staged.filter((f) => !filesSet.has(f.path));
-    status.unstaged = [...status.unstaged, ...movingFiles];
-  }
+  if (status) moveChanges(status, files, "staged");
 
   const ok = await errorHandler.wrapAsync(
     async () => {

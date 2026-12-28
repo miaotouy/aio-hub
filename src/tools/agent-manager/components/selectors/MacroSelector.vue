@@ -16,21 +16,22 @@
 
 <template>
   <div class="macro-selector" :class="{ 'inline-panel': inline }">
-    <div class="macro-selector-header">
-      <span v-if="!inline" class="title">可用宏列表</span>
-      <el-input
-        v-model="searchText"
-        placeholder="搜索宏..."
-        size="small"
-        clearable
-        class="macro-search"
-        aria-label="搜索宏"
-      >
-        <template #prefix>
-          <el-icon><Search /></el-icon>
-        </template>
-      </el-input>
-    </div>
+    <InputPanelHeader
+      ><div class="macro-selector-header" :class="{ compact: inline }">
+        <span v-if="!inline" class="title">可用宏列表</span>
+        <el-input
+          v-model="searchText"
+          placeholder="搜索宏..."
+          size="small"
+          clearable
+          class="macro-search"
+          aria-label="搜索宏"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input></div
+    ></InputPanelHeader>
 
     <div class="macro-selector-body">
       <!-- 值替换类 -->
@@ -136,6 +137,7 @@
 </template>
 
 <script setup lang="ts">
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { ref, computed, onMounted } from "vue";
 import { Search, Plus } from "@element-plus/icons-vue";
 import {
@@ -358,12 +360,13 @@ function handleInsertMacro(macro: MacroDefinition) {
   max-height: none;
   overflow: hidden;
 }
-.inline-panel .macro-selector-header {
+.macro-selector-header.compact {
   flex-shrink: 0;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
-.inline-panel .macro-search {
+.compact .macro-search {
   width: auto;
   flex: 1;
   min-width: 0;
@@ -375,7 +378,7 @@ function handleInsertMacro(macro: MacroDefinition) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
 }
-.inline-panel .macro-selector-header {
+.macro-selector-header.compact {
   gap: 12px;
   flex-wrap: wrap;
 }

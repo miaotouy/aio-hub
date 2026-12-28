@@ -36,6 +36,16 @@ export const isAgentShortId = (value: unknown): value is string =>
   /^[a-z0-9]{8}$/.test(value) &&
   value.length === 8;
 
+function isAssetLibraryId(value: unknown): value is string {
+  return (
+    isAgentId(value) ||
+    value === "public:" ||
+    (typeof value === "string" &&
+      value.startsWith("profile:") &&
+      isAgentId(value.slice("profile:".length)))
+  );
+}
+
 /** Full-ID qualifiers keep foreign addresses separate from local short-code lookup. */
 export function qualifiedAssetNamespace({
   agentId,
@@ -60,7 +70,7 @@ export function parseQualifiedAssetNamespace(
     return;
   try {
     const agentId = decodeURIComponent(encoded);
-    if (isAgentId(agentId))
+    if (isAssetLibraryId(agentId))
       return shortId === "id" ? { agentId } : { agentId, shortId };
   } catch {
     return;
@@ -79,7 +89,7 @@ export function readAgentAssetExchange(
       return false;
     const { agentId, shortId, name } = value as Record<string, unknown>;
     return (
-      isAgentId(agentId) &&
+      isAssetLibraryId(agentId) &&
       (shortId === undefined || isAgentShortId(shortId)) &&
       (name === undefined || typeof name === "string")
     );

@@ -21,6 +21,7 @@ export interface ToolServiceScope {
   defer(dispose: () => void | Promise<void>): void;
 }
 export interface ToolMediaScope {
+  readonly effectiveUserProfileId?: string | null;
   readonly referenceMediaAssetIds?: readonly string[];
 }
 export interface ToolCallContext extends ToolMediaScope {
@@ -44,16 +45,20 @@ export interface ToolCallContext extends ToolMediaScope {
   /** Assigned only by the backend owner of a chat generation. */
   readonly chatSessionId?: string;
   readonly chatGenerationId?: string;
+  /** Local chat only, with both generation and retrieval enabled at admission. */
+  readonly allowAsyncMedia?: boolean;
   readonly settings: Readonly<ToolArguments>;
   /** Agent fallback for methods without their own default; domain timers use their own rules. */
   readonly timeoutMs?: number;
   readonly processPermissions?: import("../../shared/runtime/process-permissions").ProcessPermissions;
+  /** Earlier requests in the same chat response can be awaiting approval or execution. */
+  waitForTurn?(signal: AbortSignal): Promise<ToolMediaScope | undefined>;
   /** Backend orchestration hook; covered by the invocation lease and cancellation. */
   beforeInvoke?(
     args: ToolArguments,
     method: ToolMethodDescriptor,
     signal: AbortSignal,
-    manualOnly?: boolean
+    checkAccess?: () => Promise<void>
   ): Promise<void>;
   /** value is the completed fraction, from 0 to 1. */
   reportProgress(message: string, value?: number, data?: JsonValue): void;
@@ -74,7 +79,16 @@ export interface ToolMethod {
   maxTimeoutMs?: number;
   /** Keep the invocation outcome attached until physical side effects and compensation have settled. */
   completionBound?: boolean;
+  /** This method prepares its own approval, then waits for its turn before acting. */
+  waitsAfterApproval?: boolean;
   metadata: ToolMethodDescriptor;
+  /** Expand a scoped, temporary reference before approval. Approval and execution see the same arguments. */
+  resolveArguments?(
+    args: ToolArguments,
+    context: ToolCallContext
+  ): ToolArguments;
+  /** Reject forbidden targets before a generic approval exposes the request. */
+  checkAccess?(args: ToolArguments, context: ToolCallContext): Promise<void>;
   /** Safe, bounded descriptive arguments retained with a task; null deliberately disables its audit projection. */
   summarizeRequest?(
     args: Readonly<ToolArguments>

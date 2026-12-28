@@ -28,6 +28,8 @@ import {
 } from "@vue/test-utils";
 import { nextTick } from "vue";
 
+import * as opener from "@/platform/modules/opener";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import TopMessageHost from "./TopMessageHost.vue";
 
 enableAutoUnmount(afterEach);
@@ -48,6 +50,33 @@ describe("TopMessageHost", () => {
     errorHandler.clearErrorQueue();
     resetDialogZIndexCounter();
     vi.useRealTimers();
+  });
+
+  it("opens each saved copy at its own final path when notifications overlap", async () => {
+    const open = vi
+      .spyOn(opener, "openPathWithDefaultApp")
+      .mockResolvedValue(undefined);
+    const reveal = vi
+      .spyOn(opener, "revealInFileManager")
+      .mockResolvedValue(undefined);
+    try {
+      const wrapper = mountHost();
+      showFileSaved("C:/a/report.txt");
+      showFileSaved("C:/b/report (1).txt");
+      await nextTick();
+      const messages = wrapper.findAll(".top-message");
+      const action = (index: number, name: string) =>
+        messages[index]
+          .findAll("button")
+          .find((button) => button.text() === name)!;
+      await action(1, "打开").trigger("click");
+      await action(0, "在文件夹中显示").trigger("click");
+      expect(open).toHaveBeenCalledExactlyOnceWith("C:/b/report (1).txt");
+      expect(reveal).toHaveBeenCalledExactlyOnceWith("C:/a/report.txt");
+    } finally {
+      open.mockRestore();
+      reveal.mockRestore();
+    }
   });
 
   it("pauses the countdown on hover and resumes from the paused point", async () => {

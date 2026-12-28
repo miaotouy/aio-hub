@@ -399,7 +399,6 @@ const handlePushAllRepos = async () => {
   padding: 0 20px;
   background-color: var(--sidebar-bg);
   border-bottom: var(--border-width) solid var(--border-color);
-  backdrop-filter: blur(var(--ui-blur));
   flex-shrink: 0;
 }
 
@@ -498,7 +497,6 @@ const handlePushAllRepos = async () => {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
-  background-color: var(--card-bg);
 }
 
 /* 全景详情保留卡片工作区，窄窗时在内容区内展开。 */

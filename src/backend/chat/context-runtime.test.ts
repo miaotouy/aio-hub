@@ -274,12 +274,14 @@ it("budgets a long Responses video as a reference and previews it without loadin
   );
 });
 
-it("keeps analyzing text and later media when attachments exceed read and inline limits", async () => {
+it("previews large audio and later media even when another attachment exceeds the read limit", async () => {
   const dir = path.join(root, "assets");
   await fs.mkdir(dir, { recursive: true });
   const large = path.join(dir, "large.png");
   await fs.writeFile(large, "");
   await fs.truncate(large, 65 * 1024 * 1024);
+  const long = Buffer.alloc(10 * 1024 * 1024);
+  await fs.writeFile(path.join(dir, "long.wav"), long);
   await fs.writeFile(path.join(dir, "short.wav"), "sample");
   const audio = {
     id: "short",
@@ -305,7 +307,7 @@ it("keeps analyzing text and later media when attachments exceed read and inline
           id: "long",
           name: "long.wav",
           path: "long.wav",
-          size: 10 * 1024 * 1024,
+          size: long.length,
         },
         audio,
       ],
@@ -313,11 +315,14 @@ it("keeps analyzing text and later media when attachments exceed read and inline
   });
   expect(result.attachmentWarnings).toEqual([
     expect.stringContaining("large.png"),
-    expect.stringContaining("long.wav"),
   ]);
   expect(result.statistics.isEstimated).toBe(true);
   const parts = result.finalMessages.flatMap((msg) =>
     Array.isArray(msg.content) ? msg.content : []
+  );
+  const firstAudio = parts.find((part) => part.type === "audio")?.source;
+  expect(firstAudio?.type === "base64" && firstAudio.data).toHaveLength(
+    Math.ceil(long.length / 3) * 4
   );
   expect(parts).toContainEqual(
     expect.objectContaining({
@@ -2547,6 +2552,72 @@ it("counts native tool declarations in full and lightweight previews and preserv
   expect(text.statistics.totalTokenCount).toBeGreaterThan(
     empty.statistics.totalTokenCount!
   );
+});
+
+it("offers prompt injection only for local text tools missing their instructions", async () => {
+  const { agents, registry } = runtime.backend!;
+  await registry.register({
+    id: "guide",
+    name: "Guide",
+    methods: [
+      {
+        metadata: {
+          name: "read",
+          agentCallable: true,
+          returnType: "string",
+          parameters: [],
+        },
+        invoke: () => "chapter",
+      },
+    ],
+  });
+  const check = async (
+    patch: Partial<typeof DEFAULT_TOOL_CALL_CONFIG>,
+    text = "Use guide.read"
+  ) => {
+    const agent = (await agents.get("agent"))!;
+    agent.presetMessages![0].content = textMessageParts(text);
+    agent.toolCallConfig = {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      toolToggles: { guide: true },
+      ...patch,
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return preview({ purpose: "statistics" });
+  };
+  expect((await check({})).statistics.missingToolPrompt).toBe(true);
+  const auto = { formatMode: "auto" as const };
+  expect((await check(auto)).statistics.missingToolPrompt).toBe(true);
+  const repaired = await check({ ...auto, autoInjectIfMacroMissing: true });
+  expect(repaired.statistics.missingToolPrompt).toBeFalsy();
+  expect(JSON.stringify(repaired.finalMessages)).toContain(
+    "<<<[TOOL_DEFINITION]>>>"
+  );
+  expect(
+    (await check({}, "{{tool_prompt}}")).statistics.missingToolPrompt
+  ).toBeFalsy();
+  expect(
+    (
+      await check(
+        {},
+        "<<<[TOOL_REQUEST]>>>\ntool_name:「始」guide「末」\ncommand:「始」read「末」\n<<<[END_TOOL_REQUEST]>>>"
+      )
+    ).statistics.missingToolPrompt
+  ).toBeFalsy();
+  expect(
+    (await check({ toolToggles: {} })).statistics.missingToolPrompt
+  ).toBeFalsy();
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[0].capabilities = { toolUse: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const native = await check(auto);
+  expect(native.statistics.nativeToolTokenCount).toBeGreaterThan(0);
+  expect(native.statistics.missingToolPrompt).toBeFalsy();
 });
 
 it("reports unavailable tool references in active presets", async () => {

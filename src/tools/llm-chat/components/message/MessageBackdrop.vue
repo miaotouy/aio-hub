@@ -32,12 +32,12 @@ useResizeObserver(surface, ([entry]) => {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  border-radius: 8px;
+  border-radius: inherit;
 }
 .message-background-slice {
   position: absolute;
   inset: 0;
-  background: var(--card-bg);
+  background-color: var(--chat-message-bg, var(--card-bg));
   backdrop-filter: blur(var(--message-backdrop-blur, var(--ui-blur)));
 }
 .message-background-slice:first-child {

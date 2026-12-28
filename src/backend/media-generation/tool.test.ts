@@ -8,7 +8,12 @@ import type { MediaGenerationOptions } from "../../llm-apis/types";
 import { createMediaAgentTool, type MediaAgentPorts } from "./tool";
 import type { LlmProfile } from "../../types/llm-profiles";
 import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
-import type { ToolArguments } from "../../shared/runtime/tools";
+import type {
+  ToolArguments,
+  ToolTaskSnapshot,
+} from "../../shared/runtime/tools";
+import { MEDIA_AGENT_TOOL_ID } from "../../shared/runtime/media-generation";
+import { chatMediaReceipt } from "./task-status";
 
 async function fixture(
   image: ToolArguments[string],
@@ -65,6 +70,7 @@ async function fixture(
     profiles: async () => [...profiles, ...extra],
     generate,
     queryTask: vi.fn(),
+    cancelTask: vi.fn(),
     agentImages,
     readReferenceImage,
     resolveAssetPath: vi.fn(),
@@ -134,6 +140,7 @@ describe("Agent Images protocol fields", () => {
     const { invoke, generate } = await fixture("second:image:model");
     for (const [key, value] of Object.entries({
       prompt: "override",
+      async: true,
       image: "other",
       n: 5,
       custom: [{ kind: "managed-asset-ref", assetId: "unbound" }],
@@ -408,6 +415,62 @@ async function imageFixture() {
 }
 
 describe("Agent image references", () => {
+  it("keeps preflight progress attached to the turn and only acknowledges admitted generation", async () => {
+    const { invoke, context, agentImages, generate, methods } =
+      await imageFixture();
+    const args = {
+      kind: "image",
+      prompt: "edit",
+      async: true,
+      inputs: { reference_images: [ref] },
+    };
+    await expect(invoke("generate", args)).rejects.toMatchObject({
+      code: "ASYNC_MEDIA_UNAVAILABLE",
+    });
+    const method = methods.find((item) => item.metadata.name === "generate")!;
+    const task: ToolTaskSnapshot = {
+      id: context.taskId,
+      operationId: "op",
+      toolId: MEDIA_AGENT_TOOL_ID,
+      method: "generate",
+      caller: "agent",
+      status: "running",
+      createdAt: 1,
+      updatedAt: 1,
+      owner: {
+        kind: "chatGeneration",
+        generationId: "turn",
+        sessionId: "chat",
+      },
+      agent: { id: "agent", revision: 1 },
+      requestSummary: await method.summarizeRequest!(args),
+    };
+    Object.assign(context, { allowAsyncMedia: true });
+    context.reportProgress = (message, value, data) => {
+      task.progress = { message, value, data };
+    };
+    agentImages.mockImplementation(async (_, call) => {
+      call.reportProgress("正在读取参考图", 0);
+      expect(chatMediaReceipt(task).status).toBe("running");
+      return privateImage;
+    });
+    generate.mockImplementation(async (_, _kind, call) => {
+      call.reportProgress("排队中", 0);
+      expect(chatMediaReceipt(task).result).toMatchObject({
+        accepted: true,
+        task_id: task.id,
+      });
+      expect(
+        chatMediaReceipt({ ...task, status: "waitingApproval" }).status
+      ).toBe("waitingApproval");
+      return { assets: [], assetIds: [] };
+    });
+    await invoke("generate", args);
+    expect(chatMediaReceipt({ ...task, status: "cancelled" }).status).toBe(
+      "cancelled"
+    );
+  });
+
   it("reads each source once, preserves mixed positions and keeps the mask separate", async () => {
     const {
       invoke,

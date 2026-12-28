@@ -20,11 +20,14 @@ import { projectReadingSteps } from "./reading-steps";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
 import { getEffectiveMessageCount } from "./session-message-count";
+import { getSessionExportTree } from "./export-content";
 import { filterSessionExportRoles, type StepMode } from "./export-roles";
 export interface SessionReadingOptions {
   readingFormat?: "markdown" | "text";
   convertHtmlToMarkdown?: boolean;
   roles?: ChatMessageNode["role"][];
+  /** Explicit source messages, in addition to role filtering. Presets are independent. */
+  nodeIds?: string[];
   includeUserProfile?: boolean;
   includeAgentInfo?: boolean;
   includeModelInfo?: boolean;
@@ -44,7 +47,8 @@ export interface ExportProfile {
 export interface SessionReadingPorts {
   resolveAssets?: (
     text: string,
-    metadata: ChatMessageNode["metadata"]
+    metadata: ChatMessageNode["metadata"],
+    role?: ChatMessageNode["role"]
   ) => string;
   formatDateTime(value: string | Date, pattern: string): string;
   getProfileById(id: string): ExportProfile | undefined;
@@ -92,28 +96,7 @@ export async function renderSessionMarkdownTree(
       lines.push(part);
     }
   };
-  // 收集全树中所有被压缩隐藏的节点 ID
-  const allHiddenNodeIds = new Set<string>();
-  Object.values(detail.nodes || {}).forEach((node) => {
-    if (
-      node.metadata?.isCompressionNode &&
-      node.metadata.compressedNodeIds &&
-      node.isEnabled !== false
-    ) {
-      node.metadata.compressedNodeIds.forEach((id) => allHiddenNodeIds.add(id));
-    }
-  });
-
-  function* orderedNodes() {
-    const pending = [detail.rootNodeId];
-    while (pending.length) {
-      const node = detail.nodes[pending.pop()!];
-      if (!node) continue;
-      if (node.id !== detail.rootNodeId) yield node;
-      for (let i = node.childrenIds.length - 1; i >= 0; i--)
-        pending.push(node.childrenIds[i]);
-    }
-  }
+  const { orderedNodes, allHiddenNodeIds } = getSessionExportTree(detail);
   const { visible, groups, grouped } = projectReadingSteps(
     orderedNodes(),
     options,
@@ -158,7 +141,7 @@ export async function renderSessionMarkdownTree(
 
   const append = appendRaw;
   append(
-    `${text ? "" : "# "}完整对话记录: ${index.name}`,
+    `${text ? "" : "# "}对话记录: ${index.name}`,
     "",
     `导出时间：${formatDateTime(ports.now(), "yyyy-MM-dd HH:mm:ss")}`,
     `会话创建：${formatDateTime(index.createdAt, "yyyy-MM-dd HH:mm:ss")}`,

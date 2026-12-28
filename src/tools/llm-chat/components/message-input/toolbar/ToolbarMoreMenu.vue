@@ -73,6 +73,7 @@ defineExpose({ close });
     :placement="isDetached ? 'bottom-start' : 'top-start'"
     :popper-class="[
       'input-toolbar-menu',
+      'chat-input-menu',
       { 'detached-dropdown-menu': Boolean(isDetached) },
     ]"
     @visible-change="emit('visible-change', $event)"

@@ -1,12 +1,17 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { computed } from "vue";
 import type { ChatAgent } from "@/shared/agents/types";
+import { effectiveAssetGroup } from "@/shared/agents/asset-refs";
 import { convertFileSrc } from "@/platform/native/core";
 import type { Material } from "@/services/imageLibrary";
 import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { getAgentPrivateAssetPath } from "@/tools/agent-manager/services/agentPrivateAssetClient";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
+
+export interface ChatMaterial extends Material {
+  groupId?: string;
+}
 
 export function useMaterialOwners() {
   const { currentAgentId } = useLlmChatUiState();
@@ -26,19 +31,23 @@ export async function listAgentImages(agent: ChatAgent) {
     (agent.assets ?? [])
       .filter((a) => a.type === "image")
       .map(async (asset) => {
+        const groupId = effectiveAssetGroup(asset, agent);
         const path = await getAgentPrivateAssetPath(agent.id, asset.path);
         return {
           path,
           name: asset.id,
+          entryId: asset.entryId,
+          groupId,
+          description: asset.description,
           group:
-            asset.group && asset.group !== "default"
-              ? (groups.get(asset.group) ?? asset.group)
-              : undefined,
+            groupId === "default"
+              ? undefined
+              : (groups.get(groupId) ?? groupId),
           src: convertFileSrc(path),
         };
       })
   );
-  const images: Material[] = [];
+  const images: ChatMaterial[] = [];
   for (const result of results)
     if (result.status === "fulfilled") images.push(result.value);
   return { images, failed: results.length - images.length };

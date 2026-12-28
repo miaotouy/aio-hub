@@ -1,6 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
+import {
+  createExportAssetResolver,
+  messageAssetOwnerId,
+} from "../../shared/agents/asset-bindings";
+import { hasAssetReference } from "../../shared/agents/asset-refs";
 import { ChatContextError } from "./context-command";
 import { ContextDependencyError } from "../../shared/chat/context-errors";
 import { randomUUID } from "node:crypto";
@@ -25,6 +29,7 @@ import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { UserProfile } from "../../shared/user-profiles/types";
 import {
   EXPORT_MESSAGE_ROLES,
+  validExportNodeIds,
   STEP_MODES,
 } from "../../shared/chat/export-roles";
 import { isEntityId } from "../../shared/runtime/entity-id";
@@ -134,8 +139,9 @@ function previewCommand(value: unknown): BranchPreviewCommand {
   const o = value.options;
   if (
     Object.keys(o).some(
-      (k) => !["roles", "range", "stepMode", ...flags].includes(k)
+      (k) => !["roles", "nodeIds", "range", "stepMode", ...flags].includes(k)
     ) ||
+    !validExportNodeIds(o.nodeIds) ||
     (o.stepMode !== undefined &&
       !STEP_MODES.some((mode) => mode === o.stepMode)) ||
     flags.some((k) => o[k] !== undefined && typeof o[k] !== "boolean") ||
@@ -260,19 +266,19 @@ export class BranchExports {
         [
           ...new Set(
             (input.format === "markdown" || input.format === "text"
-              ? path.filter(
-                  (node) =>
-                    (!input.options.useContextPipeline &&
-                      input.options.includeAgentInfo !== false) ||
-                    node.content.some((p) =>
-                      p.text.includes("agent-asset://")
-                    ) ||
-                    node.metadata?.assetBindings
-                )
+              ? path.flatMap((node) => [
+                  ...(!input.options.useContextPipeline &&
+                  input.options.includeAgentInfo !== false
+                    ? [node.metadata?.agentId]
+                    : []),
+                  ...(node.content.some((part) =>
+                    hasAssetReference(part.text)
+                  ) || node.metadata?.assetBindings
+                    ? [messageAssetOwnerId(node.metadata, node.role)]
+                    : []),
+                ])
               : []
-            )
-              .map((n) => n.metadata?.agentId)
-              .filter((id): id is string => !!id)
+            ).filter((id): id is string => !!id)
           ),
         ].map((id) => this.ports.getAgent(id))
       ),

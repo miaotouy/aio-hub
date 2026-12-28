@@ -23,57 +23,52 @@
     :close-on-backdrop-click="true"
     :show-close-button="true"
   >
-    <div class="share-screenshot" :class="{ 'is-narrow': !layoutWide }">
-      <MessageRangePanel
-        v-if="localVisible"
-        :messages="messages"
-        v-model:range="range"
-        v-model:selected-ids="selectedIds"
-      />
-
-      <div class="bottom-row">
+    <div class="share-screenshot">
+      <div class="screenshot-settings">
+        <MessageRangePanel v-if="localVisible" :selection="selection" />
         <ScreenshotConfigPanel
           v-model:layout-overrides="layoutOverrides"
           v-model:collapse-strategy="collapseStrategy"
           v-model:element-toggles="elementToggles"
           v-model:render-options="renderOptions"
         />
-        <ScreenshotPreviewPanel
-          ref="previewPanelRef"
-          :messages="selectedMessages"
-          :process-choices="processChoices"
-          :session-index="sessionIndex"
-          :session-detail="sessionDetail"
-          :llm-think-rules="llmThinkRules"
-          :rich-text-style-options="richTextStyleOptions"
-          :user-rich-text-style-options="userRichTextStyleOptions"
-          :collapse-strategy="collapseStrategy"
-          :width="renderOptions.width"
-          :element-toggles="elementTogglesSnapshot"
-          :layout-overrides="layoutOverrides"
-          :bg-config="renderOptions.bgConfig"
-          :gap="renderOptions.gap"
-          :padding="renderOptions.padding"
-          :enable-decoration="renderOptions.enableDecoration"
-          :watermark="renderOptions.watermark"
-          :brand="renderOptions.brand"
-          :last-image-url="lastImageUrl"
-          :last-canvas="lastCanvas"
-          :generating="generating"
-          :progress="progress"
-          :selected-count="selectedMessages.length"
-          @regenerate="regenerateScreenshot"
-          @layout-change="invalidateScreenshot"
-          @copy="handleCopy"
-          @save="handleSave"
-        />
       </div>
+      <ScreenshotPreviewPanel
+        ref="previewPanelRef"
+        :messages="selectedMessages"
+        :process-choices="processChoices"
+        :session-index="sessionIndex"
+        :session-detail="sessionDetail"
+        :llm-think-rules="llmThinkRules"
+        :rich-text-style-options="richTextStyleOptions"
+        :user-rich-text-style-options="userRichTextStyleOptions"
+        :collapse-strategy="collapseStrategy"
+        :width="renderOptions.width"
+        :element-toggles="elementTogglesSnapshot"
+        :layout-overrides="layoutOverrides"
+        :bg-config="renderOptions.bgConfig"
+        :gap="renderOptions.gap"
+        :padding="renderOptions.padding"
+        :enable-decoration="renderOptions.enableDecoration"
+        :watermark="renderOptions.watermark"
+        :brand="renderOptions.brand"
+        :last-image-url="lastImageUrl"
+        :last-canvas="lastCanvas"
+        :generating="generating"
+        :progress="progress"
+        :selected-count="selectedMessages.length"
+        @regenerate="regenerateScreenshot"
+        @layout-change="invalidateScreenshot"
+        @copy="handleCopy"
+        @save="handleSave"
+      />
     </div>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
+import { computed, ref, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import ScreenshotPreviewPanel from "./ScreenshotPreviewPanel.vue";
 import MessageRangePanel from "./MessageRangePanel.vue";
@@ -104,6 +99,7 @@ import type {
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
+import { useMessageSelection } from "./useMessageSelection";
 import { resolveScreenshotInitialRange } from "./screenshotSelection";
 
 const logger = createModuleLogger("ShareScreenshotDialog");
@@ -114,6 +110,7 @@ interface Props {
   sessionIndex: ChatSessionIndex | null;
   sessionDetail: ChatSessionDetail | null;
   initialFocusMessageId?: string;
+  initialSelection?: ScreenshotSelection;
   llmThinkRules?: import("@/shared/rich-text/types").LlmThinkRule[];
   richTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
   userRichTextStyleOptions?: import("@/shared/rich-text/types").RichTextRendererStyleOptions;
@@ -137,8 +134,8 @@ const localVisible = computed({
 const generator = useScreenshotGenerator();
 
 // ----- 状态: 选区 -----
-const selectedIds = ref<Set<string>>(new Set());
-const range = ref<[number, number]>([0, -1]);
+const selection = useMessageSelection(() => props.messages);
+const selectedMessages = selection.selected;
 const processChoices = ref<ReadonlyMap<string, boolean>>(new Map());
 const { settings } = useChatSettings();
 
@@ -151,10 +148,6 @@ function getInitialRange(): [number, number] {
     layout.mode !== "bubble" || layout.toolAttachment !== "center"
   );
 }
-
-const selectedMessages = computed(() =>
-  props.messages.filter((m) => selectedIds.value.has(m.id))
-);
 
 // ----- 状态: 配置 -----
 const layoutOverrides = ref<LayoutOverrides>({
@@ -323,7 +316,7 @@ function invalidateScreenshot() {
 
 watch(
   [
-    () => Array.from(selectedIds.value),
+    () => selectedMessages.value.map((m) => m.id),
     layoutOverrides,
     elementToggles,
     collapseStrategy,
@@ -338,12 +331,16 @@ watch(
   () => localVisible.value,
   (v) => {
     if (v) {
-      range.value = getInitialRange();
       processChoices.value = props.getProcessChoices?.() ?? new Map();
-      const [s, e] = range.value;
-      selectedIds.value = new Set(
-        props.messages.slice(s, e + 1).map((m) => m.id)
-      );
+      if (props.initialSelection)
+        selection.reset(
+          props.initialSelection.ids,
+          props.initialSelection.roles
+        );
+      else {
+        const [s, e] = getInitialRange();
+        selection.reset(props.messages.slice(s, e + 1).map((m) => m.id));
+      }
       // 清空生成结果, 一切从"未生成"开始
       lastCanvas.value = null;
       lastImageUrl.value = "";
@@ -368,58 +365,28 @@ watch(
     }
   }
 );
-
-// ----- 响应式 -----
-const layoutWide = ref(true);
-function updateLayoutMode() {
-  layoutWide.value = window.innerWidth >= 900;
-}
-onMounted(() => {
-  updateLayoutMode();
-  window.addEventListener("resize", updateLayoutMode);
-});
-onBeforeUnmount(() => {
-  window.removeEventListener("resize", updateLayoutMode);
-});
 </script>
 
 <style scoped>
-/* 上下结构 + 响应式双栏 */
 .share-screenshot {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(344px, 34%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
-  min-height: 600px; /* 保证宽屏但矮窗口下也有最小高度，防止内容缩没 */
   gap: 12px;
 }
-.bottom-row {
-  flex: 1;
+.screenshot-settings {
   display: flex;
-  gap: 12px;
-  min-height: 0;
-}
-
-/* 窄屏/矮屏响应式微调 */
-.share-screenshot.is-narrow {
-  height: auto;
-  min-height: 100%;
-}
-.share-screenshot.is-narrow .bottom-row {
-  flex: none;
   flex-direction: column;
-  height: auto;
+  gap: 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
-/* 窄屏时, 面板组件内的 .left-panel 变 100% 宽，并保住最小高度 */
-.share-screenshot.is-narrow :deep(.left-panel) {
-  width: 100%;
-  height: 320px;
-  max-height: 320px;
-  flex-shrink: 0;
-}
-/* 窄屏时, 预览面板也要保住最小高度，防止缩没 */
-.share-screenshot.is-narrow :deep(.right-panel) {
-  width: 100%;
-  height: 560px;
-  flex-shrink: 0;
+@media (max-width: 960px) {
+  .share-screenshot {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(300px, 45vh) 560px;
+    height: auto;
+  }
 }
 </style>

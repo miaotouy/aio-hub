@@ -30,6 +30,8 @@ export interface ParsedToolRequest {
   args: Record<string, string>;
   /** JSON values from a native model call; args remains the display projection. */
   nativeArgs?: import("../runtime/tools").ToolArguments;
+  /** Only a combined native keyword lookup can request a second, independently admitted call. */
+  resolveUniqueWorkflow?: boolean;
   validation?: {
     isValid: boolean;
     reason?: string;
@@ -42,6 +44,10 @@ export interface ToolExecutionResult extends ToolResultWithLocalMedia {
   toolName: string;
   status: "success" | "error" | "denied";
   result: string;
+  /** Transient structured value consumed only by local native composition. */
+  structuredResult?: unknown;
+  /** Submission or observation failed, or the backend interrupted the task. */
+  interrupted?: boolean;
   durationMs: number;
   metadata?: Record<string, unknown>;
 }
@@ -75,7 +81,7 @@ export interface ToolApprovalSecurityContext {
 }
 
 export type ToolCallStatus =
-  "executing" | "awaiting_approval" | "completed" | "error";
+  "pending" | "executing" | "awaiting_approval" | "completed" | "error";
 
 export interface ToolSecurityPolicyResult {
   status: "allow" | "approve" | "block";

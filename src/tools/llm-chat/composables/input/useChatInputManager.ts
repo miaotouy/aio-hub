@@ -36,7 +36,8 @@ import {
  * - 自动同步：内容变化自动同步到其他窗口
  */
 
-import { ref, watch, nextTick, computed, type Ref } from "vue";
+import { ref, watch, nextTick, computed, shallowReactive, type Ref } from "vue";
+import { nanoid } from "nanoid";
 import { listen } from "@/platform/native/events";
 import { fileUriToPath } from "@/utils/fileDropPaths";
 import { MIME_TYPE_MAP } from "@/utils/fileTypeMetadata";
@@ -129,6 +130,12 @@ interface ChatInputSyncState extends ChatInputDraft {
   draftClipboard?: ChatInputDraft | null;
 }
 
+interface InlineImage {
+  path: string;
+  src: string;
+  name: string;
+}
+
 /**
  * 聊天输入管理器类（单例）
  */
@@ -157,8 +164,24 @@ class ChatInputManager {
   public draftClipboard: Ref<ChatInputDraft | null> = ref(null);
   // 当前输入区绑定的会话；UI 仍消费上面的 ref，但 ref 内容来自该会话草稿
   public activeSessionId: Ref<string | null> = ref(null);
-  private draftMap = new Map<string, ChatInputDraft>();
+  private draftMap = shallowReactive(new Map<string, ChatInputDraft>());
   private isSwitchingDraft = false;
+  readonly pendingInlineImages = ref(
+    new Map<string, InlineImage & { selectedText: string }>()
+  );
+  // 重复选同一张图时共用一次导入，每个插入位置分别记录选中的文字。
+  private inlineImageImports = new Map<
+    string,
+    { path: string; selections: Map<string, string> }
+  >();
+  private inlineImageIds = new Map<string, string>();
+  private removedInlineImages = new Map<string, Asset>();
+
+  readonly isProcessingAttachments = computed(
+    () =>
+      this.pendingInlineImages.value.size > 0 ||
+      this.attachmentManager.isProcessing.value
+  );
 
   // 用于跨窗口同步的状态对象（可写的 ref）
   public syncState: Ref<ChatInputSyncState> = ref({
@@ -269,6 +292,16 @@ class ChatInputManager {
 
     // 注册导入完成的回调，统一处理所有来源的占位符更新
     this.attachmentManager.onImportComplete((oldId, newAsset) => {
+      const pending = this.inlineImageImports.get(oldId);
+      if (pending) {
+        this.inlineImageImports.delete(oldId);
+        this.inlineImageIds.set(pending.path, newAsset.id);
+        for (const [markerId, original] of pending.selections) {
+          this.pendingInlineImages.value.delete(markerId);
+          this.updatePlaceholderId(markerId, newAsset.id, original);
+        }
+        return;
+      }
       logger.info("[ChatInputManager] 监听到资产导入完成，触发占位符更新", {
         oldId,
         newId: newAsset.id,
@@ -326,6 +359,7 @@ class ChatInputManager {
     // 监听输入框文本变化，同步到 syncState（用于跨窗口同步）
     watch(this.inputText, (newText) => {
       if (!this.isApplyingSyncState && !this.isSwitchingDraft) {
+        this.reconcileInlineImages();
         this.markLocalChange();
         this.saveCurrentDraftSnapshot();
         this.syncState.value = {
@@ -400,6 +434,7 @@ class ChatInputManager {
         });
 
         if (!this.isApplyingSyncState && !this.isSwitchingDraft) {
+          this.reconcileInlineImages();
           this.markLocalChange();
           this.saveCurrentDraftSnapshot();
           this.syncState.value = {
@@ -420,6 +455,7 @@ class ChatInputManager {
 
     watch(this.virtualAttachments, () => {
       if (this.isApplyingSyncState || this.isSwitchingDraft) return;
+      this.reconcileInlineImages();
       this.markLocalChange();
       this.saveCurrentDraftSnapshot();
       this.syncState.value = {
@@ -721,12 +757,23 @@ class ChatInputManager {
               sessionId: string | null;
               original: VirtualTextAttachment | null;
               updated: VirtualTextAttachment;
+              text?: string;
+              expected?: string;
             }
           ) => {
             await this.ready;
             if (action === "flush-drafts") {
               await this.flushDrafts();
               return;
+            }
+            if (action === "companion-draft" && params.sessionId) {
+              if (
+                typeof params.text === "string" &&
+                (params.expected === undefined ||
+                  this.companionDraft(params.sessionId) === params.expected)
+              )
+                this.setCompanionDraft(params.sessionId, params.text);
+              return this.companionDraft(params.sessionId);
             }
             if (action !== "commit-text") throw new Error("未知的输入操作");
             await this.commitVirtualAttachment(
@@ -855,6 +902,7 @@ class ChatInputManager {
         draft.virtualAttachments
       );
       this.attachmentManager.syncAttachments([...(draft.attachments || [])]);
+      this.reconcileInlineImages();
       this.temporaryModel.value = draft.temporaryModel || null;
       this.temporaryThinking.value = draft.temporaryThinking
         ? { ...draft.temporaryThinking }
@@ -901,6 +949,9 @@ class ChatInputManager {
   public setActiveSessionId(sessionId: string | null): void {
     if (this.activeSessionId.value === sessionId) return;
 
+    this.cancelInlineImageImports();
+    this.inlineImageIds.clear();
+    this.removedInlineImages.clear();
     this.saveCurrentDraftSnapshot();
 
     const legacyDraft = this.draftMap.get(FALLBACK_DRAFT_SESSION_ID);
@@ -920,6 +971,19 @@ class ChatInputManager {
     this.applyDraftToActiveRefs(draft);
     this.saveToStorageImmediate();
     this.pushState(true, undefined, true);
+  }
+
+  /** Companion text shares draft storage, never the active editor's attachment/model state. */
+  public companionDraft(childId: string) {
+    return this.draftMap.get(`companion:${childId}`)?.text ?? "";
+  }
+
+  public setCompanionDraft(childId: string, text: string) {
+    const key = `companion:${childId}`;
+    this.dirtyDraftKeys.add(key);
+    if (text) this.draftMap.set(key, { ...this.createEmptyDraft(), text });
+    else this.draftMap.delete(key);
+    if (this.bus.windowType === "main") this.debouncedSaveToStorage();
   }
 
   public getDraftSnapshot(sessionId?: string | null): ChatInputDraft {
@@ -1014,12 +1078,18 @@ class ChatInputManager {
     this.dirtyDraftKeys.add(sessionId);
     this.draftMap.delete(sessionId);
     if (sessionId === this.getActiveDraftKey()) {
+      this.cancelInlineImageImports();
+      this.inlineImageIds.clear();
+      this.removedInlineImages.clear();
       this.applyDraftToActiveRefs(this.createEmptyDraft());
     }
     this.saveToStorageImmediate();
   }
 
   public clearAllDrafts(): void {
+    this.cancelInlineImageImports();
+    this.inlineImageIds.clear();
+    this.removedInlineImages.clear();
     for (const key of this.draftMap.keys()) this.dirtyDraftKeys.add(key);
     this.draftMap.clear();
     this.applyDraftToActiveRefs(this.createEmptyDraft());
@@ -1527,7 +1597,11 @@ class ChatInputManager {
     const current = this.getDraftSnapshot(sessionId);
     if (
       current.text !== submitted.text ||
-      !deepEqual(current.attachments, submitted.attachments) ||
+      // 与发送命令一样按顺序核对资产 ID。导入时的临时字段可能在队列序列化时丢失。
+      !deepEqual(
+        current.attachments.map((asset) => asset.id),
+        submitted.attachments.map((asset) => asset.id)
+      ) ||
       !deepEqual(current.virtualAttachments, submitted.virtualAttachments) ||
       !deepEqual(current.knowledgeReference, submitted.knowledgeReference)
     )
@@ -1634,6 +1708,9 @@ class ChatInputManager {
       return;
     }
 
+    this.cancelInlineImageImports();
+    this.inlineImageIds.clear();
+    this.removedInlineImages.clear();
     this.inputText.value = "";
     this.virtualAttachments.value = [];
     this.attachmentManager.clearAttachments();
@@ -1673,12 +1750,19 @@ class ChatInputManager {
    */
   preparePlaceholderInsert(
     assets: Asset[],
-    cursorPosition: number
+    cursorPosition: number,
+    layout: "block" | "inline" = "block"
   ): { text: string; from: number; to: number } {
     if (assets.length === 0)
       return { text: "", from: cursorPosition, to: cursorPosition };
 
     const placeholders = assets.map((asset) => this.getPlaceholder(asset));
+    if (layout === "inline")
+      return {
+        text: placeholders.join(""),
+        from: cursorPosition,
+        to: cursorPosition,
+      };
     const placeholderText = placeholders.join("\n");
 
     const currentText = this.inputText.value;
@@ -1695,6 +1779,153 @@ class ChatInputManager {
       from: pos,
       to: pos,
     };
+  }
+
+  async insertInlineImage(
+    image: InlineImage,
+    insert: (text: string, pending: boolean) => void,
+    selectedText = ""
+  ): Promise<string | undefined> {
+    const inflight = Array.from(this.inlineImageImports).find(
+      ([, pending]) => pending.path === image.path
+    );
+    if (inflight) {
+      const [id, { selections }] = inflight;
+      const markerId = selectedText || selections.get(id) ? nanoid() : id;
+      selections.set(markerId, selectedText);
+      this.pendingInlineImages.value.set(markerId, { ...image, selectedText });
+      insert(generateUploadingPlaceholder(markerId), true);
+      return;
+    }
+    const previousId = this.inlineImageIds.get(image.path);
+    const existing =
+      this.attachmentManager.attachments.value.find(
+        (asset) => asset.id === previousId || asset.originalPath === image.path
+      ) ?? (previousId ? this.removedInlineImages.get(previousId) : undefined);
+    if (existing?.type === "image" && existing.importStatus !== "error") {
+      insert(
+        this.preparePlaceholderInsert([existing], 0, "inline").text,
+        false
+      );
+      return;
+    }
+
+    const retryId =
+      existing?.inlineOnly && existing.importStatus === "error"
+        ? existing.id
+        : undefined;
+    if (retryId) this.attachmentManager.removeAttachmentById(retryId);
+    if (this.attachmentManager.isFull.value)
+      return `附件数量已达上限（${this.attachmentManager.maxCount} 个）`;
+
+    const id = retryId ?? nanoid();
+    const placeholder = generateUploadingPlaceholder(id);
+    this.inlineImageImports.set(id, {
+      path: image.path,
+      selections: new Map([[id, selectedText]]),
+    });
+    this.pendingInlineImages.value.set(id, { ...image, selectedText });
+    if (!retryId || !this.inputText.value.includes(placeholder))
+      insert(placeholder, true);
+    try {
+      const [failure] = await this.attachmentManager.addAttachments(
+        [image.path],
+        {
+          notify: false,
+          inlineImage: { id, isCurrent: () => this.inlineImageImports.has(id) },
+        }
+      );
+      if (!this.inlineImageImports.has(id)) return;
+      if (failure) {
+        this.cancelInlineImageImport(id);
+        return failure.reason;
+      }
+    } catch (error) {
+      if (!this.inlineImageImports.has(id)) return;
+      this.cancelInlineImageImport(id);
+      errorHandler.handle(error, { showToUser: false });
+      return "图片导入失败，请重试";
+    }
+  }
+
+  private cancelInlineImageImport(id: string): void {
+    const pending = this.inlineImageImports.get(id);
+    if (!pending) return;
+    this.inlineImageImports.delete(id);
+    this.attachmentManager.removeAttachmentById(id);
+    for (const markerId of pending.selections.keys()) {
+      this.pendingInlineImages.value.delete(markerId);
+      this.removeInlinePreview(markerId);
+    }
+  }
+
+  private removeInlinePreview(id: string): void {
+    const marker = generateUploadingPlaceholder(id);
+    this.replaceVirtualAttachmentTexts((text) => text.split(marker).join(""));
+    const text = this.inputText.value;
+    const positions: number[] = [];
+    for (
+      let start = text.indexOf(marker);
+      start >= 0;
+      start = text.indexOf(marker, start + marker.length)
+    )
+      positions.push(start);
+    if (this.editorRef?.getValue?.() === text && this.editorRef.replaceRange) {
+      for (const start of positions.reverse())
+        this.editorRef.replaceRange("", start, start + marker.length, false);
+      this.inputText.value = this.editorRef.getValue();
+    } else if (positions.length) {
+      this.inputText.value = text.split(marker).join("");
+    }
+  }
+
+  cancelInlineImageImports(): void {
+    for (const id of this.inlineImageImports.keys())
+      this.cancelInlineImageImport(id);
+  }
+
+  private reconcileInlineImages(): void {
+    const attached = this.attachmentManager.attachments.value.filter(
+      (asset) => asset.inlineOnly
+    );
+    if (!attached.length && !this.removedInlineImages.size) return;
+    const texts = [
+      this.inputText.value,
+      ...this.virtualAttachments.value.map((item) => item.text),
+    ];
+    const referenced = new Set<string>();
+    for (const text of texts) {
+      for (const [, id] of text.matchAll(
+        /【file::(?:uploading:)?([^\s】]+)】/g
+      )) {
+        referenced.add(id);
+        const realId = this.idUpdateLog.get(id);
+        if (realId) referenced.add(realId);
+      }
+    }
+    const isReferenced = (asset: Asset) =>
+      referenced.has(asset.id) ||
+      (!!asset.uploadingId && referenced.has(asset.uploadingId));
+    for (const [id, asset] of this.removedInlineImages) {
+      if (!isReferenced(asset)) continue;
+      if (
+        this.attachmentManager.attachments.value.some(
+          (current) => current.id === id
+        ) ||
+        this.attachmentManager.addAsset(asset)
+      )
+        this.removedInlineImages.delete(id);
+    }
+    for (const asset of attached) {
+      if (
+        asset.importStatus === "pending" ||
+        asset.importStatus === "importing" ||
+        isReferenced(asset)
+      )
+        continue;
+      this.removedInlineImages.set(asset.id, asset);
+      this.attachmentManager.removeAttachmentById(asset.id);
+    }
   }
 
   /**
@@ -2066,7 +2297,7 @@ class ChatInputManager {
    * 优先匹配 uploading 格式的占位符，回退到普通格式
    * 用于 asset 导入完成后，临时 ID 变为真实 ID 时同步更新占位符
    */
-  updatePlaceholderId(oldId: string, newId: string): void {
+  updatePlaceholderId(oldId: string, newId: string, original?: string): void {
     if (!oldId || !newId || oldId === newId) return;
 
     // 始终记录 ID 变更历史，供 scanAndFixPlaceholders 二次扫描使用
@@ -2087,7 +2318,12 @@ class ChatInputManager {
 
       const uploadingPlaceholder = generateUploadingPlaceholder(oldId);
       const oldPlaceholder = generateAssetPlaceholder(oldId);
+      // 仅在原文仍紧挨预览时替换选区，保留等待期间的其他编辑。
+      const selectedPreview = original
+        ? original + uploadingPlaceholder
+        : undefined;
       const possibleTags = [
+        ...(selectedPreview ? [selectedPreview] : []),
         uploadingPlaceholder,
         oldPlaceholder,
         `【file::uploading:${oldId}】`,
@@ -2116,6 +2352,10 @@ class ChatInputManager {
         for (const tag of possibleTags) {
           let loopText = this.editorRef.getValue();
           let pos = loopText.indexOf(tag);
+          const selectedLength =
+            tag === selectedPreview
+              ? tag.length - uploadingPlaceholder.length
+              : 0;
 
           while (pos !== -1) {
             if (useReplaceRange) {
@@ -2123,7 +2363,9 @@ class ChatInputManager {
               this.editorRef.replaceRange(
                 newPlaceholder,
                 pos,
-                pos + tag.length
+                pos + tag.length,
+                original === undefined,
+                original === undefined ? undefined : selectedLength
               );
             } else {
               this.editorRef.insertText(newPlaceholder, pos, pos + tag.length);
@@ -2179,7 +2421,7 @@ class ChatInputManager {
     const success = doReplace();
 
     // 如果失败，可能是因为 Vue 还没更新完 inputText (例如粘贴插入是异步的)，重试多次
-    if (!success) {
+    if (!success && original === undefined) {
       let retryCount = 0;
       const maxRetries = 20; // 进一步增加重试次数，覆盖更长的延迟
       const retryInterval = 150; // 稍微拉开间隔
@@ -2225,7 +2467,9 @@ class ChatInputManager {
    */
   removeAttachment(assetId: string): boolean {
     const beforeCount = this.attachmentManager.count.value;
-    this.attachmentManager.removeAttachmentById(assetId);
+    if (this.inlineImageImports.has(assetId))
+      this.cancelInlineImageImport(assetId);
+    else this.attachmentManager.removeAttachmentById(assetId);
     const afterCount = this.attachmentManager.count.value;
     return beforeCount > afterCount;
   }
@@ -2271,6 +2515,8 @@ class ChatInputManager {
   // ========== 草稿剪贴板操作 ==========
   public cutDraft(sessionId?: string | null): void {
     const targetSessionId = sessionId || this.activeSessionId.value;
+    if (this.getDraftKey(targetSessionId) === this.getActiveDraftKey())
+      this.cancelInlineImageImports();
     this.saveCurrentDraftSnapshot();
     const currentDraft = this.getDraft(targetSessionId);
 
@@ -2293,6 +2539,8 @@ class ChatInputManager {
     if (!this.draftClipboard.value) return;
 
     const targetSessionId = sessionId || this.activeSessionId.value;
+    if (this.getDraftKey(targetSessionId) === this.getActiveDraftKey())
+      this.cancelInlineImageImports();
     const clipboard = this.cloneDraft(this.draftClipboard.value);
 
     this.updateDraft(targetSessionId, (draft) => {
@@ -2365,6 +2613,8 @@ export function useChatInputManager() {
     setActiveSessionId: manager.setActiveSessionId.bind(manager),
     /** 获取指定会话草稿快照 */
     getDraftSnapshot: manager.getDraftSnapshot.bind(manager),
+    companionDraft: manager.companionDraft.bind(manager),
+    setCompanionDraft: manager.setCompanionDraft.bind(manager),
     mergeDraft: manager.mergeDraft.bind(manager),
     /** 转移或复制草稿到另一个会话 */
     moveDraftToSession: manager.moveDraftToSession.bind(manager),
@@ -2376,8 +2626,11 @@ export function useChatInputManager() {
     // ========== 附件管理 ==========
     /** 附件列表（只读） */
     attachments: manager.attachmentManager.attachments,
+    pendingInlineImages: manager.pendingInlineImages,
+    insertInlineImage: manager.insertInlineImage.bind(manager),
+    cancelInlineImageImports: manager.cancelInlineImageImports.bind(manager),
     /** 是否正在处理附件 */
-    isProcessingAttachments: manager.attachmentManager.isProcessing,
+    isProcessingAttachments: manager.isProcessingAttachments,
     /** 是否有附件 */
     hasAttachments: computed(
       () =>
@@ -2439,7 +2692,10 @@ export function useChatInputManager() {
     /** 移除附件 */
     removeAttachment: manager.removeAttachment.bind(manager),
     /** 清空附件 */
-    clearAttachments: manager.attachmentManager.clearAttachments,
+    clearAttachments: () => {
+      manager.cancelInlineImageImports();
+      manager.attachmentManager.clearAttachments();
+    },
     reorderAttachments: manager.attachmentManager.syncAttachments,
     /** 获取所有附件 */
     getAttachments: manager.getAttachments.bind(manager),

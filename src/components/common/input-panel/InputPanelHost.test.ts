@@ -26,6 +26,7 @@ const Harness = defineComponent({
       type: String as PropType<InputPanelRepeatClickAction>,
       default: undefined,
     },
+    preserveFocus: Boolean,
   },
   setup(props) {
     const panel = provideInputPanel(
@@ -40,6 +41,7 @@ const Harness = defineComponent({
           id,
           title: id,
           component: LocalEditor,
+          focusOnOpen: !props.preserveFocus,
           props: { initial: id },
         },
         () => (id === "A" ? triggerA.value : triggerB.value)
@@ -75,6 +77,19 @@ async function click(label: string) {
 }
 
 describe("message input panel slot", () => {
+  it("keeps the editor focused when a panel opens in pick-and-insert mode", async () => {
+    wrapper = mount(Harness, {
+      attachTo: document.body,
+      props: { preserveFocus: true },
+    });
+    const editor = wrapper.get("textarea");
+    editor.element.focus();
+    await button("打开 A").trigger("click");
+    await nextTick();
+    expect(wrapper.get("input").isVisible()).toBe(true);
+    expect(document.activeElement).toBe(editor.element);
+  });
+
   // Protects configurable trigger behavior independently of title controls and panel layout.
   it("closes on repeated trigger clicks by default and releases local edits", async () => {
     wrapper = mount(Harness, { attachTo: document.body });

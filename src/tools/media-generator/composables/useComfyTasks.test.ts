@@ -131,6 +131,88 @@ it("keeps same-number jobs at different addresses separate while stopping and re
   });
 });
 
+it("shows images from a completed Agent workflow's structured result", async () => {
+  runs = [{ ...run("agent-run", 8188), agentId: "artist" }];
+  history = [
+    {
+      ...receipt("agent-task", "agent-run", "completed"),
+      method: "run_workflow",
+      result: {
+        assetIds: ["finished-image"],
+        runId: "agent-run",
+        promptId: "same-job",
+      },
+    },
+  ];
+  const { tasks } = await open();
+  expect(tasks.value).toMatchObject([
+    { id: "comfy:agent-run", status: "completed", comfy: { agent: true } },
+  ]);
+  const result = scope.run(() => useWorkflowResult(() => tasks.value[0]))!;
+  await flushPromises();
+  expect(result.task.value.resultAssets).toEqual([{ id: "finished-image" }]);
+});
+
+it("shows an Agent submission before its run is recorded and reuses the original card after stopping and refetching", async () => {
+  runs = [];
+  history = [
+    {
+      ...receipt("agent-task", "agent-run", "accepted"),
+      method: "run_workflow",
+      progress: undefined,
+    },
+  ];
+  const { tasks, refresh, stop, refetch } = await open();
+  expect(tasks.value).toMatchObject([
+    {
+      backendTaskId: "agent-task",
+      status: "processing",
+      comfy: { agent: true },
+    },
+  ]);
+
+  runs = [{ ...run("agent-run", 8188), agentId: "artist" }];
+  history[0] = {
+    ...receipt("agent-task", "agent-run", "running"),
+    method: "run_workflow",
+  };
+  await refresh();
+  expect(tasks.value).toMatchObject([
+    { id: "comfy:agent-run", status: "processing", statusText: "waiting" },
+  ]);
+
+  tools.cancel.mockImplementation(async () => {
+    history[0] = { ...history[0], status: "cancelled" };
+  });
+  await stop(tasks.value[0].backendTaskId!);
+  expect(tools.cancel).toHaveBeenCalledWith("agent-task");
+  expect(tasks.value[0].status).toBe("cancelled");
+
+  tools.execute.mockImplementation(async () => {
+    history.unshift({
+      ...receipt("agent-retry", "agent-run", "completed"),
+      method: "refetch",
+      createdAt: 20,
+      result: ["recovered-image"],
+    });
+  });
+  await refetch(tasks.value[0].comfy!.run!);
+  expect(tools.execute).toHaveBeenCalledWith(
+    "comfyui",
+    "refetch",
+    { runId: "agent-run" },
+    undefined
+  );
+  expect(tasks.value).toMatchObject([
+    {
+      id: "comfy:agent-run",
+      backendTaskId: "agent-retry",
+      status: "completed",
+      comfy: { run: runs[0], agent: true },
+    },
+  ]);
+});
+
 it("shows collected editor images even without task results and leaves older unknown runs recoverable", async () => {
   const { appId: _appId, ...base } = run("editor", 8200) as ComfyRun & {
     appId: string;

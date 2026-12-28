@@ -237,3 +237,20 @@ it("保留两个窗口分别启用的参数，同一参数值冲突时拒绝旧�
   ).rejects.toThrow("其他窗口");
   expect(ctx.saveAgentDraft).toHaveBeenCalledTimes(1);
 });
+
+it("switches the active appearance against the latest draft without replacing its edits", async () => {
+  const book = {
+    activeId: "day",
+    commonCss: ".new{}",
+    profiles: [{ id: "day" }, { id: "night" }],
+  };
+  ctx.agent.chatAppearance = book;
+  await useChatParameterActions().selectAppearance("agent-a", "night");
+  expect(ctx.saveAgentDraft).toHaveBeenCalledWith("agent-a", {
+    chatAppearance: { ...book, activeId: "night" },
+  });
+  await expect(
+    useChatParameterActions().selectAppearance("agent-a", "deleted")
+  ).rejects.toThrow();
+  expect(ctx.saveAgentDraft).toHaveBeenCalledTimes(1);
+});

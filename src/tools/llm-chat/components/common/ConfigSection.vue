@@ -15,56 +15,52 @@
 -->
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { ArrowUpRight } from "lucide-vue-next";
 import type { Component } from "vue";
 
 /**
  * 可复用的配置分组组件，提供统一的折叠/展开样式和交互
  */
 
-const props = defineProps<{
-  /** 分组标题 */
-  title: string;
-  /** 图标组件（如 i-ep-setting） */
-  icon?: Component | string;
-  /** 展开状态（支持 v-model） */
-  expanded?: boolean;
-}>();
+withDefaults(
+  defineProps<{
+    title: string;
+    icon?: Component | string;
+    expanded?: boolean;
+    actionLabel?: string;
+  }>(),
+  { expanded: true }
+);
 
 const emit = defineEmits<{
   (e: "update:expanded", value: boolean): void;
+  (e: "action"): void;
 }>();
-
-// 本地展开状态
-const isExpanded = computed({
-  get: () => props.expanded ?? true,
-  set: (value) => emit("update:expanded", value),
-});
-
-// 切换展开/折叠
-const toggle = () => {
-  isExpanded.value = !isExpanded.value;
-};
 </script>
 
 <template>
   <div class="config-section">
-    <div
-      class="config-section-header clickable"
-      @click="toggle"
-      :title="isExpanded ? '点击折叠' : '点击展开'"
-    >
-      <div class="section-title-wrapper">
+    <div class="section-heading">
+      <button
+        type="button"
+        class="config-section-header"
+        :aria-expanded="expanded"
+        @click="emit('update:expanded', !expanded)"
+      >
         <component v-if="icon" :is="icon" class="section-icon" />
         <span class="config-section-title">{{ title }}</span>
-      </div>
-      <i-ep-arrow-down
-        class="collapse-icon"
-        :class="{ expanded: isExpanded }"
-      />
+        <i-ep-arrow-down class="collapse-icon" />
+      </button>
+      <button
+        v-if="actionLabel"
+        type="button"
+        class="section-action"
+        @click="emit('action')"
+      >
+        {{ actionLabel }}<ArrowUpRight :size="14" aria-hidden="true" />
+      </button>
     </div>
-
-    <div class="config-section-content" :class="{ collapsed: !isExpanded }">
+    <div v-show="expanded" class="config-section-content">
       <slot />
     </div>
   </div>
@@ -72,96 +68,88 @@ const toggle = () => {
 
 <style scoped>
 .config-section {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+  background: var(--card-bg);
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 10px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--primary-color) 5%, transparent);
+}
+
+.section-heading:has([aria-expanded="true"]) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.config-section-header,
+.section-action {
+  display: flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-color);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s;
 }
 
 .config-section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--primary-color) 3%, transparent),
-    color-mix(in srgb, var(--primary-color) 1%, transparent)
-  );
-  border: 1px solid var(--border-color-light);
-  border-radius: 8px;
-  backdrop-filter: blur(var(--ui-blur));
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  position: relative;
-  overflow: hidden;
-}
-
-.config-section-header.clickable {
-  cursor: pointer;
-  user-select: none;
-}
-
-.config-section-header.clickable:hover {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--primary-color) 8%, transparent),
-    color-mix(in srgb, var(--primary-color) 4%, transparent)
-  );
-  border-color: var(--primary-color);
-}
-
-.section-title-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-}
-
-.section-icon {
-  font-size: 16px;
-  color: var(--primary-color);
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: 40px;
+  border-radius: inherit;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .config-section-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-color);
-  letter-spacing: 0.3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.section-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--primary-color);
+}
+
 .collapse-icon {
-  font-size: 14px;
-  color: var(--text-color-light);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  flex-shrink: 0;
+  flex: none;
+  color: var(--text-color-secondary);
+  transition: transform 0.2s;
 }
 
-.collapse-icon.expanded {
+.config-section-header[aria-expanded="true"] .collapse-icon {
   transform: rotate(180deg);
-  color: var(--primary-color);
 }
 
-.config-section-header:hover .collapse-icon {
+.section-action {
+  gap: 3px;
+  flex: none;
+  padding: 5px 6px;
+  margin-right: 6px;
+  border-radius: 5px;
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+
+.config-section-header:hover,
+.section-action:hover {
   color: var(--primary-color);
+  background: color-mix(in srgb, var(--primary-color) 9%, transparent);
 }
 
 .config-section-content {
-  max-height: 2000px;
-  overflow: hidden;
-  transition:
-    max-height 0.3s ease-in-out,
-    opacity 0.3s ease-in-out;
-  opacity: 1;
-}
-
-.config-section-content.collapsed {
-  max-height: 0;
-  opacity: 0;
+  border-top: var(--border-width) solid var(--border-color);
+  padding: 12px;
 }
 </style>

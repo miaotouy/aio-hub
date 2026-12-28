@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import RichTextRenderer from "../RichTextRenderer.vue";
@@ -168,6 +168,21 @@ describe("RichTextRenderer mobile code blocks", () => {
 });
 
 describe("RichTextRenderer managed media", () => {
+  it("passes single-slash library addresses from Markdown to the image resolver", async () => {
+    const reference = "aio-asset:/冬装/常服%20%281%29";
+    const resolveLibraryImage = vi.fn().mockResolvedValue(null);
+    const wrapper = mount(RichTextRenderer, {
+      props: {
+        content: `![常服](${reference})`,
+        resolveLibraryImage,
+      },
+    });
+    await flushPromises();
+    expect(resolveLibraryImage).toHaveBeenCalledWith(reference);
+    expect(wrapper.get('[role="img"]').attributes("title")).toBe(reference);
+    wrapper.unmount();
+  });
+
   it("uses the caller-owned MediaItem resolver for managed Markdown assets", () => {
     const wrapper = mount(RichTextRenderer, {
       props: {

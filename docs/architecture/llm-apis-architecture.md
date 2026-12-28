@@ -608,6 +608,7 @@ useLlmRequest.sendRequest(options)
    - 自动附加 `anthropic-beta: thinking-2025-12-05` 标头，流式解析中独立解包 `thinking_delta` 与普通 `text_delta`。
 
 4. **OpenAI Responses 推理摘要流式解析**：
+   - 桌面聊天向支持推理的 OpenAI 模型投递原生工具时，默认请求 `reasoning.summary = "auto"`。显式关闭思考或停用工具调用时跳过该默认值。请求自定义的 `reasoning` 字段优先，并保留推理等级和渠道的推理范围。
    - 适配 OpenAI 官方 `/v1/responses` 接口中最新的推理摘要结构（`summary_text`）。
    - 在流式接收 `response.reasoning_summary_text.delta`、`response.reasoning_summary_text.done` 与 `response.reasoning_summary_part.done` 时，精准保留推理摘要的阶段边界（如各思考阶段的双换行分段），并在流式完成后根据完整性优先保留完整摘要。
 

@@ -1,25 +1,56 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { mount, flushPromises } from "@vue/test-utils";
-import { createPresetPart } from "@aiohub/agent-preset-core";
-import { textMessageParts } from "@/shared/chat/content";
+import { flushPromises, mount } from "@vue/test-utils";
 import { reactive, ref } from "vue";
-import ElementPlus from "element-plus";
+import ElementPlus, { ElInput } from "element-plus";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_TOOL_CALL_CONFIG } from "@/shared/agents/types";
+import { agentEditorNavigationKey } from "../navigation";
+import ToolCallingSection from "./ToolCallingSection.vue";
+
+const width = ref(850);
+vi.mock("@vueuse/core", async (original) => ({
+  ...(await original<object>()),
+  useElementSize: () => ({ width }),
+}));
+const tools = ref(
+  [
+    { toolId: "note", toolName: "Notes" },
+    { toolId: "bridge", toolName: "Bridge", factoryId: "vcp-bridge" },
+  ].map((tool) => ({
+    ...tool,
+    methods: [
+      {
+        name: "read",
+        agentCallable: true,
+        returnType: "string",
+        parameters: [],
+      },
+    ],
+  }))
+);
+vi.mock("../../../stores/agentStore", () => ({
+  useAgentStore: () => ({ agents: [] }),
+}));
+vi.mock("@/stores/tools", () => ({
+  useToolsStore: () => ({ tools: [] }),
+}));
+vi.mock("@/tools/vcp-connector/stores/vcpConnectorStore", () => ({
+  useVcpStore: () => ({ config: {} }),
+}));
+vi.mock("@/composables/useLlmProfiles", () => ({
+  useLlmProfiles: () => ({ profiles: ref([]) }),
+}));
 vi.mock("@/tools/tool-calling/composables/useToolCalling", () => ({
-  useToolCalling: () => ({ getDiscoveredMethods: () => [] }),
+  useToolCalling: () => ({ getDiscoveredMethods: () => tools.value }),
 }));
 vi.mock("@/services/tool-catalog", () => ({
   toolCatalog: {
-    error: { value: "" },
+    error: ref(""),
+    get: () => undefined,
     isReady: () => true,
     refresh: async () => {},
   },
-}));
-vi.mock("@/services/decision-arbiter/channelConfig", () => ({
-  getDecisionChannelSettings: () => ({ engine: "jev" }),
-  useDecisionChannelSettings: () => ref({ engine: "jev" }),
 }));
 vi.mock("@/presentation/tools", () => ({
   toolPresentationRegistry: { get: () => undefined },
@@ -27,40 +58,23 @@ vi.mock("@/presentation/tools", () => ({
 vi.mock("@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue", () => ({
   default: { template: "<div />" },
 }));
-vi.mock("@/tools/tool-calling/components/ApprovalModelSettings.vue", () => ({
-  default: { template: "<div />" },
+vi.mock(
+  "@/tools/tool-calling/components/process/ProcessPermissionsButton.vue",
+  () => ({
+    default: { template: "<div />" },
+  })
+);
+vi.mock("@/utils/customMessage", () => ({
+  customMessage: { success: vi.fn(), info: vi.fn() },
 }));
-import ToolCallingSection from "./ToolCallingSection.vue";
-import { agentEditorNavigationKey } from "../navigation";
 
-it("checks tool definitions in active preset text and selected composition options", async () => {
-  const part = createPresetPart("{{tools::web-canvas}}");
+function openTools(targetToolId?: string) {
   const form = reactive({
-    toolCallConfig: {
-      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
-      enabled: true,
-    },
-    presetGroups: [{ id: "g", enabled: true }],
-    presetMessages: [
-      {
-        id: "body",
-        groupId: "g",
-        isEnabled: true,
-        content: textMessageParts("[角色描述]\n{{tools}}\n{{tool_usage}}"),
-      },
-      {
-        id: "choices",
-        isEnabled: true,
-        content: [],
-        presetComposition: {
-          version: 1,
-          separator: "\n",
-          parts: [{ ...part, enabled: false }],
-        },
-      },
-    ],
+    toolCallConfig: structuredClone(DEFAULT_TOOL_CALL_CONFIG),
   });
   const wrapper = mount(ToolCallingSection, {
+    attachTo: document.body,
+    props: { targetToolId },
     global: {
       plugins: [ElementPlus],
       provide: {
@@ -70,27 +84,83 @@ it("checks tool definitions in active preset text and selected composition optio
           navigateTo: vi.fn(),
         },
       },
-      stubs: { ToolCallingItem: true },
     },
   });
-  const missing = async () => {
-    await flushPromises();
-    return wrapper.find(".macro-warning-alert").exists();
-  };
+  return { wrapper, form };
+}
+
+it("locates initial and changed tool targets even when the current filters would hide them", async () => {
+  const catalog = tools.value;
+  tools.value = catalog.filter((tool) => tool.toolId !== "bridge");
+  const { wrapper } = openTools("bridge");
   try {
-    expect(await missing()).toBe(false);
-    form.presetGroups[0].enabled = false;
-    expect(await missing()).toBe(true);
-    form.presetMessages[1].presetComposition!.parts[0].enabled = true;
-    expect(await missing()).toBe(false);
-    form.presetMessages[1].isEnabled = false;
-    expect(await missing()).toBe(true);
-    form.presetGroups[0].enabled = true;
-    form.presetMessages[0].content = textMessageParts(
-      "{{tool_usage}} {{toolshed}}"
-    );
-    expect(await missing()).toBe(true);
+    tools.value = catalog;
+    await flushPromises();
+    const bridge = wrapper.get('[data-tool-id="bridge"]');
+    expect(bridge.attributes("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(bridge.element);
+
+    const search = wrapper.getComponent(ElInput).get("input");
+    await search.setValue("Bridge");
+    const sourceButtons = wrapper.get(".source-options").findAll("button");
+    await sourceButtons
+      .find((button) => button.text().startsWith("VCP"))!
+      .trigger("click");
+
+    await wrapper.setProps({ targetToolId: "note" });
+    await flushPromises();
+    const notes = wrapper.get('[data-tool-id="note"]');
+    expect(notes.attributes("aria-pressed")).toBe("true");
+    expect(bridge.attributes("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(notes.element);
+    expect(search.element.value).toBe("");
   } finally {
     wrapper.unmount();
+    tools.value = catalog;
+  }
+});
+
+it("keeps override edits through switching tools, filtering and moving the details inline", async () => {
+  const { wrapper, form } = openTools();
+  const notes = wrapper.get('[data-tool-id="note"]');
+  const bridge = wrapper.get('[data-tool-id="bridge"]');
+  const details = wrapper.get(".tool-detail");
+  const list = wrapper.get(".tools-list");
+  const search = wrapper.getComponent(ElInput).get("input");
+  const readEditor = '[aria-label="编辑read说明"]';
+  try {
+    await notes.trigger("click");
+    expect(details.find(readEditor).exists()).toBe(true);
+    expect(list.find(readEditor).exists()).toBe(false);
+
+    await details.get(readEditor).trigger("click");
+    await details.get(".method-override-form textarea").setValue("My notes");
+    await wrapper.get('[role="switch"][aria-label="Bridge"]').trigger("click");
+    expect(notes.attributes("aria-pressed")).toBe("true");
+    expect(form.toolCallConfig.toolToggles.bridge).toBe(true);
+    await bridge.trigger("click");
+    expect(bridge.attributes("aria-pressed")).toBe("true");
+
+    await search.setValue("Bridge");
+    await search.setValue("");
+    await wrapper.get('[data-tool-id="note"]').trigger("click");
+
+    width.value = 540;
+    await flushPromises();
+    expect(details.find(readEditor).exists()).toBe(false);
+    expect(list.find(readEditor).exists()).toBe(true);
+    const editor = list.get<HTMLTextAreaElement>(
+      ".method-override-form textarea"
+    );
+    expect(editor.element.value).toBe("My notes");
+    await list
+      .get(".method-override-form .el-button--primary")
+      .trigger("click");
+    expect(form.toolCallConfig.overrides?.["note:read"]?.description).toBe(
+      "My notes"
+    );
+  } finally {
+    wrapper.unmount();
+    width.value = 850;
   }
 });

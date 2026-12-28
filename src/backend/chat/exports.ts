@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonValue, ToolArguments } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
-import { createExportAssetResolver } from "../../shared/agents/asset-bindings";
+import {
+  createExportAssetResolver,
+  messageAssetOwnerId,
+} from "../../shared/agents/asset-bindings";
+import { hasAssetReference } from "../../shared/agents/asset-refs";
 import { FrozenExports } from "./frozen-exports";
 import { formatInTimeZone } from "date-fns-tz";
 import {
@@ -18,6 +22,7 @@ import {
 import {
   filterSessionExportRoles,
   EXPORT_MESSAGE_ROLES,
+  validExportNodeIds,
   STEP_MODES,
 } from "../../shared/chat/export-roles";
 import { getEffectiveMessageCount } from "../../shared/chat/session-message-count";
@@ -100,8 +105,9 @@ function command(value: unknown): SessionPreviewCommand {
   ];
   if (
     Object.keys(options).some(
-      (k) => !["roles", "stepMode", ...flags].includes(k)
+      (k) => !["roles", "nodeIds", "stepMode", ...flags].includes(k)
     ) ||
+    !validExportNodeIds(options.nodeIds) ||
     (options.stepMode !== undefined &&
       !STEP_MODES.some((mode) => mode === options.stepMode)) ||
     flags.some(
@@ -166,7 +172,11 @@ export class SessionExports {
     const detail =
       input.format === "raw" || input.format === "json"
         ? filterSessionExportReasoning(
-            filterSessionExportRoles(saved.detail, input.options.roles),
+            filterSessionExportRoles(
+              saved.detail,
+              input.options.roles,
+              input.options.nodeIds && new Set(input.options.nodeIds)
+            ),
             input.options.includeReasoning
           )
         : saved.detail;
@@ -213,13 +223,13 @@ export class SessionExports {
       context.signal.throwIfAborted();
       const authors = new Map<string, ChatAgent | null>();
       for (const node of Object.values(saved.detail.nodes)) {
-        const id = node.metadata?.agentId;
+        const id = messageAssetOwnerId(node.metadata, node.role);
         if (
           !this.getAgent ||
           !id ||
           authors.has(id) ||
           (!node.metadata?.assetBindings &&
-            !node.content.some((p) => p.text.includes("agent-asset://")))
+            !node.content.some((part) => hasAssetReference(part.text)))
         )
           continue;
         context.signal.throwIfAborted();

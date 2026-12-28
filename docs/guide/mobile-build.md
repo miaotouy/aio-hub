@@ -18,7 +18,10 @@ Android 构建需要以下工具：
 
 ```bash
 bun install
+bun run doctor -- --android
 ```
+
+诊断会核对 JDK、SDK 平台、Build Tools、NDK 和已安装的 Rust Android 目标。`mtad` 与 `mtab` 优先使用兼容的 `JAVA_HOME`。当它缺失或超出当前 Gradle 支持的 JDK 17–24 范围时，脚本从 PATH 查找 `javac`，优先选 JDK 17，设置仅对本次命令生效。直接运行 Gradle 或 Tauri CLI 时，请在当前终端自行设置 `JAVA_HOME`。
 
 真实 Tauri 功能必须通过 Android 应用或项目已有的移动端测试验证。普通浏览器
 缺少 Tauri WebView 注入的 IPC、插件和窗口运行时，不能代替真机验证。

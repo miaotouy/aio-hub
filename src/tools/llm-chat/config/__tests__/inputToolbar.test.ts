@@ -20,8 +20,10 @@ describe("input toolbar user layout", () => {
   it("uses compact defaults for fresh configs and preserves existing layouts during upgrade", () => {
     expect(createCompactToolbarLayout().pinnedActionIds).toEqual([
       "attachment",
+      "stickers",
       "temporary-model",
       "knowledge",
+      "slash-commands",
       "search",
       "agent-parameters",
     ]);
@@ -35,7 +37,7 @@ describe("input toolbar user layout", () => {
     expect(empty.pinnedActionIds).toEqual(["search", "agent-parameters"]);
     const changed = createCompactToolbarLayout();
     changed.pinnedActionIds.push("macro");
-    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(5);
+    expect(createCompactToolbarLayout().pinnedActionIds).toHaveLength(7);
   });
 
   // v2 仅补一次新入口；用户之后显式移除不得被再次加回。
@@ -46,6 +48,7 @@ describe("input toolbar user layout", () => {
     });
     expect(legacy.pinnedActionIds).toEqual([
       "attachment",
+      "stickers",
       "search",
       "agent-parameters",
     ]);
@@ -53,8 +56,14 @@ describe("input toolbar user layout", () => {
       version: 2,
       pinnedActionIds: ["attachment"],
     });
-    expect(current.pinnedActionIds).toEqual(["attachment"]);
-    expect(current.version).toBe(4);
+    expect(current.pinnedActionIds).toEqual(["attachment", "stickers"]);
+    expect(current.version).toBe(5);
+    expect(
+      normalizeInputToolbarLayout({
+        version: 5,
+        pinnedActionIds: ["macro", "attachment"],
+      }).pinnedActionIds
+    ).toEqual(["macro", "attachment"]);
     const already = normalizeInputToolbarLayout({
       version: 1,
       pinnedActionIds: ["search", "agent-parameters"],
@@ -130,6 +139,7 @@ describe("input toolbar user layout", () => {
     expect(layout.pinnedActionIds).toEqual([
       "macro",
       "attachment",
+      "stickers",
       "search",
       "agent-parameters",
     ]);
@@ -264,6 +274,9 @@ describe("input toolbar user layout", () => {
     expect(visibleToolbarActionCount(100, 7)).toBe(2);
     expect(visibleToolbarActionCount(236, 7)).toBe(6);
     expect(visibleToolbarActionCount(400, 7)).toBe(7);
+    expect(visibleToolbarActionCount(132, 7, 40, 6)).toBe(2);
+    expect(visibleToolbarActionCount(132, 7, 40, 6.5)).toBe(1);
+    expect(visibleToolbarActionCount(132, 7, 0, 0)).toBe(0);
   });
 });
 

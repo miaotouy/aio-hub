@@ -60,7 +60,10 @@ const containerStyle = computed(() => ({
 const iconSrc = computed(() => {
   // 1. 优先根据文件名匹配
   if (props.fileName) {
-    const iconName = getIconForFilePath(props.fileName);
+    // NumPy 的 .npz 是包含多个数组文件的 ZIP 归档。
+    const iconName = /\.npz$/i.test(props.fileName)
+      ? "zip"
+      : getIconForFilePath(props.fileName);
     if (iconName) {
       return new URL(
         `../../../node_modules/vscode-material-icons/generated/icons/${iconName}.svg`,

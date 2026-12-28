@@ -65,6 +65,7 @@ import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUt
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import { createDefaultChatRegexConfig } from "@/shared/chat/chat-regex";
 import {
+  createNewAgentToolConfig,
   DEFAULT_TOOL_CALL_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
 } from "../../../../shared/agents/types";
@@ -136,6 +137,7 @@ const defaultFormState = {
   parameters: { maxTokens: DEFAULT_MAX_OUTPUT_TOKENS } as LlmParameters,
   streamEffect: "inherit" as NonNullable<ChatAgent["streamEffect"]>,
   toolDisplay: {},
+  chatAppearance: undefined as ChatAgent["chatAppearance"],
   visualGuideline: "",
   llmThinkRules: [] as LlmThinkRule[], // LLM 思考块规则配置
   richTextStyleOptions: {} as RichTextRendererStyleOptions, // 富文本样式配置
@@ -149,8 +151,8 @@ const defaultFormState = {
   },
   assets: [] as import("../../../../shared/agents/types").AgentAsset[],
   assetGroups: [] as import("../../../../shared/agents/types").AssetGroup[],
-  assetCollection: undefined as ChatAgent["assetCollection"],
   shortId: undefined as string | undefined,
+  assetListLibraries: [] as NonNullable<ChatAgent["assetListLibraries"]>,
   assetLibraries: [] as NonNullable<ChatAgent["assetLibraries"]>,
   virtualTimeConfig: null as {
     virtualBaseTime: string;
@@ -191,18 +193,6 @@ const editForm = reactive(JSON.parse(JSON.stringify(defaultFormState)));
 provideAgentAssetContext(
   () => (editForm.id ? editForm : undefined),
   () => agentStore.agents
-);
-// 删除授权组时同时撤销授权，之后复用组名也需要用户重新开启。
-watch(
-  () => editForm.assetGroups,
-  (groups: ChatAgent["assetGroups"]) => {
-    const config = editForm.assetCollection;
-    if (config?.group && !groups?.some((group) => group.id === config.group)) {
-      config.enabled = false;
-      config.group = "";
-    }
-  },
-  { deep: true }
 );
 let loadFormRequestId = 0;
 const isReloading = ref(false);
@@ -330,6 +320,7 @@ const loadFormData = async () => {
   if (props.mode === "create") {
     editForm.shortId = undefined;
     editForm.assetLibraries = [];
+    editForm.assetListLibraries = [];
     editForm.parameters.imageCompression ??= {
       ...DEFAULT_AGENT_IMAGE_COMPRESSION,
     };
@@ -368,10 +359,10 @@ function formValues(source: Partial<ChatAgent>) {
   // Lazy sections must open on an already normalized baseline, including after undo.
   form.recallConfig.bindings ??= [];
   form.recallConfig.groups ??= [];
-  form.toolCallConfig = {
-    ...editorCopy(DEFAULT_TOOL_CALL_CONFIG),
-    ...form.toolCallConfig,
-  };
+  form.toolCallConfig =
+    props.mode === "create" && !values.toolCallConfig
+      ? createNewAgentToolConfig()
+      : { ...editorCopy(DEFAULT_TOOL_CALL_CONFIG), ...form.toolCallConfig };
   migrateSkillAgentConfig(form.toolCallConfig);
   form.knowledgeAccess = normalizeAgentKnowledgeAccess(form.knowledgeAccess);
   form.toolDisplay = toolDisplayPreferences(values);
@@ -408,6 +399,7 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     )
       ? editorCopy(editForm.toolDisplay)
       : undefined,
+    chatAppearance: editForm.chatAppearance,
     visualGuideline: editForm.visualGuideline || undefined,
     llmThinkRules: editForm.llmThinkRules,
     richTextStyleOptions: editForm.richTextStyleOptions,
@@ -420,9 +412,9 @@ function saveData(editForm: Record<string, any>): AgentEditData {
     worldbookSettings: editForm.worldbookSettings,
     assets: editForm.assets,
     assetGroups: editForm.assetGroups,
-    assetCollection: editForm.assetCollection,
     shortId: editForm.shortId,
     assetLibraries: editForm.assetLibraries,
+    assetListLibraries: editForm.assetListLibraries,
     toolCallConfig: editForm.toolCallConfig,
     subAgentConfig: editForm.subAgentConfig,
     recallConfig: editForm.recallConfig,
@@ -488,16 +480,17 @@ watch(
     ) {
       const document = saveData(formValues(current));
       session.value.show({ document });
-      // 收藏只更新资产列表时立即显示新图，以已提交版本为基准保留其他字段的草稿。
+      // 收图和建组共用同一份资产草稿，独立的角色设置改动可以继续编辑。
       const changes = session.value.conflict.value?.differences ?? [];
+      const incoming = changes.filter((row) => !row.local);
       if (
-        changes.some((row) => row.key === "assets" && !row.local) &&
-        changes.every(
-          (row) => !row.conflict && (row.local || row.key === "assets")
-        )
+        incoming.length &&
+        incoming.every(
+          ({ key }) => key === "assets" || key === "assetGroups"
+        ) &&
+        !changes.some((row) => row.conflict)
       ) {
-        editForm.assets = document.assets;
-        history.acceptAssets(document.assets ?? []);
+        history.acceptAssets(document);
         editForm.repositoryRevision = document.repositoryRevision;
         openedGeneration = agentStore.repositoryGenerations?.[current.id] ?? 0;
         session.value = openSession(current.id, loadFormRequestId, document);

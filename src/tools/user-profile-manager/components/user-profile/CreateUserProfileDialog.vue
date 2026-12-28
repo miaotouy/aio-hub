@@ -1,59 +1,38 @@
-<!--
-  Copyright 2025-2026 miaotouy(Github@miaotouy)
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-      http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
--->
+<!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <template>
+  <EditUserProfileDialog
+    v-if="assetProfile"
+    :visible="visible"
+    :profile="assetProfile"
+    initial-section="assets"
+    @update:visible="finishCreation"
+  />
   <BaseDialog
+    v-else
     :model-value="visible"
-    @update:model-value="close"
     title="新建用户档案"
-    width="480px"
+    width="780px"
+    height="min(88vh, 780px)"
+    content-class="profile-create-body"
     :close-on-backdrop-click="false"
     :before-close="() => !busy"
+    @update:model-value="close"
   >
     <template #content>
-      <el-form
-        label-position="top"
-        @submit.prevent="save"
-        :disabled="busy || !!createdId"
-      >
-        <el-form-item label="希望 AI 怎么称呼你？" required>
-          <el-input
-            v-model="name"
-            placeholder="输入称呼"
-            maxlength="50"
-            show-word-limit
-            autofocus
-            @keydown.enter.prevent="save"
-          />
-        </el-form-item>
-        <el-form-item label="头像（可选）"
-          ><AvatarSelector v-model="icon" :name-for-fallback="name"
-        /></el-form-item>
-        <el-form-item label="个人描述（可选）"
-          ><el-input
-            v-model="content"
-            type="textarea"
-            :rows="3"
-            maxlength="20000"
-            placeholder="例如：我喜欢简短的回答。"
-        /></el-form-item>
-      </el-form>
+      <div class="create-form" :inert="busy || !!createdId">
+        <UserProfileForm
+          :model-value="form"
+          :description-rows="5"
+          save-state="待创建"
+          @update:model-value="updateForm"
+          @save-and-add="save(true)"
+          @submit="save(false)"
+        />
+      </div>
       <p v-if="activate" class="hint">
         保存后设为全局档案。已绑定档案的智能体继续使用各自的选择。
       </p>
-      <p v-if="failure" role="alert">{{ failure }}</p>
+      <p v-if="failure" class="failure" role="alert">{{ failure }}</p>
     </template>
     <template #footer>
       <el-button :disabled="busy" @click="close">{{
@@ -62,21 +41,28 @@
       <el-button
         type="primary"
         :loading="busy"
-        :disabled="!name.trim()"
-        @click="save"
-        >{{
-          createdId ? "重试使用" : activate ? "创建并使用" : "创建"
-        }}</el-button
+        :disabled="!form.name.trim()"
+        @click="save(false)"
       >
+        {{ createdId ? "重试使用" : activate ? "创建并使用" : "创建" }}
+      </el-button>
     </template>
   </BaseDialog>
 </template>
+
 <script setup lang="ts">
-import { ref } from "vue";
-import AvatarSelector from "@/components/common/AvatarSelector.vue";
+import { ref, shallowRef, watch } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
+import {
+  createDefaultUserProfileConfig,
+  type UserProfile,
+  type UserProfileEditData,
+} from "@/shared/user-profiles/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useUserProfileStore } from "../../stores/userProfileStore";
+import UserProfileForm from "./UserProfileForm.vue";
+import EditUserProfileDialog from "./EditUserProfileDialog.vue";
+
 const props = defineProps<{ visible: boolean; activate?: boolean }>();
 const emit = defineEmits<{
   "update:visible": [value: boolean];
@@ -84,33 +70,50 @@ const emit = defineEmits<{
 }>();
 const store = useUserProfileStore();
 const errors = createModuleErrorHandler("CreateUserProfile");
-const name = ref(""),
-  icon = ref(""),
-  content = ref(""),
-  failure = ref(""),
-  createdId = ref("");
+const form = ref(createDefaultUserProfileConfig());
+const failure = ref("");
+const createdId = ref("");
 const busy = ref(false);
-function close() {
-  if (busy.value) return;
-  name.value =
-    icon.value =
-    content.value =
-    failure.value =
-    createdId.value =
-      "";
-  emit("update:visible", false);
+const assetProfile = shallowRef<UserProfile>();
+let addAfterSave = false;
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      form.value = createDefaultUserProfileConfig();
+      failure.value = createdId.value = "";
+      assetProfile.value = undefined;
+      addAfterSave = false;
+    }
+  }
+);
+
+function updateForm(value: UserProfileEditData) {
+  form.value = value;
 }
-async function save() {
-  if (busy.value || !name.value.trim()) return;
+function close() {
+  if (!busy.value) emit("update:visible", false);
+}
+function finishCreation() {
+  emit("created", createdId.value);
+  close();
+}
+async function save(addImages: boolean) {
+  const { name, content, ...settings } = form.value;
+  if (busy.value || !name.trim()) return;
   busy.value = true;
+  failure.value = "";
+  addAfterSave ||= addImages;
   try {
-    createdId.value ||= await store.createProfile(
-      name.value.trim(),
-      content.value.trim(),
-      { icon: icon.value.trim() || undefined }
-    );
+    createdId.value ||= await store.createProfile(name.trim(), content.trim(), {
+      ...settings,
+      displayName: settings.displayName?.trim(),
+      icon: settings.icon?.trim() || undefined,
+    });
     if (props.activate) await store.selectGlobalProfile(createdId.value);
-    emit("created", createdId.value);
+    if (addAfterSave)
+      assetProfile.value = store.getProfileById(createdId.value) ?? undefined;
   } catch (error) {
     failure.value = createdId.value
       ? "档案已创建，切换全局档案失败。请重试或从标题栏选择。"
@@ -120,18 +123,31 @@ async function save() {
   } finally {
     busy.value = false;
   }
-  close();
+  if (!assetProfile.value) finishCreation();
 }
 </script>
+
 <style scoped>
+:global(.profile-create-body) {
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+}
+.create-form {
+  flex: 1;
+  min-height: 220px;
+}
+
 .hint,
-[role="alert"] {
+.failure {
   font-size: 13px;
-  margin: 0;
+  margin: 8px 0 0;
   line-height: 1.6;
+}
+.hint {
   color: var(--text-color-secondary);
 }
-[role="alert"] {
+.failure {
   color: var(--el-color-danger);
 }
 </style>

@@ -3,7 +3,10 @@
 import { cloneDeep } from "lodash-es";
 import { convertFileSrc } from "@/platform/native/core";
 import { backendAgentsClient } from "@/services/backend-agents-client";
-import { agentResourceReferences } from "@/shared/agents/resource-references";
+import {
+  agentResourceKey,
+  agentResourceReferences,
+} from "@/shared/agents/resource-references";
 import type { AgentAsset, AgentEditData } from "@/shared/agents/types";
 import {
   AGENT_ASSET_MAX_BYTES,
@@ -48,18 +51,8 @@ export function createAgentAssetDraft(agentId: string) {
   const handles = new Set<string>();
   const removals = new Map<string, string>();
   const publications = new Map<string, string>();
-  const appdataPrefixes = ["agent-manager", "llm-chat"].map(
-    (tool) => `appdata://${tool}/agents/${agentId.toLowerCase()}/`
-  );
+  const referenceKey = agentResourceKey(agentId);
   let disposed = false;
-
-  function referenceKey(path: string) {
-    const normalized = slashes(path.trim()).toLowerCase();
-    const prefix = appdataPrefixes.find((base) => normalized.startsWith(base));
-    return prefix
-      ? normalized.slice(prefix.length).split("?", 1)[0]
-      : normalized;
-  }
 
   function assertOpen() {
     if (disposed) throw Error("角色文件草稿已关闭");

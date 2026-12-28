@@ -58,6 +58,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useChatEntryPreparation } from "./composables/ui/useChatEntryPreparation";
 import type { ModelIdentifier } from "../../shared/chat/llm";
 import { customMessage } from "@/utils/customMessage";
+import { reportSendFailure } from "./services/composerFeedback";
 import { ElMessageBox } from "element-plus";
 import { save } from "@/platform/native/dialog";
 import { saveChatCorruptionDiagnostics } from "@/services/backend-chat-output-client";
@@ -103,6 +104,14 @@ logger.info("LlmChat 窗口类型", {
 
 import { useResizable } from "@/composables/useResizable";
 
+import { useWindowRail } from "@/composables/useWindowShell";
+import { usePageActivity } from "@/composables/usePageActivity";
+import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
+import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import { useChatAppearance } from "@/appearance/useChatAppearance";
+const appearance = useChatAppearance();
+const rail = useWindowRail();
+const pageActive = usePageActivity();
 // UI状态持久化
 const {
   isLeftSidebarCollapsed,
@@ -349,6 +358,7 @@ const agentCustomStyles = computed(() => {
 const handleSendMessage = async (payload: {
   sessionId?: string;
   parentId?: string;
+  composer?: import("@/shared/runtime/chat-generation").ChatGenerationCommand["composer"];
   content: string;
   attachments?: any[];
   virtualAttachments?: import("../../shared/chat/types/virtual-attachment").VirtualTextAttachment[];
@@ -368,19 +378,23 @@ const handleSendMessage = async (payload: {
       temporaryModel: payload.temporaryModel,
     });
     if (!ready) return;
+  } catch (error) {
+    reportSendFailure(error);
+    return;
   } finally {
     isPreparingSend.value = false;
   }
   await store.sendMessage(payload.content, {
     sessionId,
     parentId,
+    composer: payload.composer,
     attachments: payload.attachments,
     virtualAttachments: payload.virtualAttachments,
     temporaryModel: payload.temporaryModel,
     thinkingOverride: payload.thinkingOverride,
     knowledgeReference: payload.knowledgeReference,
     disableMacroParsing: payload.disableMacroParsing,
-  });
+  }).catch(reportSendFailure);
 };
 
 // 处理输入补全
@@ -413,6 +427,7 @@ const handleSelectContinuationModel = async () => {
   }
 
   const result = await openModelSelectDialog({
+    dialogClass: "chat-model-dialog",
     current: currentSelection,
     initialCapabilities: { embedding: false, rerank: false },
   });
@@ -562,8 +577,20 @@ useStateSyncEngine(parametersToSync, {
 </script>
 
 <template>
-  <div class="llm-chat-wrapper">
-    <div class="llm-chat-container">
+  <div class="llm-chat-wrapper chat-root" v-bind="appearance">
+    <ChatWallpaper v-if="pageActive" host="window" />
+    <Teleport v-if="pageActive && rail?.target.value" :to="rail.target.value">
+      <AppearanceSlot
+        name="shell.rail.bottom"
+        :rail-collapsed="rail.collapsed.value"
+      />
+    </Teleport>
+    <AppearanceSlot name="root.background" />
+    <AppearanceSlot name="root.foreground" />
+    <div
+      class="llm-chat-container chat-shell"
+      :data-nav-collapsed="isLeftSidebarCollapsed"
+    >
       <!-- Skeleton Loader -->
       <LlmChatSkeleton
         v-if="isLoading"
@@ -630,7 +657,7 @@ useStateSyncEngine(parametersToSync, {
         <!-- 左侧边栏 -->
         <div
           v-if="!isLeftSidebarCollapsed"
-          class="sidebar left-sidebar"
+          class="sidebar left-sidebar chat-sidebar"
           :style="{ width: `${leftSidebarWidth}px` }"
         >
           <div class="sidebar-content">
@@ -650,14 +677,17 @@ useStateSyncEngine(parametersToSync, {
 
           <!-- 拖拽分隔条 -->
           <div
-            class="resize-handle right-handle"
+            class="resize-handle right-handle chat-nav-resize"
             @mousedown="handleLeftDragStart"
             :class="{ dragging: isDraggingLeft }"
           ></div>
 
           <!-- 折叠按钮 -->
-          <div
-            class="collapse-button left-collapse"
+          <button
+            type="button"
+            aria-label="收起聊天导航"
+            aria-expanded="true"
+            class="collapse-button left-collapse chat-nav-toggle"
             @click="isLeftSidebarCollapsed = true"
           >
             <SidebarToggleIcon class="collapse-icon trapezoid" />
@@ -674,15 +704,18 @@ useStateSyncEngine(parametersToSync, {
                 stroke-linejoin="round"
               />
             </svg>
-          </div>
+          </button>
         </div>
 
         <!-- 中间内容区 -->
-        <div class="main-content">
+        <div class="main-content chat-main">
           <!-- 左侧边栏折叠时的展开按钮 -->
-          <div
+          <button
+            type="button"
+            aria-label="展开聊天导航"
+            aria-expanded="false"
             v-if="isLeftSidebarCollapsed"
-            class="expand-button left-expand"
+            class="expand-button left-expand chat-nav-toggle"
             @click="isLeftSidebarCollapsed = false"
           >
             <SidebarToggleIcon class="expand-icon trapezoid" />
@@ -699,7 +732,7 @@ useStateSyncEngine(parametersToSync, {
                 stroke-linejoin="round"
               />
             </svg>
-          </div>
+          </button>
 
           <!-- ChatArea 组件 - 仅在未分离时显示 -->
           <ChatWorkspace
@@ -776,7 +809,13 @@ useStateSyncEngine(parametersToSync, {
 </template>
 
 <style scoped>
+.llm-chat-wrapper:not([data-chat-wallpaper="global"]),
+.llm-chat-wrapper:has(> .chat-root-background:not(:empty)) {
+  --workspace-surface: transparent;
+}
 .llm-chat-wrapper {
+  position: relative;
+  isolation: isolate;
   height: 100%;
   overflow: hidden;
 }
@@ -806,7 +845,6 @@ useStateSyncEngine(parametersToSync, {
 /* 侧边栏 */
 .sidebar {
   height: 100%;
-  background-color: var(--card-bg);
   position: relative;
   flex-shrink: 0;
   display: flex;
@@ -836,20 +874,18 @@ useStateSyncEngine(parametersToSync, {
   background-color: var(--primary-color);
 }
 
-.left-handle {
-  left: 0;
-}
-
 .right-handle {
   right: 0;
 }
 
-/* 折叠按钮 */
-.collapse-button {
+.chat-nav-toggle {
   position: absolute;
   top: 50%;
   width: 32px;
   height: 100px;
+  background: transparent;
+  border: none;
+  padding: 0;
   cursor: pointer;
   z-index: 100;
   color: var(--border-color);
@@ -859,69 +895,29 @@ useStateSyncEngine(parametersToSync, {
   align-items: center;
   justify-content: center;
 }
-
-.collapse-button:hover {
+.chat-nav-toggle:hover {
   color: color-mix(in srgb, var(--primary-color) 40%, transparent);
 }
-
-.collapse-icon {
-  width: 40px;
-  height: 40px;
-  display: block;
-  position: absolute;
-}
-
-.arrow-icon {
-  width: 12px;
-  height: 12px;
-  position: absolute;
-  z-index: 1;
-  transition: transform 0.3s;
-  color: var(--text-color-light);
-  stroke: var(--text-color-light);
-}
-
-.left-collapse {
-  right: -20px;
-}
-
-.right-collapse {
-  left: -20px;
-}
-
-/* 展开按钮 */
-.expand-button {
-  position: absolute;
-  top: 50%;
-  width: 32px;
-  height: 100px;
-  cursor: pointer;
-  z-index: 100;
-  color: var(--border-color);
-  transition: color 0.3s;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.expand-button:hover {
-  color: color-mix(in srgb, var(--primary-color) 40%, transparent);
-}
-
+.collapse-icon,
 .expand-icon {
   width: 40px;
   height: 40px;
   display: block;
   position: absolute;
 }
-
+.arrow-icon {
+  width: 12px;
+  height: 12px;
+  position: absolute;
+  z-index: 1;
+  color: var(--text-color-light);
+  stroke: var(--text-color-light);
+}
+.left-collapse {
+  right: -20px;
+}
 .left-expand {
   left: -12px;
-}
-
-.right-expand {
-  right: -12px;
 }
 
 /* 中间内容区 */
@@ -930,7 +926,7 @@ useStateSyncEngine(parametersToSync, {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background-color: var(--bg-color);
+  background: var(--chat-main-bg, var(--workspace-surface, var(--bg-color)));
   min-width: 0;
   position: relative;
 }
@@ -942,7 +938,7 @@ useStateSyncEngine(parametersToSync, {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: var(--card-bg);
+  background: var(--chat-nav-bg, var(--card-bg));
   border: var(--border-width) solid var(--border-color);
 }
 

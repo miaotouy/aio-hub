@@ -109,13 +109,12 @@ export function createFileAccess(
     return { filename, workspaceBound: true };
   }
 
-  async function authorize(
+  async function checkPaths(
     method: string,
     paths: string[],
     context: ToolCallContext,
-    mode: "read" | "write" = "read",
     workspacePaths: ReadonlySet<string> = new Set()
-  ): Promise<FileAccess> {
+  ) {
     const saved = await load();
     const scope = await sessionWorkspaces(root, context.chatSessionId);
     const policy = { ...saved, sessionWorkspaces: scope };
@@ -190,6 +189,33 @@ export function createFileAccess(
             context.signal
           )) || approval;
     }
+    return {
+      approval,
+      scope,
+      policy,
+      stamp,
+      resolved,
+      current,
+      ensureWorkspace,
+    };
+  }
+
+  async function authorize(
+    method: string,
+    paths: string[],
+    context: ToolCallContext,
+    mode: "read" | "write" = "read",
+    workspacePaths: ReadonlySet<string> = new Set()
+  ): Promise<FileAccess> {
+    const {
+      approval,
+      scope,
+      policy,
+      stamp,
+      resolved,
+      current,
+      ensureWorkspace,
+    } = await checkPaths(method, paths, context, workspacePaths);
     if (approval)
       await context.requestApproval(
         {
@@ -272,7 +298,7 @@ export function createFileAccess(
     }
   }
 
-  return { resolvePath, authorize, readBytes };
+  return { resolvePath, checkPaths, authorize, readBytes };
 }
 export interface FileByteReader {
   readFileBytes(

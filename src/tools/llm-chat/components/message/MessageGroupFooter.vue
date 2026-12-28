@@ -72,7 +72,7 @@ const latestUsage = computed(() =>
 );
 </script>
 <template>
-  <div class="message-group-footer">
+  <div class="message-group-footer chat-message-group-footer">
     <div class="summary">
       <button
         type="button"

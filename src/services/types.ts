@@ -32,6 +32,10 @@ export interface MethodParameter {
 }
 
 export interface MethodMetadata {
+  /** The domain owns confirmation for these methods. */
+  approval?: "always";
+  requiresVisualPreview?: boolean;
+  nativeDirectory?: import("../shared/runtime/tools").NativeDirectoryEntry;
   searchBinding?: import("../shared/runtime/tools").SearchBinding;
   name: string;
   /** 所属工具/插件的显示名称 */

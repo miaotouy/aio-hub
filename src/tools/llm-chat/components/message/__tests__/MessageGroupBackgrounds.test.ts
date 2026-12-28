@@ -22,6 +22,7 @@ it("keeps the outer hover frame highlighted across embedded messages and their g
       groups: [
         {
           id: "group",
+          actor: { id: "first", role: "assistant" },
           members: [{ id: "first" }, { id: "second" }],
           slotIds: ["process"],
         },

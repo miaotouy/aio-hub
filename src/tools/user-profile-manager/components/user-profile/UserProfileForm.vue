@@ -1,253 +1,367 @@
-<!--
-  Copyright 2025-2026 miaotouy(Github@miaotouy)
-
-  Licensed under the Apache License, Version 2.0 (the "License");
-  you may not use this file except in compliance with the License.
-  You may obtain a copy of the License at
-
-      http://www.apache.org/licenses/LICENSE-2.0
-
-  Unless required by applicable law or agreed to in writing, software
-  distributed under the License is distributed on an "AS IS" BASIS,
-  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-  See the License for the specific language governing permissions and
-  limitations under the License.
--->
-
+<!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <template>
   <el-form
     :model="formData"
-    label-width="80px"
-    label-position="left"
-    require-asterisk-position="right"
-    :rules="formRules"
+    label-position="top"
+    class="profile-form"
+    @submit.prevent
   >
-    <el-form-item label="称呼" prop="name" :required="required">
-      <el-input
-        v-model="formData.name"
-        placeholder="例如：小林"
-        maxlength="50"
-        show-word-limit
-        @input="handleInput"
-      />
-      <div class="form-hint">
-        聊天中的 <code>{{ userMacro }}</code> 会替换为这个称呼。
-      </div>
-    </el-form-item>
-
-    <el-form-item label="显示名称">
-      <el-input
-        v-model="formData.displayName"
-        placeholder="例如: 魔法少年（可选）"
-        maxlength="50"
-        show-word-limit
-        @input="handleInput"
-      />
-      <div class="form-hint">
-        在界面上显示的名称。如果不填，则显示上面的 ID/名称。
-      </div>
-    </el-form-item>
-
-    <el-form-item label="头像">
-      <AvatarSelector
-        :model-value="formData.icon || ''"
-        :avatar-history="formData.avatarHistory"
-        :entity-id="profileId"
-        :storage-subdirectory="profileStorageSubdirectory"
-        :resolve-avatar-src="resolveAvatarSrc"
-        :name-for-fallback="formData.name"
-        @update:model-value="handleIconUpdate"
-        @update:avatar-history="handleHistoryUpdate"
-      />
-      <div class="form-hint">
-        上传的头像保存在档案目录，可通过「打开目录」查看。
-      </div>
-    </el-form-item>
-
-    <el-form-item label="描述" prop="content">
-      <el-input
-        v-model="formData.content"
-        type="textarea"
-        :rows="descriptionRows"
-        placeholder="请输入用户角色描述，如：我是一个资深魔法少年，来自xxxx家族..."
-        maxlength="20000"
-        show-word-limit
-        @input="handleInput"
-      />
-      <div class="form-hint">此描述将作为用户角色在对话中的身份信息</div>
-    </el-form-item>
-
-    <el-form-item label="关联世界书">
-      <WorldbookSelector
-        :model-value="formData.worldbookIds || []"
-        @update:model-value="
-          (val: string[]) => {
-            formData.worldbookIds = val;
-            handleInput();
-          }
-        "
-      />
-      <div class="form-hint-with-action">
-        <span>关联世界书后，当对话中出现关键字时，将自动注入对应设定。</span>
-        <el-button type="primary" link @click="worldbookManagerVisible = true">
-          管理世界书
-        </el-button>
-      </div>
-    </el-form-item>
-
-    <el-form-item label="快捷操作">
-      <QuickActionSelector
-        :model-value="formData.quickActionSetIds || []"
-        @update:model-value="
-          (val) => {
-            formData.quickActionSetIds = val;
-            handleInput();
-          }
-        "
-      />
-      <div class="form-hint-with-action">
-        <span>关联的快捷操作组将在此 Profile 激活时显示在输入框工具栏。</span>
-        <el-button
-          type="primary"
-          link
-          @click="quickActionManagerVisible = true"
-        >
-          管理快捷操作
-        </el-button>
-      </div>
-    </el-form-item>
-
-    <el-form-item v-if="profileId" label="用户资产">
-      <div class="form-hint-with-action profile-assets">
-        <template v-if="formData.portraitAsset">
-          <img
-            v-if="portrait && !portraitMissing"
-            :src="portrait.src"
-            alt="默认立绘"
-            @error="portraitMissing = true"
-          />
-          <span class="asset-description" :title="formData.portraitAsset">
-            {{
-              portraitMissing
-                ? "立绘图片已失效，请重新选择"
-                : `默认立绘 · ${formData.portraitAsset}`
-            }}
-          </span>
-          <el-button link @click="setPortrait('')">清除立绘</el-button>
-        </template>
-        <span v-else class="asset-description"
-          >管理此档案的立绘、表情和参考图。</span
-        >
-        <el-button type="primary" link @click="materialsVisible = true">
-          管理资产
-        </el-button>
-      </div>
-    </el-form-item>
-
-    <el-divider />
-
-    <el-form-item label="消息样式">
-      <el-radio-group
-        v-model="formData.richTextStyleBehavior"
-        @change="handleBehaviorChange"
-      >
-        <el-radio-button value="follow_agent">跟随智能体</el-radio-button>
-        <el-radio-button value="custom">自定义</el-radio-button>
-      </el-radio-group>
-    </el-form-item>
-
-    <div
-      v-if="formData.richTextStyleBehavior === 'custom'"
-      class="style-editor-container"
+    <el-tabs
+      v-model="tab"
+      class="profile-tabs"
+      :class="{ 'embedded-header': embeddedHeader }"
     >
-      <Suspense>
-        <template #default>
-          <MarkdownStyleEditor
-            :model-value="formData.richTextStyleOptions || {}"
-            :loading="styleLoading"
-            @update:model-value="
-              (val) => {
-                formData.richTextStyleOptions = val;
-                handleInput();
-              }
-            "
-          />
-        </template>
-        <template #fallback>
-          <div class="editor-placeholder">
-            <el-skeleton animated>
-              <template #template>
-                <div style="margin-bottom: 20px">
-                  <el-skeleton-item variant="text" style="width: 30%" />
-                </div>
-                <el-skeleton-item variant="rect" style="height: 200px" />
+      <el-tab-pane label="基本信息" name="basic" class="basic-pane">
+        <template #label><UserRound :size="16" />基本信息</template>
+        <div class="basic-layout" :class="{ 'focus-description': expanded }">
+          <aside v-show="!expanded" class="identity">
+            <AvatarSelector
+              menu
+              :key="profileId"
+              :model-value="formData.icon || ''"
+              :avatar-history="formData.avatarHistory"
+              :entity-id="profileId"
+              :storage-subdirectory="profileStorageSubdirectory"
+              :resolve-avatar-src="resolveAvatarSrc"
+              :file-draft="avatarFiles"
+              :name-for-fallback="formData.displayName || formData.name"
+              @update:model-value="updateIcon"
+              @update:avatar-history="updateHistory"
+            >
+              <template v-if="profileId" #menu>
+                <el-dropdown-item :icon="Images" @click="chooseAsset('avatar')"
+                  >从我的资产选择</el-dropdown-item
+                >
+                <el-dropdown-item
+                  v-if="avatarOriginal"
+                  :icon="Crop"
+                  @click="cropping = avatarOriginal"
+                  >重新裁剪</el-dropdown-item
+                >
               </template>
-            </el-skeleton>
-          </div>
-        </template>
-      </Suspense>
-    </div>
+            </AvatarSelector>
+            <el-form-item label="显示名称">
+              <el-input
+                :model-value="formData.displayName"
+                placeholder="默认使用聊天称呼"
+                maxlength="50"
+                @update:model-value="patch({ displayName: $event })"
+              />
+            </el-form-item>
+            <el-form-item label="聊天称呼" required>
+              <el-input
+                :model-value="formData.name"
+                placeholder="例如：小林"
+                maxlength="50"
+                @update:model-value="patch({ name: $event })"
+                @keydown.enter="submitNewProfile"
+              />
+            </el-form-item>
 
-    <el-divider />
-
-    <el-collapse>
-      <el-collapse-item title="文本替换规则" name="regexConfig">
-        <ChatRegexEditor
-          v-model="formData.regexConfig"
-          @update:model-value="handleInput"
+            <div v-if="profileId" class="portrait">
+              <div class="portrait-heading">
+                <span>默认立绘</span>
+                <el-button
+                  link
+                  type="primary"
+                  @click="chooseAsset('portrait')"
+                  >{{ portraitAssigned ? "更换" : "从我的资产选择" }}</el-button
+                >
+                <el-button v-if="portraitAssigned" link @click="setPortrait()"
+                  >清除</el-button
+                >
+              </div>
+              <button
+                v-if="portrait && !portraitPreviewFailed"
+                type="button"
+                class="portrait-thumb"
+                aria-label="预览默认立绘"
+                :title="portraitLabel"
+                @click="viewer.show(portrait.src)"
+              >
+                <img
+                  :src="portrait.src"
+                  :alt="portraitLabel"
+                  @error="portraitPreviewFailed = true"
+                />
+              </button>
+              <button
+                v-else
+                type="button"
+                class="portrait-thumb empty"
+                :title="portraitLabel"
+                :aria-label="portraitLabel + '，从我的资产选择'"
+                @click="chooseAsset('portrait')"
+              >
+                <ImagePlus :size="24" />{{ portraitLabel }}
+              </button>
+              <el-button
+                v-if="portrait"
+                link
+                class="locate"
+                :title="portraitLabel"
+                @click="locatePortrait"
+                >在库中定位</el-button
+              >
+            </div>
+          </aside>
+          <section class="description">
+            <div class="description-toolbar">
+              <strong>身份描述</strong>
+              <el-button
+                text
+                size="small"
+                :icon="preview ? Pencil : Eye"
+                :aria-pressed="preview"
+                @click="preview = !preview"
+                >{{ preview ? "编辑" : "预览" }}</el-button
+              >
+              <el-button
+                text
+                circle
+                :icon="expanded ? Shrink : Expand"
+                :aria-label="expanded ? '还原编辑区' : '展开编辑区'"
+                :title="expanded ? '还原编辑区' : '展开编辑区'"
+                @click="expanded = !expanded"
+              />
+            </div>
+            <el-input
+              v-show="!preview"
+              class="description-input"
+              aria-label="身份描述"
+              :model-value="formData.content"
+              type="textarea"
+              :rows="descriptionRows"
+              resize="none"
+              placeholder="写给 AI 的身份、偏好或对话设定"
+              maxlength="20000"
+              @update:model-value="patch({ content: $event })"
+            />
+            <div v-if="preview" class="description-preview" tabindex="0">
+              {{ previewText || "暂无身份描述" }}
+            </div>
+            <div class="hint">
+              <span
+                ><code>{{ userMacro }}</code> →
+                <b>{{ formData.name.trim() || "聊天称呼" }}</b></span
+              ><span>{{ formData.content?.length ?? 0 }} / 20000</span>
+            </div>
+          </section>
+        </div>
+      </el-tab-pane>
+      <el-tab-pane label="我的资产" name="assets" lazy>
+        <template #label><Images :size="16" />我的资产</template>
+        <ProfileAssetsPanel
+          v-if="profileId"
+          :key="profileId"
+          :profile-id="profileId"
+          :data="library"
+          :loading="libraryLoading"
+          :failed="libraryFailed"
+          :portrait="portrait"
+          :portrait-entry-bound="!!formData.portraitEntryId"
+          :focus-asset="focusedAsset"
+          :avatar-uses="avatarUses"
+          :picking="picking"
+          @refresh="refreshLibrary"
+          @cancel-pick="picking = undefined"
+          @avatar="cropping = $event"
+          @portrait="setPortrait"
         />
-      </el-collapse-item>
-    </el-collapse>
+        <div v-else class="library-placeholder">
+          <p>创建档案后即可导入立绘、表情和参考图。</p>
+          <el-button
+            type="primary"
+            :disabled="!formData.name.trim()"
+            @click="emit('save-and-add')"
+            >保存并添加素材</el-button
+          >
+        </div>
+      </el-tab-pane>
 
-    <!-- 可选的元数据显示 -->
-    <template v-if="showMetadata">
-      <el-divider />
+      <el-tab-pane label="消息外观" name="appearance" lazy>
+        <template #label><MessageSquare :size="16" />消息外观</template>
+        <el-form-item label="消息样式">
+          <el-radio-group
+            :model-value="formData.richTextStyleBehavior || 'follow_agent'"
+            @change="
+              patch({
+                richTextStyleBehavior:
+                  $event === 'custom' ? 'custom' : 'follow_agent',
+              })
+            "
+          >
+            <el-radio-button value="follow_agent">跟随智能体</el-radio-button>
+            <el-radio-button value="custom">自定义</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <div
+          v-if="formData.richTextStyleBehavior === 'custom'"
+          class="style-editor"
+        >
+          <MarkdownStyleEditor
+            scope="user"
+            :model-value="formData.richTextStyleOptions ?? {}"
+            @update:model-value="patch({ richTextStyleOptions: $event })"
+          />
+        </div>
+      </el-tab-pane>
 
-      <el-form-item label="创建时间">
-        <div class="info-text">{{ formatDateTime(formData.createdAt) }}</div>
-      </el-form-item>
-
-      <el-form-item v-if="formData.lastUsedAt" label="最后使用">
-        <div class="info-text">{{ formatDateTime(formData.lastUsedAt) }}</div>
-      </el-form-item>
-    </template>
+      <el-tab-pane label="关联配置" name="related" lazy>
+        <template #label><SlidersHorizontal :size="16" />关联配置</template>
+        <el-form-item label="关联世界书">
+          <WorldbookSelector
+            :model-value="formData.worldbookIds ?? []"
+            @update:model-value="patch({ worldbookIds: $event })"
+          />
+          <el-button type="primary" link @click="worldbookManagerVisible = true"
+            >管理世界书</el-button
+          >
+        </el-form-item>
+        <el-form-item label="快捷操作">
+          <QuickActionSelector
+            :model-value="formData.quickActionSetIds ?? []"
+            @update:model-value="patch({ quickActionSetIds: $event })"
+          />
+          <el-button
+            type="primary"
+            link
+            @click="quickActionManagerVisible = true"
+            >管理快捷操作</el-button
+          >
+        </el-form-item>
+        <el-collapse>
+          <el-collapse-item title="文本替换规则" name="regexConfig">
+            <ChatRegexEditor
+              :model-value="formData.regexConfig || { presets: [] }"
+              @update:model-value="patch({ regexConfig: $event })"
+            />
+          </el-collapse-item>
+        </el-collapse>
+      </el-tab-pane>
+    </el-tabs>
+    <span v-if="saveState" class="save-state" role="status">{{
+      saveState
+    }}</span>
   </el-form>
 
-  <!-- 世界书管理弹窗 -->
-  <WorldbookManagerDialog v-model:visible="worldbookManagerVisible" />
-
-  <!-- 快捷操作管理弹窗 -->
-  <QuickActionManagerDialog v-model:visible="quickActionManagerVisible" />
-
-  <ChatMaterialsDialog
-    v-if="materialsVisible && profileId"
-    :managed-profile="{
-      id: profileId,
-      name: formData.displayName?.trim() || formData.name.trim() || profileId,
-    }"
-    :portrait-asset="formData.portraitAsset"
-    @update:portrait-asset="setPortrait"
-    @close="materialsVisible = false"
+  <WorldbookManagerDialog
+    v-if="worldbookManagerVisible"
+    v-model:visible="worldbookManagerVisible"
+  />
+  <QuickActionManagerDialog
+    v-if="quickActionManagerVisible"
+    v-model:visible="quickActionManagerVisible"
+  />
+  <ProfileAvatarCropDialog
+    v-if="cropping"
+    :asset="cropping"
+    :initial-crop="initialCrop"
+    :save="saveCroppedAvatar"
+    @close="cropping = undefined"
   />
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, defineAsyncComponent } from "vue";
-import { resolveProfilePortrait, type Material } from "@/services/imageLibrary";
+import {
+  UserRound,
+  Images,
+  MessageSquare,
+  SlidersHorizontal,
+  ImagePlus,
+  Expand,
+  Shrink,
+  Eye,
+  Pencil,
+  Crop,
+} from "lucide-vue-next";
+import {
+  computed,
+  defineAsyncComponent,
+  onMounted,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  watch,
+} from "vue";
+import {
+  addMaterial,
+  getImageLibrary,
+  listenImageLibraryChanges,
+  type Material,
+} from "@/services/imageLibrary";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
+import { useImageViewer } from "@/composables/useImageViewer";
+import { invoke, getBasename } from "@/platform";
+import { readFile, stat } from "@/platform/native/fs";
+import { AGENT_ASSET_MAX_BYTES } from "@/shared/runtime/agent-assets";
 import AvatarSelector from "@/components/common/AvatarSelector.vue";
 import WorldbookSelector from "@/tools/st-worldbook-manager/components/WorldbookSelector.vue";
 import QuickActionSelector from "@/tools/llm-chat/components/quick-action/QuickActionSelector.vue";
-import type { RichTextRendererStyleOptions } from "@/shared/rich-text/types";
-import type { ChatRegexConfig } from "@/shared/chat/chat-regex";
+import type {
+  ProfileAvatarCrop,
+  ProfileAvatarSource,
+  UserProfile,
+} from "@/shared/user-profiles/types";
+import { inferMimeTypeFromExtension } from "@/utils/fileTypeMetadata";
 import {
   getProfileStorageSubdirectory,
   resolveProfileAvatarPath,
 } from "../../utils/profileAssetUtils";
+import ProfileAssetsPanel from "./ProfileAssetsPanel.vue";
+import ProfileAvatarCropDialog from "./ProfileAvatarCropDialog.vue";
 
-// 宏示例常量（避免格式化工具添加空格）
+type Section = "basic" | "assets" | "appearance" | "related";
+type FormData = Pick<UserProfile, "name" | "content"> & Partial<UserProfile>;
+const props = withDefaults(
+  defineProps<{
+    modelValue: FormData;
+    profileId?: string;
+    descriptionRows?: number;
+    embeddedHeader?: boolean;
+    initialSection?: Section;
+    saveState?: string;
+  }>(),
+  { descriptionRows: 10, initialSection: "basic" }
+);
+const emit = defineEmits<{
+  "update:modelValue": [value: FormData];
+  "save-and-add": [];
+  submit: [];
+}>();
+
+const errors = createModuleErrorHandler("UserProfileForm");
+const viewer = useImageViewer();
 const userMacro = "{{user}}";
-
+const tab = ref<Section>(props.initialSection);
+const formData = computed(() => props.modelValue);
+const expanded = ref(false);
+const preview = ref(false);
+const previewText = computed(() =>
+  (formData.value.content || "").replace(
+    /\{\{user\}\}/gi,
+    () => formData.value.name.trim() || userMacro
+  )
+);
+const picking = ref<"avatar" | "portrait">();
+watch(tab, (section) => {
+  if (section !== "assets") picking.value = undefined;
+});
+function chooseAsset(target: "avatar" | "portrait") {
+  focusedAsset.value = undefined;
+  picking.value = target;
+  tab.value = "assets";
+}
+const selectedLibrary = computed(() =>
+  props.profileId ? `profile:${props.profileId}` : ""
+);
+const library = shallowRef<Awaited<ReturnType<typeof getImageLibrary>>>();
+const libraryLoading = ref(false);
+const libraryFailed = ref(false);
+const focusedAsset = shallowRef<Material>();
+const cropping = shallowRef<Material>();
+const worldbookManagerVisible = ref(false);
+const quickActionManagerVisible = ref(false);
 const MarkdownStyleEditor = defineAsyncComponent(
   () =>
     import("@/tools/rich-text-renderer/components/style-editor/MarkdownStyleEditor.vue")
@@ -263,222 +377,592 @@ const QuickActionManagerDialog = defineAsyncComponent(
   () =>
     import("@/tools/llm-chat/components/quick-action/QuickActionManagerDialog.vue")
 );
-const ChatMaterialsDialog = defineAsyncComponent(
-  () => import("@/tools/llm-chat/components/materials/ChatMaterialsDialog.vue")
-);
 
-interface UserProfileFormData {
-  id?: string; // 允许ID传入
-  name: string;
-  displayName?: string;
-  icon?: string;
-  portraitAsset?: string;
-  avatarHistory?: string[];
-  content: string;
-  createdAt?: string;
-  lastUsedAt?: string;
-  richTextStyleOptions?: RichTextRendererStyleOptions;
-  richTextStyleBehavior?: "follow_agent" | "custom";
-  regexConfig?: ChatRegexConfig;
-  worldbookIds?: string[];
-  quickActionSetIds?: string[];
+function patch(fields: Partial<FormData>) {
+  emit("update:modelValue", { ...formData.value, ...fields });
 }
 
-interface Props {
-  /** 表单数据 */
-  modelValue: UserProfileFormData;
-  /** 档案ID，用于上传头像等操作 */
-  profileId?: string;
-  /** 是否显示上传按钮 */
-  showUpload?: boolean;
-  /** 是否显示清除按钮 */
-  showClear?: boolean;
-  /** 是否显示元数据（创建时间等） */
-  showMetadata?: boolean;
-  /** 是否必填 */
-  required?: boolean;
-  /** 描述框行数 */
-  descriptionRows?: number;
-  /** 图标输入框提示文本 */
-  iconPlaceholder?: string;
-  /** 图标输入框提示信息 */
-  iconHint?: string;
+function submitNewProfile(event: KeyboardEvent) {
+  if (props.profileId || event.isComposing) return;
+  event.preventDefault();
+  emit("submit");
 }
 
-const props = withDefaults(defineProps<Props>(), {
-  showUpload: true,
-  showClear: false,
-  showMetadata: false,
-  required: true,
-  descriptionRows: 12,
-  iconPlaceholder: "输入 emoji、路径或选择图像（可选）",
-  iconHint: "可以输入 emoji、从预设选择、上传图像或输入绝对路径",
-  profileId: undefined,
-});
+let generation = 0;
+let disposed = false;
+let unlisten: (() => void) | undefined;
 
-const emit = defineEmits<{
-  "update:modelValue": [value: UserProfileFormData];
-}>();
-
-const profileStorageSubdirectory = computed(() =>
-  props.profileId ? getProfileStorageSubdirectory(props.profileId) : ""
-);
-
-const resolveAvatarSrc = (icon: string) => {
-  if (!props.profileId) return icon;
-  return resolveProfileAvatarPath({ id: props.profileId, icon }) ?? icon;
-};
-
-const formRules = computed(() => {
-  if (!props.required) return {};
-  return {
-    name: [{ required: true, message: "请输入称呼", trigger: "blur" }],
-  };
-});
-
-// 内部表单数据
-const formData = ref<UserProfileFormData>({
-  ...props.modelValue,
-  avatarHistory: props.modelValue.avatarHistory || [],
-  richTextStyleBehavior:
-    props.modelValue.richTextStyleBehavior || "follow_agent",
-  richTextStyleOptions: props.modelValue.richTextStyleOptions || {},
-  regexConfig: props.modelValue.regexConfig || { presets: [] },
-  worldbookIds: props.modelValue.worldbookIds || [],
-  quickActionSetIds: props.modelValue.quickActionSetIds || [],
-});
-
-const styleLoading = ref(false);
-const worldbookManagerVisible = ref(false);
-const quickActionManagerVisible = ref(false);
-const materialsVisible = ref(false);
-const portrait = ref<Material>();
-const portraitMissing = ref(false);
-const errors = createModuleErrorHandler("UserProfileForm");
-watch(
-  [() => props.profileId, () => formData.value.portraitAsset, materialsVisible],
-  async ([id, portraitAsset, managing], _, onCleanup) => {
-    if (managing) return;
-    portrait.value = undefined;
-    portraitMissing.value = false;
-    if (!id || !portraitAsset) return;
-    let current = true;
-    onCleanup(() => {
-      current = false;
-    });
-    try {
-      const image = await resolveProfilePortrait({ id, portraitAsset });
-      if (current) {
-        portrait.value = image;
-        portraitMissing.value = !image;
-      }
-    } catch (error) {
-      if (current) portraitMissing.value = true;
-      errors.handle(error, { showToUser: false });
+async function refreshLibrary() {
+  const id = props.profileId;
+  const request = ++generation;
+  if (!id) return;
+  libraryLoading.value = true;
+  try {
+    const data = await getImageLibrary({ kind: "profile", id });
+    if (!disposed && request === generation) {
+      library.value = data;
+      libraryFailed.value = false;
     }
+  } catch (error) {
+    if (!disposed && request === generation) libraryFailed.value = true;
+    errors.handle(error, { showToUser: false });
+  } finally {
+    if (!disposed && request === generation) libraryLoading.value = false;
+  }
+}
+watch(
+  () => props.profileId,
+  () => {
+    tab.value = props.initialSection;
+    expanded.value = preview.value = false;
+    picking.value = undefined;
+    focusedAsset.value = cropping.value = undefined;
+    library.value = undefined;
+    libraryFailed.value = libraryLoading.value = false;
+    void refreshLibrary();
   },
   { immediate: true }
 );
-function setPortrait(name: string) {
-  formData.value.portraitAsset = name;
-  handleInput();
+onMounted(async () => {
+  if (!props.profileId) return;
+  try {
+    const stop = await listenImageLibraryChanges(refreshLibrary);
+    if (disposed) stop();
+    else {
+      unlisten = stop;
+      void refreshLibrary();
+    }
+  } catch (error) {
+    errors.handle(error, { showToUser: false });
+  }
+});
+onScopeDispose(() => {
+  disposed = true;
+  unlisten?.();
+});
+
+const portraitAssigned = computed(
+  () => !!(formData.value.portraitEntryId || formData.value.portraitAsset)
+);
+const portraitPreviewFailed = ref(false);
+const portrait = computed(() => {
+  const { portraitEntryId, portraitAsset } = formData.value;
+  if (!portraitAssigned.value) return;
+  return library.value?.items.find((item) =>
+    portraitEntryId
+      ? item.entryId === portraitEntryId
+      : item.name === portraitAsset
+  );
+});
+const portraitLabel = computed(() => {
+  if (portraitPreviewFailed.value) return "立绘图片已失效";
+  if (portrait.value) return portrait.value.handle || portrait.value.name;
+  if (!portraitAssigned.value) return "未设置立绘";
+  if (libraryLoading.value) return "正在读取立绘…";
+  return libraryFailed.value ? "立绘读取失败" : "立绘图片已失效";
+});
+watch(
+  () => portrait.value?.src,
+  () => {
+    portraitPreviewFailed.value = false;
+  }
+);
+function setPortrait(image?: Material) {
+  if (picking.value === "portrait" && image) tab.value = "basic";
+  patch({ portraitAsset: image?.name || "", portraitEntryId: image?.entryId });
+}
+function locatePortrait() {
+  tab.value = "assets";
+  focusedAsset.value = portrait.value ? { ...portrait.value } : undefined;
 }
 
-// 监听外部数据变化
-watch(
-  () => props.modelValue,
-  (newValue) => {
-    formData.value = {
-      ...newValue,
-      richTextStyleBehavior: newValue.richTextStyleBehavior || "follow_agent",
-      richTextStyleOptions: newValue.richTextStyleOptions || {},
-      regexConfig: newValue.regexConfig || { presets: [] },
-      worldbookIds: newValue.worldbookIds || [],
-      quickActionSetIds: newValue.quickActionSetIds || [],
-    };
-  },
-  { deep: true }
-);
-
-// 处理输入变化
-const handleInput = () => {
-  emit("update:modelValue", { ...formData.value });
-};
-
-// 处理样式行为切换
-const handleBehaviorChange = (val: string | number | boolean | undefined) => {
-  if (val === "custom") {
-    styleLoading.value = true;
-    // 模拟数据加载延迟，给予骨架屏展示时间，提升体验
-    setTimeout(() => {
-      styleLoading.value = false;
-    }, 500);
+const avatarUses = computed<Record<string, string[]>>(() => {
+  const uses: Record<string, string[]> = {};
+  for (const [name, source] of Object.entries(
+    formData.value.avatarSources ?? {}
+  )) {
+    if (source.library !== selectedLibrary.value) continue;
+    const role = name === formData.value.icon ? "当前头像" : "历史头像";
+    const labels = uses[source.entryId] ?? (uses[source.entryId] = []);
+    if (!labels.includes(role)) labels.push(role);
   }
-  handleInput();
-};
+  return uses;
+});
+const avatarOriginal = computed(() => {
+  const source = formData.value.avatarSources?.[formData.value.icon || ""];
+  if (source && source.library === selectedLibrary.value)
+    return library.value?.items.find(
+      (image) => image.entryId === source.entryId
+    );
+});
+const initialCrop = computed(() => {
+  const source = formData.value.avatarSources?.[formData.value.icon || ""];
+  return source?.entryId === cropping.value?.entryId ? source?.crop : undefined;
+});
+const profileStorageSubdirectory = computed(() =>
+  props.profileId ? getProfileStorageSubdirectory(props.profileId) : ""
+);
+const resolveAvatarSrc = (icon: string) =>
+  props.profileId
+    ? (resolveProfileAvatarPath({ id: props.profileId, icon }) ?? icon)
+    : icon;
 
-const handleIconUpdate = (value: string) => {
-  formData.value.icon = value;
-  handleInput();
-};
+const pendingSources = new Map<string, ProfileAvatarSource>();
+function updateHistory(history: string[]) {
+  // The shared selector emits the selected avatar immediately before updating history.
+  const sources = Object.fromEntries(
+    history.flatMap((name) => {
+      const source =
+        pendingSources.get(name) ?? formData.value.avatarSources?.[name];
+      pendingSources.delete(name);
+      return source ? [[name, source]] : [];
+    })
+  );
+  // Preserve the preceding icon update if both shared selector events ran in one tick.
+  patch({
+    icon: selectedAvatar.value ?? formData.value.icon,
+    avatarHistory: history,
+    avatarSources: sources,
+  });
+  selectedAvatar.value = undefined;
+}
+const selectedAvatar = ref<string>();
+function updateIcon(icon: string) {
+  selectedAvatar.value = icon;
+  patch({ icon });
+  queueMicrotask(() => {
+    if (selectedAvatar.value === icon) selectedAvatar.value = undefined;
+  });
+}
 
-const handleHistoryUpdate = (newHistory: string[]) => {
-  formData.value.avatarHistory = newHistory;
-  handleInput();
-};
+async function writeAvatar(id: string, bytes: Uint8Array, extension: string) {
+  const filename = `avatar-${crypto.randomUUID()}.${extension}`;
+  await invoke("save_uploaded_file", {
+    fileData: Array.from(bytes),
+    filename,
+    subdirectory: getProfileStorageSubdirectory(id),
+  });
+  return filename;
+}
 
-// 格式化日期时间（完整格式）
-const formatDateTime = (dateStr?: string) => {
-  if (!dateStr) return "";
-  const date = new Date(dateStr);
-  return date.toLocaleString("zh-CN");
-};
+const avatarFiles = computed(() => {
+  const id = props.profileId;
+  if (!id) return;
+  return {
+    async stage(input: string | Blob, extension: string) {
+      const size =
+        typeof input === "string" ? (await stat(input)).size : input.size;
+      if (!size || size > AGENT_ASSET_MAX_BYTES)
+        throw new Error("请选择 256 MiB 以内的有效头像图片");
+      const original =
+        typeof input === "string"
+          ? await readFile(input)
+          : new Uint8Array(await input.arrayBuffer());
+      const ext = extension.replace(/^\./, "").toLowerCase() || "png";
+      const name =
+        typeof input === "string"
+          ? await getBasename(input)
+          : `头像.${ext}`;
+      if (!original.length || original.length > AGENT_ASSET_MAX_BYTES)
+        throw new Error("请选择 256 MiB 以内的有效头像图片");
+      if (disposed || props.profileId !== id)
+        throw new Error("档案已切换，请重新选择图片");
+      const originalBlob = new Blob([original], {
+        type: inferMimeTypeFromExtension(name),
+      });
+      const url = URL.createObjectURL(originalBlob);
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        let bytes = original;
+        let format = ext;
+        if (ext === "svg" || ext === "ico") {
+          const canvas = document.createElement("canvas");
+          canvas.width = image.naturalWidth;
+          canvas.height = image.naturalHeight;
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("图像处理不可用");
+          context.drawImage(image, 0, 0);
+          const raster = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(
+              (blob) =>
+                blob ? resolve(blob) : reject(new Error("头像导出失败")),
+              "image/png"
+            )
+          );
+          bytes = new Uint8Array(await raster.arrayBuffer());
+          format = "png";
+        }
+        const stem = name.replace(/\.[^.]+$/, "") || "头像";
+        const libraryName = `${stem}.${format}`;
+        const source = await addMaterial(
+          { kind: "profile", id },
+          libraryName,
+          bytes,
+          "头像",
+          { renameOnConflict: true }
+        );
+        const filename = await writeAvatar(id, bytes, format);
+        if (source.entryId && !disposed && props.profileId === id)
+          pendingSources.set(filename, {
+            library: `profile:${id}`,
+            entryId: source.entryId,
+            crop: {
+              x: 0,
+              y: 0,
+              width: image.naturalWidth,
+              height: image.naturalHeight,
+            },
+          });
+        return filename;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    // The finished image remains available to previous versions and existing consumers.
+    async markRemoval() {},
+    preview() {
+      return undefined;
+    },
+  };
+});
+
+async function saveCroppedAvatar(blob: Blob, crop: ProfileAvatarCrop) {
+  const id = props.profileId;
+  const asset = cropping.value;
+  if (!id || !asset?.entryId) return;
+  const filename = await writeAvatar(
+    id,
+    new Uint8Array(await blob.arrayBuffer()),
+    "png"
+  );
+  if (disposed || props.profileId !== id || cropping.value !== asset) return;
+  if (picking.value === "avatar") tab.value = "basic";
+  patch({
+    icon: filename,
+    avatarHistory: [filename, ...(formData.value.avatarHistory ?? [])],
+    avatarSources: {
+      ...formData.value.avatarSources,
+      [filename]: { library: `profile:${id}`, entryId: asset.entryId, crop },
+    },
+  });
+}
 </script>
 
 <style scoped>
-/* 表单提示 */
-.form-hint {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  margin-top: 4px;
-}
-
-.form-hint-with-action {
+.profile-form {
+  container-type: inline-size;
+  height: 100%;
+  min-width: 0;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  margin-top: 4px;
+  flex-direction: column;
+  --space: clamp(16px, 2.2cqw, 32px);
+  --line: 1px solid color-mix(in srgb, var(--text-color) 11%, transparent);
 }
-
-.profile-assets {
-  gap: 12px;
-  margin-top: 0;
+.profile-tabs {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
 }
-.profile-assets img {
-  width: 56px;
-  height: 76px;
-  object-fit: contain;
-  border-radius: 6px;
+.profile-tabs :deep(> .el-tabs__header) {
+  margin: 0;
+  flex-shrink: 0;
 }
-.asset-description {
+.profile-tabs :deep(> .el-tabs__header .el-tabs__item) {
+  gap: 8px;
+  padding: 0 clamp(8px, 1.65cqw, 23px);
+  height: 48px;
+}
+.profile-tabs :deep(> .el-tabs__header .el-tabs__nav-wrap::after) {
+  height: 1px;
+}
+.profile-tabs :deep(> .el-tabs__content) {
   flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.profile-tabs :deep(> .el-tabs__content > .el-tab-pane:not(.basic-pane)) {
+  padding: var(--space);
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+}
+.basic-pane {
+  height: 100%;
+  container-type: size;
+  overflow: auto;
+}
+.basic-layout {
+  display: grid;
+  grid-template-columns: clamp(246px, 28%, 350px) minmax(0, 1fr);
+  min-height: 100%;
+  height: 100%;
+}
+.basic-layout.focus-description {
+  grid-template-columns: minmax(0, 1fr);
+}
+.identity,
+.description {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space);
+  gap: clamp(12px, 2vh, 22px);
+}
+.identity {
+  background:
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--primary-color) 7%, transparent),
+      transparent 55%
+    ),
+    var(--sidebar-bg);
+  border-right: var(--line);
+  overflow: auto;
+}
+.identity > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.identity :deep(.el-form-item) {
+  margin-bottom: 0;
+}
+.identity :deep(.el-input__wrapper) {
+  min-height: 36px;
+}
+.portrait {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: var(--line);
+  padding-top: 14px;
+}
+.portrait-heading,
+.hint,
+.description-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.portrait-heading {
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.portrait-heading span,
+.description-toolbar strong {
+  margin-right: auto;
+}
+.portrait .el-button,
+.description-toolbar .el-button {
+  margin: 0;
+  font-size: 13px;
+}
+.portrait-thumb {
+  flex: 1;
+  position: relative;
+  min-height: 90px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: 9px;
+}
+.portrait-thumb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.portrait-thumb.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  cursor: pointer;
+  color: var(--text-color-secondary);
+  border: 1px dashed color-mix(in srgb, var(--text-color) 22%, transparent);
+  max-height: 210px;
+}
+.portrait-thumb:hover {
+  background: color-mix(in srgb, var(--primary-color) 7%, transparent);
+  color: var(--primary-color);
+}
+.description {
+  gap: 12px;
+  min-height: 230px;
+}
+.description-toolbar strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+.description-input,
+.description-preview {
+  flex: 1;
+  min-height: 0;
+}
+.description-input :deep(textarea),
+.description-preview {
+  height: 100%;
+  line-height: 1.8;
+  font-size: 15px;
+  padding: 16px 20px;
+  border-radius: 8px;
+  background: var(--input-bg);
+  color: var(--text-color);
+  box-sizing: border-box;
+}
+.description-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  border: var(--line);
+  user-select: text;
+}
+.hint,
+.save-state,
+.library-placeholder {
+  color: var(--text-color-secondary);
+  font-size: 13px;
+}
+.hint {
+  justify-content: space-between;
+}
+.hint span:first-child {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-
-/* 信息文本 */
-.info-text {
-  font-size: 14px;
-  color: var(--text-color);
+.hint span:last-child {
+  flex: none;
 }
-
-.style-editor-container {
-  margin-left: 80px; /* 与 el-form-item 的 label-width 对齐 */
-  margin-bottom: 18px; /* 与 el-form-item 的默认 margin-bottom 对齐 */
-  height: 700px;
+.hint code {
+  padding: 2px 5px;
+  background: var(--card-bg);
+  border-radius: 4px;
+}
+.hint b {
+  color: var(--primary-color);
+  font-weight: 500;
+}
+.save-state {
+  padding: 8px 0 0;
+}
+.style-editor {
+  height: calc(100% - 92px);
+  min-height: 440px;
+}
+@media (min-width: 840px) {
+  .embedded-header :deep(> .el-tabs__header .el-tabs__nav-wrap) {
+    padding-inline: 142px;
+  }
+  .embedded-header :deep(> .el-tabs__header .el-tabs__nav-scroll) {
+    display: flex;
+    justify-content: safe center;
+  }
+  .embedded-header :deep(> .el-tabs__header .el-tabs__item) {
+    height: 60px;
+    font-size: 15px;
+  }
+}
+@container (min-width:741px) and (max-height:660px) {
+  .identity {
+    padding-block: 16px;
+    gap: 12px;
+    --profile-avatar-size: clamp(108px, calc(40cqh - 90px), 144px);
+  }
+  .portrait {
+    padding-top: 10px;
+    gap: 6px;
+  }
+  .identity :deep(.el-form-item__label) {
+    margin-bottom: 4px;
+  }
+}
+@container (min-width:741px) and (max-height:510px) {
+  .identity {
+    padding-block: 12px;
+    gap: 9px;
+  }
+  .portrait-thumb {
+    min-height: 64px;
+  }
+}
+@container (max-width:740px) {
+  .basic-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(230px, 1fr);
+  }
+  .basic-layout.focus-description {
+    grid-template-rows: minmax(230px, 1fr);
+  }
+  .identity {
+    display: grid;
+    grid-template-columns: minmax(128px, 30%) minmax(0, 1fr);
+    --profile-avatar-size: clamp(92px, 20cqw, 120px);
+    gap: 10px 16px;
+    border: 0;
+    border-bottom: var(--line);
+    overflow: visible;
+    align-items: center;
+  }
+  .identity :deep(.avatar-actions .el-button) {
+    padding-inline: 5px;
+  }
+  .identity .avatar-selector-root {
+    grid-row: 1/3;
+  }
+  .portrait {
+    grid-column: 1/-1;
+    flex-direction: row;
+    align-items: center;
+    padding-top: 10px;
+    flex-wrap: wrap;
+  }
+  .portrait-heading {
+    flex: 1;
+    gap: 6px;
+  }
+  .portrait-thumb,
+  .portrait-thumb.empty {
+    flex: 0 0 48px;
+    height: 48px;
+    min-height: 0;
+    font-size: 0;
+    gap: 0;
+  }
+  .description {
+    padding: 14px;
+    gap: 8px;
+  }
+  .description-input :deep(textarea),
+  .description-preview {
+    padding: 12px 14px;
+  }
+}
+@container (max-width:510px) {
+  .profile-tabs :deep(> .el-tabs__header .el-tabs__item svg) {
+    display: none;
+  }
+  .profile-tabs :deep(> .el-tabs__header .el-tabs__item) {
+    font-size: 13px;
+    padding: 0 8px;
+  }
+  .identity {
+    gap: 10px;
+    padding: 12px;
+  }
+}
+@container (max-width:288px) {
+  .identity {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .identity .avatar-selector-root {
+    grid-row: auto;
+  }
 }
 </style>

@@ -107,11 +107,11 @@ export function processDecision(
   target: ProcessRuleTarget
 ) {
   if (!policy) return "legacy";
-  if (policy.mode === "confirm") return "manual";
   const matches = policy.rules.filter((rule) =>
     matchesProcessRule(rule, target)
   );
   if (matches.some((rule) => rule.action === "deny")) return "deny";
+  if (policy.mode === "confirm") return "manual";
   if (policy.mode === "full") return "allow";
   const scoped = matches.filter((rule) => rule.cwd !== undefined);
   const applicable = scoped.length ? scoped : matches;

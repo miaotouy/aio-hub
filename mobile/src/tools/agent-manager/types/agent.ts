@@ -1,5 +1,6 @@
 import type { MessagePart } from "@aiohub/llm-core";
 import type { ChatMessageNode } from "@/tools/llm-chat/types";
+import type { ToolCallConfig } from "@shared/shared/agents/types";
 
 /** 与桌面端保持一致的智能体分类。 */
 export enum AgentCategory {
@@ -66,6 +67,7 @@ export type AgentAssetType = "image" | "audio" | "video" | "file";
  * 索引签名用于无损保留桌面端其余高级字段（description/group/options 等）。
  */
 export interface AgentAsset {
+  entryId?: string;
   /** 智能体内稳定 Handle，用于宏替换。 */
   id: string;
   /** 原始文件名。 */
@@ -161,7 +163,7 @@ export interface AgentBaseConfig {
   worldbookSettings?: unknown;
   knowledgeBaseConfig?: unknown;
   knowledgeSettings?: unknown;
-  toolCallConfig?: unknown;
+  toolCallConfig?: Partial<ToolCallConfig>;
   extensionConfig?: unknown;
   visualGuideline?: string;
   variableConfig?: unknown;
@@ -212,6 +214,8 @@ export interface PresetMessageGroup {
 }
 
 export interface ChatAgent extends AgentBaseConfig {
+  shortId?: string;
+  assetLibraries?: { agentId: string; groupIds?: string[] }[];
   id: string;
   avatarHistory?: string[];
   profileId: string;

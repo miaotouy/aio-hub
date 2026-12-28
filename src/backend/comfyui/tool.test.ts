@@ -81,6 +81,53 @@ const entry = {
   outputs: { "1": { images: [{ filename: "result.png", type: "output" }] } },
 };
 
+it("discovers a portable installation from its inner folder, groups launchers by port and verifies the API", async () => {
+  const source = path.join(root, "ComfyUI");
+  await fs.mkdir(path.join(source, "comfy"), { recursive: true });
+  await fs.writeFile(path.join(source, "main.py"), "");
+  await fs.writeFile(path.join(source, "comfy/cli_args.py"), "");
+  await fs.writeFile(
+    path.join(root, "run_nvidia_gpu.bat"),
+    "python ComfyUI/main.py --port=8412"
+  );
+  await fs.writeFile(
+    path.join(root, "run_gpu.cmd"),
+    "python ComfyUI/main.py --port 8412"
+  );
+  await fs.writeFile(
+    path.join(root, "run_cpu.bat"),
+    "rem python main.py --port 1000\r\npython ComfyUI/main.py --cpu"
+  );
+  const fetch = vi.fn(async (url: string) =>
+    Response.json(
+      url === "http://127.0.0.1:8412/system_stats"
+        ? { system: {}, devices: [] }
+        : { ok: true }
+    )
+  );
+  vi.stubGlobal("fetch", fetch);
+  const instances = await call("scanLocal", { directory: source });
+  expect(instances).toHaveLength(2);
+  expect(instances).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        kind: "portable",
+        port: 8412,
+        online: true,
+        defaultPort: false,
+      }),
+      expect.objectContaining({
+        kind: "portable",
+        port: 8188,
+        online: false,
+        defaultPort: true,
+      }),
+    ])
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect((await call("connections", {})).map((c) => c.port)).toEqual([8188]);
+});
+
 it("lazily migrates colliding history IDs and updates a favorite by source after changing its default", async () => {
   const file = path.join(root, "comfyui/apps.json");
   const legacy = JSON.stringify({
@@ -136,6 +183,28 @@ it("lazily migrates colliding history IDs and updates a favorite by source after
   await expect(call("run", { appId: a.appId, values: [] })).rejects.toThrow(
     /重新选择/
   );
+});
+
+it("preserves named fields when refreshing a favorite from the same job", async () => {
+  const [{ connectionId }] = await call("connections", {});
+  const args = { connectionId, promptId: "job", name: "旧名" };
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json(url.endsWith("/history/job") ? { job: entry } : saveNode)
+  );
+  const { appId } = await call("capture", args);
+  const spec = {
+    workflow: "命名测试",
+    summary: "设置前缀",
+    inputs: { 前缀: { node: "1", widget: "filename_prefix", required: true } },
+    outputs: ["1"],
+  };
+  await call("configureWorkflow", { appId, spec });
+  const saved = await call("capture", { ...args, name: "新名" });
+  expect(saved).toMatchObject({
+    appId,
+    agent: spec,
+    inputs: [{ kind: "text", initial: "photo" }],
+  });
 });
 
 it("pins an override before submission and recovers the accepted job after an edit, deletion and restart", async () => {

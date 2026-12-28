@@ -36,11 +36,11 @@ import {
   inputShares,
   type ToolbarUsage,
 } from "@/shared/chat/context-usage-display";
+import ToolbarUsageBadge from "./ToolbarUsageBadge.vue";
 import ToolbarThinkingControl from "./ToolbarThinkingControl.vue";
 
 const props = defineProps<{
-  isDetached?: boolean;
-  compact?: boolean;
+  compactThinking: boolean;
   statusIds: string[];
   isCanvasEnabled: boolean;
   canvasBindingInfo: { id: string; name: string } | null;
@@ -137,7 +137,7 @@ const unbindCanvas = () => {
   <template v-for="status in statuses" :key="status.id">
     <ToolbarThinkingControl
       v-if="status.id === 'thinking-control'"
-      :compact="props.compact"
+      :compact="props.compactThinking"
     />
     <!-- 续写模型 -->
     <el-tooltip
@@ -148,9 +148,12 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <div class="temporary-model-indicator continuation-model">
+      <div
+        class="temporary-model-indicator continuation-model chat-input-indicator"
+        :data-status-id="status.id"
+      >
         <component :is="status.icon" :size="14" />
-        <span class="model-name" :class="{ compact: props.compact }">{{
+        <span class="model-name">{{
           inputStore.continuationModelInfo.modelName
         }}</span>
         <button
@@ -171,7 +174,10 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <div class="temporary-model-indicator">
+      <div
+        class="temporary-model-indicator chat-input-indicator"
+        :data-status-id="status.id"
+      >
         <component :is="status.icon" :size="14" />
         <span class="model-name">{{
           inputStore.temporaryModelInfo.modelName
@@ -199,7 +205,8 @@ const unbindCanvas = () => {
       :show-after="500"
     >
       <div
-        class="temporary-model-indicator canvas-indicator"
+        class="temporary-model-indicator canvas-indicator chat-input-indicator"
+        :data-status-id="status.id"
         :class="{
           'has-pending': props.hasCanvasPendingChanges,
           'is-unbound': !props.canvasBindingInfo,
@@ -244,7 +251,8 @@ const unbindCanvas = () => {
         props.contextStatsError
       "
       type="button"
-      class="context-stats-error"
+      class="context-stats-error chat-input-usage"
+      :data-status-id="status.id"
       :title="props.contextStatsError + '；点击重新统计'"
       :disabled="props.contextStatsLoading"
       @click="emit('retry-context-stats')"
@@ -259,17 +267,14 @@ const unbindCanvas = () => {
         !props.contextStats
       "
       role="status"
-      class="context-stats-loading"
+      class="context-stats-loading chat-input-usage"
+      :data-status-id="status.id"
       >统计中…</span
     >
 
     <!-- 上下文 Token -->
     <el-tooltip
-      v-if="
-        !props.compact &&
-        status.id === 'context-tokens' &&
-        contextTokens !== undefined
-      "
+      v-if="status.id === 'context-tokens' && contextTokens !== undefined"
       placement="top-end"
       :fallback-placements="['bottom-end', 'top-start', 'bottom-start']"
       :popper-options="usagePopper"
@@ -391,52 +396,25 @@ const unbindCanvas = () => {
             </div>
           </div>
         </div> </template
-      ><span
-        class="token-count context-total"
+      ><ToolbarUsageBadge
+        :status="status"
+        :text="usedText"
+        :usage="
+          settings.uiPreferences.contextUsageDisplay === 'ring'
+            ? usage
+            : undefined
+        "
+        :compression-ratio="compressionRatio"
         :aria-label="
           summary.label + ' · 输入占用 ' + usageText + ' · ' + occupancy
         "
         tabindex="0"
-      >
-        <span
-          v-if="settings.uiPreferences.contextUsageDisplay === 'ring'"
-          class="usage-ring"
-        >
-          <svg
-            viewBox="0 0 28 28"
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-          >
-            <circle cx="14" cy="14" r="11" opacity=".2" />
-            <circle
-              cx="14"
-              cy="14"
-              r="11"
-              transform="rotate(-90 14 14)"
-              pathLength="100"
-              :stroke-dasharray="usage * 100 + ' 100'"
-            />
-            <path
-              v-if="compressionRatio !== undefined"
-              d="M14 0.5V5.5"
-              :transform="'rotate(' + 360 * compressionRatio + ' 14 14)'"
-              stroke="var(--text-color)"
-            />
-          </svg>
-          <component :is="status.icon" :size="12" />
-        </span>
-        <template v-else
-          ><component :is="status.icon" :size="14" />{{ usedText }}</template
-        >
-      </span>
+      />
     </el-tooltip>
 
     <!-- 当前输入 Token 计数 -->
     <el-tooltip
       v-if="
-        !props.compact &&
         status.id === 'input-tokens' &&
         (inputStore.tokenCount > 0 || inputStore.isCalculatingTokens)
       "
@@ -448,12 +426,12 @@ const unbindCanvas = () => {
       placement="top"
       :show-after="500"
     >
-      <span class="token-count input-tokens">
-        <component :is="status.icon" :size="14" />
-        <span>{{
+      <ToolbarUsageBadge
+        :status="status"
+        :text="
           formatTokenCount(inputStore.tokenCount, inputStore.tokenEstimated)
-        }}</span>
-      </span>
+        "
+      />
     </el-tooltip>
   </template>
 </template>
@@ -474,35 +452,6 @@ const unbindCanvas = () => {
 .context-stats-loading {
   color: var(--text-color-secondary);
   font-size: 11px;
-}
-
-.token-count {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  display: flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-  cursor: help;
-}
-
-.token-count svg {
-  margin-right: 4px;
-  flex-shrink: 0;
-}
-
-.token-count.context-total {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--el-color-primary) 10%, transparent),
-    color-mix(in srgb, var(--el-color-primary) 5%, transparent)
-  );
-  border: 1px solid color-mix(in srgb, var(--el-color-primary) 30%, transparent);
-  color: var(--el-color-primary);
-  font-weight: 500;
 }
 
 .usage-pair {
@@ -581,36 +530,6 @@ const unbindCanvas = () => {
   border-top: 1px solid var(--border-color);
   padding-top: 4px;
 }
-.usage-ring {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-}
-.token-count .usage-ring svg {
-  grid-area: 1/1;
-  margin: 0;
-}
-.usage-ring > svg:first-child {
-  width: 24px;
-  height: 24px;
-}
-.token-count.context-total:has(.usage-ring) {
-  background: transparent;
-  border: 0;
-  padding: 0 3px;
-}
-.token-count.input-tokens {
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--el-color-success) 10%, transparent),
-    color-mix(in srgb, var(--el-color-success) 5%, transparent)
-  );
-  border: 1px solid color-mix(in srgb, var(--el-color-success) 30%, transparent);
-  color: var(--el-color-success);
-  font-weight: 500;
-}
-
 .temporary-model-indicator {
   display: flex;
   align-items: center;
@@ -628,10 +547,6 @@ const unbindCanvas = () => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.temporary-model-indicator .model-name.compact {
-  max-width: 56px;
 }
 
 .temporary-model-indicator .clear-btn {

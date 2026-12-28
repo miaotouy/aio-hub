@@ -142,7 +142,7 @@
 
 ### 5.3 工具与扩展
 
-- `toolCallConfig`: 工具调用策略（自动/手动模式、最大迭代次数、并行执行等）。
+- `toolCallConfig`: 工具调用策略（自动/手动模式、最大迭代次数、JS 工具编排等）。
 - `extensionConfig`: (`AgentExtensionConfig`) Agent 扩展插件配置，控制扩展整体开关、单个插件启停 (`extensionToggles`) 及新发现插件的默认启用行为。
 
 ### 5.4 私有资产与正则

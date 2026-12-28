@@ -6,6 +6,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { BackendServices } from "../services";
+import { createNativeToolPlan } from "./execution/native-tools";
+import { runNativeBatch } from "./execution/native-batch";
 import { deferred, until } from "../tools/__tests__/fixture";
 import {
   DEFAULT_AGENT_EXTENSION_CONFIG,
@@ -278,7 +280,6 @@ it("runs production VCP parsing, typed task admission and result formatting unde
 
 it("keeps parallel human approvals durable and waiting until the last decision, preserving denial", async () => {
   agent.toolCallConfig!.defaultAutoApprove = false;
-  agent.toolCallConfig!.parallelExecution = true;
   await saveAgent();
   const invoke = vi.fn(() => "ok");
   await backend.registry.register({
@@ -329,6 +330,47 @@ it("keeps parallel human approvals durable and waiting until the last decision, 
   ]);
   expect(owner.snapshot.status).toBe("running");
   expect(invoke).toHaveBeenCalledTimes(1);
+  await owner.finish("completed");
+});
+
+it("presents all approvals together but runs in request order even when the middle request is denied first", async () => {
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  await saveAgent();
+  const seen: string[] = [];
+  await backend.registry.register({
+    id: "cycle-fixture",
+    name: "Fixture",
+    methods: [
+      method("echo", async (args) => {
+        seen.push(String(args.text));
+        return args;
+      }),
+    ],
+  });
+  const { owner, scope } = await accept();
+  const result = run(
+    scope,
+    ["one", "two", "three"].map((t) => request("echo", t)).join(""),
+    () => new Promise(() => {})
+  );
+  const tasks = await until(
+    () => backend.tools.listApprovals(),
+    (tasks) => tasks.length === 3
+  );
+  for (const index of [1, 2, 0]) {
+    const task = tasks[index];
+    await backend.tools.resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision: index === 1 ? "deny" : "approve",
+    });
+  }
+  expect((await result).executionResults.map((r) => r.status)).toEqual([
+    "success",
+    "denied",
+    "success",
+  ]);
+  expect(seen).toEqual(["one", "three"]);
   await owner.finish("completed");
 });
 
@@ -494,3 +536,252 @@ it("retains owned receipts after Agent deletion and restart, rejecting changed p
   });
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+// Exercise the same saved-agent admission and durable approvals as ordinary chat.
+async function scriptFixture(invoke?: ToolMethod["invoke"]) {
+  if (invoke)
+    await backend.registry.register({
+      id: "cycle-fixture",
+      name: "Fixture",
+      methods: [method("echo", invoke)],
+    });
+  const { owner, scope } = await accept();
+  const config = { ...agent.toolCallConfig!, nativeOrchestration: true };
+  const discovery = await backend.discovery.createScope({ id: agent.id });
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    discovery
+      .getToolDefinitions({})
+      .filter((t) => t.toolId === (invoke ? "cycle-fixture" : "agent-assets")),
+    config
+  );
+  async function script(code: string) {
+    const [request] = await plan.parseCalls([
+      {
+        id: "parent",
+        type: "function",
+        function: { name: "orchestrate", arguments: JSON.stringify({ code }) },
+      },
+    ]);
+    return runNativeBatch(
+      request,
+      plan,
+      async (child, signal) => {
+        const cycle = await scope.processCycle(
+          [child],
+          config,
+          undefined,
+          () => {},
+          { id: agent.id },
+          undefined,
+          undefined,
+          owner.signal,
+          undefined,
+          undefined,
+          signal
+        );
+        return cycle.executionResults[0];
+      },
+      owner.signal,
+      config
+    );
+  }
+  return { owner, script };
+}
+
+it("serializes 11 ordinary same-round asset edits against the shared agent revision", async () => {
+  agent.assets = Array.from({ length: 11 }, (_, i) => ({
+    id: "表情" + i,
+    type: "image",
+    filename: i + ".png",
+    path: "assets/" + i + ".png",
+  }));
+  await saveAgent();
+  const { owner, scope } = await accept();
+  const requests = agent.assets.map(({ id }, i) =>
+    request("update_asset", id, "agent-assets").replace(
+      `text:「始」${id}「末」`,
+      `ref:「始」agent-asset://self/default/${id}「末」,\ndescription:「始」用途${i}「末」`
+    )
+  );
+  const result = await run(scope, requests.join("\n"));
+  expect(result.executionResults.map((r) => r.status)).toEqual(
+    Array(11).fill("success")
+  );
+  const saved = await backend.agents.get(agent.id);
+  expect(saved!.assets!.map((a) => a.description)).toEqual(
+    agent.assets.map((_, i) => "用途" + i)
+  );
+  await owner.finish("completed");
+});
+
+it("pages through assets in QuickJS and commits more than 64 edits as a single child call", async () => {
+  agent.assets = Array.from({ length: 111 }, (_, i) => ({
+    id: "表情" + i,
+    type: "image",
+    filename: i + ".png",
+    path: "assets/" + i + ".png",
+  }));
+  agent.toolCallConfig!.nativeOrchestration = true;
+  await saveAgent();
+  const { owner, script } = await scriptFixture();
+  const result = await script(`
+    const items = [];
+    let offset = 0;
+    do {
+      const page = await call("query_assets", {limit:100, offset});
+      items.push(...page.items.map(({ref,name})=>({ref,description:"用途："+name})));
+      offset = page.next_offset;
+    } while (offset !== null);
+    const saved = await call("save_asset", {action:"update",items});
+    const checked = await call("query_assets", {description:"用途："});
+    return {saved:saved.count,checked:checked.total};
+  `);
+  expect(result.status, result.result).toBe("success");
+  expect(JSON.parse(result.result)).toEqual({ saved: 111, checked: 111 });
+  expect(result.metadata?.steps).toHaveLength(4);
+  expect((await backend.agents.get(agent.id))!.repositoryRevision).toBe(
+    agent.repositoryRevision! + 1
+  );
+  await owner.finish("completed");
+});
+
+it("keeps intermediate values in the script and checks saved authorization again before the next step", async () => {
+  const seen: string[] = [];
+  const { owner, script } = await scriptFixture(async (args) => {
+    seen.push(String(args.text));
+    if (args.text === "revoke") {
+      agent.toolCallConfig!.methodToggles = { "cycle-fixture_echo": false };
+      await saveAgent();
+    }
+    return { text: args.text, privateNote: "intermediate" };
+  });
+  const result = await script(
+    'const a=await call("echo",{text:"first"}); if(a.text==="first") return (await call("echo",{text:a.text+"!"})).text;'
+  );
+  expect(result.status).toBe("success");
+  expect(JSON.parse(result.result)).toBe("first!");
+  const blocked = await script(
+    'await call("echo",{text:"revoke"}); try {await call("echo",{text:"later"})} catch {return 42}'
+  );
+  expect(blocked.status).toBe("error");
+  expect(seen).toEqual(["first", "first!", "revoke"]);
+  expect(
+    (await backend.tools.list()).filter((t) => t.status === "completed")
+  ).toHaveLength(3);
+  await owner.finish("completed");
+});
+
+it("lets a script recover individual failures with catch or allSettled while retaining failed task receipts", async () => {
+  const { owner, script } = await scriptFixture(async (args) => {
+    if (args.text === "missing") throw new Error("404");
+    return args.text;
+  });
+  const result = await script(`
+    let failure;
+    try {await call("echo",{text:"missing"})} catch(e) { failure={message:e.message,taskId:e.taskId}; }
+    const settled=await Promise.allSettled(["missing","ok"].map(text=>call("echo",{text})));
+    return [failure,settled[0].status,settled[1].value];
+  `);
+  expect(result.status, result.result).toBe("success");
+  const tasks = await backend.tools.list();
+  expect(JSON.parse(result.result)).toEqual([
+    { message: expect.stringContaining("404"), taskId: tasks[0].id },
+    "rejected",
+    "ok",
+  ]);
+  expect(tasks.filter((t) => t.status === "failed")).toHaveLength(2);
+  await owner.finish("completed");
+});
+
+it("ends the script on denied approval, keeping earlier receipts and leaving later actions undispatched", async () => {
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  await saveAgent();
+  const invoke = vi.fn((args) => args);
+  const { owner, script } = await scriptFixture(invoke);
+  const operation = script(
+    'for(const text of ["one","two","three"]) try {await call("echo",{text})} catch {}'
+  );
+  for (const decision of ["approve", "deny"] as const) {
+    const [task] = await until(
+      () => backend.tools.listApprovals(),
+      (tasks) => tasks.length === 1
+    );
+    await backend.tools.resolveApproval({
+      taskId: task.id,
+      approvalId: task.approval!.id,
+      decision,
+    });
+  }
+  expect((await operation).status).toBe("denied");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect((await backend.tools.list()).map((t) => t.status)).toEqual([
+    "completed",
+    "failed",
+  ]);
+  await owner.finish("completed");
+});
+
+it("withdraws sibling approvals on script denial without dispatching queued calls", async () => {
+  agent.toolCallConfig!.defaultAutoApprove = false;
+  await saveAgent();
+  const invoke = vi.fn((args) => args);
+  const { owner, script } = await scriptFixture(invoke);
+  const operation = script(
+    'return Promise.allSettled(["a","b","c","d"].map(text=>call("echo",{text})));'
+  );
+  const [task] = await until(
+    () => backend.tools.listApprovals(),
+    (tasks) => tasks.length === 3
+  );
+  await backend.tools.resolveApproval({
+    taskId: task.id,
+    approvalId: task.approval!.id,
+    decision: "deny",
+  });
+  const result = await operation;
+  expect(result.status).toBe("denied");
+  expect((await backend.tools.list()).map((t) => t.status).sort()).toEqual([
+    "cancelled",
+    "cancelled",
+    "failed",
+  ]);
+  expect(invoke).not.toHaveBeenCalled();
+  await owner.finish("completed");
+});
+
+it.each(["cancel", "timeout"])(
+  "stops scheduling after %s and preserves the completed child",
+  async (reason) => {
+    if (reason === "timeout") {
+      agent.toolCallConfig!.timeout = 300;
+      await saveAgent();
+    }
+    const entered = deferred();
+    const { owner, script } = await scriptFixture(async (args, context) => {
+      if (args.text === "wait") {
+        entered.resolve();
+        await new Promise<void>((resolve) =>
+          context.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          })
+        );
+      }
+      return args;
+    });
+    const operation = script(
+      'for(const text of ["done","wait","later"]) try {await call("echo",{text})} catch {}'
+    );
+    await entered.promise;
+    if (reason === "cancel") await owner.cancel();
+    expect((await operation).status).toBe("error");
+    expect((await backend.tools.list()).map((t) => t.status)).toEqual([
+      "completed",
+      reason === "cancel" ? "cancelled" : "failed",
+    ]);
+    if (reason === "timeout") {
+      expect(owner.signal.aborted).toBe(false);
+      await owner.finish("completed");
+    }
+  }
+);

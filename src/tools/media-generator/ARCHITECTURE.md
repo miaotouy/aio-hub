@@ -426,7 +426,7 @@ graph TD
 
 ### 3.3. Agent 集成
 
-后台 `media-generator:agent` 提供 `list_models`、`get_model_parameters`、`generate` 和 `get_task_status`。图片、视频、语音和音乐共用「生成媒体」的启用和免审批设置。旧角色的四项开关全部开启时，沿用开启状态；部分开启时，合并后的开关默认关闭，提示用户确认。免审批按相同规则单独迁移。已有的统一设置优先。
+后台 `media-generator:agent` 提供 `list_models`、`get_model_parameters`、`generate`、`get_task_status` 和 `cancel_task`。图片、视频、语音和音乐共用「生成媒体」的启用和免审批设置。旧角色的四项开关全部开启时，沿用开启状态；部分开启时，合并后的开关默认关闭，提示用户确认。免审批按相同规则单独迁移。已有的统一设置优先。
 
 用户在「媒体生成中心 → Agent 模型」中为每类媒体添加多个渠道模型。点击「设为默认」将该模型移到首位并保存，其余模型保持原有顺序。首个可用绑定作为默认模型；生成调用可通过 `model` 指定列表中的完整模型标识，省略时沿用默认模型。旧单模型字符串按单项列表读取，新设置保存为模型标识数组。绑定留空或失效时，调用返回对应设置入口。
 
@@ -434,13 +434,17 @@ graph TD
 
 图片的 OpenAI Images 与 Responses 协议支持扩展字段，后者写入 `tools` 中的 `image_generation` 对象。普通参数先按模型配置整理，显式 `params` 通过 `providerParams` 独立传递，在适配器组包时覆盖同名字段。批量生成的范围随 `params.n` 返回。OpenAI Images 模型未配置批量能力时只接受 `n: 1`，Responses 每次生成一张。生成数量同时用于导出预检。JSON 保留原始类型，编辑请求的 multipart 参数只接收字符串、数字和布尔值。渠道选定后复核实际协议，遇到不兼容的参数会在发送前提示。
 
+`generate` 默认同轮交付。本地角色聊天可显式传入 `async: true`，审批和预检完成后由聊天工具循环返回原工具任务的 `task_id`，共享后台继续执行。原会话同一角色可用 `get_task_status` 取回附件，生成与查询权限均需有效。`cancel_task` 单独授权，取消已受理的异步生成。VCP 节点沿用同步交付。详见[异步生成](./docs/Plan/agent-media-generation.md#本地聊天先回执稍后取回)。
+
 `get_task_status` 省略参数时列出当前角色在本会话中最近 20 个生成任务摘要，包含状态、进度、错误或成品资产 ID；传入生成回执的 `task_id` 可查完整成品路径和导出结果。历史 `generate_*` 回执和新任务均可查询。`queue_ms` 记录等待媒体队列槽位的耗时，`execution_ms` 从取得槽位计到资产入库完成。图片回执按可用信息提供 `requested_size` 和 `assets[].actual_size`，实际像素来自资产入库读出的宽高。
 
 `generate` 支持可选的 `export_path` 与 `allow_overwrite`。单份结果可指定带扩展名的文件路径，多份结果使用已有目录或以 `/`、`\` 结尾的新目录，目录内沿用资产原文件名。后台在调用模型前通过共用文件授权检查目标路径和覆盖策略，保存时复核策略及真实路径，沿用文件工具的大小限制和 `publishFile` 发布逻辑。资产原文件按本次生成结果授权读取，外部目标沿文件安全配置执行；已有目标按 `always` / `never` / `follow` 与 `allow_overwrite` 决定覆盖。单文件目标在生成期间被外部修改时保留外部修改；格式扩展名需与实际成品一致。
 
 生成回执的 `assets` 始终包含资产 ID、应用内 `path` 和本机 `localPath`，成功导出的条目另含 `exportPath`；关闭自动回图仍返回这些文件元数据。导出结果单独放在 `export`：生成入库成功而导出失败时，保留 `assetIds`、原文件路径和已经完成的导出文件，并返回具体错误，调用方可补存成品。导出参数仅由后台消费。受信 VCP 回调的转写与图片省略分支也保留文件回执。
 
-工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 按顺序混排 `query_assets` 返回的角色图片地址与 `{"asset_id":"聊天图片ID"}`。局部编辑时把原图放入 `inputs.reference_images`，遮罩填 `inputs.mask_asset_id`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取，生成参数只留可复用的普通附件引用。
+工作台和 Agent 共用后台渠道任务服务。`generate` 的 `inputs.reference_images` 可混排当前会话的 `workspace:相对路径`、`query_assets` 返回的角色图片地址和 `{"asset_id":"聊天图片ID"}`。重复引用只读一次，按原位置逐张发送。聊天附件按本轮范围取图，角色图片从私有目录读取。工作区图片沿用看图工具的文件权限和格式检查，直接作为本次请求的附件。生成参数只留可复用的普通附件引用。
+
+局部编辑时把原图放在首位，`inputs.mask_asset_id` 接受工作区路径或本轮聊天图片 ID。例如 `{"reference_images":["workspace:roll/sketch.png"],"mask_asset_id":"workspace:roll/mask.png"}`。
 
 旧调用中的 `inputs.reference_asset_ids` 继续接受聊天图片 ID 字符串数组，与 `inputs.reference_images` 互斥。
 

@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useResizeObserver } from "@vueuse/core";
 import type {
   AgentImportPreflightResult,
   ResolvedAgentToImport,
@@ -25,13 +26,11 @@ import { getPureModelId, parseModelCombo } from "@/utils/modelIdUtils";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
-import {
-  ElAlert,
-  ElDescriptions,
-  ElDescriptionsItem,
-  ElTag,
-  ElCheckbox,
-} from "element-plus";
+import { TriangleAlert, ShieldAlert } from "lucide-vue-next";
+import AgentPresetDetail from "./AgentPresetDetail.vue";
+import AgentPresetPreview from "./AgentPresetPreview.vue";
+import AgentImportResources from "./AgentImportResources.vue";
+import { buildImportResources } from "./importResources";
 
 const props = defineProps<{
   visible: boolean;
@@ -62,21 +61,18 @@ const showProblemsOnly = ref(false);
 const batchModelValue = ref("");
 const avatarPreviewUrls = ref<Record<string, string>>({});
 
-const getAssetPaths = (agent: { id?: string }) =>
-  Object.keys(props.preflightResult?.assets[agent.id || ""] || {});
-
-const getAvatarAssetPath = (agent: { id?: string; icon?: string }) => {
-  if (!agent.icon) return undefined;
-  const assetPaths = getAssetPaths(agent);
-  const icon = agent.icon.replace(/\\/g, "/");
-  if (assetPaths.includes(icon)) return icon;
-  const prefixedPath = `assets/${icon}`;
-  return assetPaths.includes(prefixedPath) ? prefixedPath : undefined;
-};
+const selectedIndex = ref(0);
+const expanded = ref(false);
+const description = ref<HTMLElement>();
+const clipped = ref(false);
+useResizeObserver(description, () => {
+  const el = description.value;
+  if (el && !expanded.value) clipped.value = el.scrollHeight > el.clientHeight;
+});
 
 const revokeAvatarPreviews = () => {
-  Object.values(avatarPreviewUrls.value).forEach((url) =>
-    URL.revokeObjectURL(url)
+  Object.values(avatarPreviewUrls.value).forEach(
+    (url) => url.startsWith("blob:") && URL.revokeObjectURL(url)
   );
   avatarPreviewUrls.value = {};
 };
@@ -86,10 +82,17 @@ const createAvatarPreviews = (result: AgentImportPreflightResult) => {
   const previews: Record<string, string> = {};
   result.agents.forEach((agent) => {
     const agentId = agent.id || "";
-    const avatarPath = getAvatarAssetPath(agent);
-    const data = avatarPath ? result.assets[agentId]?.[avatarPath] : undefined;
-    if (agentId && data)
+    const icon = agent.icon?.replace(/\\/g, "/") || "";
+    if (!icon) return;
+    const files = result.assets[agentId];
+    const data = files?.[icon] ?? files?.[`assets/${icon}`];
+    if (data instanceof ArrayBuffer)
       previews[agentId] = URL.createObjectURL(new Blob([data]));
+    else if (
+      !/[/:]/.test(icon) ||
+      /^data:image\/(png|jpeg|gif|webp);base64,/i.test(icon)
+    )
+      previews[agentId] = icon;
   });
   avatarPreviewUrls.value = previews;
 };
@@ -102,21 +105,26 @@ const resolvedAgents = ref<
   })[]
 >([]);
 
+const batch = computed(() => resolvedAgents.value.length > 1);
 const approveAllAgents = computed(() =>
   resolvedAgents.value.filter(
     (agent) => agent.toolCallConfig?.approveAll === true
   )
 );
 
+const approvalNames = computed(() =>
+  approveAllAgents.value.map((a) => a.displayName || a.name).join("、")
+);
+
 // 当预检结果变化时，初始化 resolvedAgents
 const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
-  resolvedAgents.value = result.agents.map((agent: any) => {
+  resolvedAgents.value = result.agents.map((agent) => {
     const tempId = agent.id || "";
     const recommendation = result.modelRecommendations?.[tempId];
 
     // 尝试为不匹配的模型找一个可用的
     let finalProfileId = "";
-    let finalModelId = agent.modelId;
+    let finalModelId = agent.modelId || "";
 
     const recommendedProfile = recommendation?.profileId
       ? enabledProfiles.value.find((p) => p.id === recommendation.profileId)
@@ -198,56 +206,102 @@ const dependencies = computed(() =>
       .join("、");
   })
 );
-const hasProblem = (index: number, agentId?: string) => {
-  if (!props.preflightResult) return false;
-  return (
-    !!dependencies.value[index] ||
-    props.preflightResult.agents[index]?.toolCallConfig?.approveAll === true ||
-    !!props.preflightResult.unmatchedModels.find(
-      (m: any) => m.agentIndex === index
-    ) ||
-    !!props.preflightResult.worldbookConflicts?.[agentId || ""] ||
-    !!props.preflightResult.sourceMeta?.[agentId || ""]?.warnings?.length
-  );
-};
-
-const displayEntries = computed(() => {
-  if (!props.preflightResult) return [];
-  return props.preflightResult.agents
-    .map((agent: any, index: number) => ({ agent, index }))
-    .filter(
-      ({ agent, index }: any) =>
-        !showProblemsOnly.value || hasProblem(index, agent.id)
-    );
-});
-
-const getRecommendationLabel = (agentId?: string) => {
-  const recommendation = agentId
-    ? props.preflightResult?.modelRecommendations?.[agentId]
-    : undefined;
-  if (!recommendation) return "";
-  if (recommendation.reason === "vcp-host") return "已按 VCP 连接推荐";
-  if (recommendation.reason === "exact-model") return "按模型名匹配";
-  return "回退默认模型";
-};
-
-const applyBatchModel = () => {
-  if (!batchModelValue.value) return;
-  const [profileId, modelId] = parseModelCombo(batchModelValue.value);
-  const visibleIndexes = new Set(
-    displayEntries.value.map((entry: any) => entry.index)
-  );
-  resolvedAgents.value.forEach((agent: any, index: number) => {
-    if (
-      !visibleIndexes.has(index) ||
-      (agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
-        !agent.modelId)
-    )
-      return;
-    agent.finalProfileId = profileId;
-    agent.finalModelId = modelId;
+type BookCheck = { isDuplicate: boolean; hasNameConflict: boolean };
+function bookStatus(check?: BookCheck) {
+  if (check?.isDuplicate) return "复用已有世界书";
+  if (check?.hasNameConflict) return "同名，自动重命名";
+  return "";
+}
+const entries = computed(() => {
+  const result = props.preflightResult;
+  if (!result) return [];
+  const unmatched = new Set(result.unmatchedModels.map((m) => m.agentIndex));
+  return resolvedAgents.value.map((agent, index) => {
+    const id = agent.id || "";
+    const source = result.sourceMeta?.[id];
+    const checks = result.worldbookConflicts?.[id];
+    const inherited =
+      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
+      !agent.modelId;
+    const missingModel =
+      !inherited && (!agent.finalProfileId || !agent.finalModelId);
+    const recommendation = result.modelRecommendations?.[id];
+    const issues = [
+      agent.toolCallConfig?.approveAll && "不审批",
+      missingModel
+        ? "待选择模型"
+        : unmatched.has(index) &&
+          (agent.modelId ? "原模型未匹配" : "缺少原模型"),
+      source?.warnings?.length && "来源告警",
+      dependencies.value[index] && "外部素材",
+      (checks?.bundled.some(bookStatus) || bookStatus(checks?.embedded)) &&
+        "世界书重名",
+    ].filter(Boolean);
+    const files = result.assets[id] || {};
+    return {
+      agent,
+      index,
+      issues,
+      inherited,
+      source,
+      checks,
+      files,
+      avatar: avatarPreviewUrls.value[id] || "",
+      name: agent.displayName || agent.name,
+      bundled: result.bundledWorldbooks?.[id],
+      embedded: result.embeddedWorldbooks?.[id],
+      missingModel,
+      modelNote:
+        recommendation?.note ||
+        (recommendation &&
+          {
+            "vcp-host": "按 VCP 连接推荐",
+            "exact-model": "按模型名匹配",
+            fallback: "推荐默认模型",
+          }[recommendation.reason]),
+      unmatched: unmatched.has(index),
+    };
   });
-};
+});
+const missingModels = computed(() =>
+  entries.value.filter((entry) => entry.missingModel)
+);
+const problems = computed(() =>
+  entries.value.filter((entry) => entry.issues.length)
+);
+const displayEntries = computed(() =>
+  showProblemsOnly.value ? problems.value : entries.value
+);
+const current = computed(
+  () =>
+    displayEntries.value.find((entry) => entry.index === selectedIndex.value) ??
+    displayEntries.value[0]
+);
+const resources = computed(() => {
+  const entry = current.value;
+  if (!entry) return;
+  const result = buildImportResources(entry.agent, entry.files);
+  return result.sections.length ? result : undefined;
+});
+const batchTargets = computed(() =>
+  displayEntries.value.filter((entry) => !entry.inherited)
+);
+watch(
+  () => current.value?.index,
+  () => {
+    expanded.value = false;
+  }
+);
+
+function setModel(agent: ResolvedAgentToImport, value: string) {
+  [agent.finalProfileId, agent.finalModelId] = parseModelCombo(value);
+}
+function applyBatchModel() {
+  if (!batchModelValue.value) return;
+  for (const { agent } of batchTargets.value)
+    setModel(agent, batchModelValue.value);
+  batchModelValue.value = "";
+}
 
 // 监听 props 和 enabledProfiles 变化以初始化数据
 watch(
@@ -277,7 +331,7 @@ const handleConfirm = () => {
   > = {};
 
   // 将 UI 层的选项应用回数据结构
-  const finalResolved = resolvedAgents.value.map((agent: any) => {
+  const finalResolved = resolvedAgents.value.map((agent) => {
     const { importBundledWorldbooks, importEmbeddedWorldbook, ...rest } = agent;
     const agentId = agent.id || "";
 
@@ -318,479 +372,495 @@ const handleCancel = () => {
     :model-value="visible"
     @update:model-value="$emit('update:visible', $event)"
     title="导入智能体预检"
-    width="800px"
+    :width="batch ? '960px' : '660px'"
+    :height="
+      batch ? 'min(720px, 88vh)' : approveAllAgents.length ? '650px' : '564px'
+    "
     :close-on-backdrop-click="!loading"
+    content-class="agent-import-content"
   >
     <template #content>
-      <div v-if="preflightResult" class="import-dialog-content">
-        <!-- 总体情况 -->
-        <ElAlert
-          title="即将导入智能体"
-          type="info"
-          :closable="false"
-          show-icon
-          class="summary-alert"
+      <div v-if="batch" class="batch-tools">
+        <el-checkbox v-model="showProblemsOnly" :disabled="!problems.length">
+          仅看需确认 ({{ problems.length }})
+        </el-checkbox>
+        <LlmModelSelector
+          v-model="batchModelValue"
+          placeholder="批量选择模型"
+          :capabilities="{ embedding: false, rerank: false }"
+          :disabled="!batchTargets.length"
+        />
+        <el-button
+          :disabled="!batchModelValue || !batchTargets.length"
+          @click="applyBatchModel"
         >
-          <template #default>
-            <p>
-              即将导入
-              <strong>{{ preflightResult.agents.length }}</strong> 个智能体。
-            </p>
-            <p
-              v-if="
-                Object.keys(preflightResult.bundledWorldbooks || {}).length > 0
-              "
-            >
-              包含
-              <strong>{{
-                Object.values(preflightResult.bundledWorldbooks || {}).flat()
-                  .length
-              }}</strong>
-              个随包世界书。
-            </p>
-            <p
-              v-if="preflightResult.unmatchedModels.length > 0"
-              class="conflict-detail"
-            >
-              发现
-              <strong>{{ preflightResult.unmatchedModels.length }}</strong>
-              个模型不匹配。
-            </p>
-          </template>
-        </ElAlert>
-
-        <ElAlert
-          v-if="approveAllAgents.length"
-          title="导入配置已开启工具审批「全部通过」"
-          type="warning"
-          :closable="false"
-          show-icon
-          class="summary-alert"
-        >
-          <p>
-            涉及智能体：{{
-              approveAllAgents
-                .map((agent) => agent.displayName || agent.name)
-                .join("、")
-            }}。
-          </p>
-          <p>
-            导入后，这些智能体的工具调用、文件访问、命令和脚本将直接执行，跳过
-            AI
-            审核、人工确认，以及本机已保存的进程逐次确认和拒绝规则，按当前系统账户权限运行。
-          </p>
-          <p>
-            确认导入将保留此设置。可在智能体的「工具调用 → 审批设置」中关闭。
-          </p>
-        </ElAlert>
-
-        <!-- Agent 列表 -->
-        <div class="agents-list-section">
-          <div class="list-header">
-            <h4>请确认以下智能体的导入方式</h4>
-            <ElCheckbox v-model="showProblemsOnly">仅显示问题项</ElCheckbox>
-          </div>
-          <div class="batch-model-row">
-            <LlmModelSelector
-              v-model="batchModelValue"
-              :capabilities="{ embedding: false, rerank: false }"
-            />
-            <ElButton size="small" @click="applyBatchModel">
-              应用到当前列表
-            </ElButton>
-          </div>
-          <div
-            v-for="{ agent, index } in displayEntries"
-            :key="agent.id || index"
-            class="agent-resolve-item"
+          应用到 {{ batchTargets.length }} 个角色
+        </el-button>
+      </div>
+      <div v-if="current" class="workspace" :class="{ batch }">
+        <nav v-if="batch" aria-label="待导入的智能体">
+          <button
+            v-for="entry in displayEntries"
+            :key="entry.index"
+            type="button"
+            :aria-pressed="entry.index === current.index"
+            @click="selectedIndex = entry.index"
           >
-            <ElDescriptions :column="3" label-width="72px" border>
-              <ElDescriptionsItem label="智能体">
-                <div class="agent-identity">
-                  <Avatar
-                    :src="avatarPreviewUrls[agent.id || ''] || agent.icon || ''"
-                    :alt="agent.displayName || agent.name"
-                    :size="32"
-                    shape="square"
-                    :radius="6"
-                  />
-                  <span
-                    >{{ agent.displayName || agent.name
-                    }}<template v-if="agent.assetNamespace?.shortId">
-                      · {{ agent.assetNamespace.shortId }}</template
-                    ></span
-                  >
-                </div>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="状态">
-                <ElTag
-                  v-if="
-                    preflightResult.unmatchedModels.find(
-                      (m) => m.agentIndex === index
-                    )
-                  "
-                  type="danger"
-                  size="small"
-                >
-                  模型不匹配
-                </ElTag>
-                <ElTag
-                  v-else-if="hasProblem(index, agent.id)"
-                  type="warning"
-                  size="small"
-                >
-                  需确认
-                </ElTag>
-                <ElTag v-else type="success" size="small"> 可直接导入 </ElTag>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem label="来源">
-                <template v-if="preflightResult.sourceMeta?.[agent.id!]">
-                  <ElTag size="small" effect="plain">
-                    {{
-                      preflightResult.sourceMeta[agent.id!].sourceLabel ||
-                      preflightResult.sourceMeta[agent.id!].source
-                    }}
-                  </ElTag>
-                  <span class="source-id">
-                    {{
-                      preflightResult.sourceMeta[agent.id!].originalId ||
-                      preflightResult.sourceMeta[agent.id!].originalPath
-                    }}
-                  </span>
-                </template>
-                <span v-else>AIO</span>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem
-                v-if="agent.toolCallConfig?.approveAll === true"
-                label="工具审批"
-                :span="3"
+            <Avatar
+              :src="entry.avatar"
+              :alt="entry.name"
+              :size="38"
+              :radius="8"
+            />
+            <span class="entry">
+              <strong>{{ entry.name }}</strong>
+              <small
+                v-if="entry.issues.length"
+                :title="entry.issues.join('、')"
               >
-                <ElTag type="warning" size="small">全部通过</ElTag>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem
-                v-if="dependencies[index]"
-                label="外部素材"
-                :span="3"
-              >
-                {{
-                  dependencies[index]
-                }}。导入后可在「角色资产」中授权，缺失的附件请在预设消息里重选。
-              </ElDescriptionsItem>
-              <ElDescriptionsItem
-                v-if="getAssetPaths(agent).length"
-                label="资源清单"
-                :span="3"
-              >
-                <div
-                  class="asset-list"
-                  tabindex="0"
-                  role="region"
-                  aria-label="资源清单"
-                >
-                  <ElTag
-                    v-for="assetPath in getAssetPaths(agent)"
-                    :key="assetPath"
-                    type="info"
-                    size="small"
-                    effect="plain"
-                  >
-                    {{ assetPath }}
-                  </ElTag>
-                </div>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem
-                label="模型推荐"
-                v-if="preflightResult.modelRecommendations?.[agent.id!]"
-              >
-                <ElTag size="small" type="info" effect="plain">
-                  {{ getRecommendationLabel(agent.id) }}
-                </ElTag>
-              </ElDescriptionsItem>
-              <ElDescriptionsItem
-                label="来源告警"
-                v-if="preflightResult.sourceMeta?.[agent.id!]?.warnings?.length"
-              >
-                <span class="warning-inline">
-                  {{
-                    preflightResult.sourceMeta[agent.id!].warnings?.join("；")
-                  }}
-                </span>
-              </ElDescriptionsItem>
-            </ElDescriptions>
-
-            <!-- 世界书选项 -->
-            <div
-              class="worldbook-options"
+                <TriangleAlert :size="13" />{{ entry.issues.join(" · ") }}
+              </small>
+              <small v-else>{{
+                entry.inherited
+                  ? "继承调用方模型"
+                  : entry.agent.finalModelId || "可直接导入"
+              }}</small>
+            </span>
+          </button>
+        </nav>
+        <AgentPresetDetail
+          :key="current.index"
+          :config="current.agent"
+          :avatar="current.avatar"
+          :resource-count="resources?.rows.length"
+        >
+          <template #meta>
+            <span
               v-if="
-                preflightResult.bundledWorldbooks?.[agent.id!] ||
-                preflightResult.embeddedWorldbooks?.[agent.id!]
+                current.agent.displayName &&
+                current.agent.displayName !== current.agent.name
               "
             >
-              <h5>世界书处理</h5>
-              <div
-                class="wb-import-item"
-                v-if="preflightResult.bundledWorldbooks?.[agent.id!]"
+              {{ current.agent.name }}
+            </span>
+            <span v-if="current.agent.assetNamespace?.shortId">{{
+              current.agent.assetNamespace.shortId
+            }}</span>
+            <span class="source" :title="current.source?.originalPath">
+              {{
+                current.source?.sourceLabel ||
+                current.source?.source ||
+                "AIO Hub"
+              }}
+              <template
+                v-if="
+                  current.source?.originalId || current.source?.originalPath
+                "
               >
-                <ElCheckbox
-                  v-model="resolvedAgents[index].importBundledWorldbooks"
-                >
-                  导入随包打包的世界书 ({{
-                    preflightResult.bundledWorldbooks[agent.id!].length
-                  }}
-                  个)
-                </ElCheckbox>
-                <div class="wb-list-hint">
-                  <span
-                    v-for="wb in preflightResult.bundledWorldbooks[agent.id!]"
-                    :key="wb.id"
-                    class="wb-name-tag"
-                  >
-                    {{ wb.name }}
-                    <template
-                      v-if="
-                        preflightResult.worldbookConflicts?.[
-                          agent.id!
-                        ]?.bundled?.find((b: any) => b.name === wb.name) as any
-                      "
-                    >
-                      <ElTooltip
-                        v-if="
-                          preflightResult.worldbookConflicts![
-                            agent.id!
-                          ].bundled.find((b: any) => b.name === wb.name)
-                            ?.isDuplicate
-                        "
-                        content="已存在完全相同的世界书，将自动复用"
-                        placement="top"
-                        :show-after="300"
-                      >
-                        <ElTag type="success" size="small" class="wb-dup-tag"
-                          >已有</ElTag
-                        >
-                      </ElTooltip>
-                      <ElTooltip
-                        v-else-if="
-                          preflightResult.worldbookConflicts![
-                            agent.id!
-                          ].bundled.find((b: any) => b.name === wb.name)
-                            ?.hasNameConflict
-                        "
-                        content="存在同名世界书但内容不同，将自动重命名导入"
-                        placement="top"
-                        :show-after="300"
-                      >
-                        <ElTag type="warning" size="small" class="wb-dup-tag"
-                          >同名</ElTag
-                        >
-                      </ElTooltip>
-                    </template>
-                  </span>
-                </div>
-              </div>
-              <div
-                class="wb-import-item"
-                v-if="preflightResult.embeddedWorldbooks?.[agent.id!]"
+                ·
+                {{
+                  current.source.originalId || current.source.originalPath
+                }}</template
               >
-                <ElCheckbox
-                  v-model="resolvedAgents[index].importEmbeddedWorldbook"
+            </span>
+          </template>
+          <template #resources>
+            <AgentImportResources
+              v-if="resources"
+              :resources="resources"
+              :files="current.files"
+            />
+          </template>
+          <template #overview>
+            <div class="overview">
+              <div v-if="current.agent.description">
+                <p
+                  ref="description"
+                  class="description"
+                  :class="{ clamped: !expanded }"
                 >
-                  导入内嵌的世界书 (酒馆格式)
-                </ElCheckbox>
-                <span
-                  v-if="
-                    preflightResult.worldbookConflicts?.[agent.id!]?.embedded
-                      ?.isDuplicate
-                  "
-                  class="wb-embedded-hint"
+                  {{ current.agent.description }}
+                </p>
+                <el-button
+                  v-if="clipped || expanded"
+                  type="primary"
+                  link
+                  :aria-expanded="expanded"
+                  @click="expanded = !expanded"
+                  >{{ expanded ? "收起介绍" : "展开介绍" }}</el-button
                 >
-                  <ElTooltip
-                    content="已存在完全相同的世界书，将自动复用"
-                    placement="top"
-                    :show-after="300"
-                  >
-                    <ElTag type="success" size="small">已有</ElTag>
-                  </ElTooltip>
-                </span>
               </div>
-            </div>
-
-            <!-- 冲突解决选项 -->
-            <div class="resolve-options">
-              <!-- 模型不匹配解决 -->
               <div
                 v-if="
-                  agent.subAgentConfig?.modelBindingMode === 'inherit_caller' &&
-                  !agent.modelId
+                  current.source?.warnings?.length ||
+                  dependencies[current.index]
                 "
-                class="option-group"
+                class="warning"
               >
-                继承调用方模型
+                <TriangleAlert :size="17" />
+                <div>
+                  <p v-for="warning in current.source?.warnings" :key="warning">
+                    {{ warning }}
+                  </p>
+                  <p v-if="dependencies[current.index]">
+                    外部素材来自
+                    {{
+                      dependencies[current.index]
+                    }}。导入后可在「角色资产」中授权，缺失的附件请在预设消息里重选。
+                  </p>
+                </div>
               </div>
-              <div v-else class="option-group">
-                <h5>模型确认</h5>
-                <p class="help-text">
-                  原模型：{{ agent.modelId || "未设置" }}
-                  <template
+              <div v-if="resources?.summary" class="setting">
+                <strong>角色资产</strong>
+                <span>{{ resources.summary }}</span>
+              </div>
+              <div class="setting">
+                <strong>使用模型</strong>
+                <span v-if="current.inherited">继承调用方模型</span>
+                <div v-else class="choice">
+                  <LlmModelSelector
+                    :clearable="false"
+                    :model-value="
+                      current.agent.finalProfileId
+                        ? `${current.agent.finalProfileId}:${current.agent.finalModelId}`
+                        : ''
+                    "
+                    :capabilities="{ embedding: false, rerank: false }"
+                    @update:model-value="setModel(current.agent, $event)"
+                  />
+                  <small
                     v-if="
-                      preflightResult.modelRecommendations?.[agent.id!]?.note
+                      current.unmatched ||
+                      current.modelNote ||
+                      current.agent.modelId !== current.agent.finalModelId
                     "
                   >
-                    ，{{ preflightResult.modelRecommendations[agent.id!].note }}
-                  </template>
-                </p>
-                <LlmModelSelector
-                  :clearable="false"
-                  :model-value="`${resolvedAgents[index].finalProfileId}:${resolvedAgents[index].finalModelId}`"
-                  :capabilities="{ embedding: false, rerank: false }"
-                  @update:model-value="
-                    (val) => {
-                      const [pId, mId] = parseModelCombo(val);
-                      resolvedAgents[index].finalProfileId = pId;
-                      resolvedAgents[index].finalModelId = mId;
-                    }
-                  "
-                />
+                    <template v-if="current.unmatched">
+                      <TriangleAlert :size="14" />
+                      {{
+                        current.agent.modelId
+                          ? `本地未找到原模型 ${current.agent.modelId}`
+                          : "原配置未指定模型"
+                      }}
+                    </template>
+                    <template v-else
+                      >原模型 {{ current.agent.modelId || "未指定" }}</template
+                    >
+                    <template v-if="current.modelNote">
+                      · {{ current.modelNote }}</template
+                    >
+                  </small>
+                </div>
               </div>
+              <div
+                v-if="current.bundled?.length || current.embedded"
+                class="setting"
+              >
+                <strong>世界书</strong>
+                <div>
+                  <template v-if="current.bundled?.length">
+                    <el-checkbox v-model="current.agent.importBundledWorldbooks"
+                      >导入随包世界书 ({{
+                        current.bundled.length
+                      }})</el-checkbox
+                    >
+                    <div
+                      v-for="(book, i) in current.bundled"
+                      :key="book.id"
+                      class="book"
+                    >
+                      {{ book.name }}
+                      <small v-if="current.agent.importBundledWorldbooks">{{
+                        bookStatus(current.checks?.bundled[i])
+                      }}</small>
+                    </div>
+                  </template>
+                  <template v-if="current.embedded">
+                    <el-checkbox v-model="current.agent.importEmbeddedWorldbook"
+                      >导入内嵌世界书</el-checkbox
+                    >
+                    <div class="book">
+                      {{ current.embedded.metadata?.name }}
+                      <small v-if="current.agent.importEmbeddedWorldbook">{{
+                        bookStatus(current.checks?.embedded)
+                      }}</small>
+                    </div>
+                  </template>
+                </div>
+              </div>
+              <details>
+                <summary>角色配置</summary>
+                <AgentPresetPreview :config="current.agent" section="配置" />
+              </details>
             </div>
-          </div>
-        </div>
+          </template>
+        </AgentPresetDetail>
       </div>
-
-      <div v-else class="empty-state">
-        <p>未检测到有效的智能体导出文件</p>
-      </div>
+      <el-empty v-else description="未检测到有效的智能体导出文件" />
     </template>
 
     <template #footer>
-      <ElButton @click="handleCancel" :disabled="loading"> 取消 </ElButton>
-      <ElButton
-        type="primary"
-        @click="handleConfirm"
-        :disabled="!preflightResult || loading"
-        :loading="loading"
-      >
-        {{ approveAllAgents.length ? "确认导入并保留全部通过" : "确认导入" }}
-      </ElButton>
+      <div class="footer">
+        <div v-if="approveAllAgents.length" class="warning" role="alert">
+          <ShieldAlert :size="19" />
+          <div>
+            <strong>工具审批模式为「不审批」</strong>
+            <span v-if="batch" class="warning-names" :title="approvalNames">
+              · {{ approvalNames }}
+            </span>
+            <p>
+              已授权的工具调用可跳过通用审批直接执行，底层禁止规则仍会拦截。导入后可在角色的「审批与限制」中切换审批模式。
+            </p>
+          </div>
+        </div>
+        <div class="actions">
+          <small v-if="missingModels.length" role="status">
+            {{ missingModels.length }}
+            个智能体待选模型，请先在渠道管理中启用模型
+          </small>
+          <small v-else-if="batch">共导入 {{ entries.length }} 个智能体</small>
+          <el-button @click="handleCancel" :disabled="loading">取消</el-button>
+          <el-button
+            type="primary"
+            @click="handleConfirm"
+            :disabled="!entries.length || !!missingModels.length || loading"
+            :loading="loading"
+          >
+            {{
+              approveAllAgents.length ? "确认导入并保留审批模式" : "确认导入"
+            }}
+          </el-button>
+        </div>
+      </div>
     </template>
   </BaseDialog>
 </template>
-
 <style scoped>
-.import-dialog-content {
+:global(.dialog-content.agent-import-content) {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
+  container-type: inline-size;
+  color: var(--text-color);
 }
-
-.summary-alert {
-  margin-bottom: 4px;
-}
-
-.summary-alert p {
-  margin: 4px 0;
-}
-
-.conflict-detail {
-  color: var(--el-color-warning);
-}
-
-.agents-list-section h4 {
-  margin: 0 0 16px 0;
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--el-text-color-primary);
-}
-
-.list-header {
+.batch-tools,
+.actions,
+.warning,
+nav button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
 }
-
-.list-header h4 {
-  margin-bottom: 8px;
-}
-
-.batch-model-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.agent-resolve-item {
-  margin-bottom: 24px;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 6px;
-  padding: 16px;
-  background-color: var(--el-bg-color-page);
-}
-
-.agent-identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.batch-tools .llm-model-selector {
+  flex: 1;
   min-width: 0;
 }
-
-.agent-identity span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.batch-tools .el-checkbox {
+  min-width: 226px;
 }
-
-.asset-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 6px;
-  max-height: min(200px, 25vh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.asset-list :deep(.el-tag) {
-  flex-shrink: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.source-id {
-  margin-left: 8px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.warning-inline {
-  color: var(--el-color-warning);
-  font-size: 12px;
-}
-
-.resolve-options {
-  margin-top: 16px;
-}
-
-.option-group {
-  margin-bottom: 16px;
-}
-
-.option-group h5 {
-  margin: 0 0 8px 0;
+.workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   font-size: 14px;
-  font-weight: 500;
 }
-
-.help-text {
+.batch {
+  grid-template-columns: 218px minmax(0, 1fr);
+  gap: 20px;
+}
+nav {
+  overflow: auto;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-color);
+}
+nav button {
+  color: inherit;
+  font: inherit;
+  width: 100%;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 10px;
+  gap: 10px;
+  text-align: left;
+}
+nav button:hover {
+  background: color-mix(in srgb, var(--primary-color) 7%, transparent);
+}
+nav button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--primary-color) 55%, transparent);
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+}
+.entry {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.entry > *,
+.source {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  line-height: 1.65;
+}
+p {
+  margin: 0;
+}
+.description {
+  white-space: pre-wrap;
+}
+.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.setting {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+.setting > strong {
+  line-height: 32px;
+}
+.choice {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+small {
+  font-size: 13px;
+  color: var(--text-color-secondary);
+}
+.entry small {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin: 0 0 8px 0;
 }
-
-.empty-state {
-  padding: 40px 20px;
-  text-align: center;
-  color: var(--el-text-color-secondary);
+small svg,
+.warning svg {
+  color: var(--el-color-warning);
+  vertical-align: -2px;
+  margin-right: 4px;
+  flex-shrink: 0;
+}
+.warning {
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-color);
+  line-height: 1.6;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--el-color-warning) 10%, transparent);
+  overflow-wrap: anywhere;
+}
+.book {
+  padding-left: 22px;
+  font-size: 13px;
+}
+.book small:not(:empty) {
+  margin-left: 8px;
+}
+details {
+  border-top: 1px solid var(--border-color);
+  padding-top: 8px;
+}
+summary {
+  cursor: pointer;
+  color: var(--text-color-secondary);
+}
+.footer {
+  width: 100%;
+  min-width: 0;
+}
+.footer .warning > div {
+  min-width: 0;
+}
+.warning-names {
+  display: inline-block;
+  max-width: calc(100% - 148px);
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.footer .warning {
+  margin-bottom: 14px;
+  max-height: 18vh;
+  overflow: auto;
+}
+.actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.actions small {
+  margin-right: auto;
+}
+.actions .el-button {
+  margin: 0;
+}
+@media (max-height: 760px) {
+  .workspace :deep(.preview-scroll:not(.resource-tab)) {
+    overflow: visible;
+    flex-shrink: 0;
+  }
+}
+@container (max-width: 760px) {
+  .batch {
+    grid-template-columns: 176px minmax(0, 1fr);
+    gap: 14px;
+  }
+  nav {
+    padding-right: 8px;
+  }
+  nav button {
+    padding: 8px 6px;
+    gap: 6px;
+  }
+  .batch-tools .el-checkbox {
+    min-width: 178px;
+  }
+}
+@container (max-width: 620px) {
+  .batch {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  nav {
+    display: flex;
+    border: none;
+    padding: 0;
+  }
+  nav button {
+    width: auto;
+    max-width: 190px;
+    flex: none;
+    padding: 6px;
+  }
+  .batch-tools {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .batch-tools .el-checkbox {
+    min-width: auto;
+  }
+  .batch-tools .llm-model-selector {
+    min-width: 130px;
+  }
+}
+@container (max-width: 440px) {
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 </style>

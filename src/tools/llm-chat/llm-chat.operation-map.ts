@@ -63,7 +63,7 @@ const workspace = group(
       "在当前聊天窗口打开「编辑智能体」。",
       {
         condition: "顶栏已显示当前智能体。",
-        persistence: "点击编辑器底部的「保存修改」应用草稿。",
+        persistence: "点击编辑器底部的「关闭」保存修改。",
         sources: [
           `${components}/ChatAreaHeader.vue`,
           `${components}/ChatAgentActionDialogs.vue`,
@@ -77,7 +77,7 @@ const workspace = group(
       "左侧栏已收起时，用对话区左边缘的箭头展开。切到「智能体」，悬停目标卡片，再点右侧三点菜单里的「编辑」。",
       "打开这张卡片对应的「编辑智能体」，可直接编辑列表中的其他智能体。",
       {
-        persistence: "点击编辑器底部的「保存修改」应用草稿。",
+        persistence: "点击编辑器底部的「关闭」保存修改。",
         sources: [
           `${components}/sidebar/AgentsSidebar.vue`,
           "src/tools/agent-manager/components/management/AgentActionMenuItems.vue",
@@ -154,7 +154,7 @@ const parameters = group(
       "编辑智能体",
       "点击面板顶部智能体名称和描述右侧的编辑图标，悬停提示为「编辑智能体」。",
       "打开完整编辑器，可修改角色、提示词、技能、知识和工具权限等配置。",
-      { persistence: "点击编辑器底部的「保存修改」应用草稿。" }
+      { persistence: "点击编辑器底部的「关闭」保存修改。" }
     ),
     action(
       "parameters.refresh-agent",
@@ -195,10 +195,10 @@ const parameters = group(
     action(
       "parameters.generation",
       "调整当前智能体的生成参数",
-      "向下滚动，按需展开「基础参数」「高级参数」「上下文管理」或「上下文压缩」等区域。",
-      "调整最大输出、采样设置、上下文上限和压缩等参数。可见选项随模型能力变化。",
+      "展开「生成参数」或「上下文管理」。点「全部参数」进入「模型与生成」，点「压缩与处理」进入「上下文处理」。",
+      "侧栏可调整输出上限、温度、思考和上下文上限等。随机种子、停止序列和压缩策略在智能体编辑器中配置。可见选项随模型能力变化。",
       {
-        persistence: "改动自动保存到当前智能体。",
+        persistence: "侧栏改动自动保存，弹窗内的改动点「关闭」保存。",
         sources: [
           `${components}/sidebar/ParametersSidebar.vue`,
           "src/tools/agent-manager/components/parameters/ModelParametersEditor.vue",
@@ -370,7 +370,7 @@ const controls = group(
       {
         condition: "当前模型支持思考控制，且工具栏显示该状态。",
         persistence:
-          "普通模型保存到当前智能体。临时模型的思考设置跟随该临时选择。自定义参数生效时，按控件提示去参数面板或渠道模型设置调整。",
+          "普通模型保存到当前智能体。临时模型的思考设置跟随该临时选择。自定义参数生效时，去「模型与生成」或渠道模型设置调整。",
       }
     ),
     action(

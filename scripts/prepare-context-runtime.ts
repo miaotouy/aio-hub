@@ -37,7 +37,13 @@ export async function prepareNativeContextRuntime(
       ...(host === "tauri" ? ["--no-default-features"] : []),
       ...(cross ? ["--target", target] : []),
     ],
-    { cwd: root, stdout: "inherit", stderr: "inherit", windowsHide: true }
+    {
+      cwd: root,
+      env: process.env,
+      stdout: "inherit",
+      stderr: "inherit",
+      windowsHide: true,
+    }
   );
   if ((await child.exited) !== 0) throw new Error("图片运行库构建失败");
   const filename = target.includes("windows")

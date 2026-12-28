@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 440" preserveAspectRatio="none">
+  <path fill="#7a92b2" d="M0 80 82 160 140 109 232 190 310 153 357 184 492 56 530 89 555 76 685 202 862 65 918 122 1000 38V440H0Z"/>
+  <path fill="#e9f5ff" d="M0 80 82 160 140 109 232 190 143 139 113 172 130 134 80 180 37 131 48 158 0 120ZM357 184 492 56 530 89 555 76 685 202 558 104 578 146 515 97 492 111 487 82 463 132 464 105ZM685 202 862 65 918 122 1000 38V100L976 89 948 128 961 91 906 148 860 85 869 121 834 106Z"/>
+  <path fill="#557499" d="M0 135 137 231 280 177 406 245 544 204 683 257 839 180 885 198 1000 130V440H0Z"/>
+  <path fill="#334f70" d="M0 224Q150 240 368 330T1000 219V440H0Z"/>
+  <defs>
+    <path id="pine" fill="#233e59" d="M0 0 -10 31 -5 28 -15 48 -9 45 -21 68 -4 64 -4 84H4V64L21 68 9 45 15 48 5 28 10 31Z"/>
+  </defs>
+  <use href="#pine" transform="translate(10 135) scale(2)"/>
+  <use href="#pine" transform="translate(55 187) scale(1.4)"/>
+  <use href="#pine" transform="translate(94 211)"/>
+  <use href="#pine" transform="translate(910 226)"/>
+  <use href="#pine" transform="translate(946 179) scale(1.5)"/>
+  <use href="#pine" transform="translate(986 140) scale(2)"/>
+  <path fill="#d7ebf6" d="M0 265Q283 352 531 343T1000 254V440H0Z"/>
+</svg>

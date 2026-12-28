@@ -6,8 +6,8 @@ import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
 import type { Asset } from "@/types/asset-management";
 
-export type MessageEditHandler = (
-  content: ChatMessageNode["content"],
+export type MessageEditHandler<T = ChatMessageNode["content"]> = (
+  content: T,
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
   nativeArgumentEdits?: NativeArgumentEdit[],

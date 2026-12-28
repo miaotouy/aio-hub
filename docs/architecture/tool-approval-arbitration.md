@@ -12,11 +12,15 @@ VCP 动态工厂及外部执行链已接后台持久任务，按后台审批命�
 
 ## 配置入口
 
-审批模式在「智能体编辑器 → 能力与执行 → 执行与权限」中配置，智能体管理和 Chat 内的编辑入口共用该工作区。「审批模型设置」打开全局配置弹窗，模型配置组件归属 `tool-calling` 模块。
+审批模式可在聊天工具面板标题栏或「智能体编辑器 → 能力与执行 → 审批与限制」中配置。聊天面板的「审批与限制」跳到同一工作区。「审批模型（全局）」打开全局配置弹窗，模型配置组件归属 `tool-calling` 模块。
 
-全局弹窗通过「保存审批模型配置」保存模型配置。角色的审批策略随「保存修改」或「立即创建」保存。
+全局弹窗通过「保存审批模型配置」保存模型配置。快捷面板直接保存。编辑器内的角色策略随关闭编辑器、切换角色或「立即创建」保存。
 
-- **全部通过**：当前智能体保存 `toolCallConfig.approveAll: true` 后，后续接受的工具请求直接执行。普通审批、领域权限请求和进程逐次确认均直接放行，进程执行使用完整权限并跳过已保存的进程拒绝规则。后台跳过审批模型及人工等待，领域批准以 `rule` 来源保存。工具和方法的启用范围仍由智能体绑定决定；关闭后继续使用原有审批配置。配置在接受任务时固定，已等待审批的旧任务沿用原快照。
+角色沿用已有字段。保存后新受理的任务使用新模式，正在审核或等待确认的任务沿用受理时的快照。旧角色读取时直接按下列顺序解释，无需改写配置文件。
+
+- **不审批**（`approveAll: true`）跳过普通、领域、进程逐次确认和 AI 审核，领域批准记为 `rule`。工具授权、文件禁止策略和进程拒绝规则仍生效。
+- **手动**（`mode: "manual"`）逐次交给用户确认。已保存的 AI 审批、闪电、进程白名单及完全访问设置保留，切到规则自动后恢复生效。
+- **规则自动**（`mode: "auto"`）使用通用放行规则及各领域权限。进程逐次确认必须交给用户，规则询问和未命中项可按角色配置送审。AI 关闭、审核不可用或需人工判断时转人工。
 
 - **全局模型配置**：审批引擎、渠道与模型、审核超时、审核并发上限和补充审批规则由所有启用自动审批的智能体共用，点击「保存审批模型配置」后立即生效。
 - **智能体审批策略**：启用状态、仲裁策略、JEV 阈值和外部来源策略随当前智能体保存。
@@ -103,7 +107,8 @@ VCP 动态工厂及外部执行链已接后台持久任务，按后台审批命�
 - `src/tools/tool-calling/components/ApprovalModelSettings.vue`：版本化全局审批模型编辑 UI。
 - `src/backend/tools/approval-settings.ts`、`src/shared/runtime/approval-settings.ts`：共享保存态仓储、校验及命令。
 - `src/services/decision-arbiter/channelConfig.ts`：已保存设置观察与独立编辑投影。
-- `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：智能体管理与 Chat 共用的工具审批设置入口。
+- `src/tools/agent-manager/components/agent-editor/sections/ExecutionSection.vue`：智能体管理与 Chat 共用的审批与限制工作区。
+- `src/tools/agent-manager/components/agent-editor/sections/ToolCallingSection.vue`：工具与方法的放行规则及专属权限入口。
 - `src/services/decision-arbiter/index.ts`：公共仲裁流程与引擎分流。
 - `src/services/decision-arbiter/llmApproval.ts`：普通 LLM 请求、解析与裁决。
 - `src/backend/tools/approval-policy.ts`：后台审批配置、渠道模型作用域及仲裁调用。

@@ -47,6 +47,7 @@ export function useChatEntryPreparation() {
       // 页面初始化只恢复已有配置，显式操作才弹出模型选择。
       if (!options.promptForModel) return false;
       selection = await open({
+        dialogClass: "chat-model-dialog",
         current: null,
         initialCapabilities: chatCapabilities,
       });

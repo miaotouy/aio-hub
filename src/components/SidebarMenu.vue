@@ -349,6 +349,10 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
   opacity: 0.7;
 }
 
+.draggable-menu-item :deep(.el-dropdown) {
+  color: inherit;
+  min-width: 0;
+}
 .menu-item-trigger {
   display: flex;
   align-items: center;
@@ -447,7 +451,10 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
 }
 
 .sidebar-menu-component .el-menu-item.is-active {
-  background-color: rgba(var(--primary-color-rgb), 0.08) !important;
+  background-color: var(
+    --shell-selected,
+    rgba(var(--primary-color-rgb), 0.08)
+  ) !important;
   color: var(--primary-color) !important;
   font-weight: 500;
 }
@@ -485,7 +492,7 @@ useResizeObserver([tabsScrollRef, tabsListRef], updateScrollMasks);
 .sidebar-menu-component .el-menu-item.is-active::before {
   transform: translateY(-50%) scaleY(1);
   opacity: 1;
-  box-shadow: 0 0 8px rgba(var(--primary-color-rgb), 0.4);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--primary-color) 40%, transparent);
 }
 
 /* 修复收起时菜单图标不居中的问题 */

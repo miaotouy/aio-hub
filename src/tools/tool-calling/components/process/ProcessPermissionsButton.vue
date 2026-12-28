@@ -183,9 +183,12 @@ async function save() {
                 <el-option label="按规则审批" value="rules" />
                 <el-option label="完全访问" value="full" />
               </el-select>
+              <div class="muted">
+                拒绝规则始终生效。其余设置在角色选择「规则自动」时生效。
+              </div>
               <div class="muted">{{ modeDescription }}</div>
             </el-form-item>
-            <template v-if="mode === 'rules' || mode === 'full'">
+            <template v-if="mode !== 'legacy'">
               <div class="rule-heading">
                 <strong>命令规则</strong>
                 <el-button

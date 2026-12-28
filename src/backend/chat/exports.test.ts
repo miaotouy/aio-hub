@@ -21,6 +21,7 @@ import {
 import { parseImportFile } from "../../shared/chat/session-backup";
 import { filterSessionExportRoles } from "../../shared/chat/export-roles";
 import { renderSessionMarkdownTree } from "../../shared/chat/session-reading";
+import { createDefaultUserProfileConfig } from "../../shared/user-profiles/types";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { SessionDocument } from "../../shared/runtime/sessions";
 let home: string,
@@ -457,6 +458,48 @@ it("previews dialogue alone without loading presets, attachment text or pipeline
   expect(session.content).toBe("真实用户正文\n\n真实助手正文");
   expect(branch.content).toBe(session.content);
 });
+it("keeps nonadjacent picks in source order through both preview RPCs and reconnects the saved tree", async () => {
+  const doc = document();
+  doc.nodes.assistant.childrenIds = ["last"];
+  doc.nodes.last = {
+    ...doc.nodes.assistant,
+    id: "last",
+    parentId: "assistant",
+    childrenIds: [],
+    content: textMessageParts("最后一条回复"),
+  };
+  doc.activeLeafId = "last";
+  await saveDocument(doc);
+  const picks = { nodeIds: ["last", "user"], includeAttachments: false };
+  for (const format of ["markdown", "text", "json", "raw"] as const) {
+    const session = await preview({
+      ...(await options(format)),
+      options: picks,
+    });
+    const branch = await branchPreview({
+      ...(await branchOptions(format)),
+      nodeId: "last",
+      options: picks,
+    });
+    for (const { content } of [session, branch]) {
+      expect(content).toContain("真实用户正文");
+      expect(content).toContain("最后一条回复");
+      expect(content).not.toContain("真实助手正文");
+      if (format === "raw") {
+        const { nodes } = JSON.parse(content).detail;
+        expect(nodes.last.parentId).toBe("user");
+        expect(nodes.user.childrenIds).toEqual(["last"]);
+      } else if (format !== "json") {
+        expect(content.indexOf("真实用户正文")).toBeLessThan(
+          content.indexOf("最后一条回复")
+        );
+      }
+    }
+  }
+  const full = await preview({ ...(await options("backup")), options: picks });
+  expect(full.content).toContain("真实助手正文");
+});
+
 it("accepts reasoning selection over RPC for session and branch formats and preserves complete backups", async () => {
   const doc = document();
   doc.nodes.assistant.content.unshift({
@@ -805,4 +848,39 @@ it("exports identical self links by speaker and pinned entry, even when author l
   const receipt = await branchSubmit(args);
   expect((await client().waitForTask(receipt.id)).status).toBe("completed");
   expect(await fs.readFile(args.destination, "utf8")).toBe(branch.content);
+});
+
+it("resolves relative User images from the saved profile in branch and session reading exports", async () => {
+  const id = "test-user-library";
+  const filename = "常服.png";
+  await runtime.backend!.userProfiles.save({
+    profile: {
+      ...createDefaultUserProfileConfig(),
+      id,
+      name: "User",
+      createdAt: "2026-11-11T00:00:00Z",
+    },
+    expectedRevision: null,
+    operationId: "create-user-library",
+  });
+  const directory = path.join(root, "llm-chat", "materials", `profile-${id}`);
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(path.join(directory, filename), "image fixture");
+  const reference = `aio-asset:/default/${filename}`;
+  const doc = document();
+  doc.nodes.user.metadata = { agentId: "agent-a", userProfileId: id };
+  doc.nodes.user.content = textMessageParts(
+    `![常服](${reference}) <img src="${reference}">`
+  );
+  await saveDocument(doc);
+
+  const branch = await branchPreview(await branchOptions());
+  const session = await preview(await options());
+  for (const result of [branch, session]) {
+    const locators = result.content.match(
+      /agent-asset-entry:\/\/profile%3Atest-user-library\/[\w-]+/g
+    );
+    expect(locators).toHaveLength(2);
+    expect(locators![0]).toBe(locators![1]);
+  }
 });

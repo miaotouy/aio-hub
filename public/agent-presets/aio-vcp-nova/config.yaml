@@ -45,7 +45,6 @@ toolCallConfig:
   approveAll: false
   requireConfirmation: true
   autoInjectIfMacroMissing: false
-  parallelExecution: true
   maxIterations: 10
   timeout: 30000
   convertToolRoleToUser: true

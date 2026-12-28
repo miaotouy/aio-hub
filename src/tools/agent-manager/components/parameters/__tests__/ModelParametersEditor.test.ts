@@ -16,6 +16,8 @@ vi.mock("@/composables/useLlmProfiles", () => ({
       temperature: true,
       maxTokens: true,
       maxCompletionTokens: true,
+      seed: true,
+      stop: true,
       topP: true,
       thinkingConfig: provider === "gemini",
       safetySettings: provider === "gemini",
@@ -142,18 +144,8 @@ beforeEach(() => {
       ],
     },
   ];
-  for (const key of [
-    "basicParamsExpanded",
-    "advancedParamsExpanded",
-    "contextManagementExpanded",
-    "contextCompressionExpanded",
-    "cacheOptimizationExpanded",
-    "postProcessingExpanded",
-    "safetySettingsExpanded",
-    "specialFeaturesExpanded",
-    "customParamsExpanded",
-  ])
-    mocks.sidebarState[key] = ref(false);
+  mocks.sidebarState.basicParamsExpanded = ref(false);
+  mocks.sidebarState.contextManagementExpanded = ref(false);
 });
 
 describe("shared agent parameter editing", () => {
@@ -319,6 +311,50 @@ describe("shared agent parameter editing", () => {
     expect(draft.parameters.thinkingBudget).toBe(7168);
   });
 
+  it("distinguishes an explicit off from model defaults in a single sidebar edit", async () => {
+    const sidebar = mount(ModelParametersEditor, {
+      props: {
+        modelValue: { enabledParameters: ["seed"], seed: 17 },
+        capabilities: { thinking: true, thinkingConfigType: "switch" },
+      },
+      global: { stubs: { ...stubs, ParameterItem: false } },
+    });
+    wrappers.push(sidebar);
+    const mode = sidebar.getComponent<ComponentPublicInstance>(
+      '[data-setting-id="parameters.thinkingEnabled"] [aria-label]'
+    );
+    mode.vm.$emit("update:modelValue", false);
+    await flushPromises();
+    expect(sidebar.emitted("update:modelValue")).toHaveLength(1);
+    expect(sidebar.emitted("update:modelValue")?.[0][0]).toMatchObject({
+      thinkingEnabled: false,
+      enabledParameters: ["seed", "thinkingEnabled"],
+    });
+    mode.vm.$emit("update:modelValue", "default");
+    expect(sidebar.emitted("update:modelValue")?.[1][0]).toMatchObject({
+      enabledParameters: ["seed"],
+    });
+  });
+
+  it("opens each full settings page without changing the sidebar fold choice", async () => {
+    const sidebar = mount(ModelParametersEditor, {
+      props: { modelValue: {} },
+      global: { stubs },
+    });
+    wrappers.push(sidebar);
+    const [generation, context] = sidebar.findAll(".section-action");
+    await generation.trigger("click");
+    await context.trigger("click");
+    expect(sidebar.emitted("open-settings")).toEqual([
+      [{ sectionId: "model.generation" }],
+      [{ sectionId: "model.context" }],
+    ]);
+    expect(mocks.sidebarState.basicParamsExpanded.value).toBe(false);
+    expect(mocks.sidebarState.contextManagementExpanded.value).toBe(false);
+    await sidebar.get(".config-section-header").trigger("click");
+    expect(mocks.sidebarState.basicParamsExpanded.value).toBe(true);
+  });
+
   it("keeps settings expansion independent and reveals a collapsed parameter group", async () => {
     const wrapper = section(form({ temperature: 0.4, maxTokens: 8192 }));
     const editor = wrapper.getComponent(ModelParametersEditor);
@@ -335,11 +371,14 @@ describe("shared agent parameter editing", () => {
     expect(mocks.sidebarState.basicParamsExpanded.value).toBe(false);
   });
 
-  it("uses the same capability controls for the settings and sidebar on a compatible Gemini model", async () => {
+  it("keeps advanced sampling in settings and preserves it when editing the sidebar thinking budget", async () => {
     const draft = form({
       temperature: 0.4,
       maxTokens: 8192,
       thinkingEnabled: true,
+      seed: 17,
+      stop: ["END"],
+      maxCompletionTokens: 16384,
     });
     draft.modelId = "gemini-model";
     const settings = section(draft);
@@ -358,7 +397,31 @@ describe("shared agent parameter editing", () => {
       wrapper
         .findAllComponents(ParameterItem)
         .map((item) => item.props("config").key);
-    expect(controls(sidebar)).toEqual(controls(settings));
+    expect(controls(settings)).toEqual(
+      expect.arrayContaining([
+        "seed",
+        "stop",
+        "includeThoughts",
+        "thinkingBudget",
+      ])
+    );
+    expect(new Set(controls(sidebar))).toEqual(
+      new Set([
+        "maxCompletionTokens",
+        "temperature",
+        "topP",
+        "thinkingEnabled",
+        "thinkingBudget",
+      ])
+    );
+    await sidebar.get("[data-parameter=thinkingBudget]").setValue("16384");
+    expect(sidebar.emitted("update:modelValue")?.at(-1)?.[0]).toMatchObject({
+      seed: 17,
+      stop: ["END"],
+      enabledParameters: expect.arrayContaining(["seed", "stop"]),
+      maxCompletionTokens: 20480,
+      maxTokens: 8192,
+    });
     expect(
       settings.find('[data-setting-id="parameters.safetySettings"]').exists()
     ).toBe(true);
@@ -444,43 +507,17 @@ it("hides unsupported sampling while retaining the saved value for a later model
 
 // Protect the shared Agent/session parameter contract, including independent time-window selection.
 describe("cache optimization settings", () => {
-  it("retains the sidebar fold choice when reopened and keeps settings expansion independent", async () => {
-    const openSidebar = () => {
-      const wrapper = mount(ModelParametersEditor, {
-        props: { modelValue: {}, groups: ["contextCacheOptimization"] },
-        global: { stubs },
-      });
-      wrappers.push(wrapper);
-      return wrapper;
-    };
-    const cacheSection = (wrapper: ReturnType<typeof mount>) =>
-      wrapper
-        .findAllComponents(ConfigSection)
-        .find(
-          (item) =>
-            item.attributes("data-setting-id") ===
-            "parameters.contextCacheOptimization"
-        )!;
-
-    let sidebar = openSidebar();
-    expect(cacheSection(sidebar).props("expanded")).toBe(false);
-    await cacheSection(sidebar).get(".config-section-header").trigger("click");
-    sidebar.unmount();
-    sidebar = openSidebar();
-    expect(cacheSection(sidebar).props("expanded")).toBe(true);
-    await cacheSection(sidebar).get(".config-section-header").trigger("click");
-    sidebar.unmount();
-    sidebar = openSidebar();
-    expect(cacheSection(sidebar).props("expanded")).toBe(false);
-
+  it("reveals the cache configuration from settings search", async () => {
     const settings = section(form({}), "model.context");
-    expect(cacheSection(settings).props("expanded")).toBe(true);
-    await cacheSection(settings).get(".config-section-header").trigger("click");
+    const cache = settings.get(
+      '[data-setting-id="parameters.contextCacheOptimization"] .config-section-header'
+    );
+    await cache.trigger("click");
+    expect(cache.attributes("aria-expanded")).toBe("false");
     await settings
       .getComponent(ModelParametersEditor)
       .vm.revealSetting("parameters.contextCacheOptimization");
-    expect(cacheSection(settings).props("expanded")).toBe(true);
-    expect(cacheSection(sidebar).props("expanded")).toBe(false);
+    expect(cache.attributes("aria-expanded")).toBe("true");
   });
 
   it("persists independent time windows and the opt-in flag across parameter pages", async () => {

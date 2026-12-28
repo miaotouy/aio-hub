@@ -100,7 +100,8 @@ const toggle = () =>
     >
       <button
         type="button"
-        class="thinking-control switch"
+        class="thinking-control switch chat-input-thinking"
+        data-status-id="thinking-control"
         :class="{
           temporary,
           active,
@@ -129,7 +130,8 @@ const toggle = () =>
       <template #reference>
         <button
           type="button"
-          class="thinking-control"
+          class="thinking-control chat-input-thinking"
+          data-status-id="thinking-control"
           :class="{ temporary, active, default: isDefault }"
           :title="description"
           :aria-label="`思考强度：${isDefault ? '默认' : valueLabel}`"

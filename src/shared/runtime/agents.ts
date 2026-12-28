@@ -21,6 +21,7 @@ export interface AgentWriteReceipt {
   shortId?: string;
   revision: number;
   deleted: boolean;
+  trash?: ReturnType<typeof import("../agents/library").batchReceipt>;
 }
 export interface AgentRepositoryIssue {
   id: string;

@@ -27,6 +27,7 @@ const presetParamKeys = [
   "fps",
   "pixelFormat",
   "audioEncoder",
+  "copyCover",
   "audioBitrate",
   "sampleRate",
   "audioChannels",
@@ -50,6 +51,7 @@ export function applyPresetParams(
   // 视频预设应作为完整快照：先移除会改变编码、画质或尺寸的旧值，
   // 再应用预设实际定义的参数，避免 CRF、码率、缩放等状态残留。
   if (presetParams.mode === "video" || presetParams.mode === "convert") {
+    params.container = undefined;
     params.videoEncoder = undefined;
     params.preset = undefined;
     params.crf = undefined;
@@ -61,6 +63,13 @@ export function applyPresetParams(
     params.maxSizeMb = undefined;
   }
 
+  if (presetParams.mode === "extract_audio") {
+    params.container = undefined;
+    params.copyCover = true;
+    params.audioBitrate = undefined;
+    params.sampleRate = undefined;
+    params.audioChannels = undefined;
+  }
   for (const key of presetParamKeys) {
     if (Object.prototype.hasOwnProperty.call(presetParams, key)) {
       Object.assign(params, { [key]: presetParams[key] });

@@ -23,9 +23,9 @@
           >正在生成预览…</span
         >
         <span v-else-if="!error && !content" class="preview-stats" role="status"
-          >没有可导出的正文，请调整筛选条件</span
+          >请先选择要导出的消息</span
         >
-        <span v-else class="preview-stats">{{ previewStats }}</span>
+        <span v-else-if="!error" class="preview-stats">{{ previewStats }}</span>
       </div>
       <div class="header-actions">
         <el-button-group>
@@ -63,7 +63,12 @@
       <span>{{ error }}</span>
       <el-button size="small" @click="emit('retry')">重试</el-button>
     </div>
-    <div class="preview-content" :aria-busy="loading">
+    <div
+      v-if="content || loading"
+      v-show="content"
+      class="preview-content"
+      :aria-busy="loading"
+    >
       <RichTextRenderer
         v-if="format === 'markdown' && viewMode === 'preview'"
         :content="previewMarkdown"
@@ -82,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, shallowRef, watch } from "vue";
 import { ElButton, ElButtonGroup, ElTooltip } from "element-plus";
 import { Copy, Book, Code } from "lucide-vue-next";
 import { useClipboard } from "@vueuse/core";
@@ -90,11 +95,17 @@ import { customMessage } from "@/utils/customMessage";
 import RichCodeEditor from "@/components/common/RichCodeEditor.vue";
 import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { useLibraryCatalogCache } from "@/tools/agent-manager/composables/useAgentAssetContext";
+import { isImageLibrary } from "@/shared/agents/library";
+import type { ChatAgent } from "@/shared/agents/types";
 import {
   buildAgentAssetUrlSync,
   processMessageAssetsSync,
 } from "../../utils/agentAssetUtils";
-import { resolveExportedAssets } from "@/shared/agents/asset-bindings";
+import {
+  exportedAssetOwnerIds,
+  resolveExportedAssets,
+} from "@/shared/agents/asset-bindings";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 
@@ -107,11 +118,34 @@ interface Props {
 
 const props = defineProps<Props>();
 const agents = useAgentStore();
+const catalogs = useLibraryCatalogCache();
+const imageLibraries = shallowRef(new Map<string, ChatAgent>());
+const exportedImageLibraries = computed(() =>
+  props.format === "markdown"
+    ? [...exportedAssetOwnerIds(props.content)].filter(isImageLibrary)
+    : []
+);
+watch(
+  [exportedImageLibraries, catalogs.revision],
+  async ([ids], _, onCleanup) => {
+    let active = true;
+    onCleanup(() => { active = false; });
+    const libraries = await Promise.all(ids.map((id) => catalogs.catalog(id)));
+    if (active) {
+      imageLibraries.value = new Map(
+        libraries.flatMap((library) => library ? [[library.id, library] as const] : [])
+      );
+    }
+  },
+  { immediate: true }
+);
 // Only the renderer receives local URLs. Source view, clipboard and saved bytes stay identical.
 const previewMarkdown = computed(() =>
   processMessageAssetsSync(
     resolveExportedAssets(props.content, (id, entryId) => {
-      const agent = agents.getAgentById(id);
+      const agent = isImageLibrary(id)
+        ? imageLibraries.value.get(id)
+        : agents.getAgentById(id);
       const asset = agent?.assets?.find((item) => item.entryId === entryId);
       return agent && asset ? buildAgentAssetUrlSync(asset, agent) : null;
     })
@@ -147,8 +181,10 @@ const previewStats = computed(() => {
         ? "备份 JSON"
         : props.format === "text"
           ? "TXT"
-          : props.format.toUpperCase();
-  return `${lines} 行 · ${chars} 字符 · ${formatLabel} 格式`;
+          : props.format === "json"
+            ? "JSON"
+            : "Markdown";
+  return `${lines} 行 · ${chars} 字符 · ${formatLabel}`;
 });
 
 const handleCopy = () => {

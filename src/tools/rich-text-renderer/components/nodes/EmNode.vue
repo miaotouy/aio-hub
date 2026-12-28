@@ -28,6 +28,7 @@ defineProps<{
 
 <style scoped>
 .markdown-em {
+  font-weight: var(--md-em-font-weight, inherit);
   font-style: var(--md-em-font-style, italic);
   color: var(--md-em-color, inherit);
   background-color: var(--md-em-bg-color, transparent);

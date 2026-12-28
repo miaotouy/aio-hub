@@ -4,6 +4,7 @@ import type {
 } from "@aiohub/agent-preset-core";
 import type { MessageRole, MessageStatus, MessageType } from "./common";
 import type { ManagedAssetRef } from "../../asset-manager/types";
+import type { ChatMessageNode as SharedChatMessageNode } from "@shared/shared/chat/types/message";
 
 export type TokenCountSource = "api" | "local" | "fallback";
 export type ContextRiskLevel = "normal" | "warning" | "critical";
@@ -39,6 +40,10 @@ export interface ChatMessageMetadata {
   modelId?: string;
   /** 生成该消息时绑定的智能体 ID */
   agentId?: string;
+  isGreeting?: boolean;
+  origin?: NonNullable<SharedChatMessageNode["metadata"]>["origin"];
+  userProfileId?: string;
+  assetBindings?: import("@shared/shared/agents/asset-bindings").AgentAssetBindings;
   /** 使用的模型名称 */
   modelName?: string;
   /** 使用的模型显示名称 */

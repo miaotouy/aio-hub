@@ -140,7 +140,7 @@ function runFileAction(action: "download" | "open-directory") {
           v-if="allowCollect"
           :icon="BookmarkPlus"
           @click="collect"
-          >收进角色库</el-dropdown-item
+          >收进素材库</el-dropdown-item
         >
         <el-dropdown-item
           divided

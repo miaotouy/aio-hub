@@ -95,11 +95,6 @@ export const agentEditSections: AgentEditSection[] = [
         label: "引用其他角色的素材",
         keywords: "授权 分组 素材库 跨角色 短 ID",
       },
-      {
-        id: "assetCollection",
-        label: "自主收藏",
-        keywords: "收藏 分组 授权 数量 容量",
-      },
     ],
   },
   {
@@ -205,42 +200,87 @@ export const agentEditSections: AgentEditSection[] = [
     items: [
       {
         id: "toolCalling",
-        label: "工具调用 (Agent)",
+        label: "AIO 工具调用",
         keywords: "tool calling agent 工具 调用 方法 展示方式 覆盖",
       },
     ],
   },
   {
+    id: "abilities.delivery",
+    label: "投递与编排",
+    items: [
+      {
+        id: "toolDeliveryMode",
+        label: "工具投递",
+        keywords: "tool delivery format mode VCP 文本 模型原生 按需 常驻",
+      },
+      {
+        id: "execution.semanticSearch",
+        label: "合并搜索",
+        keywords: "semantic search 网页 资料库 合并搜索",
+      },
+      {
+        id: "execution.nativeOrchestration",
+        label: "JS 工具编排",
+        keywords:
+          "JS编排 JS 编排 JavaScript QuickJS 编排 orchestrate nativeOrchestration",
+      },
+      {
+        id: "delivery.convertRole",
+        label: "角色转换",
+        keywords: "VCP 文本 convertToolRoleToUser 工具结果 用户",
+      },
+      {
+        id: "delivery.injectToolPrompt",
+        label: "保底注入",
+        keywords: "VCP 文本 autoInjectIfMacroMissing 工具宏 提示词 tool_prompt",
+      },
+    ],
+  },
+  {
     id: "abilities.execution",
-    label: "执行与权限",
+    label: "审批与限制",
     items: [
       {
         id: "execution.mode",
-        label: "自动批准",
-        keywords: "auto approve 自动批准",
-      },
-      {
-        id: "execution.parallel",
-        label: "并行执行",
-        keywords: "parallel 并行",
+        label: "审批模式",
+        keywords:
+          "approval mode auto approve 自动批准 全部通过 手动 规则自动 不审批",
       },
       {
         id: "execution.iterations",
         label: "最大迭代",
         keywords: "iterations 迭代 轮次",
       },
-      { id: "execution.timeout", label: "执行超时", keywords: "timeout 超时" },
-      { id: "execution.rate", label: "频率限制", keywords: "rate 频率 限速" },
+      {
+        id: "execution.timeout",
+        label: "默认超时",
+        keywords: "timeout 执行超时 毫秒",
+      },
+      {
+        id: "execution.rate",
+        label: "请求最小间隔",
+        keywords: "rate 频率限制 限速",
+      },
       {
         id: "execution.rateEnabled",
-        label: "结束时限速",
-        keywords: "rate 限速",
+        label: "间隔起算点",
+        keywords: "rate 结束时限速 请求开始 流结束",
       },
-      { id: "approveAll", label: "全部通过", keywords: "approve all 全部通过" },
       {
         id: "decisionArbitration",
-        label: "AI 自动审批策略",
-        keywords: "approval 仲裁 审批 JEV 阈值 模式 外部来源",
+        label: "AI 自动审批",
+        keywords: "approval 仲裁 审批",
+      },
+      {
+        id: "execution.policy",
+        label: "审批策略与阈值",
+        keywords: "AI 自动审批策略 JEV 仲裁模式 风险 外部来源",
+      },
+      {
+        id: "execution.playground",
+        label: "审批策略试验（JEV）",
+        keywords: "playground 试验",
       },
     ],
   },
@@ -253,6 +293,21 @@ export const agentEditSections: AgentEditSection[] = [
         label: "技能绑定",
         keywords: "skill 技能 绑定 脚本",
       },
+      {
+        id: "skillAccess.read",
+        label: "技能读取审批",
+        keywords: "skill_get 读取说明 免审批",
+      },
+      {
+        id: "skillAccess.create",
+        label: "创建技能",
+        keywords: "skill_create 允许创建 共享技能",
+      },
+      {
+        id: "skillAccess.update",
+        label: "修改技能",
+        keywords: "skill_update 允许修改 共享技能",
+      },
     ],
   },
   {
@@ -261,8 +316,18 @@ export const agentEditSections: AgentEditSection[] = [
     items: [
       {
         id: "subAgent",
-        label: "子智能体调用",
-        keywords: "sub agent sub-agent 协作 后台调用",
+        label: "调用其他角色与允许被调用",
+        keywords: "sub agent sub-agent 协作 后台调用 子智能体调用",
+      },
+      {
+        id: "subAgent.hidden",
+        label: "在主聊天列表隐藏",
+        keywords: "onlySubVisible 可见性",
+      },
+      {
+        id: "subAgent.receive",
+        label: "接收任务设置",
+        keywords: "模型偏好 最大接收深度 调用深度",
       },
     ],
   },
@@ -272,7 +337,7 @@ export const agentEditSections: AgentEditSection[] = [
     items: [
       {
         id: "environmentEnhancement",
-        label: "环境增强 (Context)",
+        label: "环境增强",
         keywords: "context environment extension 环境 增强 上下文 插件",
       },
     ],
@@ -322,12 +387,14 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "toolDisplay.tool",
         label: "工具调用详情",
-        keywords: "tool call collapse 工具与记录展示 工具调用折叠 工具调用默认折叠 展开 跟随全局",
+        keywords:
+          "tool call collapse 工具与记录展示 工具调用折叠 工具调用默认折叠 展开 跟随全局",
       },
       {
         id: "toolDisplay.record",
         label: "独立记录卡片",
-        keywords: "record writing 工具与记录展示 日记 思绪 书写时展开 折叠 跟随全局",
+        keywords:
+          "record writing 工具与记录展示 日记 思绪 书写时展开 折叠 跟随全局",
       },
       {
         id: "toolDisplay.failure",
@@ -358,6 +425,17 @@ export const agentEditSections: AgentEditSection[] = [
         id: "richTextStyleOptions",
         label: "回复样式自定义",
         keywords: "style markdown css 样式 渲染",
+      },
+    ],
+  },
+  {
+    id: "interaction.appearance",
+    label: "聊天外观",
+    items: [
+      {
+        id: "chatAppearance",
+        label: "聊天外观",
+        keywords: "主题 预设 外观 立绘 背景 图层 CSS 装饰",
       },
     ],
   },

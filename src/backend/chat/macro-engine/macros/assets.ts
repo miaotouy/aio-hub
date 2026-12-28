@@ -31,6 +31,7 @@ import type {
 import type { MacroContext } from "../../../../shared/chat/macros/context";
 import {
   buildAgentAssetRef,
+  buildLibraryAssetRef,
   canReadAgentAsset,
   effectiveAssetGroup,
   encodeAssetSegment,
@@ -68,27 +69,19 @@ function listLibrary(
   filter: string | undefined,
   format: string | undefined
 ): string {
+  const unified =
+    viewer.toolCallConfig?.toolSettings?.["agent-assets"]?.allLibraries ===
+    true;
+  const address = unified ? buildLibraryAssetRef : buildAgentAssetRef;
+  const prefix = unified && namespace === "self" ? "" : namespace + "/";
   const expanded = format === "desc" || format === "full";
-  const collection = agent.assetCollection;
-  const queryGroup =
-    !filter &&
-    viewer.id !== agent.id &&
-    collection?.enabled &&
-    agent.assetGroups?.some((g) => g.id === collection.group)
-      ? collection.group
-      : undefined;
   const sections = new Map<string, AgentAsset[]>();
-  let canQueryCollection = false;
   for (const asset of agent.assets ?? []) {
     if (!asset.id || !asset.path || !canReadAgentAsset(viewer, agent, asset))
       continue;
     const group = effectiveAssetGroup(asset, agent);
-    if (group === queryGroup) {
-      canQueryCollection = true;
-      continue;
-    }
     if (filter && filter !== group) continue;
-    const header = `[${namespace}/${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
+    const header = `[${prefix}${encodeAssetSegment(group)} · ${typeLabels[asset.type]}]`;
     const section = sections.get(header) ?? [];
     section.push(asset);
     sections.set(header, section);
@@ -96,7 +89,7 @@ function listLibrary(
   const lines: string[] = [];
   const first = sections.values().next().value?.[0];
   if (first && format !== "full" && !context.assetList?.exampleShown) {
-    const link = `[${encodeAssetSegment(first.id)}](${buildAgentAssetRef(first, agent, namespace)})`;
+    const link = `[${encodeAssetSegment(first.id)}](${address(first, agent, namespace)})`;
     lines.push(`引用示例：${first.type === "image" ? "!" : ""}${link}`);
     if (context.assetList) context.assetList.exampleShown = true;
   }
@@ -106,7 +99,7 @@ function listLibrary(
           .map((asset) => {
             const name =
               format === "full"
-                ? buildAgentAssetRef(asset, agent, namespace)
+                ? address(asset, agent, namespace)
                 : encodeAssetSegment(asset.id);
             return `- ${name}${asset.description ? `：${asset.description}` : ""}`;
           })
@@ -114,8 +107,6 @@ function listLibrary(
       : compactNames(items);
     lines.push(`${header}\n${body}`);
   }
-  if (queryGroup && canQueryCollection)
-    lines.push(`可查询：${namespace}/${encodeAssetSegment(queryGroup)}`);
   if (!lines.length) return "";
   const identity = agent.shortId
     ? `${agent.displayName || agent.name} · ${agent.shortId}`
@@ -128,11 +119,15 @@ async function listAssets(
   [filter, format]: string[] = [],
   getAgent?: GetAssetAgent
 ): Promise<string> {
-  const viewer =
+  const source =
     context.agent &&
     (getAgent ? await getAgent(context.agent.id) : context.agent);
   const empty = "No assets available for this agent.";
-  if (!viewer) return empty;
+  if (!source) return empty;
+  const viewer =
+    source.toolCallConfig?.toolSettings?.["agent-assets"]?.allLibraries === true
+      ? { ...source, assetLibraries: source.assetListLibraries }
+      : source;
   const libraries = getAgent ? await loadAssetLibraries(viewer, getAgent) : [];
   context.signal?.throwIfAborted();
   const sections = [
@@ -179,7 +174,11 @@ export function registerAssetMacros(
               asset.group === group)
         );
         if (!image) return "";
-        const src = buildAgentAssetRef(image, agent);
+        const src =
+          agent.toolCallConfig?.toolSettings?.["agent-assets"]?.allLibraries ===
+          true
+            ? buildLibraryAssetRef(image, agent)
+            : buildAgentAssetRef(image, agent);
         const alt = (image.description || id)
           .replace(/&/g, "&amp;")
           .replace(/"/g, "&quot;")

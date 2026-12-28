@@ -84,18 +84,40 @@ it("keeps acknowledgement effects recoverable and never sends when the outbox ca
   ]);
   expect(f.pending()).toEqual([]);
 });
+it("keeps the original composer command recoverable if the retry loses its receipt", async () => {
+  const f = fixture();
+  const submitted = entry();
+  submitted.command.branchQueue = true;
+  f.ports.submit
+    .mockRejectedValueOnce(
+      Object.assign(new Error("changed"), { code: "SESSION_REVISION_CONFLICT" })
+    )
+    .mockRejectedValueOnce(new Error("transport lost"));
+  await expect(
+    f.queue.submit("session", "send", async () => submitted)
+  ).rejects.toThrow("transport lost");
+  expect(f.pending()).toEqual([submitted]);
+  await new GenerationSubmissionQueue(f.ports).recover();
+  expect(f.ports.submit.mock.calls.map(([command]) => command)).toEqual([
+    submitted.command,
+    submitted.command,
+    submitted.command,
+  ]);
+  expect(f.ports.accepted).toHaveBeenCalledOnce();
+  expect(f.pending()).toEqual([]);
+});
 it("discards a definite domain rejection so a corrected input can be submitted", async () => {
   const f = fixture();
   f.ports.submit.mockRejectedValueOnce(
-    Object.assign(new Error("stale"), { code: "SESSION_REVISION_CONFLICT" })
+    Object.assign(new Error("deleted"), { code: "SESSION_NODE_NOT_FOUND" })
   );
   await expect(
     f.queue.submit("session", "send", async () => entry())
-  ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
+  ).rejects.toMatchObject({ code: "SESSION_NODE_NOT_FOUND" });
   expect(f.pending()).toEqual([]);
   const corrected = entry();
   corrected.command.operationId = "corrected";
-  corrected.command.expectedSessionRevision = 5;
+  corrected.command.targetNodeId = "surviving-message";
   await f.queue.submit("session", "send", async () => corrected);
   expect(f.ports.submit.mock.calls[1][0]).toEqual(corrected.command);
 });

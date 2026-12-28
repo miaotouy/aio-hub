@@ -32,6 +32,7 @@ import { saveChatOutput } from "@/services/backend-chat-output-client";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
+import { showFileSaved } from "@/utils/fileSavedMessage";
 import { sanitizeFilename } from "@/utils/fileUtils";
 import { formatDateTime } from "@/utils/time";
 import {
@@ -159,7 +160,7 @@ export function useScreenshotGenerator() {
       }
 
       await saveChatOutput(target, bytes);
-      customMessage.success("图片已保存");
+      showFileSaved(target, "图片已保存");
       logger.info("截图已保存", { path: target, size: bytes.length });
       return true;
     } catch (err) {

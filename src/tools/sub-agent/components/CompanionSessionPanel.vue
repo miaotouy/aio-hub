@@ -2,9 +2,17 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { ExternalLink, PictureInPicture2, X } from "lucide-vue-next";
+import { ExternalLink, PictureInPicture2, Send } from "lucide-vue-next";
+import CompanionTaskHistory from "./CompanionTaskHistory.vue";
+import SubAgentApprovals from "./SubAgentApprovals.vue";
+import { useCompanionReply } from "../composables/useCompanionReply";
+import { confirmCancelTask } from "../composables/confirmCancelTask";
+import type { BackgroundTaskState } from "@/services/background-tasks/types";
+import { subAgentTasks } from "@/services/backend-sub-agents-client";
 import Avatar from "@/components/common/Avatar.vue";
-import RichTextRenderer from "@/tools/rich-text-renderer/RichTextRenderer.vue";
+import MessageContent from "@/tools/llm-chat/components/message/MessageContent.vue";
+import { textMessageParts } from "@/shared/chat/content";
+import { formatDateTime } from "@/utils/time";
 import MessageList from "@/tools/llm-chat/components/message/MessageList.vue";
 import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import { useChatWorkspace } from "@/tools/llm-chat/composables/ui/useChatWorkspace";
@@ -17,7 +25,8 @@ import type { ChatPanelDescriptor } from "@/tools/llm-chat/types/workspace";
 import {
   getOriginDisplayName,
   getTaskStatePresentation,
-  getTaskSummary,
+  getTaskPreview,
+  isActiveTaskState,
 } from "./backgroundTaskPresentation";
 const props = withDefaults(
   defineProps<{ panel: ChatPanelDescriptor; active?: boolean }>(),
@@ -56,12 +65,92 @@ const avatarSrc = computed(() =>
 const statePresentation = computed(() =>
   getTaskStatePresentation(taskSnapshot.value?.state ?? "created")
 );
-const stateSummary = computed(() =>
-  taskSnapshot.value ? getTaskSummary(taskSnapshot.value) : ""
-);
+const stateSummary = computed(() => {
+  const task = taskSnapshot.value;
+  if (!task) return "";
+  return isActiveTaskState(task.state)
+    ? getTaskPreview(task)
+    : formatDateTime(task.createdAt, "MM-dd HH:mm:ss");
+});
+// Keep the original reply's parent chain for file and workspace references.
+const delivery = computed(() => {
+  if (result.value.kind !== "available") return null;
+  const node = sessionDetail.value?.nodes[result.value.nodeId];
+  return node
+    ? { ...node, content: textMessageParts(result.value.text) }
+    : null;
+});
 const taskTitle = computed(
   () => taskRequest.value?.trim().split(/\r?\n/, 1)[0] || "子任务"
 );
+const { draft, submit, submission, receipt, guidanceSaved, syncError } =
+  useCompanionReply(childSessionId, taskSnapshot);
+const selectedActive = computed(
+  () => taskSnapshot.value && isActiveTaskState(taskSnapshot.value.state)
+);
+const waiting = ref<string>();
+const latest = ref<{
+  id: string;
+  createdAt: string;
+  state: BackgroundTaskState;
+}>();
+const hasActive = ref(false);
+function updateRelated() {
+  const tasks = subAgentTasks.childActivity(childSessionId.value);
+  waiting.value = tasks.find((t) => t.state === "awaiting_approval")?.taskId;
+  hasActive.value = tasks.some((t) => isActiveTaskState(t.state));
+  const newest = tasks[0];
+  latest.value = newest && {
+    id: newest.taskId,
+    createdAt: newest.createdAt,
+    state: newest.state,
+  };
+}
+const releaseRelated = subAgentTasks.subscribe(updateRelated);
+watch(childSessionId, updateRelated, { immediate: true });
+const related = computed(() => {
+  const selected = props.panel.taskId;
+  if (waiting.value && waiting.value !== selected)
+    return { id: waiting.value, label: "有任务待审批" };
+  const sent = receipt.value;
+  const newest = latest.value;
+  if (
+    sent &&
+    sent.taskId !== selected &&
+    !subAgentTasks.getSnapshot(sent.taskId)
+  )
+    return {
+      id: sent.taskId,
+      label: sent.queued ? "已排队 · 查看本轮" : "已发送 · 查看本轮",
+    };
+  if (
+    !newest ||
+    newest.id === selected ||
+    !taskSnapshot.value ||
+    newest.createdAt < taskSnapshot.value.createdAt
+  )
+    return null;
+  if (newest.id === sent?.taskId)
+    return {
+      id: newest.id,
+      label: `${getTaskStatePresentation(newest.state).label} · 查看本轮`,
+    };
+  return { id: newest.id, label: "查看最新任务" };
+});
+function selectTask(taskId: string) {
+  if (props.panel.taskId === taskId) return;
+  const { sourceSessionId, placement, windowLabel, title } = props.panel;
+  void workspace
+    .openPanel("companion", {
+      childSessionId: childSessionId.value,
+      taskId,
+      sourceSessionId,
+      placement,
+      windowLabel,
+      title,
+    })
+    .catch(() => {});
+}
 const view = ref<"result" | "process" | null>(null);
 const processScrollTop = ref<number>();
 const keepResultMounted = ref(false);
@@ -108,6 +197,7 @@ function rememberReading() {
 }
 const releaseFlusher = workspace.registerViewFlush(rememberReading);
 onBeforeUnmount(() => {
+  releaseRelated();
   releaseFlusher();
   void rememberReading().catch(() => {});
 });
@@ -184,24 +274,28 @@ async function jumpToFullSession() {
         </div>
       </div>
       <div class="companion-header-actions">
+        <CompanionTaskHistory
+          :child-session-id="childSessionId"
+          :selected="panel.taskId"
+          @select="selectTask"
+        />
         <button
           type="button"
           class="companion-icon-btn"
-          title="切换呈现位置"
+          title="打开完整会话"
+          aria-label="打开完整会话"
+          @click="jumpToFullSession"
+        >
+          <ExternalLink :size="15" />
+        </button>
+        <button
+          type="button"
+          class="companion-icon-btn"
+          :title="panel.placement === 'pane' ? '浮动显示' : '停靠到功能区'"
           :aria-label="panel.placement === 'pane' ? '浮动显示' : '停靠到功能区'"
           @click="movePanel"
         >
           <PictureInPicture2 :size="15" />
-        </button>
-        <button
-          v-if="panel.placement === 'pip'"
-          type="button"
-          class="companion-icon-btn"
-          title="关闭伴生视图"
-          aria-label="关闭伴生视图"
-          @click="closeCompanion"
-        >
-          <X :size="15" />
         </button>
       </div>
     </header>
@@ -233,9 +327,30 @@ async function jumpToFullSession() {
         >
           过程
         </button>
+        <button
+          v-if="selectedActive"
+          type="button"
+          class="companion-stop"
+          @click="confirmCancelTask(taskSnapshot, agentName)"
+        >
+          取消任务
+        </button>
+        <button
+          v-if="related"
+          type="button"
+          class="companion-related"
+          @click="selectTask(related.id)"
+        >
+          {{ related.label }}
+        </button>
       </div>
     </div>
 
+    <SubAgentApprovals
+      v-if="active && taskSnapshot?.state === 'awaiting_approval'"
+      :task="taskSnapshot"
+      pending-only
+    />
     <div class="companion-body">
       <div v-if="isLoading" class="companion-placeholder">加载子会话中…</div>
       <div
@@ -254,10 +369,16 @@ async function jumpToFullSession() {
           :key="panel.taskId"
           class="companion-result"
         >
-          <RichTextRenderer
-            v-if="result.kind === 'available'"
-            :content="result.text"
-            :enable-enter-animation="false"
+          <MessageContent
+            v-if="delivery"
+            :key="delivery.id"
+            :message="delivery"
+            :session-index="sessionIndex"
+            :session-detail="sessionDetail"
+            readonly
+            screenshot-mode
+            hide-statistics
+            hide-diagnostics
           />
           <template v-else>
             <p>
@@ -303,17 +424,54 @@ async function jumpToFullSession() {
       </template>
     </div>
 
-    <footer class="companion-footer">
-      <button
-        type="button"
-        class="companion-jump"
-        :disabled="!childSessionId"
-        title="切换到该子会话继续完整操作"
-        @click="jumpToFullSession"
+    <footer v-if="panel.taskId" class="companion-footer">
+      <div
+        v-if="syncError || submission?.error"
+        role="alert"
+        class="companion-error"
       >
-        <ExternalLink :size="13" />
-        <span>跳转到完整会话</span>
-      </button>
+        {{ submission?.error || syncError }}
+      </div>
+      <div v-else-if="guidanceSaved" role="status">已保存，下次派发时生效</div>
+      <label class="reply-target">
+        <span>发给 {{ agentName }} · 从最新对话继续</span>
+        <textarea
+          v-model="draft"
+          rows="2"
+          :disabled="!taskSnapshot || submission?.pending"
+          placeholder="继续追问或补充要求…"
+          @keydown.ctrl.enter.prevent="!$event.isComposing && submit()"
+        />
+      </label>
+      <div class="reply-actions">
+        <button
+          type="button"
+          :disabled="!draft.trim() || !taskSnapshot || submission?.pending"
+          title="只保存要求，供下次派发使用"
+          @click="submit(true)"
+        >
+          {{
+            submission?.pending && submission.guidance
+              ? "等待写入…"
+              : "补充下轮要求"
+          }}
+        </button>
+        <button
+          type="button"
+          class="send-reply"
+          :disabled="!draft.trim() || !taskSnapshot || submission?.pending"
+          title="发送并继续 (Ctrl+Enter)"
+          @click="submit()"
+        >
+          <Send :size="13" />{{
+            submission?.pending && !submission.guidance
+              ? "正在发送…"
+              : hasActive || selectedActive
+                ? "排队发送"
+                : "发送并继续"
+          }}
+        </button>
+      </div>
     </footer>
   </aside>
 </template>
@@ -563,40 +721,85 @@ async function jumpToFullSession() {
   background-color: var(--fill-color);
 }
 
-/* ---------- 底部 ---------- */
-.companion-footer {
-  flex-shrink: 0;
-  display: flex;
-  justify-content: flex-end;
-  padding: 8px 12px;
-  border-top: var(--border-width) solid var(--border-color);
-  background-color: var(--bg-color-soft);
+.companion-views .companion-stop {
+  color: var(--danger-color);
 }
-
-.companion-jump {
+.companion-views .companion-related {
+  margin-left: auto;
+  color: var(--primary-color);
+}
+.companion-views {
+  flex-wrap: wrap;
+}
+.companion-footer {
+  flex: none;
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border-top: var(--border-width) solid var(--border-color);
+  color: var(--text-color-secondary);
+  font-size: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.companion-footer .companion-error {
+  max-height: 4em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.reply-target {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.reply-target span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reply-target textarea {
+  border: var(--border-width) solid var(--border-color);
+  border-radius: 7px;
+  background: var(--input-bg);
+  color: var(--text-color);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 2em;
+  max-height: 18vh;
+  padding: 7px 9px;
+}
+.reply-target textarea:focus {
+  outline: 1px solid var(--primary-color);
+}
+.reply-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.reply-actions button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: var(--border-width) solid var(--border-color);
+  gap: 6px;
+  padding: 6px 10px;
+  border: 0;
   border-radius: 6px;
-  background-color: var(--container-bg);
-  color: var(--primary-color);
-  font-size: 12px;
+  color: var(--text-color-secondary);
+  background: transparent;
+  font: inherit;
   cursor: pointer;
-  transition: background-color 0.18s;
 }
-
-.companion-jump:hover:not(:disabled) {
-  background-color: color-mix(
-    in srgb,
-    var(--primary-color) 12%,
-    var(--container-bg)
-  );
+.reply-actions button:hover:not(:disabled) {
+  background: var(--fill-color);
 }
-
-.companion-jump:disabled {
-  opacity: 0.5;
+.reply-actions .send-reply,
+.reply-actions .send-reply:hover:not(:disabled) {
+  background: var(--primary-color);
+  color: var(--el-color-white);
+}
+.reply-actions button:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 </style>

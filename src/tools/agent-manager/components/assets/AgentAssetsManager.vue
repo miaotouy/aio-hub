@@ -39,7 +39,7 @@ import type {
   AssetType,
 } from "../../../../shared/agents/types";
 
-import { buildAgentAssetRef } from "@/shared/agents/asset-refs";
+import { buildLibraryAssetRef } from "@/shared/agents/asset-refs";
 import { useAgentAssetsManager } from "./useAgentAssetsManager";
 import AgentAssetsSidebar from "./AgentAssetsSidebar.vue";
 import AgentAssetsToolbar from "./AgentAssetsToolbar.vue";
@@ -308,7 +308,7 @@ const handlePreview = async (asset: AgentAsset) => {
 
 // 复制资产引用
 const handleCopyId = (asset: AgentAsset) => {
-  const refText = buildAgentAssetRef(asset, {
+  const refText = buildLibraryAssetRef(asset, {
     assetGroups: manager.assetGroups.value,
   });
   copy(refText);
@@ -390,6 +390,7 @@ const dropZoneHint = computed(() => {
   >
     <!-- 侧边栏：分组 -->
     <AgentAssetsSidebar
+      :agent-id="agentId"
       :selected-group="manager.selectedGroup.value"
       :sorted-groups="manager.sortedGroups.value"
       :group-counts="manager.groupCounts.value"

@@ -77,10 +77,16 @@ function previewText(call: NativeToolPreview["calls"][number]) {
 </script>
 
 <template>
-  <div class="native-progress">
+  <div
+    class="native-progress chat-message-tool"
+    data-kind="native-progress"
+    data-tool-status="generating"
+    :data-state="collapsed ? 'collapsed' : 'expanded'"
+  >
     <button
       type="button"
-      class="native-summary"
+      class="native-summary chat-message-tool-header chat-message-tool-toggle"
+      data-action="toggle-call"
       :aria-expanded="!collapsed"
       @click="collapsed = !collapsed"
     >
@@ -94,10 +100,12 @@ function previewText(call: NativeToolPreview["calls"][number]) {
       <ChevronRight class="chevron" :size="13" aria-hidden="true" />
     </button>
     <template v-if="!collapsed">
-      <div v-for="call in calls" :key="call.key">
-        <div class="argument-heading">
+      <div v-for="call in calls" :key="call.key" class="chat-message-tool-call">
+        <div class="argument-heading chat-message-tool-args-header">
           <button
             v-if="calls.length > 1"
+            class="chat-message-tool-toggle"
+            data-action="toggle-arguments"
             type="button"
             :aria-expanded="!callCollapsed(call.key, call.folded)"
             @click="toggleCall(call)"
@@ -108,6 +116,8 @@ function previewText(call: NativeToolPreview["calls"][number]) {
           <strong v-else>{{ call.name || "工具调用" }}</strong>
           <button
             type="button"
+            class="chat-message-tool-button"
+            data-action="copy-arguments"
             title="复制原始参数"
             aria-label="复制原始参数"
             :disabled="!call.text"
@@ -118,7 +128,7 @@ function previewText(call: NativeToolPreview["calls"][number]) {
         </div>
         <div
           v-if="calls.length === 1 || !callCollapsed(call.key, call.folded)"
-          class="native-arguments"
+          class="native-arguments chat-message-tool-args"
           tabindex="0"
           @vue:mounted="restore(call.key, $event.el, true)"
           @vue:updated="restore(call.key, $event.el, true)"
@@ -141,10 +151,10 @@ function previewText(call: NativeToolPreview["calls"][number]) {
   gap: 6px;
   max-width: 100%;
   min-height: 24px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-color-light);
+  padding: var(--chat-message-tool-toggle-padding, 2px 0);
+  border: var(--chat-message-tool-toggle-border, 0);
+  background: var(--chat-message-tool-toggle-bg, transparent);
+  color: var(--chat-message-tool-toggle-color, var(--text-color-light));
   font: inherit;
   font-size: 12.5px;
   line-height: 1.4;
@@ -152,7 +162,7 @@ function previewText(call: NativeToolPreview["calls"][number]) {
 }
 .native-summary:hover,
 .native-summary:focus-visible {
-  color: var(--text-color);
+  color: var(--chat-message-tool-toggle-hover-color, var(--text-color));
 }
 .native-summary svg {
   flex: none;
@@ -186,13 +196,17 @@ function previewText(call: NativeToolPreview["calls"][number]) {
 }
 .native-arguments {
   margin: 4px 0 6px;
-  padding: 6px 10px;
+  padding: var(--chat-message-tool-args-padding, 6px 10px);
   max-height: min(240px, 32vh);
   overflow: auto;
   overscroll-behavior: contain;
   user-select: text;
-  border-inline-start: 2px solid var(--border-color);
-  color: var(--text-color);
+  border-inline-start: var(
+    --chat-message-tool-args-rail,
+    2px solid var(--border-color)
+  );
+  background: var(--chat-message-tool-args-bg, transparent);
+  color: var(--chat-message-tool-args-color, var(--text-color));
   font-size: 12px;
   line-height: 1.55;
 }

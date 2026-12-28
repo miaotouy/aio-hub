@@ -322,115 +322,43 @@ const formatLatency = (ms: number) => {
 </script>
 
 <template>
-  <div class="message-header" :class="{ 'bubble-header': props.inlineStatus }">
-    <div class="header-left">
-      <template v-if="!hideAvatar">
-        <div v-if="message.role === 'tool'" class="tool-avatar">
-          <component :is="displayIcon" :size="20" />
-        </div>
-        <Avatar
-          v-else
-          :src="typeof displayIcon === 'string' ? displayIcon : ''"
-          :alt="nameForAlt"
-          :lazy="!eagerAvatar"
-          :size="props.inlineStatus ? 48 : 40"
-          shape="square"
-          :radius="6"
-        />
-      </template>
-      <div class="message-info">
-        <div
-          class="name-row"
-          :class="{ 'name-row-with-status': props.inlineStatus }"
-        >
-          <span
-            class="message-name"
-            data-testid="chat-message-role"
-            :data-message-role="message.role"
-            >{{ displayName }}</span
-          >
-          <el-tooltip
-            v-if="
-              props.inlineStatus &&
-              !props.screenshotMode &&
-              settings.uiPreferences.showMessageStatus &&
-              messageStatusPresentation
-            "
-            :content="
-              messageStatusPresentation.detail ||
-              messageStatusPresentation.label
-            "
-            placement="top"
-            :show-after="300"
-          >
-            <span
-              class="message-status"
-              :class="`status-${messageStatusPresentation.status}`"
-              :aria-label="messageStatusPresentation.label"
-            >
-              <component
-                :is="messageStatusIcon"
-                :size="12"
-                :class="{
-                  'is-loading':
-                    messageStatusPresentation.status === 'generating',
-                }"
-              />
-              <span>{{ messageStatusPresentation.label }}</span>
-            </span>
-          </el-tooltip>
-          <span v-if="greetingLabel" class="greeting-tag">{{
-            greetingLabel
-          }}</span>
-        </div>
-        <div
-          v-if="shouldShowSubtitle || (props.inlineStatus && timestampText)"
-          class="message-details"
-        >
-          <div
-            v-if="shouldShowSubtitle && agentProfileInfo"
-            class="message-subtitle"
-          >
-            <!-- 模型信息 -->
-            <div class="subtitle-item">
-              <DynamicIcon
-                :src="agentProfileInfo.modelIcon || ''"
-                :alt="agentProfileInfo.modelName"
-                class="subtitle-icon"
-              />
-              <span class="subtitle-text">{{
-                agentProfileInfo.modelName
-              }}</span>
-            </div>
-            <!-- 分隔符 -->
-            <span class="subtitle-separator">·</span>
-            <!-- 渠道信息 -->
-            <div class="subtitle-item">
-              <DynamicIcon
-                :src="agentProfileInfo.profileIcon || ''"
-                :alt="agentProfileInfo.profileName"
-                class="subtitle-icon"
-              />
-              <span class="subtitle-text">{{
-                agentProfileInfo.profileName
-              }}</span>
-            </div>
-          </div>
-          <span
-            v-if="props.inlineStatus && timestampText"
-            class="message-time"
-            >{{ timestampText }}</span
-          >
-        </div>
+  <div
+    class="message-header chat-message-header"
+    :class="{ 'bubble-header': inlineStatus }"
+    :data-role="message.role"
+  >
+    <template v-if="!hideAvatar">
+      <div
+        v-if="message.role === 'tool'"
+        class="tool-avatar chat-message-avatar"
+      >
+        <component :is="displayIcon" :size="20" />
       </div>
-    </div>
-
-    <div class="header-right">
-      <!-- 消息生命周期状态；截图模式默认隐藏运行时状态 -->
+      <Avatar
+        v-else
+        class="chat-message-avatar"
+        style="border-radius: var(--chat-message-avatar-radius, 6px)"
+        :src="typeof displayIcon === 'string' ? displayIcon : ''"
+        :alt="nameForAlt"
+        :lazy="!eagerAvatar"
+        :size="inlineStatus ? 48 : 40"
+        shape="square"
+      />
+    </template>
+    <div
+      class="name-row chat-message-identity"
+      :class="{ 'name-row-with-status': inlineStatus }"
+    >
+      <span
+        class="message-name chat-message-name"
+        data-testid="chat-message-role"
+        :title="displayName"
+        :data-message-role="message.role"
+        >{{ displayName }}</span
+      >
       <el-tooltip
         v-if="
-          !props.inlineStatus &&
-          !props.screenshotMode &&
+          !screenshotMode &&
           settings.uiPreferences.showMessageStatus &&
           messageStatusPresentation
         "
@@ -438,11 +366,12 @@ const formatLatency = (ms: number) => {
           messageStatusPresentation.detail || messageStatusPresentation.label
         "
         placement="top"
-        :show-after="300"
+        :show-after="500"
       >
         <span
-          class="message-status"
+          class="message-status chat-message-status"
           :class="`status-${messageStatusPresentation.status}`"
+          :data-status="messageStatusPresentation.status"
           :aria-label="messageStatusPresentation.label"
         >
           <component
@@ -455,52 +384,164 @@ const formatLatency = (ms: number) => {
           <span>{{ messageStatusPresentation.label }}</span>
         </span>
       </el-tooltip>
-      <!-- 工具执行状态 -->
+      <span v-if="greetingLabel" class="greeting-tag chat-message-badge">{{
+        greetingLabel
+      }}</span>
+    </div>
+    <div
+      v-if="shouldShowSubtitle || timestampText"
+      class="message-details chat-message-details"
+    >
       <div
-        v-if="message.role === 'tool' && message.metadata?.toolCall"
-        class="tool-status-tag"
+        v-if="shouldShowSubtitle && agentProfileInfo"
+        class="message-subtitle"
       >
-        <div class="status-item" :class="message.metadata.toolCall.status">
-          <component
-            :is="
-              message.metadata.toolCall.status === 'success'
-                ? CheckCircle2
-                : XCircle
-            "
-            :size="12"
+        <div
+          v-if="agentProfileInfo.modelName"
+          class="subtitle-item chat-message-model"
+        >
+          <DynamicIcon
+            :src="agentProfileInfo.modelIcon || ''"
+            :alt="agentProfileInfo.modelName"
+            class="subtitle-icon"
           />
-          <span>{{
-            message.metadata.toolCall.status === "success" ? "已完成" : "失败"
-          }}</span>
+          <span class="subtitle-text">{{ agentProfileInfo.modelName }}</span>
         </div>
-        <div class="status-item duration">
-          <Clock :size="12" />
-          <span>{{
-            formatLatency(message.metadata.toolCall.durationMs || 0)
-          }}</span>
+        <div
+          v-if="agentProfileInfo.profileName"
+          class="subtitle-item chat-message-provider"
+        >
+          <DynamicIcon
+            :src="agentProfileInfo.profileIcon || ''"
+            :alt="agentProfileInfo.profileName"
+            class="subtitle-icon"
+          />
+          <span class="subtitle-text">{{ agentProfileInfo.profileName }}</span>
         </div>
       </div>
-
-      <span v-if="!props.inlineStatus && timestampText" class="message-time">{{
+      <span v-if="timestampText" class="message-time chat-message-time">{{
         timestampText
       }}</span>
+    </div>
+    <!-- 工具执行状态 -->
+    <div
+      v-if="message.role === 'tool' && message.metadata?.toolCall"
+      class="tool-status-tag chat-message-tool-status"
+    >
+      <div class="status-item" :class="message.metadata.toolCall.status">
+        <component
+          :is="
+            message.metadata.toolCall.status === 'success'
+              ? CheckCircle2
+              : XCircle
+          "
+          :size="12"
+        />
+        <span>{{
+          message.metadata.toolCall.status === "success" ? "已完成" : "失败"
+        }}</span>
+      </div>
+      <div class="status-item duration">
+        <Clock :size="12" />
+        <span>{{
+          formatLatency(message.metadata.toolCall.durationMs || 0)
+        }}</span>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* 主题可用 --chat-header-groups: contents 让每个字段直接参与同一张网格。 */
 .message-header {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template: var(--chat-header-grid, var(--_chat-header-grid));
+  --_chat-header-grid: "avatar name badge . status tool time" 1fr
+    "avatar sources sources sources status tool time" auto / auto
+    minmax(0, max-content) auto 1fr auto auto auto;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 8px;
   font-size: 14px;
 }
-
-.header-left {
-  display: flex;
+.bubble-header {
+  --_chat-header-grid: "avatar identity tool" 1fr "avatar details tool" auto /
+    auto minmax(0, 1fr) auto;
+  --_chat-header-line: flex;
+}
+:where(.message-slot[data-align="right"]) .bubble-header {
+  --_chat-header-grid: "tool identity avatar" 1fr "tool details avatar" auto /
+    auto minmax(0, 1fr) auto;
+  --_chat-name-direction: row-reverse;
+  --_chat-details-align: flex-end;
+  --_chat-avatar-margin: 8px 0;
+}
+.chat-message-avatar {
+  grid-area: avatar;
+  margin-inline: var(--_chat-avatar-margin, 0 8px);
+}
+.name-row,
+.message-details {
+  display: var(--chat-header-groups, var(--_chat-header-line, contents));
+  min-width: 0;
   align-items: center;
-  gap: 8px;
+}
+.name-row {
+  grid-area: identity;
+  flex-direction: var(--_chat-name-direction, row);
+  gap: 6px;
+}
+.message-details {
+  grid-area: details;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding-top: 2px;
+}
+.message-subtitle {
+  grid-area: sources;
+  display: var(--chat-header-groups, flex);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+.message-details,
+.message-subtitle {
+  justify-content: var(--_chat-details-align, flex-start);
+}
+.message-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-color);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-message-status {
+  grid-area: status;
+  flex-shrink: 0;
+}
+.chat-message-badge {
+  grid-area: badge;
+}
+.chat-message-time {
+  grid-area: time;
+}
+.chat-message-model {
+  grid-area: model;
+}
+.chat-message-provider {
+  grid-area: provider;
+}
+.chat-message-tool-status {
+  grid-area: tool;
+}
+:where(.message-header:not(.bubble-header))
+  :is(.message-status, .message-time, .greeting-tag, .tool-status-tag) {
+  margin-inline-start: 8px;
 }
 
 .tool-avatar {
@@ -511,71 +552,8 @@ const formatLatency = (ms: number) => {
   justify-content: center;
   background-color: var(--bg-color-soft);
   border: var(--border-width) solid var(--border-color);
-  border-radius: 6px;
+  border-radius: var(--chat-message-avatar-radius, 6px);
   color: var(--primary-color);
-}
-
-.message-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.bubble-header .header-left,
-.bubble-header .message-info {
-  min-width: 0;
-}
-
-.message-details {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  min-width: 0;
-}
-
-.bubble-header .message-subtitle {
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.bubble-header .subtitle-item {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.bubble-header .subtitle-text {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.message-name {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-color);
-  line-height: 1.2;
-}
-
-.name-row-with-status {
-  flex-wrap: nowrap;
-}
-
-.name-row-with-status .message-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.name-row-with-status .message-status {
-  flex-shrink: 0;
-}
-.name-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
 }
 
 .greeting-tag {
@@ -590,19 +568,15 @@ const formatLatency = (ms: number) => {
   white-space: nowrap;
 }
 
-.message-subtitle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  line-height: 1.2;
-}
-
 .subtitle-item {
   display: flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--text-color-secondary);
+  line-height: 1.2;
 }
 
 .subtitle-icon {
@@ -613,29 +587,20 @@ const formatLatency = (ms: number) => {
 }
 
 .subtitle-text {
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.subtitle-separator {
+.chat-message-model + .chat-message-provider::before {
+  content: var(--chat-header-separator, "·");
+  margin-inline-end: 3px;
   color: var(--text-color-tertiary);
   opacity: 0.5;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.header-right:empty {
-  display: none;
 }
 
 .tool-status-tag {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
   font-size: 11px;
   color: var(--text-color-tertiary);
   background-color: var(--bg-color-soft);
@@ -709,10 +674,6 @@ const formatLatency = (ms: number) => {
   }
 }
 
-.tool-status-tag {
-  gap: 12px;
-}
-
 .status-item {
   display: flex;
   align-items: center;
@@ -736,21 +697,5 @@ const formatLatency = (ms: number) => {
   font-size: 12px;
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-/* 外置消息头：名称独占首行，模型、渠道与时间在次行按可用宽度换行。 */
-.message-header.external-header {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-}
-
-.message-header.external-header .header-right {
-  /* 解除水平模式下用于推到右侧的 margin-left: auto */
-  margin-left: 0;
-  /* 默认（左对齐场景）让 header-right 跟随名字靠左 */
-  align-self: flex-start;
-  /* 内容多时允许换行，避免横向溢出气泡宽度 */
-  flex-wrap: wrap;
 }
 </style>

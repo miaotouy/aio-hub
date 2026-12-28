@@ -1,9 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import type {
-  ComfyConnection,
-  ComfyConnectionTest,
-  ComfyProbe,
+import {
+  desktopStartup,
+  type ComfyConnection,
+  type ComfyConnectionTest,
+  type ComfyProbe,
 } from "../../shared/runtime/comfyui";
 import { dataObject } from "../storage/json-document";
 import { fail } from "./app";
@@ -51,7 +52,23 @@ export function connectionFromInput(
 ): ComfyConnection {
   const { kind } = input;
   const name = typeof input.name === "string" ? input.name.trim() : "";
-  if (kind === "local") return localConnection(input.port, connectionId, name);
+  if (kind === "local") {
+    const local = localConnection(input.port, connectionId, name);
+    const seconds = input.desktopStartupSeconds;
+    if (seconds !== undefined) {
+      if (
+        typeof seconds !== "number" ||
+        !Number.isInteger(seconds) ||
+        seconds < desktopStartup.min ||
+        seconds > desktopStartup.max
+      )
+        fail(
+          `启动等待时间请填写 ${desktopStartup.min}–${desktopStartup.max} 秒的整数`
+        );
+      local.desktopStartupSeconds = seconds;
+    }
+    return local;
+  }
   if (kind !== "lan" && kind !== "remote" && kind !== "cloud")
     fail("请选择连接类型");
   if (!name) fail("请输入连接名称");
@@ -66,6 +83,20 @@ export function connectionFromInput(
     connection.editorUrl = address(input.editorUrl, "编辑器网址");
   if (input.authRef !== undefined) fail("请在连接中直接配置 API 认证");
   return connection;
+}
+
+export function isComfyStats(stats: unknown) {
+  return (
+    dataObject(stats) &&
+    dataObject(stats.system) &&
+    Array.isArray(stats.devices)
+  );
+}
+
+export function refused(error: unknown) {
+  const isRefused = (value: unknown) =>
+    dataObject(value) && value.code === "ECONNREFUSED";
+  return isRefused(error) || (error instanceof Error && isRefused(error.cause));
 }
 
 // The editor is a separate site. Only the API probe receives API credentials.
@@ -100,9 +131,7 @@ export async function testConnection(
           : { ok: false, message: "编辑器网址未返回网页" };
       }
       const stats: unknown = await response.json().catch(() => null);
-      return dataObject(stats) &&
-        dataObject(stats.system) &&
-        Array.isArray(stats.devices)
+      return isComfyStats(stats)
         ? { ok: true, message: "ComfyUI API 可访问" }
         : {
             ok: false,

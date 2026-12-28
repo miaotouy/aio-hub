@@ -499,12 +499,9 @@ const showResults = computed(
   () => searchOpen.value && !!searchQuery.value.trim()
 );
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
-let highlightedField: HTMLElement | undefined;
 function clearHighlight() {
   clearTimeout(highlightTimer);
   highlightedItemId.value = "";
-  highlightedField?.classList.remove("search-highlight");
-  highlightedField = undefined;
 }
 function goTo(id: string) {
   activeTab.value = id;
@@ -544,7 +541,6 @@ function openSearch() {
   searchOpen.value = true;
 }
 async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
-  const term = searchQuery.value.replace(/\s/g, "");
   goTo(entry.page);
   searchQuery.value = "";
   await nextTick();
@@ -567,38 +563,24 @@ async function reveal(entry: ReturnType<typeof searchSettings>[number]) {
       panel.getAnimations().map((animation) => animation.finished)
     );
   if (!row.isConnected || activeTab.value !== entry.page) return;
-  const field =
-    entry.id === "sidebarPortraits"
-      ? Array.from(
-          row.querySelectorAll<HTMLElement>("[data-portrait-field]")
-        ).find((el) => el.dataset.portraitField?.includes(term))
-      : undefined;
-  const target = field ?? row;
+  const target = row;
   const top =
     target.getBoundingClientRect().top -
     root.getBoundingClientRect().top +
     root.scrollTop;
-  const preview = root.querySelector(
-    ".message-example, .portrait-settings .preview-column"
-  );
+  const preview = root.querySelector(".message-example");
   const offset =
-    preview &&
-    getComputedStyle(preview).position === "sticky" &&
-    (preview.matches(".message-example") ||
-      preview.clientWidth > root.clientWidth * 0.7)
+    preview && getComputedStyle(preview).position === "sticky"
       ? preview.clientHeight
       : 0;
   root.scrollTop =
     top -
     Math.max(
-      (field || entry.id !== "sidebarPortraits" ? offset : 0) + 12,
+      offset + 12,
       (root.clientHeight + offset - target.clientHeight) / 2
     );
   clearHighlight();
-  if (field) {
-    highlightedField = field;
-    field.classList.add("search-highlight");
-  } else highlightedItemId.value = entry.id;
+  highlightedItemId.value = entry.id;
   highlightTimer = setTimeout(clearHighlight, 1800);
 }
 function onSearchBlur(e: FocusEvent) {

@@ -33,9 +33,9 @@ export const agentFields = {
   id: "local",
   shortId: "local",
   assetLibraries: "local",
+  assetListLibraries: "local",
   repositoryRevision: "local",
   presetOrigin: "local",
-  assetCollection: "local",
   createdAt: "local",
   lastUsedAt: "local",
   profileId: "local",
@@ -72,6 +72,7 @@ export const agentFields = {
   streamEffect: "preferences",
   toolDisplay: "preferences",
   defaultToolCallCollapsed: "preferences",
+  chatAppearance: "preferences",
   visualGuideline: "preferences",
   variableConfig: "preferences",
   recallConfig: "retrieval",
@@ -123,7 +124,7 @@ export function rewriteAgentAssetReferences(
 ) {
   const address = (ref: string, binding?: AssetBinding) =>
     ref.replace(
-      /^(agent-asset:\/\/)([^/]+)(\/[^/]+\/[^/]+)$/,
+      /^(agent-asset:\/\/|aio-asset:\/\/)([^/]+)(\/[^/]+\/[^/]+)$/,
       (_, protocol, owner, tail) => {
         const decoded = parseQualifiedAssetNamespace(owner)
           ? owner

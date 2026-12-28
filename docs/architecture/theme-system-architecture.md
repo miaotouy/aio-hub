@@ -206,6 +206,7 @@ html.dark {
 - **模糊**: 常规毛玻璃组件使用 `backdrop-filter: blur(var(--ui-blur));`；聊天消息背景使用专用的 `--chat-message-bg-blur`，以响应消息模糊系数。
 - **边框**: 边框颜色应使用 `var(--border-color)`，其透明度会受 `--border-opacity` 的影响。
 - **主窗口外框**: 标题栏和侧栏共用 `MainLayout.vue` 中的背景层，由该层承载 `--sidebar-bg` 和 UI 模糊。蒙版露出主工作区，并与内容裁切共用 `--workspace-corner-radius` 左上圆角；侧栏宽度和蒙版位置同步过渡。分离窗口的标题栏继续独立绘制背景与模糊。
+- **活动页外框配色**：[窗口外框](../../src/composables/useWindowShell.ts)由主窗和独立工具窗分别提供。活动页临时指定[配色](../../src/styles/window-shell.css)，背景、标题栏、常驻导航及抽屉和下拉菜单各自接收。渐变沿用 `--sidebar-opacity`，作者 CSS 留在 Chat 的作用域。切换页面时恢复桌面配色，详见[设计与实测](../design/workspace-appearance.md)。
 
 新增背景样式需在真实窗口检查浅色、深色和低透明度外观；展开区、悬停与选中态一起查看。类型检查和构建负责发现代码及打包问题，透明质感由实际界面走查确认。
 

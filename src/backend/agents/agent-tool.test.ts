@@ -192,7 +192,11 @@ it("creates a saved usable character with caller model, system preset and greeti
   });
   expect(created.agent.shortId).toMatch(/^[a-z0-9]{8}$/);
   expect(created.agent.shortId).toBe(saved.shortId);
-  expect(saved.toolCallConfig?.enabled).toBe(false);
+  expect(saved.toolCallConfig).toMatchObject({
+    enabled: false,
+    formatMode: "auto",
+    autoInjectIfMacroMissing: true,
+  });
 });
 
 it("merges nested role settings and replaces arrays while rejecting stale updates and unavailable model bindings", async () => {

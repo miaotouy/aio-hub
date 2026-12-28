@@ -28,7 +28,8 @@ src/tools/llm-chat/utils/
 
 ### 1.1. 核心交互时序
 
-1. **打开对话框**：[`ShareScreenshotDialog.vue`](../../components/screenshot/ShareScreenshotDialog.vue) 挂载，初始化消息选区（连续模式选中聚焦消息所在分组及前一组，普通模式选中聚焦消息及前一条），并对消息区当前宽度进行采样（`widthMode = "auto"`），向下取整并夹紧到 `[480, 1280]` px 作为初始渲染宽度。
+1. **打开对话框**。[`ShareScreenshotDialog.vue`](../../components/screenshot/ShareScreenshotDialog.vue) 与会话、分支导出共用 `MessageRangePanel` 和 `useMessageSelection`。角色筛选后的消息从 1 开始编号，逐条勾选按消息 ID 保存。分支转长图会沿用候选消息、角色和勾选记录，包括被角色筛选暂时隐藏的勾选。直接截图时，连续模式选中聚焦消息所在分组及前一组，普通模式选中聚焦消息及前一条。自动宽度模式按消息区当前宽度向下取整，限制在 480 到 1280 px。
+   拖动滑块时，面板同步更新编号、勾选和条数，松手后提交选区并更新预览。两个端点和扩入的消息会选中，重叠区间内部保留手动跳过的消息。「补齐区间」选中当前角色筛选下首末选中项之间的所有消息。
 2. **实时预览**：[`ScreenshotPreviewPanel.vue`](../../components/screenshot/ScreenshotPreviewPanel.vue) 渲染 [`ScreenshotRenderer.vue`](../../components/screenshot/ScreenshotRenderer.vue)。用户在 [`ScreenshotConfigPanel.vue`](../../components/screenshot/ScreenshotConfigPanel.vue) 中调整任何配置，都会通过 `v-model` 实时作用于 DOM 渲染器，预览界面立即更新。
 3. **生成截图**：用户点击“生成截图”：
    - 业务层调用 [`useScreenshotGenerator.ts`](../../composables/features/useScreenshotGenerator.ts) 的 `generate()`。
@@ -132,7 +133,7 @@ bun run rich-text:screenshot:tauri -- --binary src-tauri/target/release/aiohub.e
 3. **裁剪与合成 (`drawBlurredMessageBackground`)**：
    - 在目标 Canvas 上，以气泡的精确位置和圆角半径绘制圆角矩形路径，调用 `ctx.clip()` 进行裁剪。
    - 从"模糊版背景" Canvas 的对应像素坐标上将模糊背景 `drawImage` 到裁剪区域内。
-   - 在裁剪区域内叠加半透明的 `card-bg` 蒙层，最后绘制消息前景内容 Canvas。
+   - 从原始背景分片或连续段色层读取实际 `background-color`，在裁剪区域内叠加该条消息的底色，最后绘制消息前景 Canvas。这样能保留角色主题设置的 `--chat-message-bg` 和透明度。
 
 ---
 

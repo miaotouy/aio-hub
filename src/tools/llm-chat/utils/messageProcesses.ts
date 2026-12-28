@@ -14,10 +14,12 @@ export { exposed, silent, stepsTitle } from "@/shared/chat/message-steps";
 import { resolveDailyNoteDisplay } from "@/tools/rich-text-renderer/utils/vcpDailyNote";
 import { hostedToolProps } from "./planMessageRegions";
 import { hasNativeRecord } from "./nativeRecords";
+import { hasDispatch } from "@/tools/sub-agent/components/taskDispatch";
 import { resolveMessageDisplayStatus } from "@/shared/chat/message-status";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
 import { countToolNames, formatToolSummary } from "@/shared/chat/tool-summary";
+import { toolActivityHeading } from "./toolActivityHeading";
 import type {
   MessagePresentationGroup,
   MessagePresentationRow,
@@ -53,7 +55,7 @@ const liveNode = (node: ChatMessageNode) =>
   );
 
 /** A collapsed group reports only outstanding calls, not the batch history. */
-function collapsedActivity(members: ChatMessageNode[]) {
+function collapsedActivity(members: ChatMessageNode[], heading?: string) {
   const executing: ReturnType<typeof toolCalls> = [];
   const queued: string[] = [];
   let generating = false;
@@ -70,18 +72,18 @@ function collapsedActivity(members: ChatMessageNode[]) {
   if (executing.length) {
     const names = executing.map((call) => toolLabel(call.toolName));
     return {
-      title: `执行中 · ${formatToolSummary(countToolNames(names))}`,
+      title: `执行中 · ${heading ?? formatToolSummary(countToolNames(names))}`,
       runningCalls: executing,
       spinning: true,
     };
   }
   if (queued.length)
     return {
-      title: `排队中 · ${formatToolSummary(countToolNames(queued))}`,
+      title: `排队中 · ${heading ?? formatToolSummary(countToolNames(queued))}`,
       spinning: false,
     };
   return generating
-    ? { title: "处理中", spinning: true }
+    ? { title: heading ? `处理中 · ${heading}` : "处理中", spinning: true }
     : { title: "排队中", spinning: false };
 }
 function activeTurnTitle(nodes: ChatMessageNode[], betweenSteps: boolean) {
@@ -181,6 +183,18 @@ export function projectMessageProcesses(
     node.role === "assistant" && !!nativePreviews?.has(node.id);
   const isToolStep = (node: ChatMessageNode) =>
     toolStep(node) || hasPreview(node);
+  // A receipt may be folded separately from a request containing commentary.
+  const requests = new Map<string, ChatMessageNode>();
+  function batchHeading(members: ChatMessageNode[], live: boolean) {
+    let owner: string | undefined;
+    for (const node of members) {
+      if (!isToolStep(node)) continue;
+      const id = node.role === "tool" ? node.parentId : node.id;
+      if (!id || (!live && owner && owner !== id)) return;
+      owner = id;
+    }
+    return owner ? toolActivityHeading(requests.get(owner)) : undefined;
+  }
   function ownsTail(latest: ChatGenerationSnapshot, tail: ChatMessageNode) {
     // A snapshot can announce the next ID before its session revision arrives.
     // Only the visible tip can bridge that gap, never an earlier split fragment.
@@ -223,8 +237,11 @@ export function projectMessageProcesses(
     } = {}
   ) {
     const result: MessageProcessSlot[] = [];
+    // 子任务条目留在主聊天中，调用细节仍由工具消息自行折叠。
     const isSilent = (node: ChatMessageNode) =>
-      !inlineDiary(node) && silent(node, foldToolFailures, node === activeTail);
+      !inlineDiary(node) &&
+      !hasDispatch(node) &&
+      silent(node, foldToolFailures, node === activeTail);
     for (let i = 0; i < nodes.length;) {
       const start = i++;
       if (isSilent(nodes[start]))
@@ -245,10 +262,13 @@ export function projectMessageProcesses(
             members.some(reading) ||
             last === activeTail ||
             (!!activeTail && !autoCollapseTurnProcess));
-        const activity = !expanded && live ? collapsedActivity(members) : null;
+        const heading = batchHeading(members, live);
+        const activity =
+          !expanded && live ? collapsedActivity(members, heading) : null;
         const pendingNext = betweenSteps && last === activeTail;
         const title =
           activity?.title ??
+          heading ??
           (members.length === 1 && hasPreview(last) && !toolStep(last)
             ? "工具调用"
             : stepsTitle(members));
@@ -294,6 +314,7 @@ export function projectMessageProcesses(
         node !== final &&
         node !== terminal &&
         !inlineDiary(node) &&
+        !hasDispatch(node) &&
         !exposed(node, node !== tail || active, node === activeTail)
     );
     if (nodes.length < 2 || !process.length || !nodes.some(isToolStep))
@@ -327,7 +348,20 @@ export function projectMessageProcesses(
       choice ??
       (process.some(reading) || !autoCollapseTurnProcess || (active && !final));
     const liveSteps = live && process.some(liveNode);
-    const activity = !expanded && liveSteps ? collapsedActivity(process) : null;
+    const heading =
+      separate && expanded ? undefined : batchHeading(process, liveSteps);
+    const activity =
+      !expanded && liveSteps ? collapsedActivity(process, heading) : null;
+    const turnTitle = () => {
+      if (activity) return activity.title;
+      if (active) {
+        if (!heading) return activeTurnTitle(process, betweenSteps);
+        return betweenSteps ? `处理中 · ${heading}` : heading;
+      }
+      if (chain.ids.size !== nodes.length) return heading ?? stepsTitle(process);
+      const elapsed = elapsedTitle(chain.runs);
+      return heading ? `${heading} · ${elapsed}` : elapsed;
+    };
     const entry: MessageProcessSlot = {
       id,
       kind: separate ? "turn" : "process",
@@ -338,13 +372,7 @@ export function projectMessageProcesses(
       spinning: activity?.spinning ?? betweenSteps,
       runningCalls: activity?.runningCalls,
       bounded: !separate,
-      title:
-        activity?.title ??
-        (active
-          ? activeTurnTitle(process, betweenSteps)
-          : chain.ids.size === nodes.length
-            ? elapsedTitle(chain.runs)
-            : stepsTitle(process)),
+      title: turnTitle(),
       expanded,
     };
     if (!separate) {
@@ -384,6 +412,8 @@ export function projectMessageProcesses(
         ...group.members.map((node) => messageSlot(node, group.id))
       );
     } else {
+      for (const node of group.members)
+        if (node.role === "assistant") requests.set(node.id, node);
       for (let i = 0; i < group.members.length;) {
         const start = i++,
           chain = owners.get(group.members[start].id);

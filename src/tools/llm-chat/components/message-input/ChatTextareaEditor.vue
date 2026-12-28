@@ -21,8 +21,10 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  useId,
   watch,
 } from "vue";
+import { useElementBounding, useWindowSize } from "@vueuse/core";
 import {
   getSlashCommands,
   filterCommands,
@@ -34,6 +36,10 @@ import type {
 } from "../../types/slash-command";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../../stores/llmChatStore";
+import { createModuleLogger } from "@/utils/logger";
+import SlashCommandRow from "./SlashCommandRow.vue";
+
+const logger = createModuleLogger("ChatTextareaEditor");
 
 interface Props {
   value: string;
@@ -86,6 +92,7 @@ const undoStack: HistoryEntry[] = [];
 const redoStack: HistoryEntry[] = [];
 let isUndoRedoing = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let replacementCursor: { start: number; end: number } | undefined;
 
 function getCursorPos(): { start: number; end: number } {
   const el = textareaEl.value;
@@ -232,12 +239,29 @@ const slashState = ref<SlashState>({
   wordEnd: 0,
 });
 
-const slashPopoverStyle = ref<Record<string, string>>({});
+const slashListId = useId();
+const slashList = ref<HTMLElement>();
+const bounds = useElementBounding(textareaEl);
+const { height: viewportHeight } = useWindowSize();
+const slashPopoverStyle = computed(() => {
+  const above = bounds.top.value;
+  const below = viewportHeight.value - bounds.bottom.value;
+  const openAbove = above >= Math.min(280, below);
+  return {
+    left: `${bounds.left.value}px`,
+    top: `${openAbove ? above - 4 : bounds.bottom.value + 4}px`,
+    transform: openAbove ? "translateY(-100%)" : undefined,
+    width: `${Math.min(540, bounds.width.value)}px`,
+    maxHeight: `${Math.max(0, Math.min(280, (openAbove ? above : below) - 8))}px`,
+  };
+});
+let slashRequest = 0;
+let slashPending = false;
 
 // 触发检测：/ 必须位于行首或空白之后
 function detectSlashTrigger() {
   const el = textareaEl.value;
-  if (!el) return;
+  if (!el || props.disabled) return hideSlashPopover();
   const cursor = el.selectionStart;
   if (cursor !== el.selectionEnd) return hideSlashPopover();
   const textBefore = localValue.value.slice(0, cursor);
@@ -246,9 +270,23 @@ function detectSlashTrigger() {
 
   const word = match[2];
   const { currentAgentId } = useLlmChatUiState();
+  const agentId = currentAgentId.value;
+  const request = ++slashRequest;
+  slashPending = true;
   getSlashCommands({
-    agentId: currentAgentId.value || undefined,
+    agentId: agentId || undefined,
   }).then((all) => {
+    if (request !== slashRequest) return;
+    slashPending = false;
+    if (
+      props.disabled ||
+      currentAgentId.value !== agentId ||
+      document.activeElement !== el ||
+      el.selectionStart !== cursor ||
+      el.selectionEnd !== cursor ||
+      localValue.value.slice(0, cursor) !== textBefore
+    )
+      return hideSlashPopover();
     const filtered = filterCommands(all, word);
     if (filtered.length === 0) return hideSlashPopover();
     slashState.value = {
@@ -258,11 +296,12 @@ function detectSlashTrigger() {
       wordStart: cursor - word.length - 1, // 包含 "/"
       wordEnd: cursor,
     };
-    updateSlashPopoverPosition();
   });
 }
 
 function hideSlashPopover() {
+  slashRequest++;
+  slashPending = false;
   if (slashState.value.visible) {
     slashState.value.visible = false;
     slashState.value.items = [];
@@ -270,47 +309,15 @@ function hideSlashPopover() {
   }
 }
 
-function updateSlashPopoverPosition() {
-  const el = textareaEl.value;
-  if (!el) return;
-  const cursor = el.selectionStart;
-  const textBefore = localValue.value.slice(0, cursor);
-
-  // 用隐藏 span 测量光标位置
-  const span = document.createElement("span");
-  span.textContent = textBefore || " ";
-  const computedStyle = window.getComputedStyle(el);
-  span.style.font = computedStyle.font;
-  span.style.fontFamily = computedStyle.fontFamily;
-  span.style.fontSize = computedStyle.fontSize;
-  span.style.lineHeight = computedStyle.lineHeight;
-  span.style.padding = computedStyle.padding;
-  span.style.whiteSpace = "pre-wrap";
-  span.style.wordBreak = "break-all";
-  span.style.visibility = "hidden";
-  span.style.position = "absolute";
-
-  const wrapper = el.parentElement;
-  if (!wrapper) return;
-  const wrapperRect = wrapper.getBoundingClientRect();
-  const spanRect = span.getBoundingClientRect();
-
-  const left = spanRect.left - wrapperRect.left;
-  const top =
-    spanRect.top -
-    wrapperRect.top +
-    parseFloat(computedStyle.lineHeight || "20");
-
-  slashPopoverStyle.value = {
-    left: `${Math.max(0, left)}px`,
-    top: `${Math.max(0, top)}px`,
-  };
-}
-
 function moveSlashActive(delta: number) {
   const n = slashState.value.items.length;
   if (n === 0) return;
   slashState.value.activeIndex = (slashState.value.activeIndex + delta + n) % n;
+  void nextTick(() =>
+    slashList.value
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" })
+  );
 }
 
 function buildChatInputContext(): ChatInputContext {
@@ -348,6 +355,7 @@ function buildChatInputContext(): ChatInputContext {
 }
 
 function applySlashCommand(item: SlashCommandItem) {
+  if (slashPending || props.disabled) return;
   const { wordStart, wordEnd } = slashState.value;
   hideSlashPopover();
 
@@ -356,8 +364,11 @@ function applySlashCommand(item: SlashCommandItem) {
   localValue.value =
     localValue.value.slice(0, wordStart) + localValue.value.slice(wordEnd);
   nextTick(() => {
+    textareaEl.value?.setSelectionRange(wordStart, wordStart);
     const ctx = buildChatInputContext();
-    applyCommand(item, ctx);
+    void applyCommand(item, ctx).catch((error) =>
+      logger.warn("斜杠命令执行失败", error)
+    );
   });
 }
 
@@ -368,20 +379,27 @@ function selectSlashCommand(index: number) {
 
 // ===== End 斜杠命令浮层 =====
 
-const handleInput = () => {
+const handleInput = (event: Event) => {
   // 用户输入防抖入栈，通过 watch 同步到外部
   scheduleCommit();
-  detectSlashTrigger();
+  if (!(event as InputEvent).isComposing) detectSlashTrigger();
 };
+
+function handleKeyup(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    if (slashPending || slashState.value.visible) detectSlashTrigger();
+  }
+}
 
 const handleKeydown = (e: KeyboardEvent) => {
   emit("keydown", e);
   if (e.defaultPrevented) return;
 
-  if (e.isComposing) return;
+  if (e.isComposing || e.keyCode === 229) return;
 
   // 斜杠命令浮层打开时优先处理导航键
-  if (slashState.value.visible && slashState.value.items.length > 0) {
+  if (slashPending || slashState.value.visible) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       e.stopPropagation();
@@ -455,6 +473,8 @@ onBeforeUnmount(() => {
 
 // 暴露接口与 ChatCodeMirrorEditor 对齐
 defineExpose({
+  getSlashCommandContext: () =>
+    textareaEl.value ? buildChatInputContext() : undefined,
   recordExternalChange: (undo: () => void, redo: () => void) => {
     flushDebouncedCommit();
     commitCurrentState();
@@ -502,16 +522,49 @@ defineExpose({
       el.focus();
     });
   },
-  replaceRange: (text: string, from: number, to: number) => {
+  replaceRange: (
+    text: string,
+    from: number,
+    to: number,
+    recordHistory = true
+  ) => {
     const el = textareaEl.value;
     if (!el) return;
     flushDebouncedCommit();
+    const replaced = localValue.value.slice(from, to);
     const before = localValue.value.slice(0, from);
     const after = localValue.value.slice(to);
+    const mapCursor = (pos: number, start: number, end: number) =>
+      pos <= start
+        ? pos
+        : pos >= end
+          ? pos + text.length - (end - start)
+          : start + text.length;
+    const cursor = replacementCursor ?? getCursorPos();
+    replacementCursor = {
+      start: mapCursor(cursor.start, from, to),
+      end: mapCursor(cursor.end, from, to),
+    };
+    if (!recordHistory && replaced) {
+      for (const entry of [...undoStack, ...redoStack]) {
+        let start = entry.value.indexOf(replaced);
+        while (start >= 0) {
+          const end = start + replaced.length;
+          entry.value =
+            entry.value.slice(0, start) + text + entry.value.slice(end);
+          entry.cursorStart = mapCursor(entry.cursorStart, start, end);
+          entry.cursorEnd = mapCursor(entry.cursorEnd, start, end);
+          start = entry.value.indexOf(replaced, start + text.length);
+        }
+      }
+    }
     localValue.value = before + text + after;
-    // 不移动光标（静默替换）
-    // 程序化变更立即入栈，nextTick 后读取实际光标位
     nextTick(() => {
+      if (replacementCursor) {
+        el.setSelectionRange(replacementCursor.start, replacementCursor.end);
+        replacementCursor = undefined;
+      }
+      if (!recordHistory) return;
       const { start, end } = getCursorPos();
       pushToUndoStack({
         value: localValue.value,
@@ -545,36 +598,46 @@ defineExpose({
       :class="{ disabled }"
       :placeholder="placeholder"
       :disabled="disabled"
+      :aria-controls="slashState.visible ? slashListId : undefined"
+      :aria-activedescendant="
+        slashState.visible
+          ? `${slashListId}-${slashState.activeIndex}`
+          : undefined
+      "
       @input="handleInput"
       @keydown="handleKeydown"
+      @keyup="handleKeyup"
       @paste="handlePaste"
       @click="detectSlashTrigger"
       @blur="hideSlashPopover"
+      @compositionstart="hideSlashPopover"
     ></textarea>
 
-    <!-- 斜杠命令浮层 -->
-    <div
-      v-if="slashState.visible && slashState.items.length > 0"
-      class="slash-popover"
-      :style="slashPopoverStyle"
-      @mousedown.prevent
-    >
-      <button
-        v-for="(item, index) in slashState.items"
-        :key="item.id"
-        type="button"
-        class="slash-option"
-        :class="{ active: index === slashState.activeIndex }"
-        @click="selectSlashCommand(index)"
-        @mouseenter="slashState.activeIndex = index"
+    <Teleport to="body">
+      <div
+        v-if="slashState.visible"
+        :id="slashListId"
+        ref="slashList"
+        class="slash-popover"
+        role="listbox"
+        aria-label="斜杠命令"
+        :style="slashPopoverStyle"
+        @mousedown.prevent
       >
-        <span class="slash-name">/{{ item.name }}</span>
-        <span class="slash-category-badge">{{
-          item.categoryLabel || item.category
-        }}</span>
-        <span class="slash-desc">{{ item.description }}</span>
-      </button>
-    </div>
+        <SlashCommandRow
+          v-for="(item, index) in slashState.items"
+          :id="`${slashListId}-${index}`"
+          :key="item.id"
+          :item="item"
+          :active="index === slashState.activeIndex"
+          show-group
+          role="option"
+          :aria-selected="index === slashState.activeIndex"
+          @click="selectSlashCommand(index)"
+          @mouseenter="slashState.activeIndex = index"
+        />
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -639,11 +702,9 @@ defineExpose({
 
 /* 斜杠命令浮层 */
 .slash-popover {
-  position: absolute;
-  z-index: 100;
-  min-width: 320px;
-  max-width: 480px;
-  max-height: 280px;
+  position: fixed;
+  z-index: 2000;
+  box-sizing: border-box;
   overflow-y: auto;
   background: var(--container-bg);
   border: var(--border-width) solid var(--border-color);
@@ -651,48 +712,5 @@ defineExpose({
   box-shadow: var(--el-box-shadow-light);
   backdrop-filter: blur(var(--ui-blur));
   padding: 4px;
-}
-
-.slash-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
-  border: none;
-  background: transparent;
-  border-radius: 6px;
-  cursor: pointer;
-  text-align: left;
-  font-size: 13px;
-  color: var(--text-color);
-}
-
-.slash-option.active {
-  background: var(--el-fill-color-light);
-}
-
-.slash-name {
-  font-weight: 600;
-  color: var(--primary-color);
-  flex-shrink: 0;
-}
-
-.slash-category-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(var(--el-color-primary-rgb), 0.1);
-  color: var(--el-color-primary);
-  flex-shrink: 0;
-}
-
-.slash-desc {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
 }
 </style>

@@ -87,7 +87,7 @@ const selectedManifest = computed(() => {
             </span>
             <span class="archive-item__date">{{ manifest.publishedAt }}</span>
           </span>
-          <span class="archive-item__title" :title="manifest.title">
+          <span class="archive-item__title">
             {{ manifest.title }}
           </span>
         </button>
@@ -172,6 +172,7 @@ const selectedManifest = computed(() => {
   top: 0;
   z-index: 1;
   flex: none;
+  background-color: var(--floating-card-bg);
 }
 
 .archive-empty {
@@ -233,11 +234,9 @@ const selectedManifest = computed(() => {
 }
 
 .archive-item__title {
-  overflow: hidden;
   font-size: 12px;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .current-badge {
@@ -253,13 +252,17 @@ const selectedManifest = computed(() => {
   min-width: 0;
   min-height: 0;
   flex: 1;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   overscroll-behavior: contain;
-  padding: 2px;
+  padding: 2px 8px 12px 2px;
+  scrollbar-gutter: stable;
 }
 
 .release-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   color: var(--text-color-secondary);
@@ -334,11 +337,12 @@ h4 {
   .archive-search {
     position: static;
     width: 190px;
+    align-self: center;
     flex: none;
   }
 
   .archive-item {
-    min-width: 190px;
+    width: 228px;
     flex: none;
   }
 

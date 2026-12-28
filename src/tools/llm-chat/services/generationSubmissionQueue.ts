@@ -44,10 +44,24 @@ export class GenerationSubmissionQueue {
   private async load() {
     return (this.entries ??= clone(await this.ports.load()));
   }
+  private async deliver(command: ChatGenerationCommand) {
+    try {
+      return await this.ports.submit(clone(command));
+    } catch (error) {
+      // A write during asynchronous input preparation invalidates that prepared
+      // tree. Rebuild once from the original intent before settling the outbox.
+      if (
+        command.branchQueue &&
+        (error as { code?: string })?.code === "SESSION_REVISION_CONFLICT"
+      )
+        return this.ports.submit(clone(command));
+      throw error;
+    }
+  }
   private async attempt(entry: GenerationSubmission) {
     let receipt: ChatGenerationReceipt;
     try {
-      receipt = await this.ports.submit(clone(entry.command));
+      receipt = await this.deliver(entry.command);
     } catch (error) {
       if (rejected(error)) {
         const remaining = (await this.load()).filter((item) => item !== entry);

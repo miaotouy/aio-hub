@@ -22,6 +22,7 @@ import { Trash2 } from "lucide-vue-next";
 import { useToolsStore } from "@/stores/tools";
 import { customMessage } from "@/utils/customMessage";
 import { ElMessageBox } from "element-plus";
+import { useWindowRail } from "@/composables/useWindowShell";
 import SidebarMenu from "./SidebarMenu.vue";
 
 // 属性
@@ -32,6 +33,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const railTarget = useWindowRail()?.target;
 
 // 事件
 const emit = defineEmits<{
@@ -98,6 +100,8 @@ const clearOpenedTabs = async () => {
       />
     </div>
 
+    <div ref="railTarget" style="display: contents"></div>
+
     <!-- 下部分：收起按钮 -->
     <div class="sidebar-bottom">
       <div class="sidebar-actions" :class="{ 'is-collapsed': isCollapsed }">
@@ -110,6 +114,7 @@ const clearOpenedTabs = async () => {
         >
           <el-button
             :icon="isCollapsed ? Expand : Fold"
+            :aria-label="isCollapsed ? '展开侧边栏' : '收起侧边栏'"
             circle
             @click="toggleSidebar"
             class="action-btn collapse-btn"
@@ -127,6 +132,7 @@ const clearOpenedTabs = async () => {
           >
             <el-button
               circle
+              aria-label="清空打开的标签页"
               @click="clearOpenedTabs"
               class="action-btn clear-btn"
             >
@@ -197,7 +203,7 @@ const clearOpenedTabs = async () => {
 
 .action-btn:hover {
   background-color: var(--primary-color-light);
-  color: var(--el-color-primary);
+  color: var(--primary-color);
 }
 
 .clear-btn {

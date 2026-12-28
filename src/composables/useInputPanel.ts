@@ -10,6 +10,9 @@ import {
   type InjectionKey,
 } from "vue";
 
+export const inputPanelHeaderKey: InjectionKey<string> =
+  Symbol("input-panel-header");
+
 export type InputPanelRepeatClickAction = "collapse" | "close";
 
 export interface InputPanelDefinition {
@@ -20,6 +23,7 @@ export interface InputPanelDefinition {
   component: Component;
   props?: Record<string, unknown>;
   scroll?: "host" | "content" | "layout";
+  focusOnOpen?: boolean;
   /** Preferred content height limit in CSS pixels, capped by the input workspace budget. */
   maxHeight?: number;
 }

@@ -20,8 +20,19 @@
  * 2. 三层快捷操作组（Global / Agent / Profile）：每个组映射为一个自定义装配种类，
  *    组内 action 执行时由 handleQuickAction 调度（完整保留宏解析及正则后处理）
  *
- * CodeMirror 补全与 Textarea 浮层共用本服务的候选列表与拼音检索能力。
+ * 工具栏面板与两种编辑器的斜杠补全共用候选列表、检索与执行逻辑。
  */
+import {
+  AudioLines,
+  Bot,
+  ClipboardPaste,
+  FileUp,
+  Languages,
+  MessageSquarePlus,
+  Package,
+  ScanSearch,
+  Scissors,
+} from "lucide-vue-next";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
@@ -56,7 +67,8 @@ export interface LoadSlashCommandsOptions {
 }
 
 /** 中文汉字拼音首字母边界表 (GB2312 范围) */
-const PINYIN_BOUNDARIES = "按芭擦搭蛾发噶哈击喀垃妈拿哦趴期然撒塌挖昔压匝".split("");
+const PINYIN_BOUNDARIES =
+  "按芭擦搭蛾发噶哈击喀垃妈拿哦趴期然撒塌挖昔压匝".split("");
 const PINYIN_LETTERS = "abcdefghjklmnopqrstwxyz".split("");
 
 /**
@@ -86,6 +98,7 @@ export function getSystemCommands(): SlashCommandItem[] {
   return [
     {
       id: "system:new-session",
+      icon: MessageSquarePlus,
       name: "新建会话",
       aliases: ["new", "new-session", "clear", "xj", "xjhh"],
       displayName: "新建会话",
@@ -115,10 +128,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:translate",
+      icon: Languages,
       name: "翻译",
       aliases: ["translate", "fy"],
       displayName: "翻译输入内容",
-      description: "使用配置的翻译模型翻译输入框中的内容",
+      description: "使用配置的翻译模型处理当前草稿",
       category: "system",
       categoryLabel: "系统操作",
       scope: "system",
@@ -130,10 +144,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:compress",
+      icon: Package,
       name: "压缩",
       aliases: ["compress", "ys"],
       displayName: "压缩当前上下文",
-      description: "将当前会话历史通过压缩模型进行智能摘要压缩",
+      description: "为当前会话的历史消息生成摘要",
       category: "system",
       categoryLabel: "系统操作",
       scope: "system",
@@ -145,10 +160,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:analyze",
+      icon: ScanSearch,
       name: "分析",
       aliases: ["analyze", "fx"],
       displayName: "分析当前上下文",
-      description: "打开上下文结构分析器，查看当前装配的 Token 与结构",
+      description: "查看上下文结构和 Token 用量",
       category: "system",
       categoryLabel: "系统操作",
       scope: "system",
@@ -160,10 +176,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:path2file",
+      icon: FileUp,
       name: "路径转附件",
       aliases: ["path2file", "lj"],
       displayName: "路径转附件",
-      description: "将输入文本中的有效本地文件路径自动识别并挂载为附件",
+      description: "将草稿中的本地文件路径转为附件",
       category: "system",
       categoryLabel: "系统操作",
       scope: "system",
@@ -175,10 +192,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:transcribe",
+      icon: AudioLines,
       name: "智能转写",
       aliases: ["transcribe", "zx"],
       displayName: "智能转写全部附件",
-      description: "对当前挂载的所有适用附件启动智能转写任务",
+      description: "转写当前可处理的附件",
       category: "system",
       categoryLabel: "系统操作",
       scope: "system",
@@ -190,10 +208,11 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:model",
+      icon: Bot,
       name: "临时模型",
       aliases: ["model", "ls"],
       displayName: "选择临时模型",
-      description: "为单次发送挑选临时覆盖模型（发送后即失效）",
+      description: "为下一条消息临时切换模型",
       category: "model",
       categoryLabel: "模型操作",
       scope: "system",
@@ -211,6 +230,7 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:cut-draft",
+      icon: Scissors,
       name: "剪切草稿",
       aliases: ["cut-draft", "jq"],
       displayName: "剪切草稿",
@@ -226,6 +246,7 @@ export function getSystemCommands(): SlashCommandItem[] {
     },
     {
       id: "system:paste-draft",
+      icon: ClipboardPaste,
       name: "粘贴草稿",
       aliases: ["paste-draft", "zt"],
       displayName: "粘贴草稿",
@@ -371,34 +392,32 @@ export function filterCommands(
   commands: SlashCommandItem[],
   keyword: string
 ): SlashCommandItem[] {
-  const normalized = keyword.trim().toLowerCase();
+  const normalized = keyword
+    .trim()
+    .replace(/^\/\s*/, "")
+    .toLowerCase();
   if (!normalized) return commands;
 
-  return commands.filter((item) => {
-    // 1. 直观英文字段与文本匹配
-    if (item.name.toLowerCase().includes(normalized)) return true;
-    if (item.displayName.toLowerCase().includes(normalized)) return true;
-    if (item.description.toLowerCase().includes(normalized)) return true;
-    if (item.categoryLabel && item.categoryLabel.toLowerCase().includes(normalized))
-      return true;
-
-    // 2. 别名列表匹配
+  const direct: SlashCommandItem[] = [];
+  const related: SlashCommandItem[] = [];
+  for (const item of commands) {
+    // 名称和别名优先，避免搜“草稿”时回车执行描述里提到草稿的翻译操作。
     if (
-      item.aliases &&
-      item.aliases.some((alias) => alias.toLowerCase().includes(normalized))
+      item.name.toLowerCase().includes(normalized) ||
+      item.displayName.toLowerCase().includes(normalized) ||
+      item.aliases?.some((alias) => alias.toLowerCase().includes(normalized))
     ) {
-      return true;
+      direct.push(item);
+    } else if (
+      item.description.toLowerCase().includes(normalized) ||
+      item.categoryLabel?.toLowerCase().includes(normalized) ||
+      getPinyinInitials(item.name).includes(normalized) ||
+      getPinyinInitials(item.displayName).includes(normalized)
+    ) {
+      related.push(item);
     }
-
-    // 3. 中文拼音首字母检索
-    const namePinyin = getPinyinInitials(item.name);
-    if (namePinyin.includes(normalized)) return true;
-
-    const displayPinyin = getPinyinInitials(item.displayName);
-    if (displayPinyin.includes(normalized)) return true;
-
-    return false;
-  });
+  }
+  return [...direct, ...related];
 }
 
 /**

@@ -85,7 +85,7 @@ async function main() {
     const contexts = services.contexts!;
     const models = [
       {
-        id: "fixture-gpt4o",
+        id: "gpt-4o-fixture",
         tokenizerProfileId: "gpt4o",
         capabilities: {
           vision: true,
@@ -145,7 +145,7 @@ async function main() {
     assert.equal(slices.length, 4);
     const budget = await first.tokens.calculateMessageTokens(
       "hello world",
-      "fixture-gpt4o",
+      "gpt-4o-fixture",
       [attachment]
     );
     assert.equal(budget.textTokenCount, 2);
@@ -216,7 +216,7 @@ async function main() {
       settings: DEFAULT_SETTINGS,
       agentConfig: {
         id: "agent",
-        modelId: "fixture-gpt4o",
+        modelId: "gpt-4o-fixture",
         profileId: "profile",
         parameters: {},
       },
@@ -226,7 +226,7 @@ async function main() {
           "profile",
           {
             name: "Saved profile",
-            models: [{ id: "fixture-gpt4o", name: "Saved model" }],
+            models: [{ id: "gpt-4o-fixture", name: "Saved model" }],
           },
         ],
       ] as Array<[string, unknown]>),
@@ -244,7 +244,7 @@ async function main() {
         id: "preview-agent",
         name: "Accepted Agent",
         profileId: "profile",
-        modelId: "fixture-gpt4o",
+        modelId: "gpt-4o-fixture",
         parameters: {},
         createdAt: "2026-11-07",
         presetMessages: [
@@ -421,12 +421,17 @@ async function main() {
         ],
       },
     });
-    for (const expected of ["First Recall fact", "Edited Recall fact"]) {
+    // Identical previews reuse Recall results. A new draft reads the edited entry.
+    for (const [pendingInput, expected] of [
+      [undefined, "First Recall fact"],
+      [{ text: "Follow-up question" }, "Edited Recall fact"],
+    ] as const) {
       const result = await services.chatContexts!.preview({
         requestId: crypto.randomUUID(),
         sessionId: "session",
         targetNodeId: "user",
         agent: { id: "preview-agent" },
+        pendingInput,
       });
       assert.ok(JSON.stringify(result?.finalMessages).includes(expected));
       assert.deepEqual(await owner.sessions.get("session"), before);
@@ -559,7 +564,7 @@ async function main() {
     await assert.rejects(async () => first.getAssetById("fixture"));
     await assert.rejects(first.getImageDimensions(original));
     assert.equal(
-      (await second.tokens.calculateTokens("hello world", "fixture-gpt4o"))
+      (await second.tokens.calculateTokens("hello world", "gpt-4o-fixture"))
         .count,
       2
     );
@@ -575,7 +580,7 @@ async function main() {
     await services.shutdown();
     await canceled;
     await assert.rejects(
-      second.tokens.calculateTokens("hello world", "fixture-gpt4o")
+      second.tokens.calculateTokens("hello world", "gpt-4o-fixture")
     );
     await assert.rejects(contexts.createScope({ models, logger }), /关闭/);
     assert.equal(warnings.length, 0);

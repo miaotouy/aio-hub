@@ -1,5 +1,6 @@
 <!-- Copyright 2025-2026 miaotouy(Github@miaotouy) -->
 <script setup lang="ts">
+import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
 import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { Search } from "lucide-vue-next";
 import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.vue";
@@ -180,7 +181,7 @@ watch(
     data-testid="chat-knowledge-reference-selector"
     aria-label="Knowledge 资料库选择器"
   >
-    <template #controls>
+    <InputPanelHeader>
       <div class="knowledge-controls">
         <div class="knowledge-access">
           <span>启用知识库</span>
@@ -232,7 +233,7 @@ watch(
           </div>
         </template>
       </div>
-    </template>
+    </InputPanelHeader>
     <template v-if="access.enabled">
       <div class="selector-list" role="listbox" aria-multiselectable="true">
         <div v-if="loading" class="selector-empty">正在加载...</div>
@@ -283,16 +284,7 @@ watch(
       </div>
     </template>
     <div v-else class="empty-hint">
-      <el-empty :image-size="40" description="当前 Agent 未启用知识库访问">
-        <el-button
-          type="primary"
-          size="small"
-          :disabled="props.disabled || !currentAgent"
-          @click="toggleGlobal(true)"
-        >
-          立即启用
-        </el-button>
-      </el-empty>
+      当前角色已关闭知识库访问，可在标题栏启用。
     </div>
   </InputPanelLayout>
 </template>

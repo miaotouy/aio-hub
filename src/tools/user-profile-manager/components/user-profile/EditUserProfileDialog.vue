@@ -19,21 +19,33 @@
     :modelValue="visible"
     @update:modelValue="handleVisibleChange"
     title="编辑用户档案"
-    width="80%"
-    maxWidth="1200px"
+    dialog-class="profile-edit-dialog"
+    :close-on-backdrop-click="false"
+    :width="maximized ? '100%' : 'max(92%, min(96%, 720px))'"
+    :max-width="maximized ? '100%' : '1380px'"
+    :height="maximized ? '100%' : 'min(90vh, 960px)'"
+    max-height="100%"
   >
+    <template #header>
+      <h3>编辑用户档案</h3>
+      <el-button
+        text
+        circle
+        :icon="maximized ? Minimize : Maximize"
+        :aria-label="maximized ? '还原窗口' : '最大化'"
+        :title="maximized ? '还原窗口' : '最大化'"
+        @click="maximized = !maximized"
+      />
+    </template>
     <template #content>
-      <div v-if="editor" :inert="busy">
+      <div v-if="editor" class="profile-body" :inert="busy">
         <UserProfileForm
+          :key="editor.draft.id"
           :model-value="editor.draft"
           @update:model-value="updateForm"
           :profile-id="editor.draft.id"
-          :required="true"
-          :description-rows="8"
-          :show-metadata="true"
-          :showUpload="true"
-          icon-placeholder="输入 emoji、路径或选择图像（可选）"
-          icon-hint="可以输入 emoji、从预设选择、上传头像或输入绝对路径"
+          :initial-section="initialSection"
+          embedded-header
         />
       </div>
     </template>
@@ -48,6 +60,11 @@
           @retry="submit('retry')"
         />
         <div class="profile-actions">
+          <span role="status"
+            ><Check v-if="saveState === '已保存'" :size="15" />{{
+              saveState
+            }}</span
+          >
           <el-button :disabled="busy" @click="handleVisibleChange(false)"
             >取消</el-button
           >
@@ -65,21 +82,37 @@
 </template>
 
 <script setup lang="ts">
-import { shallowRef, computed, watch } from "vue";
+import { Check, Maximize, Minimize } from "lucide-vue-next";
+import { shallowRef, computed, watch, ref } from "vue";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import EditorConflictBar from "@/components/common/EditorConflictBar.vue";
 import UserProfileForm from "./UserProfileForm.vue";
 import { createProfileEditor } from "../../composables/useProfileEditor";
 import { type UserProfile } from "@/shared/user-profiles/types";
 
-const props = defineProps<{ visible: boolean; profile: UserProfile | null }>();
+const props = defineProps<{
+  visible: boolean;
+  profile: UserProfile | null;
+  initialSection?: "assets";
+}>();
 const emit = defineEmits<{ "update:visible": [visible: boolean] }>();
 const editor = shallowRef<ReturnType<typeof createProfileEditor>>();
 const busy = computed(() => !!editor.value?.busy.value);
 const conflict = computed(() => editor.value?.conflict.value);
+const maximized = ref(false);
+const changed = ref(false);
+const saveFailed = ref(false);
+const saveState = computed(() => {
+  if (conflict.value) return "待处理保存冲突";
+  if (busy.value) return "处理中…";
+  if (saveFailed.value) return "保存失败";
+  return changed.value ? "有未保存修改" : "已保存";
+});
 watch(
   [() => props.visible, () => props.profile?.id],
   () => {
+    maximized.value = false;
+    changed.value = saveFailed.value = false;
     if (!props.visible) editor.value = undefined;
     else if (props.profile) editor.value = createProfileEditor(props.profile);
   },
@@ -89,8 +122,11 @@ function handleVisibleChange(value: boolean) {
   if (!busy.value) emit("update:visible", value);
 }
 function updateForm(value: Partial<UserProfile>) {
-  if (editor.value && !busy.value && value.id === editor.value.draft.id)
+  if (editor.value && !busy.value && value.id === editor.value.draft.id) {
     Object.assign(editor.value.draft, value);
+    changed.value = true;
+    saveFailed.value = false;
+  }
 }
 async function submit(action: "save" | "reload" | "keep" | "retry") {
   const current = editor.value;
@@ -103,15 +139,63 @@ async function submit(action: "save" | "reload" | "keep" | "retry") {
     draft.icon = draft.icon?.trim();
     draft.displayName = draft.displayName?.trim();
   }
-  if (
-    (await current.perform(action)) &&
-    current === editor.value &&
-    action !== "reload"
-  )
-    emit("update:visible", false);
+  const saved = await current.perform(action);
+  if (current !== editor.value) return;
+  saveFailed.value = !saved;
+  if (saved) {
+    changed.value = false;
+    if (action !== "reload") emit("update:visible", false);
+  }
 }
 </script>
 <style scoped>
+.profile-body {
+  height: 100%;
+}
+h3 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.profile-actions > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-color-secondary);
+  margin-right: auto;
+}
+:global(.profile-edit-dialog) {
+  box-sizing: border-box;
+}
+:global(.profile-edit-dialog:focus) {
+  outline: none;
+}
+:global(.profile-edit-dialog > .dialog-content) {
+  padding: 0;
+}
+:global(.profile-edit-dialog > .dialog-header) {
+  padding: 10px 16px;
+  gap: 4px;
+}
+:global(.profile-edit-dialog > .dialog-footer) {
+  padding: 12px 20px;
+}
+/* 宽窗的标签栏两边留给标题与窗口操作，窄窗恢复两行。 */
+@media (min-width: 840px) {
+  :global(.profile-edit-dialog > .dialog-header) {
+    position: absolute;
+    inset: 0 0 auto;
+    box-sizing: border-box;
+    height: 60px;
+    z-index: 1;
+    pointer-events: none;
+    border-bottom: 0;
+  }
+  :global(.profile-edit-dialog > .dialog-header button) {
+    pointer-events: auto;
+  }
+}
 .profile-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -122,5 +206,8 @@ async function submit(action: "save" | "reload" | "keep" | "retry") {
 .profile-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 </style>

@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveTauriVersion } from "./app-version";
 import { captureBuildLog } from "./build-log";
+import { prepareAndroidJava } from "./android-java";
 
 export type AndroidArtifactKind = "apk" | "aab";
 export type AndroidBuildProfile = "debug" | "release";
@@ -315,6 +316,7 @@ function run(): void {
     `[Android Build] 构建 ${identity.productName} v${identity.version} (${options.profile})...`
   );
 
+  prepareAndroidJava();
   cleanAndroidOutputs(androidOutputsRoot, options);
   const result = spawnSync(
     "bun",

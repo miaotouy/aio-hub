@@ -28,6 +28,7 @@ const props = withDefaults(
     isStreaming?: boolean;
     resolveAsset?: (content: string) => string;
     resolveMediaItem?: (source: string) => MediaItem | null;
+    resolveLibraryImage?: (source: string) => Promise<Blob | null>;
     disableThinkParsing?: boolean;
     disableVcpParsing?: boolean;
   }>(),
@@ -44,6 +45,9 @@ provide<MobileRichTextContext>(MOBILE_RICH_TEXT_CONTEXT_KEY, {
   },
   get resolveMediaItem() {
     return props.resolveMediaItem;
+  },
+  get resolveLibraryImage() {
+    return props.resolveLibraryImage;
   },
   get isStreaming() {
     return props.isStreaming;

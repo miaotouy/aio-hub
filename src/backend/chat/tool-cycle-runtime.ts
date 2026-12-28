@@ -1,9 +1,11 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { waitForOwnerTask } from "../../utils/waitForOwnerOperation";
 import { callLogLabel } from "../../shared/runtime/call-logs";
 import { recentUserIntent } from "../../shared/chat/user-intent";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
-import { isMediaGeneration } from "../../shared/runtime/media-generation";
+import { isMediaDelivery } from "../../shared/runtime/media-generation";
+import { hasMediaReceipt } from "../media-generation/task-status";
 import type { LocalMediaReference } from "../../types/local-media";
 import { extendMediaScope } from "./image-references";
 import { executionNodes } from "./execution-nodes";
@@ -115,15 +117,19 @@ export class ChatToolCycleRuntime {
         });
     };
     const createExecutor = (
+      cycleCatalog: ToolDescriptor[],
       mediaScope?: ToolMediaScope,
-      approvalNodeId = owner.receipt.assistantNodeId
+      approvalNodeId = owner.receipt.assistantNodeId,
+      childSignal?: AbortSignal
     ) =>
       createToolRequestExecutor({
+        queuesAfterApproval: true,
         submitUser: async () => {
           throw new Error("聊天工具调用需要已接受的智能体身份");
         },
-        submitAgent: (command) => {
+        submitAgent: (command, after) => {
           signal.throwIfAborted();
+          childSignal?.throwIfAborted();
           const started = performance.now();
           const task = this.tools
             .submitOwnedAgent(
@@ -136,7 +142,15 @@ export class ChatToolCycleRuntime {
               recentUserIntent(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               ) || undefined,
-              mediaScope,
+              after
+                ? {
+                    ...mediaScope,
+                    waitForTurn: async (signal) => {
+                      await waitForOwnerTask(after, signal);
+                      return mediaScope;
+                    },
+                  }
+                : mediaScope,
               buildApprovalConversation(
                 executionNodes.getNodePath(owner.session, approvalNodeId)
               )
@@ -144,7 +158,9 @@ export class ChatToolCycleRuntime {
             .then(async (receipt) => {
               taskIds.add(receipt.id);
               if (owner.speedTask) {
-                const tool = catalog.find(({ id }) => id === command.toolId);
+                const tool = cycleCatalog.find(
+                  ({ id }) => id === command.toolId
+                );
                 const method = tool?.methods.find(
                   ({ name }) => name === command.method
                 );
@@ -155,7 +171,7 @@ export class ChatToolCycleRuntime {
                 });
                 recordTool(receipt.id, receipt.status);
               }
-              if (signal.aborted) {
+              if (signal.aborted || childSignal?.aborted) {
                 recordTool(receipt.id, "cancelled");
                 await this.tools.cancelAndDrain(receipt.id);
               }
@@ -178,10 +194,16 @@ export class ChatToolCycleRuntime {
               },
             });
             recordTool(id, task.status);
+            // Once acknowledged, only explicit cancellation or backend shutdown
+            // stops the media task. Preflight and approvals stay turn-owned.
+            if (task.status === "completed" && hasMediaReceipt(task))
+              taskIds.delete(id);
             // Serial calls in this batch can use a finished receipt before history is rebuilt.
             if (
               task.status === "completed" &&
-              isMediaGeneration(task.toolId, task.method) &&
+              (isMediaDelivery(task.toolId, task.method) ||
+                (task.toolId === "comfyui" &&
+                  task.method === "run_workflow")) &&
               task.agent?.id === binding.agentId &&
               task.owner?.generationId === owner.receipt.id
             ) {
@@ -204,6 +226,8 @@ export class ChatToolCycleRuntime {
             }
             return task;
           } finally {
+            if (childSignal?.aborted && !signal.aborted && taskIds.has(id))
+              await this.tools.cancelAndDrain(id);
             setWaiting(id, false);
           }
         },
@@ -220,9 +244,18 @@ export class ChatToolCycleRuntime {
     };
     const createCycle = (
       mediaScope?: ToolMediaScope,
-      approvalNodeId?: string
-    ) =>
-      createToolCallCycle({
+      approvalNodeId?: string,
+      childSignal?: AbortSignal
+    ) => {
+      // Parallel child calls can refresh different tools in the same turn.
+      const cycleCatalog: ToolDescriptor[] = [];
+      const execute = createExecutor(
+        cycleCatalog,
+        mediaScope,
+        approvalNodeId,
+        childSignal
+      );
+      return createToolCallCycle({
         parseRequests,
         refresh: async (requests) => {
           await this.ready();
@@ -230,19 +263,23 @@ export class ChatToolCycleRuntime {
           const available = new Set(
             this.registry.list().map((tool) => tool.id)
           );
-          catalog = await this.registry.describe(
+          const selected = await this.registry.describe(
             requests
               .map((request) => request.toolId)
               .filter((id) => available.has(id)),
             signal
           );
+          cycleCatalog.push(...selected);
+          catalog = selected;
         },
         validateRequest: (request) =>
           validateToolRequest(request, (id) =>
-            catalog.find((tool) => tool.id === id)
+            cycleCatalog.find((tool) => tool.id === id)
           ),
-        executeRequests: createExecutor(mediaScope, approvalNodeId),
+        executeRequests: (requests, options) =>
+          execute(requests, { ...options, captureResult: !!childSignal }),
       });
+    };
     const flush = async () => {
       await statusWrites;
       if (statusError) throw statusError;
@@ -270,27 +307,32 @@ export class ChatToolCycleRuntime {
         modelBinding,
         externalSignal,
         mediaScope,
-        approvalNodeId
+        approvalNodeId,
+        childSignal
       ) => {
         signal.throwIfAborted();
         externalSignal?.throwIfAborted();
         const abortCycle = () => controller.abort(externalSignal?.reason);
         externalSignal?.addEventListener("abort", abortCycle, { once: true });
-        const operation = createCycle(mediaScope, approvalNodeId)(
-          text,
-          {
-            protocol,
-            config,
-            agent: { id: binding.agentId },
-            signal: externalSignal
-              ? AbortSignal.any([signal, externalSignal])
-              : signal,
-            delegationDepth,
-            modelBinding,
-            onBeforeExecute,
-            onStatusChange,
-          }
-        )
+        const cycleSignal = externalSignal
+          ? AbortSignal.any([signal, externalSignal])
+          : signal;
+        const operation = createCycle(
+          mediaScope,
+          approvalNodeId,
+          childSignal
+        )(text, {
+          protocol,
+          config,
+          agent: { id: binding.agentId },
+          signal: childSignal
+            ? AbortSignal.any([cycleSignal, childSignal])
+            : cycleSignal,
+          delegationDepth,
+          modelBinding,
+          onBeforeExecute,
+          onStatusChange,
+        })
           .then(async (result) => {
             await flush();
             return result;

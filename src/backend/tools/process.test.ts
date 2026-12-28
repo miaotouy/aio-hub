@@ -22,6 +22,7 @@ import {
 } from "../../background-runtime/host/process-execution";
 import { createToolFixtureWithPolicy } from "./__tests__/fixture";
 import { createProcessTool } from "./process";
+import { createNativeToolPlan } from "../chat/execution/native-tools";
 import { createToolRequestExecutor } from "../tool-calling/request-executor";
 import { PowerShellSession } from "../../background-runtime/host/powershell-session";
 
@@ -132,13 +133,18 @@ it("keeps both ends of failed command output in chat and the entire capture in h
   expect(snapshot.result).toMatchObject({ exitCode: 2, stderr });
 });
 
-it.each(["confirm", "rules"] as const)(
-  "executes a saved Agent command in approve-all mode over %s permissions and restores those permissions when disabled",
-  async (mode) => {
+it.each([
+  { mode: "confirm", rule: "allow", underRules: "manual" },
+  { mode: "rules", rule: "allow", underRules: "allow" },
+  { mode: "rules", rule: "ask", underRules: "review" },
+  { mode: "rules", rule: undefined, underRules: "review" },
+  { mode: "full", rule: "ask", underRules: "allow" },
+] as const)(
+  "applies all three approval modes over process permissions $mode with $rule",
+  async ({ mode, rule, underRules }) => {
     const config = {
       ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
       enabled: true,
-      approveAll: true,
       toolToggles: { process: true },
       decisionArbitration: {
         ...DEFAULT_DECISION_ARBITRATION_CONFIG,
@@ -147,43 +153,79 @@ it.each(["confirm", "rules"] as const)(
     };
     const agent = fixture.saveAgent({ toolCallConfig: config });
     const executable = await fs.realpath(process.execPath);
+    const target = { method: "run" as const, executable, cwd: root };
     const permissions: ProcessPermissions = {
       mode,
       rules: [
-        { method: "run", action: "deny", executable, args: [], cwd: root },
+        { ...target, action: "allow", args: ["blocked"] },
+        { ...target, action: "deny", args: ["blocked"] },
+        ...(rule ? [{ ...target, action: rule, args: ["allowed"] }] : []),
       ],
     };
-    await savePolicy(agent.id, permissions);
-    const submit = () =>
-      fixture.runtime.submitAgent({
-        ...command(executable, []),
-        agent: { id: agent.id },
+    await savePolicy(agent.id, permissions, mode === "full");
+    const submit = (arg: string) =>
+      fixture.runtime.submitOwnedAgent(
+        { ...command(executable, [arg]), agent: { id: agent.id } },
+        {
+          kind: "chatGeneration",
+          sessionId: "session",
+          generationId: crypto.randomUUID(),
+        }
+      );
+    for (const approval of [
+      { mode: "manual", approveAll: false, outcome: "manual" },
+      { mode: "manual", approveAll: true, outcome: "allow" },
+      { mode: "auto", approveAll: false, outcome: underRules },
+    ] as const) {
+      run.mockClear();
+      review.mockClear();
+      fixture.saveAgent({
+        ...agent,
+        toolCallConfig: {
+          ...config,
+          mode: approval.mode,
+          approveAll: approval.approveAll,
+        },
       });
-    expect(
-      await fixture.client.waitForTask((await submit()).id, {
+      expect(
+        await fixture.client.waitForTask((await submit("blocked")).id, {
+          signal: AbortSignal.timeout(3000),
+        })
+      ).toMatchObject({
+        status: "failed",
+        error: { code: "PROCESS_RULE_DENIED" },
+      });
+      expect(run).not.toHaveBeenCalled();
+      expect(review).not.toHaveBeenCalled();
+
+      const receipt = await submit("allowed");
+      if (approval.outcome === "manual") {
+        const pending = await waiting(receipt);
+        expect(pending.approval).toMatchObject({ phase: "manual" });
+        expect(run).not.toHaveBeenCalled();
+        expect(review).not.toHaveBeenCalled();
+        await fixture.runtime.resolveApproval({
+          taskId: pending.id,
+          approvalId: pending.approval!.id,
+          decision: "approve",
+        });
+      }
+      const completed = await fixture.client.waitForTask(receipt.id, {
         signal: AbortSignal.timeout(3000),
-      })
-    ).toMatchObject({ status: "completed" });
-    expect(run).toHaveBeenCalledOnce();
-    expect(review).not.toHaveBeenCalled();
+      });
+      expect(completed.status).toBe("completed");
+      if (approval.outcome === "allow") {
+        expect(completed.approval).toBeUndefined();
+        expect(completed.approvalOrigin).toBe("rule");
+      }
+      expect(run).toHaveBeenCalledOnce();
+      expect(review).toHaveBeenCalledTimes(
+        approval.outcome === "review" ? 1 : 0
+      );
+    }
     expect(
       (await fixture.runtime.getProcessPermissions(agent.id)).permissions
     ).toEqual(permissions);
-
-    fixture.saveAgent({
-      ...agent,
-      toolCallConfig: { ...config, approveAll: false },
-    });
-    const restored = await submit();
-    if (mode === "confirm") {
-      await waiting(restored);
-      await fixture.runtime.cancel(restored.id);
-    } else {
-      expect(await fixture.client.waitForTask(restored.id)).toMatchObject({
-        error: { code: "PROCESS_RULE_DENIED" },
-      });
-    }
-    expect(run).toHaveBeenCalledOnce();
   }
 );
 
@@ -223,6 +265,37 @@ it.each(["run", "shell"])(
     }
   }
 );
+
+it("lets two independently approved commands create their shared workspace once", async () => {
+  const executable = await fs.realpath(process.execPath);
+  const submit = async () =>
+    waiting(
+      await fixture.runtime.submitUser({
+        ...command(executable, []),
+        args: { executable, args: [] },
+      })
+    );
+  const tasks = await Promise.all([submit(), submit()]);
+  expect(run).not.toHaveBeenCalled();
+  await Promise.all(
+    tasks.map((task) =>
+      fixture.runtime.resolveApproval({
+        taskId: task.id,
+        approvalId: task.approval!.id,
+        decision: "approve",
+      })
+    )
+  );
+  const results = await Promise.all(
+    tasks.map((task) => fixture.client.waitForTask(task.id))
+  );
+  expect(results.map((task) => task.status)).toEqual([
+    "completed",
+    "completed",
+  ]);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(run.mock.calls[0][2].cwd).toBe(run.mock.calls[1][2].cwd);
+});
 
 it("uses the selected tool workspace when cwd is omitted and rechecks it after approval", async () => {
   const executable = await fs.realpath(process.execPath);
@@ -550,15 +623,16 @@ it("requires explicit session opt-in and trusted chat provenance even with a sav
 });
 
 it.skipIf(process.platform !== "win32")(
-  "runs session commands with full access, honors denies in the current directory, and remembers shell rules",
+  "honors session denials without approval and remembers shell rules after switching modes",
   async () => {
+    const config = {
+      ...DEFAULT_TOOL_CALL_CONFIG,
+      enabled: true,
+      toolToggles: { process: true },
+      methodToggles: { process_shell_session: true },
+    };
     const agent = fixture.saveAgent({
-      toolCallConfig: {
-        ...DEFAULT_TOOL_CALL_CONFIG,
-        enabled: true,
-        toolToggles: { process: true },
-        methodToggles: { process_shell_session: true },
-      },
+      toolCallConfig: { ...config, approveAll: true },
     });
     const submit = (script: string, action = "run") =>
       fixture.runtime.submitOwnedAgent(
@@ -586,23 +660,19 @@ it.skipIf(process.platform !== "win32")(
     ).executable;
     const deniedScript =
       "$FixtureLabel = 'blocked'; Write-Output $FixtureLabel";
-    await savePolicy(
-      agent.id,
-      {
-        mode: "full",
-        rules: [
-          {
-            method: "shell",
-            action: "deny",
-            executable,
-            shell: "powershell",
-            cwd: work,
-            script: deniedScript,
-          },
-        ],
-      },
-      true
-    );
+    await savePolicy(agent.id, {
+      mode: "confirm",
+      rules: [
+        {
+          method: "shell",
+          action: "deny",
+          executable,
+          shell: "powershell",
+          cwd: work,
+          script: deniedScript,
+        },
+      ],
+    });
     const first = await submit(
       `Set-Location -LiteralPath '${work.replace(/'/g, "''")}'; $FixtureLabel = 'ready'`
     );
@@ -624,6 +694,7 @@ it.skipIf(process.platform !== "win32")(
     });
     expect(await fixture.client.listApprovals()).toHaveLength(0);
 
+    fixture.saveAgent({ ...agent, toolCallConfig: config });
     await savePolicy(agent.id, { mode: "rules", rules: [] });
     const script = "Write-Output $FixtureLabel";
     const pending = await waiting(await submit(script));
@@ -873,4 +944,39 @@ it("uses the owning chat workspace as the default process directory", async () =
   expect(a).toEqual(c);
   expect(a).not.toEqual(b);
   expect((await fs.stat(a!)).isDirectory()).toBe(true);
+});
+
+it("keeps the shell interpreter specific to shell invocations in a combined native script", async () => {
+  const config = {
+    ...DEFAULT_TOOL_CALL_CONFIG,
+    enabled: true,
+    toolToggles: { process: true },
+    methodToggles: { process_run_js: true, process_shell: true },
+  };
+  const agent = fixture.saveAgent({ toolCallConfig: config });
+  const scope = await fixture.discovery.createScope({ id: agent.id });
+  const plan = createNativeToolPlan(
+    "openai-responses",
+    scope.getToolDefinitions(),
+    config
+  );
+  const script = 'echo "春风 & A B"';
+  const shell = await plan.bindChild!("script", {
+    language: "shell",
+    script,
+    shell: "pwsh",
+  });
+  expect(shell.methodName).toBe("shell");
+  expect(shell.nativeArgs).toEqual({ script, shell: "pwsh" });
+  expect(
+    (
+      await plan.bindChild!("script", {
+        language: "js",
+        script: "console.log(42)",
+      })
+    ).methodName
+  ).toBe("run_js");
+  await expect(
+    plan.bindChild!("script", { language: "js", script, shell: "pwsh" })
+  ).rejects.toThrow();
 });

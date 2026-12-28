@@ -2,7 +2,7 @@
 <script setup lang="ts">
 withDefaults(
   defineProps<{
-    /** host scrolls the body; content reserves a height; layout delegates sizing and scrolling. */
+    /** host scrolls the body; content owns scrolling inside the padded body; layout delegates sizing and scrolling. */
     scroll?: "host" | "content" | "layout";
   }>(),
   { scroll: "host" }
@@ -54,9 +54,6 @@ withDefaults(
   padding: 8px 12px;
   overflow: auto;
   overscroll-behavior: contain;
-}
-.scroll-content {
-  height: var(--input-panel-max-height, min(260px, 32vh));
 }
 .scroll-content > .panel-body,
 .scroll-layout > .panel-body {

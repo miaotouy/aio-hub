@@ -15,100 +15,62 @@
 -->
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
+import { useLlmProfiles } from "@/composables/useLlmProfiles";
+import { useVcpStore } from "@/tools/vcp-connector/stores/vcpConnectorStore";
+import { supportsVisualToolPreview } from "@/shared/chat/channel-tool-handling";
+import { usePreviewSkills } from "../toolPreview";
 import {
   CopyDocument,
   Files,
-  InfoFilled,
   Search,
   QuestionFilled,
 } from "@element-plus/icons-vue";
 import { useToolCalling } from "@/tools/tool-calling/composables/useToolCalling";
 import ToolCallingHelpDialog from "@/tools/llm-chat/components/common/ToolCallingHelpDialog.vue";
-import { useToolSearch } from "@/tools/tool-calling/composables/useToolSearch";
-import { someEnabledPresetText } from "@/shared/chat/preset-content";
+import {
+  toolSource,
+  useToolSearch,
+} from "@/tools/tool-calling/composables/useToolSearch";
+import { canShowDelegates } from "@/shared/tool-calling/native-parameters";
+import { useAgentStore } from "../../../stores/agentStore";
 import { useAgentToolConfig } from "../useAgentToolConfig";
 import { useAgentEditorNavigation } from "../navigation";
 import type { ChatToolFormatMode } from "@/shared/chat/tool-delivery";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
-import ToolCallingItem from "./ToolCallingItem.vue";
+import ToolCallingItem, { type ToolOverrideDraft } from "./ToolCallingItem.vue";
 import { retiredAgentToolName } from "@/shared/runtime/retired-agent-tools";
 import { toolCatalog } from "@/services/tool-catalog";
 import { toolPresentationRegistry } from "@/presentation/tools";
 
-// 宏示例常量（避免格式化工具添加空格）
-const toolsMacro = "{{tools}}";
-const toolPromptMacro = "{{tool_prompt}}";
-const toolsParamMacro = "{{tools::id}}";
-
+const props = defineProps<{ targetToolId?: string }>();
 const { editForm, ensureConfig } = useAgentToolConfig();
-const { navigateTo } = useAgentEditorNavigation();
+const { activeSection, navigateTo } = useAgentEditorNavigation();
 
-const toolDeliveryOptions = [
-  {
-    value: "auto",
-    label: "自动",
-    description: "按渠道和模型能力优先使用原生函数，其余使用 VCP 文本。",
-  },
-  {
-    value: "text",
-    label: "VCP 文本",
-    description:
-      "通过文本调用工具。直连模型时由 AIO 执行，经 VCP 调用 AIO 方法时需先在 VCP 注册。",
-  },
-  {
-    value: "native",
-    label: "模型原生",
-    description:
-      "由 AIO 执行勾选的原生函数。经 VCP 时，还可使用角色预设中的 VCP 文本工具。",
-  },
-] as const satisfies readonly {
-  value: ChatToolFormatMode;
-  label: string;
-  description: string;
-}[];
-
-const toolDeliveryHelpVisible = ref(false);
-const toolDeliveryMenuOpen = ref(false);
 const selectedToolDeliveryMode = computed<ChatToolFormatMode>(
   () => editForm.toolCallConfig?.formatMode ?? "text"
 );
-const selectedToolDeliveryDescription = computed(
-  () =>
-    (
-      toolDeliveryOptions.find(
-        (option) => option.value === selectedToolDeliveryMode.value
-      ) ?? toolDeliveryOptions[0]
-    ).description
-);
-function dismissToolDeliveryHelp(event: KeyboardEvent) {
-  if (!toolDeliveryHelpVisible.value) return;
-  event.stopPropagation();
-  toolDeliveryHelpVisible.value = false;
-}
-
-const canUseTextToolPrompt = computed(
-  () => selectedToolDeliveryMode.value !== "native"
-);
-
-// 宏检查
-const isToolsMacroMissing = computed(() => {
-  if (!editForm.toolCallConfig?.enabled || !canUseTextToolPrompt.value)
-    return false;
-  return !someEnabledPresetText(
-    editForm.presetMessages ?? [],
-    editForm.presetGroups ?? [],
-    (text) => /\{\{\s*(?:tools|tool_prompt)\s*(?:::[^{}]*)?\}\}/.test(text)
-  );
-});
-
-const switchToPersonality = () =>
-  navigateTo({ sectionId: "character.prompts", settingId: "presetMessages" });
 
 // 工具发现逻辑
 const { getDiscoveredMethods } = useToolCalling();
-const discoveredTools = computed(() => getDiscoveredMethods());
+const agentStore = useAgentStore();
+const discoveredTools = computed(() =>
+  getDiscoveredMethods().map((tool) => {
+    if (tool.toolId !== "sub-agent") return tool;
+    const config = editForm.toolCallConfig;
+    if (!canShowDelegates(config)) return tool;
+    const nativeDelegates = agentStore.agents
+      .filter((a) => a.subAgentConfig?.enabled)
+      .map((a) => ({
+        id: a.id,
+        name: a.displayName || a.name,
+        description: a.description || "",
+      }));
+    return { ...tool, nativeDelegates };
+  })
+);
 const catalogError = toolCatalog.error;
 const refreshingCatalog = ref(false);
 const unavailableBindings = computed(() => {
@@ -154,11 +116,6 @@ onMounted(refreshCatalog);
 const searchQuery = ref("");
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 const sourceFilter = ref("全部");
-function toolSource(tool: { factoryId?: string }) {
-  if (tool.factoryId === "vcp-bridge") return "VCP";
-  if (tool.factoryId?.startsWith("plugin:")) return "插件";
-  return tool.factoryId ? "扩展" : "内置";
-}
 const sources = computed(() => {
   const counts = new Map([["全部", filteredTools.value.length]]);
   for (const tool of discoveredTools.value) counts.set(toolSource(tool), 0);
@@ -179,19 +136,76 @@ const visibleTools = computed(() =>
       )
 );
 
-// 展开配置的工具ID
-const expandedToolId = ref<string | null>(null);
-const advancedTools = ref(false);
+const selectedToolId = ref<string>();
+const activeToolId = computed(() =>
+  visibleTools.value.some((tool) => tool.toolId === selectedToolId.value)
+    ? selectedToolId.value
+    : undefined
+);
+const overrideDrafts = ref<Record<string, ToolOverrideDraft | undefined>>({});
+const section = ref<HTMLElement>();
+const list = ref<HTMLElement>();
+const detailPane = ref<HTMLElement>();
+const { width } = useElementSize(section);
+const split = ref(false);
+watch(
+  width,
+  (size) => {
+    if (size > 0) split.value = size >= 720;
+  },
+  { immediate: true }
+);
+
+const pendingTarget = ref<string>();
+watch(
+  () => props.targetToolId,
+  (toolId) => {
+    pendingTarget.value = toolId;
+    if (!toolId) return;
+    searchQuery.value = "";
+    sourceFilter.value = "全部";
+    selectedToolId.value = toolId;
+  },
+  { immediate: true }
+);
+watch(
+  [pendingTarget, activeToolId, activeSection, list],
+  ([pending, selected, page]) => {
+    if (!pending || selected !== pending || page !== "abilities.tools") return;
+    const row = Array.from(
+      list.value?.querySelectorAll<HTMLButtonElement>("[data-tool-id]") ?? []
+    ).find((element) => element.dataset.toolId === pending);
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView?.({ block: "nearest" });
+    pendingTarget.value = undefined;
+  },
+  { flush: "post" }
+);
+watch(activeToolId, () => {
+  if (detailPane.value) detailPane.value.scrollTop = 0;
+});
+
+const { profiles } = useLlmProfiles();
+const vcp = useVcpStore();
+const allowVisualPreview = computed(() =>
+  supportsVisualToolPreview(
+    profiles.value.find((item) => item.id === editForm.profileId),
+    editForm.modelId,
+    vcp.config.wsUrl
+  )
+);
+const boundSkills = usePreviewSkills(
+  () => editForm.toolCallConfig,
+  () => !!activeToolId.value,
+  () => customMessage.warning("读取技能目录失败，请重新展开工具刷新预览。")
+);
 const showHelpDialog = ref(false);
-// 切换配置展开状态
-const toggleToolSettings = (toolId: string) => {
-  if (expandedToolId.value === toolId) {
-    expandedToolId.value = null;
-  } else {
-    expandedToolId.value = toolId;
-    ensureConfig();
-  }
-};
+function selectTool(toolId: string) {
+  pendingTarget.value = undefined;
+  selectedToolId.value =
+    !split.value && toolId === activeToolId.value ? undefined : toolId;
+}
 
 // 复制所有工具配置
 const copyAllToolSettings = async () => {
@@ -224,219 +238,60 @@ const pasteAllToolSettings = async () => {
 </script>
 
 <template>
-  <div class="agent-section">
+  <div
+    ref="section"
+    class="agent-section"
+    :class="{ 'agent-section--split': split }"
+  >
     <div class="section-group" data-setting-id="toolCalling">
-      <div class="section-header">
-        <div
-          class="section-group-title"
-          style="display: flex; align-items: center; gap: 6px"
-        >
-          <span>AIO 工具调用</span>
+      <header class="section-header">
+        <h2>工具与方法</h2>
+        <div class="header-actions">
+          <div
+            class="tool-calling-switch"
+            data-setting-id="toolCalling.enabled"
+          >
+            <el-switch
+              v-model="editForm.toolCallConfig.enabled"
+              active-text="AIO 工具调用"
+              aria-label="启用 AIO 工具调用"
+              @change="ensureConfig"
+            />
+          </div>
+          <el-button
+            link
+            type="primary"
+            @click="navigateTo({ sectionId: 'abilities.delivery' })"
+            >投递与编排</el-button
+          >
+          <el-button
+            link
+            type="primary"
+            @click="navigateTo({ sectionId: 'abilities.execution' })"
+            >审批与限制</el-button
+          >
           <el-button
             link
             :icon="QuestionFilled"
-            style="
-              font-size: 16px;
-              color: var(--el-text-color-secondary);
-              padding: 0;
-            "
+            aria-label="工具调用帮助"
             @click="showHelpDialog = true"
           />
         </div>
-        <el-switch
-          aria-label="启用 AIO 工具调用"
-          v-model="editForm.toolCallConfig.enabled"
-          @change="ensureConfig"
-        />
-      </div>
-
-      <div v-if="canUseTextToolPrompt" class="form-hint">
-        使用文本投递时，可在提示词与开场中通过
-        <code>{{ toolPromptMacro }}</code>
-        加入工具定义和调用说明，或通过
-        <code>{{ toolsParamMacro }}</code>
-        指定工具。
-      </div>
-
-      <!-- 宏缺失警告 -->
-      <transition name="el-zoom-in-top">
-        <div v-if="isToolsMacroMissing" class="macro-warning-alert">
-          <el-alert
-            :type="
-              editForm.toolCallConfig.autoInjectIfMacroMissing
-                ? 'info'
-                : 'warning'
-            "
-            :closable="false"
-            show-icon
-          >
-            <template #title>
-              <div class="alert-title-content">
-                <span v-if="editForm.toolCallConfig.autoInjectIfMacroMissing">
-                  自动注入已启用
-                </span>
-                <span v-else>
-                  提示词中未发现 <code>{{ toolsMacro }}</code> 宏
-                </span>
-                <div class="alert-actions">
-                  <el-button
-                    v-if="!editForm.toolCallConfig.autoInjectIfMacroMissing"
-                    type="primary"
-                    size="small"
-                    @click="
-                      editForm.toolCallConfig.autoInjectIfMacroMissing = true
-                    "
-                  >
-                    立即开启保底注入
-                  </el-button>
-                  <el-button
-                    link
-                    type="primary"
-                    size="small"
-                    @click="switchToPersonality"
-                  >
-                    前往编辑提示词
-                  </el-button>
-                </div>
-              </div>
-            </template>
-            <template #default>
-              <span v-if="editForm.toolCallConfig.autoInjectIfMacroMissing">
-                工具定义将自动注入到对话历史之前。你也可以在"提示词与开场"中手动添加
-                <code>{{ toolsMacro }}</code> 宏以精确控制注入位置。
-              </span>
-              <span v-else>
-                智能体需要此宏来感知当前启用的工具定义。你可以开启"自动注入"，或在"提示词与开场"中手动添加此宏。
-              </span>
-            </template>
-          </el-alert>
-        </div>
-      </transition>
-
-      <div class="tool-config-grid">
-        <el-form-item label="工具投递">
-          <template #label>
-            <span class="tool-delivery-label">
-              <span>工具投递</span>
-              <el-tooltip
-                :visible="toolDeliveryHelpVisible"
-                placement="top"
-                :enterable="false"
-              >
-                <template #content>
-                  <div class="tool-delivery-option-tip">
-                    {{ selectedToolDeliveryDescription }}
-                  </div>
-                </template>
-                <span
-                  class="tool-delivery-help"
-                  role="button"
-                  tabindex="0"
-                  aria-label="当前工具投递方式说明"
-                  @mouseenter="toolDeliveryHelpVisible = true"
-                  @mouseleave="toolDeliveryHelpVisible = false"
-                  @focus="toolDeliveryHelpVisible = true"
-                  @blur="toolDeliveryHelpVisible = false"
-                  @click.stop.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.enter.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.space.prevent="toolDeliveryHelpVisible = true"
-                  @keydown.esc="dismissToolDeliveryHelp"
-                >
-                  <el-icon :size="14"><InfoFilled /></el-icon>
-                </span>
-              </el-tooltip>
-            </span>
-          </template>
-          <el-select
-            v-model="editForm.toolCallConfig.formatMode"
-            aria-label="工具投递"
-            placeholder="VCP 文本"
-            @visible-change="toolDeliveryMenuOpen = $event"
-          >
-            <el-option
-              v-for="option in toolDeliveryOptions"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
-              :aria-label="`${option.label}：${option.description}`"
-            >
-              <el-tooltip
-                :disabled="!toolDeliveryMenuOpen"
-                placement="right"
-                :fallback-placements="['left', 'bottom', 'top']"
-                :show-after="250"
-                :hide-after="0"
-                :enterable="false"
-              >
-                <template #content>
-                  <div class="tool-delivery-option-tip">
-                    {{ option.description }}
-                  </div>
-                </template>
-                <span class="tool-delivery-option-label">
-                  {{ option.label }}
-                </span>
-              </el-tooltip>
-            </el-option>
-          </el-select>
-        </el-form-item>
-
-        <el-form-item
-          v-if="selectedToolDeliveryMode !== 'text'"
-          label="合并搜索"
-        >
-          <el-tooltip
-            content="使用原生函数时，网页和资料库共用搜索入口，支持按库名查找。自定义过说明的方法保留独立入口。"
-            placement="top"
-            :show-after="300"
-          >
-            <el-switch
-              v-model="editForm.toolCallConfig.semanticSearch"
-              aria-label="合并搜索"
-            />
-          </el-tooltip>
-        </el-form-item>
-
-        <el-form-item v-if="canUseTextToolPrompt" label="角色转换">
-          <template #label>
-            <el-tooltip
-              content="开启后，工具执行结果将以“用户”身份发送给模型。适用于不支持工具角色的纯文本协议（如 VCP）。"
-              placement="top"
-              :show-after="300"
-            >
-              <div style="display: flex; align-items: center; gap: 4px">
-                <span>角色转换</span>
-                <el-icon :size="14"><InfoFilled /></el-icon>
-              </div>
-            </el-tooltip>
-          </template>
-          <el-switch v-model="editForm.toolCallConfig.convertToolRoleToUser" />
-        </el-form-item>
-
-        <el-form-item v-if="canUseTextToolPrompt" label="保底注入">
-          <template #label>
-            <el-tooltip
-              content="使用文本投递时，若预设没有工具宏，自动在对话历史前加入工具提示。"
-              placement="top"
-              :show-after="300"
-            >
-              <div style="display: flex; align-items: center; gap: 4px">
-                <span>保底注入</span>
-                <el-icon :size="14"><InfoFilled /></el-icon>
-              </div>
-            </el-tooltip>
-          </template>
-          <el-switch
-            v-model="editForm.toolCallConfig.autoInjectIfMacroMissing"
-          />
-        </el-form-item>
-      </div>
+      </header>
 
       <!-- 工具发现列表 -->
       <div class="discovered-tools-box">
         <div class="box-header">
           <div class="box-title-group">
-            <span class="box-title">可用工具列表</span>
+            <el-input
+              v-model="searchQuery"
+              aria-label="搜索工具或方法"
+              placeholder="搜索工具名称、ID、方法或描述"
+              size="small"
+              clearable
+              :prefix-icon="Search"
+            />
+
             <div class="header-actions">
               <el-tooltip
                 content="复制所有工具配置"
@@ -446,6 +301,7 @@ const pasteAllToolSettings = async () => {
                 <el-button
                   link
                   :icon="CopyDocument"
+                  aria-label="复制所有工具配置"
                   @click="copyAllToolSettings"
                 />
               </el-tooltip>
@@ -454,28 +310,15 @@ const pasteAllToolSettings = async () => {
                 placement="top"
                 :show-after="500"
               >
-                <el-button link :icon="Files" @click="pasteAllToolSettings" />
+                <el-button
+                  link
+                  :icon="Files"
+                  aria-label="粘贴所有工具配置"
+                  @click="pasteAllToolSettings"
+                />
               </el-tooltip>
             </div>
           </div>
-        </div>
-
-        <!-- 搜索栏独立出来 -->
-        <div class="box-search-bar">
-          <el-input
-            v-model="searchQuery"
-            placeholder="搜索工具名称、ID、方法或描述..."
-            size="small"
-            clearable
-            :prefix-icon="Search"
-          />
-          <el-button
-            size="small"
-            :aria-pressed="advancedTools"
-            @click="advancedTools = !advancedTools"
-          >
-            {{ advancedTools ? "收起高级选项" : "高级选项" }}
-          </el-button>
         </div>
 
         <div class="tool-sources">
@@ -493,7 +336,7 @@ const pasteAllToolSettings = async () => {
             >
           </div>
           <details class="tool-defaults">
-            <summary>新增工具默认设置</summary>
+            <summary>工具默认值</summary>
             <div class="box-actions">
               <el-switch
                 v-model="editForm.toolCallConfig.defaultToolEnabled"
@@ -538,26 +381,41 @@ const pasteAllToolSettings = async () => {
           </div>
         </div>
 
-        <div v-if="visibleTools.length === 0" class="empty-tools">
-          <el-empty
-            :image-size="40"
-            :description="
-              searchQuery ? '未找到匹配结果' : '未发现可调用的工具方法'
-            "
-          />
-        </div>
-
-        <div v-else class="tools-list">
-          <ToolCallingItem
-            v-for="tool in visibleTools"
-            :key="tool.toolId"
-            :tool="tool"
-            :catalog="discoveredTools"
-            :delivery-mode="selectedToolDeliveryMode"
-            :advanced="advancedTools"
-            :expanded="expandedToolId === tool.toolId"
-            @toggle-expand="toggleToolSettings(tool.toolId)"
-          />
+        <div class="tool-workspace">
+          <div ref="list" class="tools-list" aria-label="可用工具">
+            <div v-if="visibleTools.length === 0" class="empty-tools">
+              <el-empty
+                :image-size="40"
+                :description="
+                  searchQuery ? '未找到匹配结果' : '未发现可调用的工具方法'
+                "
+              />
+            </div>
+            <ToolCallingItem
+              v-for="tool in visibleTools"
+              :key="tool.toolId"
+              v-model:draft="overrideDrafts[tool.toolId]"
+              :tool="tool"
+              :catalog="discoveredTools"
+              :allow-visual-preview="allowVisualPreview"
+              :bound-skills="boundSkills"
+              :delivery-mode="selectedToolDeliveryMode"
+              :expanded="activeToolId === tool.toolId"
+              :split="split"
+              :detail-target="detailPane"
+              @toggle-expand="selectTool(tool.toolId)"
+            />
+          </div>
+          <aside
+            v-show="split"
+            ref="detailPane"
+            class="tool-detail"
+            aria-label="工具详情"
+          >
+            <p v-if="!activeToolId" class="tool-detail-placeholder">
+              选择工具以查看方法和配置。
+            </p>
+          </aside>
         </div>
       </div>
     </div>
@@ -568,123 +426,57 @@ const pasteAllToolSettings = async () => {
 </template>
 
 <style scoped>
-.section-group {
-  margin-bottom: 24px;
+.agent-section--split,
+.agent-section--split .section-group {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
-
+.agent-section--split {
+  height: 100%;
+}
+.agent-section--split .section-group {
+  flex: 1;
+}
 .section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
-
-.section-group-title {
-  font-size: 16px;
-  font-weight: bold;
+.section-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
 }
-
+.tool-calling-switch {
+  margin-right: 6px;
+}
 .form-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);
-  margin-top: 4px;
   line-height: 1.6;
-  margin-bottom: 12px;
 }
-
-.macro-warning-alert {
-  margin-bottom: 16px;
-}
-
-.alert-title-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 12px;
-}
-
-.alert-title-content code {
-  color: var(--el-color-primary);
-  font-weight: bold;
-  margin: 0 4px;
-}
-
 .alert-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  flex-shrink: 0;
-}
-
-.tool-config-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 8px 24px;
-  margin-bottom: 16px;
-  padding: 16px;
-  background: var(--container-bg);
-  border: var(--border-width) solid var(--border-color);
-  border-radius: 8px;
-}
-
-.tool-delivery-label,
-.tool-delivery-help {
-  display: inline-flex;
-  align-items: center;
-}
-
-.tool-delivery-label {
-  gap: 4px;
-}
-
-.tool-delivery-help {
-  cursor: help;
-}
-
-.tool-delivery-help:focus-visible {
-  outline: 1px solid var(--el-color-primary);
-  outline-offset: 2px;
-  border-radius: 50%;
-}
-
-.tool-delivery-option-label {
-  display: block;
-}
-
-.tool-delivery-option-tip {
-  max-width: min(240px, calc(100vw - 44px));
-  line-height: 1.5;
-}
-
-.arbitration-external-row .form-hint {
-  margin: 0;
-  flex: 1;
-}
-
-.tool-config-grid :deep(.el-form-item) {
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-}
-
-.tool-config-grid :deep(.el-form-item__label) {
-  margin-bottom: 0;
-  flex-shrink: 0;
-}
-
-.tool-config-grid :deep(.el-form-item__content) {
-  margin-left: 0 !important;
-  display: flex;
-  align-items: center;
 }
 
 .discovered-tools-box {
-  margin-top: 16px;
   background: var(--container-bg);
   border: var(--border-width) solid var(--border-color);
   border-radius: 8px;
   overflow: hidden;
+}
+.agent-section--split .discovered-tools-box {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .box-header {
@@ -692,38 +484,35 @@ const pasteAllToolSettings = async () => {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  background: var(--el-fill-color-light);
+  background: var(--card-bg);
   border-bottom: var(--border-width) solid var(--border-color);
-}
-
-.box-title {
-  font-size: 13px;
-  font-weight: bold;
-  color: var(--el-text-color-primary);
 }
 
 .box-title-group {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
 }
-
-.box-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  background: var(--el-fill-color-lighter);
-  border-bottom: var(--border-width) solid var(--border-color);
+.box-title-group .header-actions {
+  flex-wrap: nowrap;
 }
-
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 4px 8px;
+}
+.header-actions .el-button {
+  margin: 0;
 }
 
 .tool-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 8px 12px;
   border-bottom: var(--border-width) solid var(--border-color);
 }
@@ -737,13 +526,15 @@ const pasteAllToolSettings = async () => {
 .source-options .el-button {
   margin: 0;
 }
+.tool-defaults[open] {
+  flex-basis: 100%;
+}
 .tool-defaults {
-  margin-top: 6px;
   font-size: 12px;
 }
 .tool-defaults summary {
   cursor: pointer;
-  color: var(--text-secondary);
+  color: var(--text-color-secondary);
 }
 .tool-defaults summary:hover {
   color: var(--el-color-primary);
@@ -753,8 +544,24 @@ const pasteAllToolSettings = async () => {
   margin: 6px 0;
 }
 
-.tools-list {
-  overflow-y: auto;
+.agent-section--split .tool-workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(260px, 2fr) minmax(0, 3fr);
+  min-height: 0;
+}
+.agent-section--split .tools-list,
+.tool-detail {
+  min-width: 0;
+  overflow: auto;
+}
+.tool-detail {
+  border-left: var(--border-width) solid var(--border-color);
+}
+.tool-detail-placeholder {
+  margin: 0;
+  padding: 16px;
+  color: var(--el-text-color-secondary);
 }
 
 .catalog-notice {

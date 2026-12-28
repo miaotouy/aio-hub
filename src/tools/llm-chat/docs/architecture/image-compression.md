@@ -22,7 +22,7 @@ Agent 的 [`LlmParameters.imageCompression`](../../../../shared/chat/llm.ts) 控
 1. 读取图片尺寸；无效图片进入附件错误处理。
 2. 按模型 `capabilities.maxImageDimension` 等比缩小超限图片。
 3. 用户压缩开启时，再按 Agent 的最大尺寸、格式和质量处理。
-4. 检查内联媒体预算，编码 Base64 后生成 `LlmMessageContent`，交给协议适配层。
+4. 编码为 Base64，生成 `LlmMessageContent` 交给协议适配层。工具自动回传的图片在编码前按处理后的大小检查工具附件限额。
 
 选择 WebP 时，后台按文件内容识别 GIF、动态 WebP 和 APNG。整图直接按模型与 Agent 两者中较小的尺寸上限逐帧编码，保留帧时长和循环信息。长图切片和 JPEG 输出仍为静态图片。
 

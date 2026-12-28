@@ -473,7 +473,10 @@ const openFileDirectory = async () => {
         <el-icon><component :is="getTaskIcon(task.type)" /></el-icon>
         <span class="model-name" :title="taskTitle">{{ taskTitle }}</span>
         <el-tag v-if="task.comfy" size="small">ComfyUI</el-tag>
-        <el-tag v-else-if="task.backendTaskId" size="small" type="info"
+        <el-tag
+          v-if="task.comfy?.agent || (!task.comfy && task.backendTaskId)"
+          size="small"
+          type="info"
           >Agent</el-tag
         >
       </div>

@@ -45,6 +45,7 @@ import { reconcilePresetGroupSelection } from "../utils/presetGroupSelection";
 import type { LlmParameters } from "@/shared/chat/llm";
 import { normalizeAgentKnowledgeAccess } from "@/shared/agents/knowledge-access";
 import {
+  createNewAgentToolConfig,
   DEFAULT_AGENT_EXTENSION_CONFIG,
   DEFAULT_SUB_AGENT_CONFIG,
 } from "../../../shared/agents/types";
@@ -291,22 +292,7 @@ export const useAgentStore = defineStore("llmChatAgent", {
         subAgentConfig:
           options?.subAgentConfig ??
           JSON.parse(JSON.stringify(DEFAULT_SUB_AGENT_CONFIG)),
-        toolCallConfig: options?.toolCallConfig ?? {
-          // 🌟 补齐
-          enabled: false,
-          mode: "auto",
-          toolToggles: {},
-          methodToggles: {},
-          autoApproveTools: {},
-          autoApproveMethods: {},
-          defaultToolEnabled: false,
-          defaultAutoApprove: false,
-          maxIterations: 20,
-          timeout: 30000,
-          parallelExecution: false,
-          protocol: "vcp",
-          convertToolRoleToUser: true,
-        },
+        toolCallConfig: options?.toolCallConfig ?? createNewAgentToolConfig(),
         createdAt: now,
         avatarHistory: options?.avatarHistory ?? [],
         quickActionSetIds: options?.quickActionSetIds ?? [],

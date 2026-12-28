@@ -99,6 +99,7 @@ const loadProfileManager = () =>
 // 接收可选的标题和图标 prop（用于分离窗口）
 const props = defineProps<{
   sharedBackground?: boolean;
+  shellClass?: string;
   title?: string;
   icon?: any; // Vue 组件类型
 }>();
@@ -594,6 +595,7 @@ watch(
       :with-header="false"
       size="260px"
       class="sidebar-drawer"
+      :class="shellClass"
       :modal-class="'sidebar-drawer-modal'"
     >
       <div class="drawer-content">
@@ -614,14 +616,17 @@ watch(
 
   <div
     class="title-bar"
-    :class="{
-      macos: isMacOS,
-      'shared-background': props.sharedBackground,
-      'has-glass-effect':
-        !props.sharedBackground &&
-        appearanceSettings?.enableUiEffects &&
-        appearanceSettings?.enableUiBlur,
-    }"
+    :class="[
+      shellClass,
+      {
+        macos: isMacOS,
+        'shared-background': props.sharedBackground,
+        'has-glass-effect':
+          !props.sharedBackground &&
+          appearanceSettings?.enableUiEffects &&
+          appearanceSettings?.enableUiBlur,
+      },
+    ]"
     data-tauri-drag-region
     @mousedown="startTitleBarDrag"
     @dblclick="handleTitleBarDoubleClick"
@@ -650,10 +655,10 @@ watch(
             ref="dropdownRef"
             trigger="click"
             placement="bottom-start"
-            popper-class="sidebar-dropdown-popper"
+            :popper-class="['sidebar-dropdown-popper', shellClass]"
             class="menu-dropdown"
           >
-            <button class="control-btn menu-btn">
+            <button class="control-btn menu-btn" aria-label="模块导航">
               <el-icon><MenuIcon /></el-icon>
             </button>
             <template #dropdown>
@@ -671,6 +676,7 @@ watch(
           <button
             v-else
             class="control-btn menu-btn"
+            aria-label="模块导航"
             style="padding: 0 16px"
             @click="drawerVisible = true"
           >
@@ -1002,10 +1008,11 @@ watch(
   </div>
 </template>
 
+<style src="../styles/window-shell.css"></style>
 <style scoped>
 .title-bar {
   height: var(--titlebar-height);
-  background: var(--sidebar-bg);
+  background: var(--shell-background, var(--sidebar-bg));
   user-select: none;
   display: flex;
   align-items: center;
@@ -1189,7 +1196,7 @@ watch(
 }
 
 .control-btn:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--shell-hover, var(--hover-bg));
 }
 
 /* ---------- 后台任务活动胶囊 ---------- */
@@ -1442,23 +1449,6 @@ watch(
   color: white;
 }
 
-/* 移除硬编码的暗色主题适配，由全局变量和主题系统统一处理 */
-
-/* Windows风格的圆角（仅在非最大化时） */
-@media (prefers-color-scheme: light) {
-  .title-bar {
-    background: linear-gradient(180deg, #f0f0f0 0%, #e8e8e8 100%);
-  }
-
-  .control-btn {
-    color: #333;
-  }
-
-  .control-btn:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-  }
-}
-
 /* 下拉菜单项样式 */
 :deep(.el-dropdown-menu__item) {
   display: flex;
@@ -1475,17 +1465,6 @@ watch(
   font-size: 16px;
 }
 
-/* 移除主题切换按钮和用户档案按钮在悬停和聚焦时的背景和轮廓 */
-.control-btn.theme-btn:hover,
-.control-btn.theme-btn:focus,
-.control-btn.theme-btn:focus-visible,
-.control-btn.profile-btn:hover,
-.control-btn.profile-btn:focus,
-.control-btn.profile-btn:focus-visible {
-  background-color: transparent;
-  outline: none;
-}
-
 /* 修复下拉菜单模式下按钮样式问题 */
 .menu-dropdown {
   display: flex;
@@ -1500,12 +1479,30 @@ watch(
   outline: none;
 }
 
+/* 短菜单随内容收紧，长菜单只滚动标签，主页和扩展留在顶部。 */
+.dropdown-menu-container {
+  display: flex;
+  flex-direction: column;
+  width: min(240px, calc(100vw - 24px));
+  max-height: min(560px, calc(100dvh - var(--titlebar-height) - 32px));
+}
+.dropdown-menu-container :deep(.sidebar-menu-component) {
+  height: auto;
+  min-height: 0;
+}
+:global(.sidebar-dropdown-popper.shell-palette.is-light),
+:global(
+  .sidebar-dropdown-popper.shell-palette.is-light > .el-popper__arrow::before
+),
+:global(.sidebar-drawer.shell-palette.el-drawer) {
+  background-color: var(--shell-floating);
+}
+
 /* 抽屉样式 */
 .drawer-content {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background-color: var(--sidebar-bg);
   color: var(--sidebar-text);
 }
 
@@ -1540,5 +1537,8 @@ watch(
 :global(.sidebar-drawer .el-drawer__body) {
   padding: 0 !important;
   background-color: var(--sidebar-bg);
+}
+:global(.sidebar-drawer.shell-palette .el-drawer__body) {
+  background-color: transparent;
 }
 </style>

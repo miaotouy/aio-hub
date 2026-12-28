@@ -144,7 +144,6 @@ export function sanitizeImportedAgent(agent: Partial<ChatAgent>): ChatAgent {
       defaultAutoApprove: false,
       maxIterations: 20,
       timeout: 30000,
-      parallelExecution: false,
       protocol: "vcp",
       convertToolRoleToUser: true,
     },

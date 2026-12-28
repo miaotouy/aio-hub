@@ -519,14 +519,24 @@ export class BackendToolRegistry {
             method.maxTimeoutMs ?? Infinity
           ),
       async (signal, pauseTimeout) => {
+        if (method.resolveArguments) {
+          prepared.args = method.resolveArguments(prepared.args, context);
+          assertArguments(prepared.args);
+        }
+        let references;
         if (context.beforeInvoke) {
           const resume = pauseTimeout();
           try {
             await context.beforeInvoke(
               prepared.args,
               prepared.metadata,
-              signal
+              signal,
+              method.checkAccess &&
+                (() =>
+                  method.checkAccess!(prepared.args, { ...context, signal }))
             );
+            if (!method.waitsAfterApproval)
+              references = await context.waitForTurn?.(signal);
           } finally {
             resume();
           }
@@ -534,6 +544,7 @@ export class BackendToolRegistry {
         signal.throwIfAborted();
         const result = await method.invoke(prepared.args, {
           ...context,
+          ...references,
           signal,
           async requestApproval(prompt, approvalSignal, manualOnly) {
             const resume = pauseTimeout();

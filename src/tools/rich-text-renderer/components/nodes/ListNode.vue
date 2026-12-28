@@ -38,8 +38,8 @@ const tag = computed(() => (props.ordered ? "ol" : "ul"));
 
 <style scoped>
 .markdown-list {
-  margin: 8px 0;
-  padding-left: 2em;
+  margin-block: var(--md-list-margin-block, 8px);
+  padding-inline-start: var(--md-list-indent, 2em);
   color: var(--text-color);
 }
 </style>

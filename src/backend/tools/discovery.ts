@@ -3,6 +3,7 @@
 
 import { unavailableTool } from "./unavailable";
 import { skillBinding } from "../../shared/skills/agent-access";
+import { skillMethodAvailable } from "../../shared/tool-calling/method-policy";
 import {
   SKILL_AGENT_TOOL_ID,
   SKILL_MANAGEMENT_TOOL_ID,
@@ -16,6 +17,10 @@ import type {
 } from "../../shared/runtime/tools";
 import type { ChatAgent } from "../../shared/agents/types";
 import type { ToolDefinitionInput } from "../../shared/tool-calling/protocol";
+import {
+  canShowDelegates,
+  visibleToolMethods,
+} from "../../shared/tool-calling/native-parameters";
 import { applyToolMethodOverride } from "../../shared/tool-calling/native-declarations";
 import {
   generateVcpToolDefinitions,
@@ -70,7 +75,10 @@ export class BackendToolDiscovery {
   constructor(
     private agents: ToolAgentRepository,
     private registry: BackendToolRegistry,
-    private runtime: BackendToolRuntime
+    private runtime: BackendToolRuntime,
+    private delegates?: () => Promise<{
+      agents: { id: string; name: string; description: string }[];
+    }>
   ) {}
   async createScope(reference: ToolAgentReference, signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -79,6 +87,19 @@ export class BackendToolDiscovery {
     const { policy, agent: admission } = admitAgentSnapshot(agent);
     const catalog = await this.registry.describe(undefined, signal);
     const protocol = agent.toolCallConfig!.protocol || "vcp";
+    const config = agent.toolCallConfig;
+    const delegates =
+      canShowDelegates(config) &&
+      catalog.some(
+        (t) =>
+          t.id === "sub-agent" &&
+          t.enabled &&
+          ["list_available_agents", "ask"].every((name) =>
+            t.methods.some((m) => m.name === name && m.agentCallable)
+          )
+      )
+        ? (await this.delegates?.())?.agents
+        : undefined;
     const access = admission.skills;
     const hasSkillTool =
       policy.enabled &&
@@ -106,16 +127,6 @@ export class BackendToolDiscovery {
         ).filter((skill) => skillBinding(access, skill.name))
       : [];
     signal?.throwIfAborted();
-    function skillMethodAvailable(method: string): boolean {
-      if (!hasSkillTool) return false;
-      if (method === "skill_create") return access?.allowCreate === true;
-      if (method === "skill_update")
-        return (
-          access?.allowUpdate === true &&
-          skills.some((skill) => skill.source === "user")
-        );
-      return skills.length > 0;
-    }
     const assertProtocol = () => {
       if (protocol !== "vcp")
         throw new ToolRuntimeError(
@@ -163,19 +174,6 @@ export class BackendToolDiscovery {
             t.methods.some((m) => m.name === "write" && m.agentCallable)
         ) &&
         isAgentMethodEnabled(policy, "aio-file-operator", "write");
-      const activity = isAgentMethodEnabled(
-        policy,
-        "sub-agent",
-        "get_task_activity"
-      );
-      const mergeStatus =
-        !history &&
-        activity &&
-        isAgentMethodEnabled(policy, "sub-agent", "get_task_status") &&
-        !agent.toolCallConfig?.overrides?.["sub-agent:get_task_activity"]
-          ?.enabled &&
-        !agent.toolCallConfig?.overrides?.["sub-agent:get_task_status"]
-          ?.enabled;
       return available
         .filter((tool) =>
           explicit
@@ -188,69 +186,47 @@ export class BackendToolDiscovery {
             override?.enabled && override.description !== tool.description
               ? override.description
               : undefined;
-          return {
-            toolId: tool.id,
-            toolName: override?.enabled
-              ? override.displayName || tool.name
-              : tool.name,
-            toolDescription: override?.enabled
-              ? override.description || tool.description
-              : tool.description,
-            methods: tool.methods
-              .filter(
-                (method) =>
-                  method.agentCallable === true &&
-                  !(
-                    mergeStatus &&
-                    tool.id === "sub-agent" &&
-                    method.name === "get_task_activity"
-                  ) &&
-                  (visualPreview || !method.requiresVisualPreview) &&
-                  (tool.id !== SKILL_AGENT_TOOL_ID ||
-                    skillMethodAvailable(method.name)) &&
-                  isAgentMethodEnabled(policy, tool.id, method.name)
-              )
-              .map((method) => {
-                const override =
-                  agent.toolCallConfig!.overrides?.[
-                    `${tool.id}:${method.name}`
-                  ];
-                const visible = applyToolMethodOverride(
-                  method,
-                  override,
-                  descriptionOverride
-                );
-                if (
-                  tool.id === "sub-agent" &&
-                  method.name === "get_task_status" &&
-                  !activity
+          return visibleToolMethods(
+            {
+              toolId: tool.id,
+              ...(tool.factoryId ? { factoryId: tool.factoryId } : {}),
+              ...(tool.id === "sub-agent" &&
+              delegates?.length &&
+              delegates.length <= 4
+                ? { nativeDelegates: delegates }
+                : {}),
+              toolName: override?.enabled
+                ? override.displayName || tool.name
+                : tool.name,
+              toolDescription: override?.enabled
+                ? override.description || tool.description
+                : tool.description,
+              methods: tool.methods
+                .filter(
+                  (method) =>
+                    method.agentCallable === true &&
+                    (visualPreview || !method.requiresVisualPreview) &&
+                    (tool.id !== SKILL_AGENT_TOOL_ID ||
+                      (hasSkillTool &&
+                        skillMethodAvailable(method.name, access, skills))) &&
+                    isAgentMethodEnabled(policy, tool.id, method.name)
                 )
-                  visible.parameters = visible.parameters.filter(
-                    (p) => p.name !== "activity"
+                .map((method) => {
+                  const override =
+                    agent.toolCallConfig!.overrides?.[
+                      `${tool.id}:${method.name}`
+                    ];
+                  return applyToolMethodOverride(
+                    method,
+                    override,
+                    descriptionOverride
                   );
-                if (
-                  !canSave &&
-                  [
-                    "aio-file-operator",
-                    "web-distillery",
-                    "agent-assets",
-                  ].includes(tool.id)
-                )
-                  visible.parameters = visible.parameters.filter(
-                    (p) => p.name !== "saveResult"
-                  );
-                if (
-                  tool.id === "agent-assets" &&
-                  !history &&
-                  method.name === "collect_asset" &&
-                  !override?.enabled
-                )
-                  visible.parameters = visible.parameters.filter(
-                    (p) => p.name !== "asset_id"
-                  );
-                return visible;
-              }),
-          };
+                }),
+            },
+            config,
+            canSave,
+            history
+          );
         });
     };
     return {

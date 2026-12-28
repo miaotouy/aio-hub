@@ -274,6 +274,20 @@ describe("message process projection", () => {
     ]);
   });
 
+  it("keeps the dispatch card outside both step and turn folding", () => {
+    const nodes = loop();
+    nodes[2].metadata!.toolCall!.resultMetadata = {
+      backgroundTask: { taskId: "task", childSessionId: "child" },
+    };
+    for (const runs of [[], [run(nodes)]]) {
+      const presentation = project(nodes, runs);
+      expect(presentation.slots.find((slot) => slot.id === "t")).toMatchObject({
+        kind: "message",
+        message: nodes[2],
+      });
+    }
+  });
+
   it("keeps an external dispatch receipt visible in a collapsed turn", () => {
     const nodes = loop();
     nodes[2].metadata!.toolCall!.resultMetadata = {
@@ -504,6 +518,71 @@ content:「始」${explanation.join("\n\n")}「末」
     }
     nodes[1].content = textMessageParts("检查完毕");
     expect(project(nodes, runs).slots[1].kind).toBe("turn");
+  });
+
+  it("keeps the tool batch heading from preview through execution and completed history", () => {
+    const nodes = loop();
+    const [, request, receipt, answer] = nodes;
+    request.content = legacyMessageParts(
+      "",
+      "**Planning parallel calls**\n\nDetails"
+    );
+    answer.content = legacyMessageParts("answer", "**Final answer**");
+    const pending = nodes.slice(0, 2);
+    const calls = request.metadata!.toolCallsRequested;
+    delete request.metadata!.toolCallsRequested;
+    request.status = "generating";
+    const preview = projectMessageProcesses(
+      projectMessagePresentation(pending, true),
+      [],
+      new Map(),
+      true,
+      true,
+      undefined,
+      new Set([request.id])
+    );
+    expect(preview.slots[1].title).toBe("Planning parallel calls");
+    request.metadata!.toolCallsRequested = calls;
+    request.status = "complete";
+    receipt.status = "generating";
+    receipt.metadata!.toolCall!.status = "executing";
+    const running = nodes.slice(0, 3);
+    const runs = [run(running, { status: "running" })];
+    const id = project(running, runs).slots[1].id;
+    expect(
+      project(running, runs, new Map([[id, false]])).slots[1]
+    ).toMatchObject({
+      title: "执行中 · Planning parallel calls",
+      spinning: true,
+    });
+    receipt.status = "complete";
+    receipt.metadata!.toolCall!.status = "success";
+    expect(project(nodes, [run(nodes)]).slots[1].title).toBe(
+      "Planning parallel calls · 用时 8秒"
+    );
+    expect(project(nodes).slots[1].title).toBe("Planning parallel calls");
+    request.content = legacyMessageParts("", "Some **ordinary** reasoning");
+    expect(project(nodes).slots[1].title).toBe("read");
+  });
+
+  it("uses the corresponding request when commentary separates tool receipts", () => {
+    const nodes = loop("first");
+    nodes[1].content = legacyMessageParts("first", "### 查找文件");
+    const second = node("next", "assistant", "t");
+    second.content = legacyMessageParts("second", "**读取配置**");
+    second.metadata = nodes[1].metadata;
+    nodes.splice(3, 0, second, {
+      ...nodes[2],
+      id: "result",
+      parentId: second.id,
+    });
+    nodes[5].parentId = "result";
+    expect(
+      project(nodes)
+        .slots.filter((s) => s.kind === "process")
+        .map((s) => s.title)
+    ).toEqual(["查找文件", "读取配置"]);
+    expect(project(nodes, [run(nodes)]).slots[1].title).toBe("用时 8秒");
   });
 
   it("merges a silent turn into one disclosure and retains the final answer's reasoning", () => {

@@ -84,8 +84,10 @@ const filteredMatches = computed(() => {
 
 <template>
   <div
-    class="agent-item"
+    class="agent-item chat-nav-item"
     data-testid="chat-agent-item"
+    data-kind="agent"
+    :data-selected="selected"
     :data-agent-id="agent.id"
     :class="{ selected }"
     @click="$emit('select', agent.id)"
@@ -95,14 +97,20 @@ const filteredMatches = computed(() => {
     <Avatar
       :src="avatarSrc || ''"
       :alt="agent.displayName || agent.name"
-      :class="['agent-icon', { selected }]"
+      class="agent-icon chat-nav-avatar"
+      :class="{ selected }"
     />
 
-    <div class="agent-info">
-      <div class="agent-name">{{ agent.displayName || agent.name }}</div>
+    <div class="agent-info chat-nav-item-content">
+      <div class="agent-name chat-nav-title">
+        {{ agent.displayName || agent.name }}
+      </div>
 
       <!-- 搜索匹配详情 -->
-      <div v-if="filteredMatches.length > 0" class="match-details">
+      <div
+        v-if="filteredMatches.length > 0"
+        class="match-details chat-nav-matches"
+      >
         <div
           v-for="(match, index) in filteredMatches"
           :key="index"
@@ -125,7 +133,10 @@ const filteredMatches = computed(() => {
       </div>
 
       <!-- 只在选中且无搜索结果时显示详细信息 -->
-      <div v-else-if="selected && agent.description" class="agent-desc">
+      <div
+        v-else-if="selected && agent.description"
+        class="agent-desc chat-nav-details"
+      >
         {{ agent.description }}
       </div>
     </div>
@@ -136,6 +147,7 @@ const filteredMatches = computed(() => {
       v-if="showActions"
       ref="contextMenuRef"
       trigger="contextmenu"
+      popper-class="chat-nav-popper chat-nav-item-menu chat-nav-agent-menu"
       class="agent-context-menu"
       @visible-change="(v: boolean) => handleVisibleChange(v, 'context')"
       @command="handleCommand"
@@ -152,7 +164,7 @@ const filteredMatches = computed(() => {
     </el-dropdown>
 
     <!-- 三点按钮菜单（支持点击） -->
-    <div class="agent-actions" @click.stop>
+    <div class="agent-actions chat-nav-item-actions" @click.stop>
       <button
         v-if="hasUpdate"
         class="update-dot"
@@ -165,10 +177,17 @@ const filteredMatches = computed(() => {
         v-if="showActions"
         ref="clickMenuRef"
         trigger="click"
+        popper-class="chat-nav-popper chat-nav-item-menu chat-nav-agent-menu"
         @visible-change="(v: boolean) => handleVisibleChange(v, 'click')"
         @command="handleCommand"
       >
-        <el-button text circle :icon="MoreFilled" class="action-btn" />
+        <el-button
+          text
+          circle
+          :icon="MoreFilled"
+          class="action-btn"
+          aria-label="更多操作"
+        />
         <template #dropdown>
           <AgentActionMenuItems
             :refreshing="refreshing"

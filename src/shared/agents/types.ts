@@ -53,6 +53,8 @@ export interface AssetOptions {
  * 分组信息可用于 UI 展示和宏注入时的上下文说明。
  */
 export interface AssetGroup {
+  /** Stable across renames, distinct for a newly created group. */
+  uid?: string;
   /** 分组标识符，如 "emojis", "bgm", "scenes" */
   id: string;
   /** 分组显示名称，如 "表情包", "背景音乐" */
@@ -63,14 +65,6 @@ export interface AssetGroup {
   icon?: string;
   /** 排序权重（数值越小越靠前） */
   sortOrder?: number;
-}
-
-/** 用户在本机授权角色追加图片的分组，省略的额度维度不限。 */
-export interface AgentAssetCollectionConfig {
-  enabled: boolean;
-  group: string;
-  maxCount?: number;
-  maxBytes?: number;
 }
 
 /**
@@ -85,6 +79,8 @@ export interface AgentAsset {
   path: string;
   /** 原始文件名 */
   filename: string;
+  /** 旧档案按文件名选择立绘，换图后仍指向同一条目。 */
+  legacyFilename?: string;
   /** 资产类型 */
   type: AssetType;
   /** 资产描述 */
@@ -164,6 +160,8 @@ export interface ToolCallConfig {
   formatMode?: import("../chat/tool-delivery").ChatToolFormatMode;
   /** Share a search vocabulary across enabled native methods. */
   semanticSearch?: boolean;
+  /** Allow isolated scripts to coordinate already delivered native functions. */
+  nativeOrchestration?: boolean;
   enabled: boolean;
   skillAccess?: import("../skills/agent-access").AgentSkillAccess;
   /**
@@ -172,12 +170,14 @@ export interface ToolCallConfig {
    * manual: 全手动模式，所有工具调用均需批准
    */
   mode: "auto" | "manual";
-  /** 全部通过：直接批准当前智能体的工具及领域权限请求。 */
+  /** 不审批，优先于 mode，保留授权与底层禁止规则。 */
   approveAll?: boolean;
   /** 工具启用状态 */
   toolToggles: Record<string, boolean>;
   /** 方法启用状态 (key: toolId_methodName) */
   methodToggles?: Record<string, boolean>;
+  /** Native delivery preferences only. Authorization stays with methodToggles. */
+  methodDelivery?: Record<string, "always" | "deferred">;
   /** 允许自动批准的工具列表 */
   autoApproveTools: Record<string, boolean>;
   /** 方法自动批准状态 (key: toolId_methodName) */
@@ -189,7 +189,6 @@ export interface ToolCallConfig {
   maxIterations: number;
   /** 普通方法的默认执行时长（毫秒）；方法默认值和领域计时优先。旧值 0 使用 30 秒缺省值。 */
   timeout: number;
-  parallelExecution: boolean;
   protocol?: "vcp";
   /**
    * 将工具角色转换为用户角色
@@ -311,6 +310,7 @@ export interface GreetingMessage {
   attachments?: Asset[];
 }
 
+/** 旧角色和导入包的缺省值，保留原有的文本投递与提示词布局。 */
 export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   enabled: false,
   mode: "auto",
@@ -322,7 +322,6 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   defaultAutoApprove: false,
   maxIterations: 20,
   timeout: 30000,
-  parallelExecution: false,
   protocol: "vcp",
   convertToolRoleToUser: true,
   toolSettings: {},
@@ -331,6 +330,26 @@ export const DEFAULT_TOOL_CALL_CONFIG: ToolCallConfig = {
   rateLimitEnabled: false,
   rateLimitInterval: 0,
 };
+
+export function createNewAgentToolConfig(): ToolCallConfig {
+  return {
+    ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+    toolSettings: { "agent-assets": { allLibraries: true } },
+    // Defaults for new roles only. Saved roles keep their delivery choices.
+    methodDelivery: {
+      "agent-assets_create_asset_group": "deferred",
+      "agent-assets_update_asset_group": "deferred",
+      "agent-assets_delete_asset_group": "deferred",
+      "agent-assets_delete_assets": "deferred",
+      "agent-assets_restore_assets": "deferred",
+      "sub-agent_list_available_agents": "deferred",
+      comfyui_publish_workflow: "deferred",
+    },
+    formatMode: "auto",
+    autoInjectIfMacroMissing: true,
+  };
+}
+
 export type PresetGroupSelectionMode = "checkbox" | "radio";
 
 export interface PresetMessageGroup {
@@ -438,6 +457,8 @@ export interface AgentBaseConfig {
    * 用于自定义该智能体回复的 Markdown 样式
    */
   richTextStyleOptions?: RichTextRendererStyleOptions;
+  /** 角色自己的 Chat 外观与当前方案。 */
+  chatAppearance?: import("../chat/appearance").AppearanceBook;
 
   /** 流式文字特效；省略或 inherit 时跟随聊天全局设置。 */
   streamEffect?:
@@ -501,8 +522,6 @@ export interface AgentBaseConfig {
    * 定义资产的分组元数据，如显示名称、描述等
    */
   assetGroups?: AssetGroup[];
-
-  assetCollection?: AgentAssetCollectionConfig;
 
   /**
    * 智能体专属资产
@@ -572,6 +591,8 @@ export interface ChatAgent extends AgentBaseConfig {
   shortId?: string;
   /** 允许此角色读取的本机素材库。省略 groupIds 表示全库，空数组表示未选组。 */
   assetLibraries?: { agentId: string; groupIds?: string[] }[];
+  /** 开启跨库工具后，单独选择列入素材宏的分组。 */
+  assetListLibraries?: { agentId: string; groupIds?: string[] }[];
   /** Local reminder baseline, independent of the editable author version. */
   presetOrigin?: {
     id: string;

@@ -60,7 +60,8 @@ export function applyPersistedCssOverrides(settings?: UserCssSettings): void {
   const targetStyleElement = styleElement ?? document.createElement("style");
   if (!styleElement) {
     targetStyleElement.id = CUSTOM_CSS_OVERRIDE_STYLE_ID;
-    document.head.appendChild(targetStyleElement);
+    // 懒加载组件会继续向 head 追加样式。让同优先级的用户规则始终排在它们后面。
+    document.body.appendChild(targetStyleElement);
   }
 
   targetStyleElement.textContent = cssContent;

@@ -4,6 +4,7 @@ import type { createImageInfoReader } from "../agents/image-inspection";
 import type { Asset } from "../../types/asset-management";
 import fs from "node:fs/promises";
 import type { LocalMediaReference } from "../../types/local-media";
+import { isAssetReference } from "../../shared/agents/asset-refs";
 import type { JsonValue } from "../../shared/runtime/tools";
 import {
   INSPECT_ASSET_MEDIA,
@@ -96,7 +97,7 @@ export function inspectAssetMedia(
       returnType: "object",
     },
     async invoke(args, context) {
-      const id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
+      let id = typeof args.asset_id === "string" ? args.asset_id.trim() : "";
       const ref = typeof args.ref === "string" ? args.ref.trim() : "";
       const question =
         typeof args.question === "string" ? args.question.trim() : "";
@@ -114,38 +115,48 @@ export function inspectAssetMedia(
           "INVALID_ARGUMENTS",
           "请在 sources、asset_id 和 ref 中选择一项"
         );
-      if (
-        args.sources !== undefined ||
-        args.ref !== undefined ||
-        view !== "auto"
-      ) {
-        const sources = args.sources === undefined ? [ref || id] : args.sources;
+      let asset: Asset | null;
+      if (args.asset_id !== undefined && view === "auto") {
+        if (!id)
+          throw new ToolRuntimeError("INVALID_ARGUMENTS", "请填写媒体资产 ID");
+        assertChatMedia([id], context);
+        asset = await ports.getAsset(id, context.signal);
+      } else {
+        const input = args.sources === undefined ? [ref || id] : args.sources;
         if (
-          !Array.isArray(sources) ||
-          !sources.length ||
-          sources.length > 12 ||
-          sources.some((v) => typeof v !== "string" || !v.trim())
+          !Array.isArray(input) ||
+          !input.length ||
+          input.length > 12 ||
+          !input.every((v): v is string => typeof v === "string" && !!v.trim())
         )
           throw new ToolRuntimeError(
             "INVALID_ARGUMENTS",
-            "请提供 1 至 12 个图片来源字符串"
+            "请提供 1 至 12 个媒体来源字符串"
           );
-        if (!inspectImage)
-          throw new ToolRuntimeError(
-            "RUNTIME_UNAVAILABLE",
-            "图片查看服务未就绪"
-          );
-        return inspectImage(
-          (sources as string[]).map((v) => v.trim()),
-          view,
-          question,
-          context
-        );
+        const sources = input.map((v) => v.trim());
+        id = sources[0];
+        asset =
+          args.sources !== undefined &&
+          sources.length === 1 &&
+          view === "auto" &&
+          !isAssetReference(id) &&
+          !id.startsWith("workspace:") &&
+          context.chatSessionId &&
+          context.referenceMediaAssetIds?.includes(id)
+            ? await ports.getAsset(id, context.signal)
+            : null;
+        if (
+          asset?.id !== id ||
+          (asset.type !== "audio" && asset.type !== "video")
+        ) {
+          if (!inspectImage)
+            throw new ToolRuntimeError(
+              "RUNTIME_UNAVAILABLE",
+              "图片查看服务未就绪"
+            );
+          return inspectImage(sources, view, question, context);
+        }
       }
-      if (!id)
-        throw new ToolRuntimeError("INVALID_ARGUMENTS", "请填写媒体资产 ID");
-      assertChatMedia([id], context);
-      const asset = await ports.getAsset(id, context.signal);
       if (
         !asset ||
         (asset.type !== "image" &&
@@ -192,6 +203,7 @@ export function getAssetMediaPath(ports: AssetMediaPorts): ToolMethod {
     kind: "query",
     metadata: {
       name: GET_ASSET_MEDIA_PATH,
+      nativeDirectory: { group: "workspace", delivery: "deferred" },
       displayName: "查询媒体文件路径",
       description:
         "返回当前聊天媒体在 AIO 主机上的绝对路径。编辑前先复制副本。",

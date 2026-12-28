@@ -31,7 +31,8 @@ defineProps<{
 <style scoped>
 .markdown-paragraph {
   margin: 0;
-  line-height: 1.6;
+  margin-block: var(--md-paragraph-margin-block, 0);
+  line-height: inherit;
   white-space: pre-wrap;
   word-wrap: break-word;
 }

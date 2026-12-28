@@ -77,7 +77,7 @@ describe("useLlmChatUiState", () => {
       leftSidebarActiveTab: "parameters",
       isLeftSidebarCollapsed: false,
       currentAgentId: "agent-a",
-      advancedParamsExpanded: true,
+      basicParamsExpanded: false,
     });
     expect(migrated).toMatchObject({
       version: "2.0.0",
@@ -88,7 +88,7 @@ describe("useLlmChatUiState", () => {
       sidePaneWidth: 510,
       openParametersOnLoad: true,
       currentAgentId: "agent-a",
-      advancedParamsExpanded: true,
+      basicParamsExpanded: false,
     });
     expect(configOptions.value.mergeConfig(defaults, migrated)).toEqual(
       migrated
@@ -117,16 +117,16 @@ describe("useLlmChatUiState", () => {
       loadUiState,
       currentAgentId,
       isLeftSidebarCollapsed,
-      cacheOptimizationExpanded,
+      contextManagementExpanded,
     } = useLlmChatUiState();
     await loadUiState();
 
     expect(currentAgentId.value).toBe("agent-1");
     expect(isLeftSidebarCollapsed.value).toBe(true);
-    expect(cacheOptimizationExpanded.value).toBe(false);
-    mockLoad.mockResolvedValue({ cacheOptimizationExpanded: true });
+    expect(contextManagementExpanded.value).toBe(true);
+    mockLoad.mockResolvedValue({ contextManagementExpanded: false });
     await loadUiState();
-    expect(cacheOptimizationExpanded.value).toBe(true);
+    expect(contextManagementExpanded.value).toBe(false);
   });
 
   it("should select agent and update last used (without active session)", async () => {

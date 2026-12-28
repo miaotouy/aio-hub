@@ -47,6 +47,10 @@ export type ChatWorkspaceAction =
 
 export const START_VIEW = "start";
 export const MIN_PANE_WIDTH = 360;
+export const DEFAULT_PANE_WIDTH = 420;
+export const canSplitPane = (width: number) => width >= 840;
+export const paneWidthLimit = (width: number) =>
+  canSplitPane(width) ? width - 380 : Math.max(0, width - 24);
 export const panelId = (type: ChatPanelType, childSessionId?: string) =>
   type === "companion" ? `companion:${childSessionId}` : type;
 export const createWorkspaceUi = (): ChatWorkspaceUi => ({
@@ -54,7 +58,7 @@ export const createWorkspaceUi = (): ChatWorkspaceUi => ({
   workspace: null,
   sessions: {},
   expanded: false,
-  preferredWidth: 420,
+  preferredWidth: DEFAULT_PANE_WIDTH,
   revealRequest: 0,
 });
 export const clampPaneWidth = (width: number) =>

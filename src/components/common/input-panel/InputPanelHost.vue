@@ -1,19 +1,40 @@
 <!-- Copyright 2025-2026 miaotouy(Github@miaotouy) -->
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
-import { ChevronDown, ChevronUp, X } from "lucide-vue-next";
+import { nextTick, provide, ref, watch } from "vue";
+import {
+  ChevronDown,
+  ChevronUp,
+  Maximize2,
+  Minimize2,
+  X,
+} from "lucide-vue-next";
 import InputPanelLayout from "@/components/common/input-panel/InputPanelLayout.vue";
-import type { InputPanelDefinition } from "@/composables/useInputPanel";
+import { useElementSize } from "@vueuse/core";
+import {
+  inputPanelHeaderKey,
+  type InputPanelDefinition,
+} from "@/composables/useInputPanel";
 
 const props = defineProps<{
   panel: InputPanelDefinition;
   contentId: string;
   collapsed: boolean;
+  enlarged?: boolean;
+  canEnlarge?: boolean;
 }>();
 const emit = defineEmits<{
   "update:collapsed": [collapsed: boolean];
   close: [];
+  "update:enlarged": [value: boolean];
 }>();
+const headerRef = ref<HTMLElement>();
+const headerTools = ref<HTMLElement>();
+const headerActions = ref<HTMLElement>();
+provide(inputPanelHeaderKey, `#${props.contentId}`);
+const { height: headerHeight } = useElementSize(headerRef, undefined, {
+  box: "border-box",
+});
+defineExpose({ headerHeight });
 const contentRef = ref<HTMLElement>();
 const collapseButtonRef = ref<HTMLButtonElement>();
 
@@ -21,10 +42,15 @@ watch(
   [() => props.panel.id, () => props.collapsed],
   async () => {
     if (props.collapsed) {
-      if (contentRef.value?.contains(document.activeElement))
+      if (
+        contentRef.value?.contains(document.activeElement) ||
+        headerTools.value?.contains(document.activeElement) ||
+        headerActions.value?.contains(document.activeElement)
+      )
         collapseButtonRef.value?.focus({ preventScroll: true });
       return;
     }
+    if (props.panel.focusOnOpen === false) return;
     const focused = document.activeElement;
     const panel = props.panel;
     await nextTick();
@@ -35,9 +61,13 @@ watch(
     )
       return;
     const content = contentRef.value;
-    const target = content?.querySelector<HTMLElement>(
-      'input:not(:disabled),button:not(:disabled),[tabindex="0"]'
-    );
+    const target =
+      headerTools.value?.querySelector<HTMLElement>(
+        'input:not(:disabled):not([readonly]):not([role="switch"])'
+      ) ??
+      content?.querySelector<HTMLElement>(
+        'input:not(:disabled),button:not(:disabled),[tabindex="0"]'
+      );
     (target ?? content)?.focus({ preventScroll: true });
   },
   { immediate: true, flush: "post" }
@@ -57,7 +87,7 @@ function onEscape(event: KeyboardEvent) {
     :aria-labelledby="`${contentId}-title`"
     @keydown.esc="onEscape"
   >
-    <header class="panel-header">
+    <header ref="headerRef" class="panel-header">
       <component
         :is="panel.icon"
         v-if="panel.icon"
@@ -70,8 +100,40 @@ function onEscape(event: KeyboardEvent) {
       <span v-if="panel.summary" class="panel-summary">{{
         panel.summary
       }}</span>
+      <div
+        v-show="!collapsed"
+        ref="headerTools"
+        :id="`${contentId}-tools`"
+        class="panel-tools"
+      ></div>
       <div class="panel-actions">
         <slot name="header-actions" />
+        <div
+          v-show="!collapsed"
+          ref="headerActions"
+          :id="`${contentId}-actions`"
+          class="extra-actions"
+        ></div>
+        <button
+          v-if="!collapsed && canEnlarge !== undefined"
+          type="button"
+          class="panel-button"
+          :disabled="!enlarged && !canEnlarge"
+          :title="
+            enlarged
+              ? '还原面板'
+              : canEnlarge
+                ? '放大面板'
+                : '可用高度已用满，增大窗口后可放大面板'
+          "
+          :aria-label="enlarged ? '还原面板' : '放大面板'"
+          @click="emit('update:enlarged', !enlarged)"
+        >
+          <Minimize2 v-if="enlarged" :size="15" /><Maximize2
+            v-else
+            :size="15"
+          />
+        </button>
         <button
           ref="collapseButtonRef"
           type="button"
@@ -123,6 +185,7 @@ function onEscape(event: KeyboardEvent) {
   color: var(--text-color-primary);
 }
 .panel-header {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -143,6 +206,25 @@ function onEscape(event: KeyboardEvent) {
   color: var(--text-color-secondary);
   font-size: 12px;
 }
+.panel-tools {
+  flex: 1 1 0;
+  min-width: min(100%, 180px);
+}
+.panel-tools:empty {
+  display: none;
+}
+.input-panel-host {
+  container: input-panel / inline-size;
+}
+@container input-panel (width < 620px) {
+  .panel-tools {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.extra-actions {
+  display: contents;
+}
 .panel-actions {
   display: flex;
   align-items: center;
@@ -162,7 +244,11 @@ function onEscape(event: KeyboardEvent) {
   color: var(--text-color-secondary);
   cursor: pointer;
 }
-.panel-button:hover {
+.panel-button:disabled {
+  opacity: 0.5;
+  cursor: help;
+}
+.panel-button:enabled:hover {
   color: var(--text-color-primary);
   background: color-mix(in srgb, var(--primary-color) 10%, transparent);
 }

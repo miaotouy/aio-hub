@@ -82,9 +82,11 @@ export function searchDeclaration(
       parameters: {
         type: "object",
         additionalProperties: false,
-        required: ["source", "query"],
+        required: sources.length === 1 ? ["query"] : ["source", "query"],
         properties: {
-          source: { type: "string", enum: [...targets.keys()] },
+          ...(sources.length > 1
+            ? { source: { type: "string", enum: [...targets.keys()] } }
+            : {}),
           query: { type: "string" },
           limit: { type: "integer", minimum: 1, maximum: 50 },
           ...(sources.some((t) => t.binding.scope)

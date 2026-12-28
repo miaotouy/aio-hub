@@ -9,6 +9,8 @@ import type { LlmProfile } from "../../types/llm-profiles";
 import type { ToolArguments } from "../../shared/runtime/tools";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import { containedApplicationPath } from "../../background-runtime/host/application-files";
+import { openWorkspaceDirectory } from "../../background-runtime/host/tool-work-directory";
+import { workspaceImageReader } from "../agents/workspace-image";
 import { FileReplacementJournals } from "../file-operator/transfer-journal";
 import { getAssetMediaPath } from "../file-operator/inspect-media";
 import { isAgentMethodEnabled } from "../tools/agent-policy";
@@ -89,6 +91,7 @@ async function fixture(count = 1) {
   } as unknown as ToolCallContext;
   const tool = createMediaAgentTool({
     exports: exporter,
+    readWorkspaceImage: workspaceImageReader(home, async () => policy),
     settings: async () => ({ image: "profile:model" }),
     profiles: async () =>
       [
@@ -113,6 +116,7 @@ async function fixture(count = 1) {
     resolveAssetPath,
     readReferenceImage: vi.fn(),
     queryTask: vi.fn(),
+    cancelTask: vi.fn(),
   });
   const methods = await tool.getMethods!(context.signal);
   const invoke = (args: ToolArguments) =>
@@ -129,6 +133,41 @@ async function fixture(count = 1) {
     );
   return { invoke, generate, context, assets, query, getAsset, exporter };
 }
+
+it("uses session files directly for the original and mask and rejects a mask outside the session", async () => {
+  const { invoke, generate } = await fixture();
+  const dir = await openWorkspaceDirectory(home, "chat");
+  await fs.mkdir(path.join(dir, "roll"));
+  await fs.writeFile(path.join(dir, "roll", "草稿 v1.png"), pixel);
+  const mask = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=",
+    "base64"
+  );
+  await fs.writeFile(path.join(dir, "mask.png"), mask);
+  const edit = (mask_asset_id: string) =>
+    invoke({
+      inputs: {
+        reference_images: ["workspace:roll/草稿%20v1.png"],
+        mask_asset_id,
+      },
+    });
+  await fs.writeFile(path.join(dir, "..", "other.png"), mask);
+  await expect(edit("workspace:%2e%2e/other.png")).rejects.toMatchObject({
+    code: "WORKSPACE_FILE_UNAVAILABLE",
+    message: expect.stringContaining("mask_asset_id"),
+  });
+  await edit("workspace:mask.png");
+  expect(generate).toHaveBeenCalledOnce();
+  expect(generate.mock.calls[0][0]).toMatchObject({
+    inputAttachments: [
+      {
+        type: "image",
+        b64: `data:image/png;base64,${pixel.toString("base64")}`,
+      },
+    ],
+    mask: `data:image/png;base64,${mask.toString("base64")}`,
+  });
+});
 
 it("exports original bytes, returns usable paths with auto image delivery off, and exposes paths in task status", async () => {
   const { invoke, generate, assets } = await fixture();
@@ -175,6 +214,7 @@ it("exports original bytes, returns usable paths with auto image delivery off, a
     "generation",
     { chatSessionId: "chat", agent: { id: "agent" } }
   );
+  expect(status).not.toHaveProperty("localMedia");
   expect(status).toMatchObject({
     requested_size: "1024x1024",
     assets: [
@@ -210,6 +250,7 @@ it.each(["whitelist", "block", "rejected"])(
 
 it("waits for target approval before generation and reuses that grant when publishing", async () => {
   const { invoke, generate, context } = await fixture();
+  Object.assign(context, { allowAsyncMedia: true });
   policy.blackListRules = [{ path: external, type: "approve" }];
   let approve!: () => void;
   let requested!: () => void;
@@ -222,9 +263,17 @@ it("waits for target approval before generation and reuses that grant when publi
       approve = resolve;
     });
   });
-  const task = invoke({ export_path: path.join(external, "hero.png") });
+  const task = invoke({
+    async: true,
+    export_path: path.join(external, "hero.png"),
+  });
   await waiting;
   expect(generate).not.toHaveBeenCalled();
+  expect(context.reportProgress).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.anything(),
+    expect.objectContaining({ mediaAccepted: true })
+  );
   approve();
   expect(await task).toMatchObject({
     success: true,

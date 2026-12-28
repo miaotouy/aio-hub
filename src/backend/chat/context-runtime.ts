@@ -419,6 +419,7 @@ export class ChatContextRuntime {
           : preview.finalMessages,
         statistics: {
           ...preview.statistics,
+          missingToolPrompt: context.sharedData.get("missingToolPrompt"),
           isEstimated:
             preview.statistics.isEstimated ||
             !!attachmentLimits?.size ||

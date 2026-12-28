@@ -119,7 +119,7 @@
     </div>
 
     <!-- 下部：更改列表 -->
-    <div class="changes-list-wrapper">
+    <div :key="currentRepoPath" class="changes-list-wrapper">
       <el-collapse v-model="activeCollapseNames" class="changes-collapse">
         <!-- 暂存的更改 -->
         <el-collapse-item name="staged" class="collapse-item">
@@ -581,6 +581,7 @@ const unstageAll = async () => {
 .git-committer-sidebar {
   display: flex;
   flex-direction: column;
+  background-color: color-mix(in srgb, var(--card-bg) 55%, transparent);
   height: 100%;
   flex-shrink: 0;
   box-sizing: border-box;

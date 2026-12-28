@@ -41,6 +41,11 @@
               <FFmpegParamsForm
                 :params="params"
                 :is-professional="isProfessional"
+                :output-extension="
+                  splitFileName(outputName).ext ||
+                  resolveContainer(params, namingContext)
+                "
+                :source-audio-codec="metadata?.audioCodec"
                 @save-as-preset="triggerSaveAsPreset"
               />
 
@@ -112,14 +117,18 @@
                   </div>
                   <div class="trim-hint">
                     {{
-                      params.trimMode === "precise"
-                        ? "按当前画质重新编码，时间更精确但速度较慢"
-                        : "关键帧对齐、无损快速，可能损失少量精度"
+                      params.mode === "extract_audio"
+                        ? params.trimMode === "precise"
+                          ? "按所选音频参数裁剪"
+                          : "沿用源音频编码，输出格式随原音轨变化"
+                        : params.trimMode === "precise"
+                          ? "按当前画质重新编码，时间更精确但速度较慢"
+                          : "关键帧对齐、无损快速，可能损失少量精度"
                     }}
                   </div>
 
                   <div
-                    v-if="params.trimMode !== 'precise'"
+                    v-if="params.trimMode !== 'precise' && isMaybeVideo"
                     class="trim-snap-row"
                   >
                     <el-switch
@@ -275,16 +284,7 @@
                 click-zone
                 data-testid="ffmpeg-import"
                 @drop="handleFileDrop"
-                :accept="[
-                  '.mp4',
-                  '.mkv',
-                  '.avi',
-                  '.mov',
-                  '.mp3',
-                  '.wav',
-                  '.flac',
-                  '.m4a',
-                ]"
+                :accept="mediaExtensions"
                 placeholder="点击或拖入媒体文件"
                 class="full-dropzone"
               />
@@ -324,7 +324,16 @@
                         formatDuration(metadata.duration)
                       }}</span>
                     </div>
-                    <div class="mini-item" v-if="metadata.width">
+                    <div class="mini-item" v-if="metadata.audioCodec">
+                      <span class="label">音频</span>
+                      <span class="value">{{
+                        metadata.audioCodec.toUpperCase()
+                      }}</span>
+                    </div>
+                    <div
+                      class="mini-item"
+                      v-if="metadata.width && isMaybeVideo"
+                    >
                       <span class="label">分辨率</span>
                       <span class="value"
                         >{{ metadata.width }}x{{ metadata.height }}</span
@@ -349,6 +358,7 @@
                     :plan="currentPlan"
                     :metadata="metadata"
                     :dimensions="outputDimensions"
+                    :audio-only="params.mode === 'extract_audio'"
                     :custom="params.mode === 'custom'"
                     :disabled="!!activeTask || isSubmitting"
                   />
@@ -432,16 +442,7 @@
                   overlay
                   hide-content
                   @drop="handleFileDrop"
-                  :accept="[
-                    '.mp4',
-                    '.mkv',
-                    '.avi',
-                    '.mov',
-                    '.mp3',
-                    '.wav',
-                    '.flac',
-                    '.m4a',
-                  ]"
+                  :accept="mediaExtensions"
                 />
               </div>
             </div>
@@ -454,12 +455,13 @@
                 <div class="preview-box">
                   <VideoPlayer
                     v-if="isMaybeVideo"
-                    ref="videoPlayerRef"
+                    ref="playerRef"
                     :src="currentFileUrl"
                     class="preview-player"
                   />
                   <AudioPlayer
                     v-else-if="metadata?.hasAudio"
+                    ref="playerRef"
                     :src="currentFileUrl"
                   />
                   <div v-else class="no-preview">
@@ -568,7 +570,7 @@ const isSubmitting = ref(false);
 const activeTaskId = ref("");
 const isStopping = ref(false);
 
-const videoPlayerRef = ref();
+const playerRef = ref<{ currentTime: number }>();
 const trimEnabled = ref(false);
 const trimStartText = ref("");
 const trimEndText = ref("");
@@ -577,7 +579,30 @@ const snapDirection = ref<"nearest" | "forward" | "backward">("nearest");
 const trimKeyframes = ref<number[]>([]);
 const trimSnapInfo = ref("");
 
+const audioExtensions = [
+  "mp3",
+  "wav",
+  "flac",
+  "m4a",
+  "ogg",
+  "opus",
+  "aac",
+  "ac3",
+  "eac3",
+  "aiff",
+  "wma",
+  "ape",
+];
+const mediaExtensions = [
+  "mp4",
+  "mkv",
+  "avi",
+  "mov",
+  "webm",
+  ...audioExtensions,
+].map((ext) => "." + ext);
 const params = reactive<FFmpegParams>({
+  copyCover: true,
   mode: "video",
   inputPath: "",
   outputPath: "",
@@ -693,7 +718,11 @@ const currentPlan = computed<FFmpegExecutionPlan>(() =>
 
 const generatedCommand = computed(() => formatCommand(currentPlan.value));
 const outputDimensions = computed(() => {
-  if (params.mode === "custom" || currentPlan.value.outputArgs.includes("-vn"))
+  if (
+    params.mode === "extract_audio" ||
+    params.mode === "custom" ||
+    currentPlan.value.outputArgs.includes("-vn")
+  )
     return undefined;
   const args = currentPlan.value.outputArgs;
   const copying = ["-c", "-c:v"].some(
@@ -767,7 +796,7 @@ const syncTrimTexts = () => {
 };
 
 const loadTrimKeyframes = async () => {
-  if (!currentFilePath.value) return;
+  if (!currentFilePath.value || !isMaybeVideo.value) return;
   if (!trimEnabled.value || params.mode === "custom") return;
   if (params.trimMode === "precise" || !snapEnabled.value) return;
 
@@ -784,6 +813,7 @@ const loadTrimKeyframes = async () => {
 
 const maybeSnapTrim = () => {
   if (
+    !isMaybeVideo.value ||
     !snapEnabled.value ||
     params.trimMode === "precise" ||
     trimKeyframes.value.length === 0
@@ -842,6 +872,8 @@ const onTrimEnabledChange = (value: boolean) => {
     trimSnapInfo.value = "";
     return;
   }
+  if (params.mode === "extract_audio" && params.audioEncoder !== "copy")
+    params.trimMode = "precise";
   if (params.trimStart == null) params.trimStart = 0;
   if (params.trimEnd == null) {
     params.trimEnd = metadata.value?.duration ?? 0;
@@ -887,7 +919,7 @@ const commitTrimEnd = () => {
 };
 
 const setTrimStartFromPlayback = () => {
-  const time = videoPlayerRef.value?.currentTime;
+  const time = playerRef.value?.currentTime;
   if (typeof time !== "number" || !Number.isFinite(time)) return;
   params.trimStart = time;
   trimStartText.value = formatTrimTime(time);
@@ -895,7 +927,7 @@ const setTrimStartFromPlayback = () => {
 };
 
 const setTrimEndFromPlayback = () => {
-  const time = videoPlayerRef.value?.currentTime;
+  const time = playerRef.value?.currentTime;
   if (typeof time !== "number" || !Number.isFinite(time)) return;
   params.trimEnd = time;
   trimEndText.value = formatTrimTime(time);
@@ -903,6 +935,9 @@ const setTrimEndFromPlayback = () => {
 };
 
 const onTrimModeChange = () => {
+  if (params.mode === "extract_audio" && params.trimMode === "fast") {
+    params.container = undefined;
+  }
   if (params.trimMode === "precise") {
     trimSnapInfo.value = "";
     return;
@@ -924,7 +959,7 @@ const handleManualSelect = async () => {
     filters: [
       {
         name: "Media Files",
-        extensions: ["mp4", "mkv", "avi", "mov", "mp3", "wav", "flac", "m4a"],
+        extensions: mediaExtensions.map((ext) => ext.slice(1)),
       },
     ],
   });
@@ -949,6 +984,13 @@ const handleFileDrop = async (paths: string[]) => {
   params.inputPath = path;
   fileName.value = name;
   metadata.value = meta;
+  if (
+    params.mode === "video" &&
+    audioExtensions.includes(splitFileName(name).ext.toLowerCase())
+  ) {
+    params.mode = "extract_audio";
+    params.container = undefined;
+  }
   outputNameCustomized.value = false;
   outputName.value = buildAutoOutputName(params, namingContext.value);
 };
@@ -1174,29 +1216,31 @@ const triggerSaveAsPreset = () => {
  * 保存当前参数为预设
  */
 const handleSaveAsPreset = (name: string, description: string) => {
-  const snapshot: Partial<import("../../../shared/ffmpeg/types").FFmpegParams> = {
-    mode: params.mode,
-    hwaccel: params.hwaccel,
-    videoEncoder: params.videoEncoder,
-    preset: params.preset,
-    crf: params.crf,
-    qualityMode: params.qualityMode,
-    container: params.container,
-    videoBitrate: params.videoBitrate,
-    scale: params.scale,
-    fps: params.fps,
-    pixelFormat: params.pixelFormat,
-    audioEncoder: params.audioEncoder,
-    audioBitrate: params.audioBitrate,
-    sampleRate: params.sampleRate,
-    audioChannels: params.audioChannels,
-    customArgs: params.customArgs,
-    maxSizeMb: params.maxSizeMb,
-    appendParamsToName: params.appendParamsToName,
-    trimStart: params.trimStart,
-    trimEnd: params.trimEnd,
-    trimMode: params.trimMode,
-  };
+  const snapshot: Partial<import("../../../shared/ffmpeg/types").FFmpegParams> =
+    {
+      mode: params.mode,
+      hwaccel: params.hwaccel,
+      videoEncoder: params.videoEncoder,
+      preset: params.preset,
+      crf: params.crf,
+      qualityMode: params.qualityMode,
+      container: params.container,
+      videoBitrate: params.videoBitrate,
+      scale: params.scale,
+      fps: params.fps,
+      pixelFormat: params.pixelFormat,
+      audioEncoder: params.audioEncoder,
+      copyCover: params.copyCover,
+      audioBitrate: params.audioBitrate,
+      sampleRate: params.sampleRate,
+      audioChannels: params.audioChannels,
+      customArgs: params.customArgs,
+      maxSizeMb: params.maxSizeMb,
+      appendParamsToName: params.appendParamsToName,
+      trimStart: params.trimStart,
+      trimEnd: params.trimEnd,
+      trimMode: params.trimMode,
+    };
   store.saveAsPreset(name, description, snapshot);
 };
 

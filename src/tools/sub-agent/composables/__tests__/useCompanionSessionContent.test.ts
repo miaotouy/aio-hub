@@ -92,12 +92,17 @@ it("多个内容实例独立观察，指定任务定位到对应生成，关闭�
   expect(first.result.value).toEqual({
     kind: "available",
     text: "更新的旧任务",
+    nodeId: "old",
   });
   context.value.taskId = "new-task";
   await flushPromises();
   expect(first.messages.value.map((item) => item.id)).toEqual(["new"]);
   expect(first.taskRequest.value).toBe("要求：new-task");
-  expect(first.result.value).toEqual({ kind: "available", text: "新任务" });
+  expect(first.result.value).toEqual({
+    kind: "available",
+    text: "新任务",
+    nodeId: "new",
+  });
   expect(second.taskRequest.value).toBe("要求：other-task");
   a.stop();
   b.stop();

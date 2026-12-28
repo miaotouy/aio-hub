@@ -123,8 +123,6 @@ export const BUILTIN_PRESETS: FFmpegPreset[] = [
       mode: "extract_audio",
       hwaccel: false,
       audioEncoder: "flac",
-      sampleRate: "48000",
-      audioChannels: 2,
       appendParamsToName: true,
     },
   },

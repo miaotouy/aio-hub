@@ -87,19 +87,9 @@
   max-width: var(--system-max-width-percent, 60%);
 }
 
-/* 圆角同步：覆写消息组件内部的 8px 圆角为可配置值 */
-.chat-message-rows.mode-bubble .message-surface,
-.chat-message-rows.mode-bubble .tool-call-message,
-.chat-message-rows.mode-bubble .compression-message {
-  border-radius: var(--bubble-radius, 12px);
-}
-.chat-message-rows.mode-bubble .message-background-container {
-  border-radius: var(--bubble-radius, 12px);
-}
-.chat-message-rows.mode-bubble .message-surface::after,
-.chat-message-rows.mode-bubble .tool-call-message::after,
-.chat-message-rows.mode-bubble .compression-message::after {
-  border-radius: var(--bubble-radius, 12px);
+/* 外框、描边与背景共用外框圆角，分段拼接只保留组首尾的圆角。 */
+.chat-message-rows.mode-bubble {
+  --_chat-default-radius: var(--bubble-radius, 12px);
 }
 
 /* ---------- 外置头像 (avatar outside) ---------- */
@@ -155,83 +145,7 @@
 .chat-message-rows.mode-bubble .message-body > .external-header {
   margin-bottom: var(--header-outside-gap, 4px);
   max-width: 100%;
-  /* 让 header 自身右对齐时，header-right 不要被 margin-left:auto 推远 */
   padding: 0 4px;
-}
-
-/* 左对齐时 header 内容靠左 */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="left"]
-  .external-header {
-  justify-content: flex-start;
-}
-
-/* 右对齐时 header 内容靠右（依赖后面的通用镜像规则把 header 内部 row-reverse） */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .external-header {
-  justify-content: flex-end;
-}
-
-/* ---------- 右对齐通用镜像（同时覆盖 inside / outside 两种头像放置） ---------- */
-/* 右对齐时，气泡内部 header 整体镜像：
- *  - inside  模式让头像贴向气泡右侧
- *  - outside 模式让名字/时间右对齐与外置头像呼应
- *
- * 注意：外置 header (.external-header) 使用 column 布局（名字在上、
- * header-right 在下），不应用 row-reverse，否则会被翻转为 column-reverse。
- */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header:not(.external-header) {
-  flex-direction: row-reverse;
-}
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header
-  .header-left {
-  flex-direction: row-reverse;
-}
-/* header-right 在原样式里有 margin-left: auto，会和 row-reverse 冲突，需要反向 */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header:not(.external-header)
-  .header-right {
-  margin-left: 0;
-  margin-right: auto;
-}
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header
-  .name-row-with-status {
-  flex-direction: row-reverse;
-}
-/* 名称行 / 副标题在镜像后改为右对齐，避免悬空 */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header
-  .message-info {
-  align-items: flex-end;
-  text-align: right;
-}
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header
-  .message-details,
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header
-  .message-subtitle {
-  justify-content: flex-end;
-}
-/* 外置 header + 右对齐：header-right 跟随名字行右对齐 */
-.chat-message-rows.mode-bubble
-  .message-slot[data-align="right"]
-  .message-header.external-header
-  .header-right {
-  align-self: flex-end;
-  margin-left: 0;
-  margin-right: 0;
 }
 
 /* ---------- 工具消息气泡镜像 ---------- */
@@ -266,13 +180,13 @@
 .chat-message-rows.mode-bubble .message-slot[data-align="left"] .message-meta {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: var(--chat-message-meta-align, flex-start);
   text-align: left;
 }
 .chat-message-rows.mode-bubble .message-slot[data-align="right"] .message-meta {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: var(--chat-message-meta-align, flex-end);
   text-align: right;
 }
 /* 右对齐时 error-info 内部是 flex 行布局，让按钮与文本镜像 */
@@ -341,7 +255,6 @@
 
 /* 保留逐条测高与截图的行宿主，用每段相接的外沿拼出连续卡片。 */
 .chat-message-rows {
-  --message-frame-padding: 16px;
   --message-summary-height: 26px;
   --message-segment-gap: 8px;
 }
@@ -350,10 +263,7 @@
   position: relative;
   isolation: isolate;
   max-width: 100%;
-  --segment-radius: 8px;
-}
-.chat-message-rows.mode-bubble .is-continuous .segment-surface {
-  --segment-radius: var(--bubble-radius, 12px);
+  --segment-radius: var(--chat-message-radius, var(--_chat-default-radius, 8px));
 }
 .is-continuous:not(.grouped-segment) .segment-surface {
   border-radius: var(--segment-radius);
@@ -366,7 +276,7 @@
 .chat-message-rows .segment-tint {
   position: absolute;
   inset: 0;
-  background: var(--card-bg);
+  background-color: var(--chat-message-bg, var(--card-bg));
   pointer-events: none;
 }
 .segment-statistics {
@@ -391,7 +301,8 @@
 /* 每行保留自己的测高宿主；只有消息组的首尾绘制上下边框并留出内边距。 */
 .chat-message-rows .compact-frame {
   box-sizing: border-box;
-  border: 0 solid var(--border-color);
+  --message-frame-padding: var(--chat-message-padding, 16px);
+  border: 0 solid var(--chat-message-border-color, var(--border-color));
   border-inline-width: var(--border-width);
   padding-inline: var(--message-frame-padding);
 }
@@ -435,8 +346,8 @@
 }
 .is-continuous:not(.grouped-segment)
   .message-body:is(:hover, :has(:focus-visible))
-  > .compact-frame::before,
-.is-continuous.text-selected:not(.grouped-segment) .compact-frame::before {
+  > .compact-frame::after,
+.is-continuous.text-selected:not(.grouped-segment) .compact-frame::after {
   content: "";
   position: absolute;
   inset: calc(-1 * var(--border-width));

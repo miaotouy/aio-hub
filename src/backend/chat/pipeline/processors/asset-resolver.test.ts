@@ -267,7 +267,7 @@ describe("asset resolver media-only requests", () => {
     }
   });
 
-  it("rejects combined inline media before reading the attachment that would overflow", async () => {
+  it("keeps both uploads when their combined encoding exceeds 16 MiB", async () => {
     const video = {
       ...attachment,
       type: "video" as const,
@@ -282,10 +282,12 @@ describe("asset resolver media-only requests", () => {
         _attachments: [video, { ...video, id: "next" }],
       },
     ]);
-    await expect(assetResolver.execute(input)).rejects.toThrow(
-      "超出内联媒体大小限制"
-    );
-    expect(getAttachmentBuffer).toHaveBeenCalledTimes(1);
+    await assetResolver.execute(input);
+    expect(input.messages[0].content).toMatchObject([
+      { type: "text", text: "[视频]" },
+      { type: "video" },
+      { type: "video" },
+    ]);
   });
 
   it("preserves tool receipts when media exceed the per-file or remaining budget", async () => {
@@ -309,17 +311,24 @@ describe("asset resolver media-only requests", () => {
       name: "oversized.mp4",
       size: 10 * 1024 * 1024,
     };
-    const receipt = '{"task_id":"task","assetIds":["generated","oversized"]}';
+    const next = { ...video, id: "next", name: "next.mp4" };
+    const receipt =
+      '{"task_id":"task","assetIds":["oversized","generated","next"]}';
     getAttachmentBuffer.mockResolvedValue(new ArrayBuffer(upload.size!));
     const input = context([
-      { role: "tool", content: receipt, _attachments: [video, oversized] },
+      {
+        role: "tool",
+        content: receipt,
+        _attachments: [oversized, video, next],
+      },
       { role: "user", content: "Check this upload", _attachments: [upload] },
     ]);
     await assetResolver.execute(input);
-    expect(input.messages[0].content).toEqual([
+    expect(input.messages[0].content).toMatchObject([
       { type: "text", text: receipt },
-      { type: "text", text: expect.stringContaining("generated.mp4") },
       { type: "text", text: expect.stringContaining("oversized.mp4") },
+      { type: "video" },
+      { type: "text", text: expect.stringContaining("next.mp4") },
     ]);
     expect(input.messages[1].content).toContainEqual(
       expect.objectContaining({ type: "video" })

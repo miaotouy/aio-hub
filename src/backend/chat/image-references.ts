@@ -98,6 +98,7 @@ export function extendMediaScope(
 ): ToolMediaScope {
   if (!media.length) return scope;
   return {
+    ...scope,
     referenceMediaAssetIds: [
       ...new Set([
         ...(scope.referenceMediaAssetIds ?? []),

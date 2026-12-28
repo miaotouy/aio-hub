@@ -8,10 +8,12 @@ import { INPUT_TOOLBAR_LAYOUT_VERSION } from "./types/input-toolbar";
 
 export const INPUT_TOOLBAR_ACTION_IDS: InputToolbarActionId[] = [
   "attachment",
+  "stickers",
   "text-attachment",
   "temporary-model",
   "knowledge",
   "macro",
+  "slash-commands",
   "streaming",
   "sessions",
   "new-session",
@@ -54,8 +56,10 @@ export function createCompactToolbarLayout(): InputToolbarLayout {
     ...defaultStatusLayout(),
     pinnedActionIds: [
       "attachment",
+      "stickers",
       "temporary-model",
       "knowledge",
+      "slash-commands",
       "search",
       "agent-parameters",
     ],
@@ -83,6 +87,7 @@ export function createLegacyToolbarLayout(): InputToolbarLayout {
       "streaming",
       "macro",
       "attachment",
+      "stickers",
       "knowledge",
       "sessions",
       "temporary-model",
@@ -122,8 +127,13 @@ const V3_DEFAULT_STATUS_IDS = [
 ];
 
 function upgradePinnedActions(ids: string[], sourceVersion: number): string[] {
-  if (sourceVersion >= 2) return ids;
-  return [...new Set([...ids, ...V2_PINNED_ACTIONS])];
+  const upgraded =
+    sourceVersion < 2 ? [...new Set([...ids, ...V2_PINNED_ACTIONS])] : ids;
+  const attachment = upgraded.indexOf("attachment");
+  if (sourceVersion < 5 && attachment >= 0 && !upgraded.includes("stickers")) {
+    upgraded.splice(attachment + 1, 0, "stickers");
+  }
+  return upgraded;
 }
 
 export function normalizeInputToolbarLayout(
@@ -211,12 +221,16 @@ export function partitionToolbarActions<
   };
 }
 
-/** Reserve the always-visible more button; widths match the toolbar's 32px buttons / 2px gap. */
+/** Reserve one tool for the always-visible more menu. */
 export function visibleToolbarActionCount(
   width: number,
-  count: number
+  count: number,
+  toolWidth = 32,
+  gap = 2
 ): number {
-  return Math.min(count, Math.max(0, Math.floor((width - 32) / 34)));
+  if (toolWidth <= 0) return 0;
+  const capacity = Math.floor((width - toolWidth) / (toolWidth + gap));
+  return Math.min(count, Math.max(0, capacity));
 }
 
 /** Reorder the visible subset while preserving filtered and unknown IDs in their slots. */

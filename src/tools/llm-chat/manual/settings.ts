@@ -118,8 +118,8 @@ export const chatSettings = group(
     action(
       "settings.styling",
       "调整全局消息样式",
-      "打开「样式设置」，直接编辑「全局消息样式」。在编辑器顶部切换基础格式、块级元素、链接或标题。",
-      "为消息提供基础 Markdown 样式；智能体自己的样式优先。"
+      "在「聊天体验 → 样式设置」点选预览中的标题、引用或正文并调整属性。只想改一套预设时，到「聊天外观 → 管理预设与壁纸 → 正文排版」编辑。",
+      "全局设置跨预设保留。智能体可以单独调整自己的回复。"
     ),
     action(
       "settings.pipeline",
@@ -159,7 +159,7 @@ export const contextManagement = group(
     action(
       "context.budget",
       "调整当前智能体的上下文预算",
-      "在「Agent 参数」展开「上下文管理」，检查输入上限、历史范围等选项，再用输入框的「分析当前上下文」看实际占用。",
+      "在「Agent 参数」展开「上下文管理」，调整上下文上限和自动裁剪历史，再用输入框的「分析当前上下文」看实际占用。",
       "调整本角色后续请求使用的历史范围与预算。对照上下文分析器的「内容分析」检查长消息、附件和工具声明的占用。",
       {
         sources: [
@@ -170,7 +170,7 @@ export const contextManagement = group(
     action(
       "context.compression-config",
       "开启压缩并选择摘要模型",
-      "展开「上下文压缩」并开启，按需选择跟随对话模型或指定摘要模型，设置自动触发及保留最近历史的范围。",
+      "在「上下文管理」右侧点「压缩与处理」，在弹窗中开启「上下文压缩」，按需选择跟随对话模型或指定摘要模型，设置自动触发及保留最近历史的范围。",
       "自动触发时先在后台整理，摘要就绪后接入后续请求。平行分支仍可各自查看原历史。",
       {
         sources: [
@@ -215,7 +215,8 @@ export const chatSettingsWorkflows: ManualWorkflow[] = [
       },
       {
         operation: "parameters.select-model",
-        instruction: "希望同一角色以后继续使用该模型时，在「Agent 参数」选择。",
+        instruction:
+          "希望同一角色以后继续使用该模型时，在「Agent 参数」选择。输出上限、温度等可在「生成参数」里调整。点「全部参数」进入「模型与生成」，可设置随机种子、停止序列等高级参数。",
       },
       {
         operation: "input.temporary-model",

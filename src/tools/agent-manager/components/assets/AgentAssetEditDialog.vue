@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import {
-  buildAgentAssetRef,
+  buildLibraryAssetRef,
   effectiveAssetGroup,
 } from "@/shared/agents/asset-refs";
 import { useAgentAssetContext } from "../../composables/useAgentAssetContext";
@@ -121,7 +121,7 @@ const generate = async () => {
 };
 const { viewer } = useAgentAssetContext();
 const previewRef = (namespace = "self") =>
-  buildAgentAssetRef(
+  buildLibraryAssetRef(
     { id: form.value.id || "ID", group: form.value.group },
     { assetGroups: props.sortedGroups },
     namespace

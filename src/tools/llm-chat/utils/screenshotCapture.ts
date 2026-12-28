@@ -184,32 +184,21 @@ function applyLayoutGuards(
       continue;
     }
 
-    const childStyle = getComputedStyle(child);
-    if (options.hasWallpaper && child.classList.contains("segment-tint")) {
-      // 壁纸与卡片底色在整张画布上合成。
-      child.style.backgroundColor = "transparent";
+    // 消息色层与模糊分开处理。无壁纸时保留主题选定的透明度。
+    if (
+      child.classList.contains("segment-tint") ||
+      child.classList.contains("message-background-slice")
+    ) {
+      child.style.backdropFilter = "none";
+      if (options.hasWallpaper) child.style.backgroundColor = "transparent";
       continue;
     }
-    if (
-      childStyle.backdropFilter &&
-      childStyle.backdropFilter !== "none" &&
-      !childStyle.backdropFilter.includes("none")
-    ) {
-      // 对 .message-background-slice 做特殊处理
-      if (
-        options.hasWallpaper &&
-        child.classList.contains("message-background-slice")
-      ) {
-        // 有壁纸时: 设为完全透明, 让 Canvas 后合成阶段绘制模糊壁纸
-        child.style.backdropFilter = "none";
-        child.style.backgroundColor = "transparent";
-      } else {
-        // 其他元素或无壁纸: 清除模糊, 实色回退
-        child.style.backdropFilter = "none";
-        const bg = childStyle.backgroundColor;
-        if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") {
-          child.style.backgroundColor = "var(--card-bg)";
-        }
+    const childStyle = getComputedStyle(child);
+    if (childStyle.backdropFilter && !childStyle.backdropFilter.includes("none")) {
+      child.style.backdropFilter = "none";
+      const bg = childStyle.backgroundColor;
+      if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") {
+        child.style.backgroundColor = "var(--card-bg)";
       }
     }
   }
@@ -497,8 +486,15 @@ export async function captureMessagesAndStitch(
       ].map((radius) => parseFloat(radius) || 0);
     }
 
-    // 如果有壁纸, 先在消息区域绘制模糊背景 + card-bg 蒙层
+    // 复制出的 DOM 已清空底色；从原始分片或连续段读取实际颜色，保留角色主题。
     if (blurredBgCanvas && bgW > 0 && bgH > 0) {
+      const tint =
+        bgContainer?.querySelector(".message-background-slice") ?? bgContainer;
+      const color = tint
+        ? getComputedStyle(tint).backgroundColor
+        : getComputedStyle(document.documentElement)
+            .getPropertyValue("--card-bg")
+            .trim();
       drawBlurredMessageBackground(
         ctx,
         blurredBgCanvas,
@@ -507,7 +503,8 @@ export async function captureMessagesAndStitch(
         bgY,
         bgW,
         bgH,
-        bgRadius
+        bgRadius,
+        color
       );
     }
 
@@ -661,11 +658,11 @@ async function createBlurredBackgroundCanvas(
 }
 
 /**
- * 在大 Canvas 上为单条消息绘制模糊背景 + card-bg 蒙层。
+ * 在大 Canvas 上为单条消息绘制模糊背景和该条消息的底色。
  *
  * 相当于 AE 合成中的:
  * 1. 圆角矩形 mask → 裁剪模糊壁纸
- * 2. 叠半透明 card-bg 色块
+ * 2. 叠消息底色
  */
 function drawBlurredMessageBackground(
   ctx: CanvasRenderingContext2D,
@@ -675,13 +672,9 @@ function drawBlurredMessageBackground(
   msgY: number,
   msgW: number,
   msgH: number,
-  borderRadius: number | number[]
+  borderRadius: number | number[],
+  cardBg: string
 ): void {
-  // 获取 card-bg 颜色 (半透明蒙层)
-  const cardBg = getComputedStyle(document.documentElement)
-    .getPropertyValue("--card-bg")
-    .trim();
-
   ctx.save();
 
   // Clip 出消息背景区域 (圆角矩形)
@@ -703,7 +696,7 @@ function drawBlurredMessageBackground(
     msgH
   );
 
-  // 叠半透明 card-bg 蒙层
+  // 叠消息底色
   if (cardBg && cardBg !== "transparent") {
     ctx.fillStyle = cardBg;
     ctx.fillRect(msgX, msgY, msgW, msgH);

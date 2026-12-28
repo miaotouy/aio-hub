@@ -29,13 +29,27 @@ export const EXPORT_MESSAGE_ROLES: MessageRole[] = [
   "tool",
 ];
 
-export function filterExportMessages<T extends { role: string }>(
+export function validExportNodeIds(ids: unknown) {
+  return (
+    ids === undefined ||
+    (Array.isArray(ids) &&
+      ids.every(
+        (id) => typeof id === "string" && id.length > 0 && id.length <= 256
+      ))
+  );
+}
+
+export function filterExportMessages<T extends { role: string; id?: string }>(
   messages: T[],
-  roles?: readonly MessageRole[]
+  roles?: readonly MessageRole[],
+  ids?: ReadonlySet<string>
 ): T[] {
-  return roles
-    ? messages.filter((message) => roles.some((role) => role === message.role))
-    : messages;
+  if (!roles && !ids) return messages;
+  return messages.filter(
+    (message) =>
+      (!ids || (message.id && ids.has(message.id))) &&
+      (!roles || roles.some((role) => role === message.role))
+  );
 }
 
 /** 保留结构根节点，并将筛掉角色的子节点接到最近保留的祖先，维持分支可遍历。 */

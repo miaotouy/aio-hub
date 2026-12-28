@@ -1,7 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
 import InputPanelHeader from "@/components/common/input-panel/InputPanelHeader.vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, toRefs, watch } from "vue";
 import {
   ElDropdown,
   ElDropdownItem,
@@ -9,47 +9,32 @@ import {
   ElTooltip,
 } from "element-plus";
 import { History, Images, MoreHorizontal, Plus, Search } from "lucide-vue-next";
-import { listenImageLibraryChanges } from "@/services/imageLibrary";
-import { profileLibrary, PUBLIC_LIBRARY } from "@/shared/agents/library";
+import type {
+  Sticker,
+  useStickerCatalog,
+} from "../materials/useStickerCatalog";
 import type { ProfileStickerPack } from "@/shared/user-profiles/types";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import {
   useMaterialOwners,
   type ChatMaterial,
 } from "../materials/chatMaterials";
-import {
-  editStickerPacks,
-  loadStickerGroups,
-  stickerPackKey,
-} from "../materials/stickerPacks";
+import { editStickerPacks, stickerPackKey } from "../materials/stickerPacks";
 import StickerPackDialog from "../materials/StickerPackDialog.vue";
 
-interface Sticker extends ChatMaterial {
-  key: string;
-}
-interface StickerGroup {
-  key: string;
-  name: string;
-  images: Sticker[];
-  cover?: Sticker;
-  pack?: ProfileStickerPack;
-  missing?: boolean;
-}
-
 const props = defineProps<{
+  catalog: ReturnType<typeof useStickerCatalog>;
   selectImage: (image: ChatMaterial) => Promise<string | undefined>;
   openMaterials: () => void;
   saveSelection: () => void;
   returnToEditor: () => void;
 }>();
-const { agent, profile } = useMaterialOwners();
+const { profile } = useMaterialOwners();
 const errors = createModuleErrorHandler("StickerInputPanel");
-const groups = ref<StickerGroup[]>([]);
+const { groups, sourceError, loading } = toRefs(props.catalog);
 const recent = ref<string[]>([]);
 const activeGroup = ref("recent");
 const query = ref("");
-const loading = ref(false);
-const sourceError = ref(false);
 const insertionError = ref("");
 const grid = ref<HTMLElement>();
 const packDialog = ref<{
@@ -58,10 +43,7 @@ const packDialog = ref<{
   pack?: ProfileStickerPack;
 }>();
 const updatingPacks = ref(false);
-let revision = 0;
 let selectionRevision = 0;
-let unmounted = false;
-let stopChanges: (() => void) | undefined;
 const recentKey = computed(
   () => `llm-chat:recent-stickers:${profile.value?.id ?? "global"}`
 );
@@ -109,87 +91,6 @@ const visibleImages = computed(() => {
   });
   return available.length ? available : allImages.value;
 });
-
-async function refresh() {
-  const request = ++revision;
-  const currentProfile = profile.value;
-  const currentAgent = agent.value;
-  const pinned = currentProfile?.stickerPacks ?? [];
-  loading.value = true;
-  sourceError.value = false;
-  const defaults = new Map<string, string>();
-  if (currentProfile)
-    defaults.set(profileLibrary(currentProfile.id), "我的素材");
-  defaults.set(PUBLIC_LIBRARY, "公共素材");
-  if (currentAgent) defaults.set(currentAgent.id, "角色素材");
-
-  const requests = new Map<string, Set<string> | undefined>(
-    [...defaults.keys()].map((id) => [id, undefined])
-  );
-  for (const pack of pinned) {
-    if (defaults.has(pack.libraryId)) continue;
-    const selected = requests.get(pack.libraryId) ?? new Set();
-    selected.add(pack.groupUid);
-    requests.set(pack.libraryId, selected);
-  }
-  const libraryIds = [...requests.keys()];
-  const results = await Promise.allSettled(
-    libraryIds.map((id) => loadStickerGroups(id, requests.get(id)))
-  );
-  if (request !== revision) return;
-
-  const current = new Map<string, StickerGroup>();
-  for (const [index, result] of results.entries()) {
-    if (result.status === "rejected") {
-      sourceError.value = true;
-      errors.handle(result.reason, { showToUser: false });
-      continue;
-    }
-    sourceError.value ||= result.value.failed > 0;
-    const libraryId = libraryIds[index];
-    for (const group of result.value.groups) {
-      const key = stickerPackKey({ libraryId, groupUid: group.uid });
-      current.set(key, {
-        key,
-        name:
-          group.uid === "default"
-            ? (defaults.get(libraryId) ?? group.name)
-            : group.name,
-        images: group.images.map((image) => ({
-          ...image,
-          name: image.handle || image.name,
-          key: JSON.stringify([libraryId, image.entryId ?? image.path]),
-        })),
-      });
-    }
-  }
-  const fixed = pinned.map((pack): StickerGroup => {
-    const key = stickerPackKey(pack);
-    const group = current.get(key);
-    current.delete(key);
-    if (!group)
-      return { key, name: pack.name, images: [], pack, missing: true };
-    return {
-      ...group,
-      pack,
-      cover:
-        group.images.find((image) => image.entryId === pack.coverEntryId) ??
-        group.images[0],
-    };
-  });
-  groups.value = [
-    ...fixed,
-    ...Array.from(current.values())
-      .filter((item) => item.images.length)
-      .map((item) => ({
-        ...item,
-        cover: item.images[0],
-      })),
-  ];
-  if (!groups.value.some((group) => group.key === activeGroup.value))
-    activeGroup.value = "recent";
-  loading.value = false;
-}
 
 async function select(image: Sticker) {
   const request = ++selectionRevision;
@@ -247,30 +148,11 @@ watch(
   },
   { immediate: true }
 );
-watch(
-  [
-    () => profile.value?.id,
-    () => profile.value?.stickerPacks,
-    () => agent.value?.id,
-  ],
-  refresh,
-  { immediate: true }
-);
+watch(groups, (next) => {
+  if (!loading.value && !next.some((group) => group.key === activeGroup.value))
+    activeGroup.value = "recent";
+});
 watch([activeGroup, query], () => grid.value?.scrollTo(0, 0));
-onMounted(async () => {
-  try {
-    const stop = await listenImageLibraryChanges(refresh);
-    if (unmounted) stop();
-    else stopChanges = stop;
-  } catch (error) {
-    errors.handle(error, { showToUser: false });
-  }
-});
-onBeforeUnmount(() => {
-  unmounted = true;
-  revision++;
-  stopChanges?.();
-});
 </script>
 
 <template>
@@ -292,7 +174,8 @@ onBeforeUnmount(() => {
       </div></InputPanelHeader
     >
     <div v-if="sourceError" class="sticker-status" role="status">
-      部分素材读取失败 <button type="button" @click="refresh">重试</button>
+      部分素材读取失败
+      <button type="button" @click="catalog.refresh">重试</button>
     </div>
     <div v-if="insertionError" class="sticker-status" role="alert">
       {{ insertionError }}

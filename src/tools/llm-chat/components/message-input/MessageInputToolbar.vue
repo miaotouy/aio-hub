@@ -41,6 +41,7 @@ import {
 import ToolbarStatusCapsules from "./toolbar/ToolbarStatusCapsules.vue";
 import KnowledgeReferencePanel from "./KnowledgeReferencePanel.vue";
 import StickerInputPanel from "./StickerInputPanel.vue";
+import { useStickerCatalog } from "../materials/useStickerCatalog";
 import SlashCommandPanel from "./SlashCommandPanel.vue";
 import type { SlashCommandItem } from "../../types/slash-command";
 import type { ChatMaterial } from "../materials/chatMaterials";
@@ -138,6 +139,9 @@ const { send, abort, triggerAttachment } = context.actions;
 
 const inputStore = useMessageInputStore();
 const panel = useInputPanel();
+const stickerCatalog = useStickerCatalog(
+  () => panel.activePanel.value?.id === "stickers"
+);
 const { moreMenuVisible, toolbarCustomizeVisible } = storeToRefs(inputStore);
 
 const { currentAgentId } = useLlmChatUiState();
@@ -379,6 +383,7 @@ async function executeAction(action: ToolbarAction, anchor?: HTMLElement) {
       scroll: "layout",
       maxHeight: 300,
       props: {
+        catalog: stickerCatalog,
         selectImage: props.selectSticker,
         saveSelection: props.saveStickerSelection,
         returnToEditor: props.closeStickers,

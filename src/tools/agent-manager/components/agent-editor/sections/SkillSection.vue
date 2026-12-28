@@ -59,10 +59,7 @@ function isBound(id: string) {
     bindings[id]?.enabled === true
   );
 }
-function setFlag(
-  flag: "autoInject" | "allowCreate" | "allowUpdate",
-  value: boolean
-) {
+function setFlag(flag: "allowCreate" | "allowUpdate", value: boolean) {
   access()[flag] = value;
 }
 async function refresh() {
@@ -87,16 +84,10 @@ onMounted(refresh);
     <div class="section-group">
       <div class="section-header">
         <h2 class="section-group-title">技能</h2>
-        <el-switch
-          active-text="自动添加目录"
-          aria-label="自动添加目录"
-          :model-value="settings?.autoInject !== false"
-          @change="setFlag('autoInject', $event === true)"
-        />
       </div>
       <div class="form-hint">
-        在角色预设中放置
-        <code>{{ macro }}</code> 可以指定技能目录的位置。
+        启用技能读取后，已绑定的可用技能会列在对话历史前。可在预设中用
+        <code>{{ macro }}</code> 指定目录位置。
       </div>
       <div
         v-if="!config.enabled || !skillToolEnabled"

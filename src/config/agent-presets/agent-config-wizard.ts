@@ -145,7 +145,6 @@ const preset: Omit<AgentPreset, "id"> = {
     },
     skillAccess: {
       bindings: { [AIO_GUIDE_SKILL_ID]: { enabled: true, autoApprove: true } },
-      autoInject: false,
     },
     autoApproveTools: {},
     autoApproveMethods: {

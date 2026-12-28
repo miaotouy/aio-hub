@@ -343,7 +343,6 @@ export function createInjectionAssembler({
           },
           worldbook: item,
         }));
-      let autoToolContext = false;
 
       // 准备模型和渠道信息
       const modelInfo = context.sharedData.get("model") as
@@ -482,78 +481,19 @@ export function createInjectionAssembler({
               : "本轮无需投递 AIO 工具提示，已收起工具宏。",
         });
       }
-      if (
-        toolCallConfig?.enabled &&
-        suppressTools !== "all" &&
-        !ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.TOOL)
-      ) {
-        const hasToolPrompt = activePresetMessages.some((msg) =>
-          hasToolInstructions(getMessageText(msg))
-        );
-        if (!hasToolPrompt) {
-          const autoMacroMsg: ChatMessageNode = {
-            id: runtimePlacement ? "auto-tool-static" : "auto-tool-macro",
-            role: "system",
-            parentId: null,
-            childrenIds: [],
-            status: "complete",
-            content: textMessageParts(
-              runtimePlacement
-                ? "{{tool_prompt}}"
-                : "{{tool_prompt}}\n{{tool_context}}"
-            ),
-            isEnabled: true,
-            injectionStrategy: {
-              type: "anchor",
-              anchorTarget: ANCHOR_IDS.CHAT_HISTORY,
-              anchorPosition: "before",
-              order: -100, // 确保在其他锚点注入之前
-            },
-          };
-
-          // 必须加入到 presetMessages 中，因为后续的 classifyPresetMessages 是基于它的
-          autoToolContext = !!runtimePlacement;
-          presetMessages.push(autoMacroMsg);
-          // 同时也加入到 activePresetMessages 中，以便进行宏处理
-          activePresetMessages.push(autoMacroMsg);
-
-          logger.info("已追加工具提示与运行时上下文");
-        }
-      }
-
-      const skillAccess = toolCallConfig?.skillAccess;
-      let autoSkillMessage: ChatMessageNode | undefined;
-      if (
-        toolCallConfig?.enabled &&
-        suppressTools !== "all" &&
-        skillAccess?.autoInject !== false &&
-        Object.values(skillAccess?.bindings ?? {}).some(
+      const toolsEnabled = toolCallConfig?.enabled && suppressTools !== "all";
+      const automaticTools =
+        toolsEnabled &&
+        !ownsPresetSource(agentConfig, PRESET_SOURCE_ANCHORS.TOOL);
+      const automaticSkills =
+        toolsEnabled &&
+        Object.values(toolCallConfig.skillAccess?.bindings ?? {}).some(
           (binding) => binding?.enabled === true
-        ) &&
-        !activePresetMessages.some((msg) =>
-          /\{\{\s*skill_list\s*\}\}/i.test(getMessageText(msg))
-        )
-      ) {
-        autoSkillMessage = {
-          id: "auto-skill-list",
-          parentId: null,
-          childrenIds: [],
-          status: "complete",
-          role: "system",
-          content: textMessageParts("{{skill_list}}"),
-          isEnabled: true,
-          injectionStrategy: {
-            type: "anchor",
-            anchorTarget: ANCHOR_IDS.CHAT_HISTORY,
-            anchorPosition: "before",
-            order: -99,
-          },
-        };
-        presetMessages.push(autoSkillMessage);
-        activePresetMessages.push(autoSkillMessage);
-      }
+        );
 
       if (
+        !automaticTools &&
+        !automaticSkills &&
         activePresetMessages.length === 0 &&
         worldbookInHistory.length === 0
       ) {
@@ -610,6 +550,8 @@ export function createInjectionAssembler({
       >();
       let runtimeToolMessage: ProcessableMessage | undefined;
       // Only placed, expanded presets count. Escaped macros and skipped anchors have no effect.
+      const toolPrompts = new Set<string>();
+      const skillCatalogs = new Set<string>();
       const visualGuides = new Set<string>();
       const explicitThemes = new Set<string>();
       const expand = (
@@ -632,9 +574,15 @@ export function createInjectionAssembler({
                   onExecution:
                     observe ||
                     context.traceProcessor ||
+                    text.includes("skill_list") ||
                     text.includes("visual_")
                       ? (execution) => {
                           observe?.(execution);
+                          if (
+                            execution.name === "skill_list" &&
+                            execution.output.trim()
+                          )
+                            skillCatalogs.add(sourceId);
                           if (execution.name === "visual_guideline")
                             visualGuides.add(sourceId);
                           if (execution.name === "visual_theme")
@@ -651,6 +599,13 @@ export function createInjectionAssembler({
           : text;
       for (const msg of activePresetMessages) {
         const text = getMessageText(msg);
+        // Keep explicit scopes (even an empty tool selection) and handwritten examples.
+        if (
+          automaticTools &&
+          !getAgentPresetSource(msg.type)?.literalMacros &&
+          hasToolInstructions(text)
+        )
+          toolPrompts.add(msg.id);
         if (msg.type === PRESET_SOURCE_ANCHORS.WORLDBOOK) {
           const slot = worldbookEntriesSlot.exec(text);
           if (worldbookAtAnchor.length && slot) {
@@ -726,32 +681,6 @@ export function createInjectionAssembler({
         }
       }
 
-      if (
-        autoSkillMessage &&
-        !processedContents.get(autoSkillMessage.id)?.trim()
-      ) {
-        // The entry was appended last to both projections; an empty catalog adds no message.
-        presetMessages.pop();
-        activePresetMessages.pop();
-      }
-
-      if (autoToolContext) {
-        const toolContext = await expand(
-          "{{tool_context}}",
-          "auto-tool-context"
-        );
-        if (toolContext.trim()) {
-          runtimeToolMessage = {
-            role: "user",
-            content: wrapRuntimeContext(toolContext),
-            sourceType: "anchor_injection",
-            sourceId: "auto-tool-context",
-            _name: "工具运行环境",
-            _originalContent: "{{tool_context}}",
-          };
-        }
-      }
-
       // 2. 分类预设消息 (使用完整的列表以保留锚点)
       const { skeleton, depthInjections, anchorInjections } =
         classifyPresetMessages(presetMessages);
@@ -784,9 +713,7 @@ export function createInjectionAssembler({
         )
           return true;
         return (
-          (suppressTools ||
-            message.id === "auto-tool-static" ||
-            message.id === "auto-tool-macro") &&
+          suppressTools &&
           toolMacrosForCleanup.test(getMessageText(message)) &&
           processedContents.get(message.id)?.trim() === "" &&
           resolvePresetAttachments(message.presetAttachments, agentConfig)
@@ -895,9 +822,7 @@ export function createInjectionAssembler({
           agentConfig
         );
         if (
-          (suppressTools ||
-            msg.id === "auto-tool-static" ||
-            msg.id === "auto-tool-macro") &&
+          suppressTools &&
           toolMacrosForCleanup.test(getMessageText(msg)) &&
           processedContents.has(msg.id) &&
           !content.trim() &&
@@ -1009,6 +934,15 @@ export function createInjectionAssembler({
         }
       };
       assembleSkeleton(skeletonBefore);
+      // Preserve the order of automatic tools and skills among before-history injections.
+      const beforeHistory =
+        anchorGroups.get(ANCHOR_IDS.CHAT_HISTORY)?.before ?? [];
+      const automaticBoundary = (order: number) =>
+        finalMessages.length +
+        beforeHistory.filter((item) => (item.strategy.order ?? 100) <= order)
+          .length;
+      const toolBoundary = automaticBoundary(-100);
+      const skillBoundary = automaticBoundary(-99);
       // 添加历史消息（已包含深度注入）
       // 1. 插入 chat_history 的 before 锚点
       finalMessages.push(
@@ -1070,9 +1004,13 @@ export function createInjectionAssembler({
           ),
         ];
       };
+      let toolIndex = 0;
+      let skillIndex = 0;
       let themeIndex = 0;
       context.messages = finalMessages.flatMap((message, index) => {
         const expanded = expandSource(message);
+        if (index < toolBoundary) toolIndex += expanded.length;
+        if (index < skillBoundary) skillIndex += expanded.length;
         if (index < themeBoundary) themeIndex += expanded.length;
         return expanded;
       });
@@ -1106,6 +1044,49 @@ export function createInjectionAssembler({
             _summaryTransient: true,
             _preserveMessageBoundary: true,
           });
+      }
+      // A macro can expand yet lose its host (missing target, empty worldbook,
+      // or native delivery suppressing a tool source). Only placed sources count.
+      const insertAutomatic = async (
+        index: number,
+        sourceId: string,
+        template: string
+      ) => {
+        const content = await expand(template, sourceId);
+        if (content.trim())
+          context.messages.splice(index, 0, {
+            role: "system",
+            sourceType: "anchor_injection",
+            sourceId,
+            content,
+            _originalContent: template,
+          });
+      };
+      // Insert in reverse order so both indices still refer to the assembled messages.
+      if (automaticSkills && !placed(skillCatalogs))
+        await insertAutomatic(skillIndex, "auto-skill-list", "{{skill_list}}");
+      if (automaticTools && !placed(toolPrompts)) {
+        await insertAutomatic(
+          toolIndex,
+          runtimePlacement ? "auto-tool-static" : "auto-tool-macro",
+          runtimePlacement
+            ? "{{tool_prompt}}"
+            : "{{tool_prompt}}\n{{tool_context}}"
+        );
+        if (runtimePlacement) {
+          const template = "{{tool_context}}";
+          const sourceId = "auto-tool-context";
+          const dynamic = await expand(template, sourceId);
+          if (dynamic.trim())
+            runtimeToolMessage = {
+              role: "user",
+              content: wrapRuntimeContext(dynamic.trim()),
+              sourceType: "anchor_injection",
+              sourceId,
+              _name: "工具运行环境",
+              _originalContent: template,
+            };
+        }
       }
       recordPresetToolWarnings(context, presetReferences, getKnownToolMethods);
       ensureRuntimeInstructions(context);

@@ -9,6 +9,7 @@ import {
   installRasterRuntimeFixture,
 } from "../../../electron/fixtures/raster-image";
 import { getMessageText, textMessageParts } from "../../shared/chat/content";
+import type { ChatMessageNode } from "../../shared/chat/types/message";
 import { createBackendToolsClient } from "../../shared/runtime/tool-client";
 import {
   BRANCH_EXPORT_TOOL,
@@ -16,6 +17,7 @@ import {
   type BranchPreviewResult,
 } from "../../shared/runtime/branch-exports";
 import type { ToolArguments } from "../../shared/runtime/tools";
+import { createSkillTools } from "../skills/management";
 import { WorldbooksRepository } from "../worldbooks/repository";
 import {
   beforeAll,
@@ -496,6 +498,106 @@ it("previews imported Agents that used the legacy configuration editor without d
   }
 });
 
+async function installPreviewSkill() {
+  const { registry, agents } = runtime.backend!;
+  const folder = path.join(root, "skills/demo");
+  const builtinRoot = path.join(root, "builtin");
+  await fs.mkdir(folder, { recursive: true });
+  await fs.mkdir(builtinRoot);
+  await fs.writeFile(
+    path.join(folder, "SKILL.md"),
+    "---\nname: demo\ndescription: Example catalog entry\n---\nInstructions"
+  );
+  await registry.register(...createSkillTools(root, { builtinRoot }));
+  const presets = (await agents.get("agent"))!.presetMessages!;
+  return async (
+    text: string,
+    patch: Partial<ChatMessageNode> = {},
+    read = true
+  ) => {
+    const agent = (await agents.get("agent"))!;
+    agent.presetMessages = [
+      { ...presets[0], ...patch, content: textMessageParts(text) },
+      ...presets.slice(1),
+    ];
+    agent.toolCallConfig = {
+      ...structuredClone(DEFAULT_TOOL_CALL_CONFIG),
+      enabled: true,
+      formatMode: "auto",
+      toolToggles: { [SKILL_AGENT_TOOL_ID]: true },
+      methodToggles: { [SKILL_AGENT_TOOL_ID + "_skill_get"]: read },
+      skillAccess: { bindings: { demo: { enabled: true } } },
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return preview();
+  };
+}
+
+it("places the available skill catalog once and follows skill read access", async () => {
+  const run = await installPreviewSkill();
+  const check = async (text: string, read = true) =>
+    (await run(text, {}, read)).finalMessages.map((m) => m.content).join("\n");
+  const automatic = await check("Rules");
+  expect(automatic.match(/Example catalog entry/g)).toHaveLength(1);
+  expect(automatic.indexOf("Example catalog entry")).toBeLessThan(
+    automatic.indexOf("Saved history")
+  );
+  const example = await check("Example: \\{{skill_list}}");
+  expect(example).toContain("Example: {{skill_list}}");
+  expect(example.match(/Example catalog entry/g)).toHaveLength(1);
+  const explicit = await check("BEGIN {{skill_list}} END");
+  expect(explicit.match(/Example catalog entry/g)).toHaveLength(1);
+  expect(explicit).toMatch(/BEGIN [\s\S]*Example catalog entry END/);
+  expect(await check("Rules", false)).not.toContain("Example catalog entry");
+});
+
+it("delivers tools and skills when a preset cannot be placed on this turn", async () => {
+  const run = await installPreviewSkill();
+  const text = "WRAPPER {{tool_prompt}} {{skill_list}}";
+  const atAssistant = await run(text, {
+    injectionStrategy: { type: "anchor", anchorTarget: "last_assistant" },
+  });
+  const worldbook = await run(text + " {{worldbook_entries}}", {
+    type: "worldbook",
+  });
+  for (const result of [atAssistant, worldbook]) {
+    const body = result.finalMessages.map((m) => m.content).join("\n");
+    expect(body).not.toContain("WRAPPER");
+    expect(body).toContain("<<<[TOOL_DEFINITION]>>>");
+    expect(body.match(/Example catalog entry/g)).toHaveLength(1);
+    expect(body.indexOf("Example catalog entry")).toBeLessThan(
+      body.indexOf("Saved history")
+    );
+  }
+});
+
+it("keeps the skill catalog when native declarations suppress the tool source", async () => {
+  const run = await installPreviewSkill();
+  const config = await runtime.configuration!.load();
+  config.profiles[0].models[0].capabilities = { toolUse: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  for (const read of [true, false]) {
+    const result = await run(
+      "Text only {{tool_prompt}} {{skill_list}}",
+      {
+        type: "tool_instructions",
+      },
+      read
+    );
+    const body = result.finalMessages.map((m) => m.content).join("\n");
+    if (read) expect(result.statistics.nativeToolTokenCount).toBeGreaterThan(0);
+    expect(body).not.toContain("Text only");
+    expect(body).not.toContain("<<<[TOOL_DEFINITION]>>>");
+    expect(body.match(/Example catalog entry/g) ?? []).toHaveLength(
+      read ? 1 : 0
+    );
+  }
+});
+
 it("counts context for a saved Agent with a legacy standalone skill binding", async () => {
   const agents = runtime.backend!.agents;
   const agent = (await agents.get("agent"))!;
@@ -562,7 +664,10 @@ it("keeps tool results in their original position in the analyzer and its histor
     expectedRevision: agent.repositoryRevision!,
     agent: {
       ...agent,
-      toolCallConfig: { ...DEFAULT_TOOL_CALL_CONFIG, convertToolRoleToUser: false },
+      toolCallConfig: {
+        ...DEFAULT_TOOL_CALL_CONFIG,
+        convertToolRoleToUser: false,
+      },
     },
   });
   const data = await preview({ targetNodeId: "answer" });
@@ -572,7 +677,9 @@ it("keeps tool results in their original position in the analyzer and its histor
     { role: "tool", content: "Search result" },
     { role: "assistant" },
   ]);
-  expect(data.chatHistory.find((message) => message.nodeId === "result")?.role).toBe("tool");
+  expect(
+    data.chatHistory.find((message) => message.nodeId === "result")?.role
+  ).toBe("tool");
 });
 
 it("uses the current agent model for draft analysis unless a temporary model is selected", async () => {

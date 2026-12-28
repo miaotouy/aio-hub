@@ -5,7 +5,6 @@ import { SKILL_AGENT_TOOL_ID as id } from "../runtime/skills";
 
 export interface AgentSkillAccess {
   bindings: Record<string, { enabled: boolean; autoApprove?: boolean }>;
-  autoInject?: boolean;
   allowCreate?: boolean;
   allowUpdate?: boolean;
   reviewLegacy?: boolean;

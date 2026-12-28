@@ -35,9 +35,9 @@ export const skills = group(
     ),
     action(
       "skill-access.inject",
-      "自动添加目录 / 宏定位",
-      "设置「自动添加目录」，或在角色预设中放置 {{skill_list}}。",
-      "控制技能目录的注入方式与位置。"
+      "指定技能目录位置",
+      "在角色预设中放置 {{skill_list}}。",
+      "已绑定的可用技能默认列在对话历史前，放置宏后改在该位置列出。"
     ),
     action(
       "skill-access.maintain",

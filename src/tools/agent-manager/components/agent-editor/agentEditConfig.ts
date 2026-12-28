@@ -202,7 +202,7 @@ export const agentEditSections: AgentEditSection[] = [
         id: "toolCalling",
         label: "AIO 工具调用",
         keywords:
-          "tool calling agent 工具 调用 方法 展示方式 覆盖 工具宏 保底注入 tool_prompt",
+          "tool calling agent 工具 调用 方法 展示方式 覆盖 工具宏 tool_prompt",
       },
     ],
   },
@@ -293,7 +293,7 @@ export const agentEditSections: AgentEditSection[] = [
       {
         id: "skillAccess",
         label: "技能绑定",
-        keywords: "skill 技能 绑定 脚本",
+        keywords: "skill 技能 绑定 脚本 技能目录 skill_list",
       },
       {
         id: "skillAccess.read",

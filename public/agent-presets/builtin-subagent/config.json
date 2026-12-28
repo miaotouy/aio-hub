@@ -23,8 +23,7 @@
     "mode": "auto",
     "formatMode": "auto",
     "defaultToolEnabled": false,
-    "defaultAutoApprove": false,
-    "autoInjectIfMacroMissing": true
+    "defaultAutoApprove": false
   },
   "presetMessages": [
     {

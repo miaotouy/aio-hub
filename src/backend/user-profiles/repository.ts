@@ -213,12 +213,9 @@ export class UserProfileRepository {
           throw new Error();
         if (record.document !== null) document(record.document, id);
       }
-      if (
-        state.globalProfileId !== null &&
-        (typeof state.globalProfileId !== "string" ||
-          !own(state.profiles, state.globalProfileId)?.document)
-      )
-        throw new Error();
+      // A stale selection need not invalidate the other profiles. Keep the stored
+      // ID intact until an explicit selection; report it only on the read view.
+      if (state.globalProfileId !== null) identity(state.globalProfileId);
       return state;
     } catch {
       return fail(
@@ -492,9 +489,18 @@ export class UserProfileRepository {
             })
           );
         }
+      const selected = state.globalProfileId;
+      const missing =
+        selected !== null && !own(state.profiles, selected)?.document;
+      if (missing && !issues.some((issue) => issue.id === selected))
+        issues.push({
+          id: selected,
+          code: "USER_PROFILE_SELECTION_MISSING",
+          message: "原全局用户档案已不可用，当前未使用全局档案，请重新选择。",
+        });
       return {
         profiles,
-        globalProfileId: state.globalProfileId,
+        globalProfileId: missing ? null : selected,
         settingsRevision: state.settingsRevision,
         issues,
       };

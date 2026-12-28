@@ -13,6 +13,8 @@
 - 页面通过 `backend-user-profiles-client.ts` 和 storage 适配器提交命令，Pinia Store 保存已接受投影；编辑表单保存各自的草稿及版本。
 - [展示入口](./user-profile-manager.presentation.ts)加载用户档案中心，路由为 `/user-profile-manager`。
 
+全局选择指向缺失或已删除的档案时，列表返回空选择并提示重新选择；显式绑定的有效档案仍可使用。读取保留仓储原值，不回退到其他身份。档案内容或标识格式无效仍按仓储错误处理。
+
 ## 2. 数据与文件
 
 应用根目录由宿主选定，前端路径展示通过 `getAppConfigDir()` 解析。

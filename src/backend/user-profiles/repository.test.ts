@@ -329,6 +329,37 @@ describe("User profile backend ownership", () => {
       JSON.parse(await fs.readFile(path.join(root, location()), "utf8")).content
     ).toBe("outside");
   });
+  it("keeps valid profiles usable with a dangling selection until explicitly reselected", async () => {
+    const repo = new UserProfileRepository(root);
+    await save(repo);
+    const file = "user-profile-manager/repository.json";
+    const state = JSON.parse(await fs.readFile(path.join(root, file), "utf8"));
+    state.globalProfileId = "actor-agent-missing";
+    const raw = JSON.stringify(state);
+    await put(file, raw);
+    const snapshot = await repo.list();
+    expect(snapshot).toMatchObject({
+      globalProfileId: null,
+      profiles: [{ id: "profile-1" }],
+      issues: [{ code: "USER_PROFILE_SELECTION_MISSING" }],
+    });
+    expect(await repo.resolve()).toBeNull();
+    expect((await repo.resolve("profile-1"))?.id).toBe("profile-1");
+    expect(await fs.readFile(path.join(root, file), "utf8")).toBe(raw);
+    await repo.selectGlobal({
+      operationId: "reselect",
+      globalProfileId: "profile-1",
+      expectedRevision: snapshot.settingsRevision,
+    });
+    expect(await repo.list()).toMatchObject({
+      globalProfileId: "profile-1",
+      issues: [],
+    });
+    await put(file, { ...state, globalProfileId: 42 });
+    await expect(repo.list()).rejects.toMatchObject({
+      code: "USER_PROFILE_RECORD_CORRUPT",
+    });
+  });
   it("reports unreadable indexed details and recovers them explicitly while preserving corrupt authority", async () => {
     await put("user-profile-manager/user-profiles-index.json", {
       profiles: [{ id: "broken" }],

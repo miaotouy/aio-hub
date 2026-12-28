@@ -304,29 +304,29 @@ async function handleCopy() {
     return;
   }
 
-  // Native details and content-visibility can make an unopened body return empty innerText.
-  // Materialize layout only for this synchronous read, then restore before the next paint.
+  // Restoring content-visibility:auto on a visible body can replace its real
+  // height with the intrinsic placeholder for one frame and clamp scrollTop.
+  // Check a child: the container itself still has a box when its body is skipped.
   const disclosures = [el.closest("details"), ...el.querySelectorAll("details")]
+    .filter((node): node is HTMLDetailsElement => !!node && !node.open);
+  const visibility = [el, ...el.querySelectorAll<HTMLElement>(".details-content")]
     .filter(
-      (node): node is HTMLDetailsElement => node instanceof HTMLDetailsElement
+      (node) =>
+        !node.firstElementChild?.checkVisibility?.({ contentVisibilityAuto: true })
     )
-    .map((node) => ({ node, open: node.open }));
-  const visibility = [
-    el,
-    ...el.querySelectorAll<HTMLElement>(".details-content"),
-  ].map((node) => ({
-    node,
-    value: node.style.getPropertyValue("content-visibility"),
-    priority: node.style.getPropertyPriority("content-visibility"),
-  }));
+    .map((node) => ({
+      node,
+      value: node.style.getPropertyValue("content-visibility"),
+      priority: node.style.getPropertyPriority("content-visibility"),
+    }));
   let text: string;
   try {
-    for (const { node } of disclosures) node.open = true;
+    for (const node of disclosures) node.open = true;
     for (const { node } of visibility)
       node.style.setProperty("content-visibility", "visible", "important");
     text = el.innerText?.trim() ?? "";
   } finally {
-    for (const { node, open } of disclosures) node.open = open;
+    for (const node of disclosures) node.open = false;
     for (const { node, value, priority } of visibility) {
       if (value) node.style.setProperty("content-visibility", value, priority);
       else node.style.removeProperty("content-visibility");
@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular, #606266);
   /* content-visibility 让 viewport 外的内容跳过渲染 */
   content-visibility: auto;
-  contain-intrinsic-size: 0 200px;
+  contain-intrinsic-size: 0 auto 200px;
 }
 
 .details-node.is-dense .details-content {

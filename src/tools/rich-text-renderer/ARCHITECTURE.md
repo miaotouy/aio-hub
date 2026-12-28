@@ -457,7 +457,7 @@ src/tools/rich-text-renderer/
     | `data-no-copy`    | boolean                                               | false     | 隐藏右上角复制按钮（默认显示）                                                 |
     | `style`           | 原生                                                  | 无        | 容器内联样式，自动安全清理（拦截 `position: fixed/sticky`、过大 `z-index` 等） |
 
-  - 复制按钮当前复制内容区 `innerText`（v1），后续可升级为反向序列化 Markdown 源码。
+  - 复制按钮读取正文的 `innerText`，包含尚未展开的嵌套正文。读取时只临时展开关闭的面板，并让浏览器跳过布局的正文参与排版，读完恢复。已显示的正文保留当前布局，避免高度短暂回退到占位值，带动消息列表滚动。
 
 - **CDN 资源本地化**: 自动将 HTML 预览中的 CDN 链接替换为本地资源，支持 d3、mermaid、echarts、three.js、chart.js 等 8 种常见库。
 - **外部工具调用 (VCP Support)**:

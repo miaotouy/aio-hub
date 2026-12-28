@@ -4,6 +4,7 @@ export interface RetrievalEnvelopeToken {
   namespace: RetrievalEnvelopeNamespace;
   raw: string;
   messageIndex: number;
+  start: number;
 }
 
 const REGISTERED_NAMESPACES = new Set<RetrievalEnvelopeNamespace>(["recall"]);
@@ -26,7 +27,12 @@ export function scanRetrievalEnvelopes(
       const candidate = match[1] as RetrievalEnvelopeNamespace;
       if (!REGISTERED_NAMESPACES.has(candidate) || candidate !== namespace)
         continue;
-      results.push({ namespace: candidate, raw: match[0], messageIndex });
+      results.push({
+        namespace: candidate,
+        raw: match[0],
+        messageIndex,
+        start: match.index,
+      });
     }
   });
   return results;

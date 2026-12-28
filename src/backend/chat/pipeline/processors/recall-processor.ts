@@ -23,6 +23,7 @@ import type {
   PipelineContext,
 } from "../../../../shared/chat/pipeline/types";
 import type { ProcessableMessage } from "../../../../shared/chat/context";
+import type { MessageTextEdit } from "../../../../shared/chat/content";
 import type {
   RecallRetrievalRequest,
   RecallRetrievalResponse,
@@ -47,11 +48,10 @@ import {
 import { runContextOperation } from "../runContextOperation";
 import type { RecallProcessorPorts } from "../service-ports";
 
-interface LocatedRecallPlaceholder {
+type LocatedRecallPlaceholder = {
   placeholder: RecallPlaceholder;
   message: ProcessableMessage;
-  automatic?: boolean;
-}
+} & ({ automatic?: false; start: number } | { automatic: true });
 
 interface AutomaticRecallBlock {
   destination: ProcessableMessage;
@@ -162,6 +162,7 @@ export function createRecallProcessors({
         placeholders.push({
           placeholder: parseRecallPlaceholder(token.raw, token.messageIndex),
           message: context.messages[token.messageIndex],
+          start: token.start,
         });
       } catch (error) {
         if (!(error instanceof RecallPlaceholderError)) throw error;
@@ -178,16 +179,6 @@ export function createRecallProcessors({
       }
     }
     return placeholders;
-  }
-
-  function replacePlaceholder(
-    message: ProcessableMessage,
-    raw: string,
-    text: string
-  ) {
-    const start = requestBody(message.content).indexOf(raw);
-    if (start < 0) return;
-    editRequestMessage(message, [{ start, end: start + raw.length, text }]);
   }
 
   class RecallProcessor implements ContextProcessor {
@@ -218,6 +209,15 @@ export function createRecallProcessors({
         }
       });
       const placeholders = collectRecallPlaceholders(context);
+      // Offsets refer to the original preset. Retrieved examples are literal data.
+      const edits = new Map<ProcessableMessage, MessageTextEdit[]>();
+      const replace = (location: LocatedRecallPlaceholder, text: string) => {
+        if (location.automatic) return;
+        const { message, start, placeholder } = location;
+        const changes = edits.get(message) ?? [];
+        changes.push({ start, end: start + placeholder.raw.length, text });
+        edits.set(message, changes);
+      };
       const explicitHosts = new Set(placeholders.map(({ message }) => message));
       const removeEmptyHosts = () => {
         if (!explicitHosts.size) return;
@@ -231,9 +231,9 @@ export function createRecallProcessors({
         );
       };
       if (!config?.enabled) {
-        for (const { message, placeholder } of placeholders) {
-          replacePlaceholder(message, placeholder.raw, "");
-        }
+        for (const location of placeholders) replace(location, "");
+        for (const [message, changes] of edits)
+          editRequestMessage(message, changes);
         removeEmptyHosts();
         return;
       }
@@ -253,6 +253,9 @@ export function createRecallProcessors({
         const referenced = new Set(
           placeholders.map(({ placeholder }) => placeholder.collection)
         );
+        for (const id of context.sharedData.get("pausedRecallCollections") ??
+          [])
+          referenced.add(id);
         const generated = enabledBindings
           .filter((binding) => !referenced.has(binding.recallId))
           .map((binding) => buildRecallBindingPlaceholder(binding))
@@ -299,7 +302,7 @@ export function createRecallProcessors({
           const automatic = generated.map((placeholder) => ({
             placeholder,
             message: destination,
-            automatic: true,
+            automatic: true as const,
           }));
           const position = context.messages.indexOf(destination);
           const next = placeholders.findIndex(
@@ -314,7 +317,8 @@ export function createRecallProcessors({
       }
       const results = new Map<string, RecallRetrievalResponse>();
       const bindingKey = JSON.stringify([enabledBindings, settings]);
-      for (const { placeholder, message, automatic } of placeholders) {
+      for (const location of placeholders) {
+        const { placeholder, message, automatic } = location;
         if (
           placeholder.collection &&
           !enabledBindings.some(
@@ -403,9 +407,11 @@ export function createRecallProcessors({
         if (automatic) {
           if (content.trim()) automaticBlock?.contents.push(content);
         } else {
-          replacePlaceholder(message, placeholder.raw, content);
+          replace(location, content);
         }
       }
+      for (const [message, changes] of edits)
+        editRequestMessage(message, changes);
       if (results.size) cache?.remember(results);
       if (automaticBlock) {
         const { destination, standalone, wrap, contents } = automaticBlock;

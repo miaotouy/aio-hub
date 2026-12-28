@@ -32,6 +32,8 @@ export interface MacroContext {
   suppressTools?: "definitions" | "all";
   /** 本地文本投递时，随工具宏展开的聊天运行时方法。 */
   chatRuntimeTools?: ToolDefinitionInput[];
+  /** A placed macro can explicitly pause a collection without emitting text. */
+  onPausedRecall?: (collection: string) => void;
   /** Optional execution-owner cancellation. */
   signal?: AbortSignal;
 

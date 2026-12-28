@@ -204,8 +204,10 @@ Node 测试直接装配全部处理器及核心/时间/变量/函数宏，将实
 
 Recall 保留独立的被动召回 processor。共享信封 tokenizer 只登记 `recall` namespace，并跳过 `sourceType === "session_history"`；处理器校验参数、授权、默认值和请求构造。
 
-- Recall 接受 `collection`、`profile`、`limit`、`min-score`、`when`、`gate-tags`、`every-turns`、`entries`，目标是 `recallConfig` 中启用的集合 ID。
-- `{{recall}}` 生成 canonical Recall 信封，`{{recall_list}}` 展示启用集合。
+- Recall 接受 `collection`、`preset`、`profile`、`limit`、`min-score`、`when`、`gate-tags`、`gate-tags-json`、`every-turns`、`entries`，目标是 `recallConfig` 中启用的集合 ID。`limit` 范围为 1 至 100，实际数量还受候选预算和命中条件限制。
+- 标签默认按英文逗号分隔，旧值 `gate-tags=rust%2Casync` 仍表示两个标签。单个标签含英文逗号时改用 URL 编码的 JSON 字符串数组 `gate-tags-json`，两种参数互斥。
+- `{{recall}}` 生成 Recall 信封，`{{recall_list}}` 只展示启用集合。显式空门控随预设实际投递后暂停相应集合的自动补齐。锚点缺席时沿用集合默认触发条件。缓存优化拆出的工具环境也随原工具说明的锚点投递。
+- 按每条原消息中的信封位置一次替换全部结果。条目里的模板符号和占位符示例按原文保留。
 - Knowledge 不注册检索信封或 processor。`{{knowledge_list}}` 只在宏阶段原位展开 `knowledgeAccess` 授权目录，不检索，也不在宏缺失时自动注入。
 - 未授权 Recall ID、重复 key、非法值与历史位置参数只产生结构化诊断，不触发检索。
 - Knowledge 的主动工具和上层 `mixed` 编排必须显式执行，并保留独立权限、来源和分域分数语义。

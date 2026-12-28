@@ -50,9 +50,11 @@ export function registerRecallMacros(registry: MacroRegistry): void {
           return `（未找到思绪集: ${options.collection}）`;
         }
         return selected
-          .map(
-            (binding) => buildRecallBindingPlaceholder(binding, options)?.raw
-          )
+          .map((binding) => {
+            const placeholder = buildRecallBindingPlaceholder(binding, options);
+            if (!placeholder) context.onPausedRecall?.(binding.recallId);
+            return placeholder?.raw;
+          })
           .filter(Boolean)
           .join("\n");
       },

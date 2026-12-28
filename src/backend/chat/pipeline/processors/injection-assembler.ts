@@ -549,6 +549,8 @@ export function createInjectionAssembler({
         { before: string; after: string }
       >();
       let runtimeToolMessage: ProcessableMessage | undefined;
+      let runtimeToolSource: string | undefined;
+      const pausedBySource = new Map<string, Set<string>>();
       // Only placed, expanded presets count. Escaped macros and skipped anchors have no effect.
       const toolPrompts = new Set<string>();
       const skillCatalogs = new Set<string>();
@@ -569,7 +571,15 @@ export function createInjectionAssembler({
                 context.purpose === "compression"
                   ? text.replace(toolContextSlots, "")
                   : text,
-                macroContext,
+                {
+                  ...macroContext,
+                  onPausedRecall: (collection) => {
+                    const paused =
+                      pausedBySource.get(sourceId) ?? new Set<string>();
+                    paused.add(collection);
+                    pausedBySource.set(sourceId, paused);
+                  },
+                },
                 {
                   silent: true,
                   onExecution:
@@ -657,6 +667,7 @@ export function createInjectionAssembler({
             );
             if (hasRuntimeContent && dynamic.trim()) {
               hasToolContent = true;
+              runtimeToolSource = msg.id;
               runtimeToolMessage = {
                 role: "user",
                 content: wrapRuntimeContext(dynamic.trim()),
@@ -677,6 +688,7 @@ export function createInjectionAssembler({
           if (
             !content.trim() &&
             !msg.presetAttachments?.length &&
+            !pausedBySource.has(msg.id) &&
             (explicitThemes.has(msg.id) || recallMacros.has(msg.id))
           ) {
             // A missing theme or an inactive Recall binding can empty the entire preset.
@@ -925,7 +937,12 @@ export function createInjectionAssembler({
                 processedContents.get(msg.id) ?? getMessageText(msg);
               const legacyPlaceholder =
                 !sourceAnchor && isLegacyFixedContent(content);
-              if (content.trim() && !legacyPlaceholder) {
+              if (
+                (content.trim() ||
+                  msg.id === runtimeToolSource ||
+                  pausedBySource.has(msg.id)) &&
+                !legacyPlaceholder
+              ) {
                 pushSkeletonMessage(msg);
               }
             }
@@ -1014,13 +1031,35 @@ export function createInjectionAssembler({
       let toolIndex = 0;
       let skillIndex = 0;
       let themeIndex = 0;
+      const pausedRecall = new Set<string>();
+      let runtimeToolPlaced = false;
       context.messages = finalMessages.flatMap((message, index) => {
-        const expanded = expandSource(message);
+        // Empty hosts still carry placement decisions until their anchor resolves.
+        const expanded = expandSource(message).filter((item) => {
+          if (
+            item.sourceType === "session_history" ||
+            typeof item.sourceId !== "string"
+          )
+            return true;
+          const paused = pausedBySource.get(item.sourceId);
+          const dynamicTool = item.sourceId === runtimeToolSource;
+          if (dynamicTool) runtimeToolPlaced = true;
+          paused?.forEach((id) => pausedRecall.add(id));
+          return (
+            !(dynamicTool || paused) ||
+            !!item._attachments?.length ||
+            typeof item.content !== "string" ||
+            !!item.content.trim()
+          );
+        });
         if (index < toolBoundary) toolIndex += expanded.length;
         if (index < skillBoundary) skillIndex += expanded.length;
         if (index < themeBoundary) themeIndex += expanded.length;
         return expanded;
       });
+      context.sharedData.set("pausedRecallCollections", pausedRecall);
+      if (runtimeToolSource && !runtimeToolPlaced)
+        runtimeToolMessage = undefined;
       const placed = (ids: Set<string>) =>
         context.messages.some(
           (message) =>

@@ -306,6 +306,24 @@ describe("conditional preset messages and source anchors", () => {
       "input",
     ]);
 
+    const missing = await run({
+      ...anchor,
+      injectionStrategy: dynamic("last_assistant"),
+    });
+    expect(missing.slice(1).map((message) => message.content)).toEqual([
+      "base",
+      "input",
+    ]);
+    const environmentOnly = await run({
+      ...anchor,
+      content: textMessageParts("{{tool_context}}"),
+    });
+    expect(environmentOnly.slice(1).map((message) => message.content)).toEqual([
+      "base",
+      "<runtime-context>\nenvironment\n</runtime-context>",
+      "input",
+    ]);
+
     for (const skipped of [
       undefined,
       { ...anchor, isEnabled: false },

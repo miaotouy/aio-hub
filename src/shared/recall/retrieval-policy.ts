@@ -151,31 +151,15 @@ export function formatResults(
 {items}
 ---`;
 
-  const itemTemplate = `**[{recallName}]** {key}
-> {content}
-(相关度: {score})`;
-
   const itemsContent = results
-    .map((r) => {
-      let item = itemTemplate
-        .replace(/{recallName}/g, r.recallName || "未知思绪集")
-        .replace(/{key}/g, r.entry.key || "无标题")
-        .replace(/{content}/g, r.entry.content || "")
-        .replace(/{score}/g, r.score.toFixed(2));
-
-      // 处理标签
-      if (r.entry.tags && r.entry.tags.length > 0) {
-        const tagsStr = r.entry.tags.map((t: any) => t.name || t).join(", ");
-        item = item.replace(/{tags}/g, tagsStr);
-      } else {
-        item = item.replace(/{tags}/g, "");
-      }
-
-      return item;
-    })
+    .map(
+      (r) => `**[${r.recallName || "未知思绪集"}]** ${r.entry.key || "无标题"}
+> ${r.entry.content || ""}
+(相关度: ${r.score.toFixed(2)})`
+    )
     .join("\n\n");
 
-  return template
-    .replace(/{count}/g, results.length.toString())
-    .replace(/{items}/g, itemsContent);
+  return template.replace(/{(count|items)}/g, (_, key) =>
+    key === "count" ? String(results.length) : itemsContent
+  );
 }

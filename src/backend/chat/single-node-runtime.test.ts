@@ -2803,6 +2803,8 @@ it.each([
       operationId: crypto.randomUUID(),
       agent: {
         ...agent,
+        // This matrix compares the exact protocol envelope with the user turn.
+        extensionConfig: { ...DEFAULT_AGENT_EXTENSION_CONFIG, enabled: false },
         presetMessages: agent.presetMessages?.map((message) =>
           message.id === "preset"
             ? {

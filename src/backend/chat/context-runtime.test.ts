@@ -1293,6 +1293,68 @@ it("omits paused Recall bindings and empty presets until a static scope is selec
   ]);
 });
 
+it("respects placed Recall overrides and keeps repeated expansions literal in the final request", async () => {
+  const { agents } = runtime.backend!;
+  const run = async (text: string, missing = false) => {
+    const agent = (await agents.get("agent"))!;
+    const preset = agent.presetMessages![0];
+    preset.content = textMessageParts(text);
+    preset.injectionStrategy = missing
+      ? {
+          type: "anchor",
+          anchorTarget: "last_assistant",
+          anchorPosition: "before",
+        }
+      : undefined;
+    agent.recallConfig = {
+      enabled: true,
+      bindings: [
+        {
+          recallId: "allowed",
+          recallName: "Notes",
+          enabled: true,
+          when: "static",
+          whenParams: ["all"],
+        },
+        {
+          recallId: "old",
+          recallName: "Legacy",
+          enabled: true,
+          when: "static",
+          whenParams: ["3"],
+        },
+      ],
+    };
+    await agents.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: agent.repositoryRevision!,
+      agent,
+    });
+    return (await preview()).finalMessages.map((m) => m.content);
+  };
+  const gate = "{{recall::collection=allowed::when=gate}}";
+  expect(await run(gate)).toEqual(["Saved history"]);
+  expect(await run("left" + gate + "right")).toEqual([
+    "leftright",
+    "Saved history",
+  ]);
+  const example = "【recall::collection=allowed::when=static::entries=all】";
+  const literal = "Note $$x^2$$ {score} $& {tags} " + example + " end";
+  serveRecallEntry(() => literal);
+  expect((await run(gate, true)).join("")).toContain(literal);
+  expect(
+    (await run("{{recall::collection=old::when=gate}}")).join("")
+  ).toContain(literal);
+  const halves = (await run("{{recall}} DIVIDE {{recall}}"))
+    .join("")
+    .split(" DIVIDE ");
+  expect(halves).toEqual([
+    expect.stringContaining(literal),
+    expect.stringContaining(literal),
+  ]);
+  for (const half of halves) expect(half.match(/Note /g)).toHaveLength(1);
+});
+
 it("expands saved Recall bindings and macros through the current backend preview command", async () => {
   const owner = runtime.backend!;
   const saved = await owner.agents.get("agent");
@@ -2653,6 +2715,14 @@ it("counts native tool declarations in full and lightweight previews and preserv
   await saveAgent(nativeConfig);
   const full = await preview();
   const light = await preview({ purpose: "statistics" });
+  const environments = full.finalMessages.filter((message) =>
+    String(message.content).includes('<context_provider id="aio-file-operator">')
+  );
+  expect(environments).toHaveLength(1);
+  expect(environments[0].role).toBe("system");
+  expect(full.finalMessages.indexOf(environments[0])).toBeLessThan(
+    full.finalMessages.findIndex((message) => message.content === "Saved history")
+  );
   expect(light.statistics).toEqual(full.statistics);
   expect(full.sessionDetail?.nodes.user).toBeDefined();
   expect(light.sessionDetail).toBeUndefined();

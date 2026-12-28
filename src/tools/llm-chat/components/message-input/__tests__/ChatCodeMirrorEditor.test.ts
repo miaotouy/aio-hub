@@ -11,6 +11,7 @@ import {
   redo,
   undo,
 } from "@codemirror/commands";
+import { editorFills } from "@/services/agent-control/editor-fill";
 import ChatCodeMirrorEditor from "../ChatCodeMirrorEditor.vue";
 
 vi.mock("@/composables/useTheme", () => ({
@@ -44,6 +45,21 @@ let wrapper: ReturnType<typeof mount<typeof ChatCodeMirrorEditor>>;
 afterEach(() => wrapper?.unmount());
 
 describe("chat editor text insertion", () => {
+  it("fills an empty chat as one edit without submitting or replacing a draft", async () => {
+    wrapper = mount(ChatCodeMirrorEditor, {
+      props: { value: "", disabled: true },
+    });
+    const el = wrapper.get(".cm-content").element as HTMLElement;
+    const fill = editorFills.get(el)!;
+    expect(fill("ignored")).toBe("readonly");
+    await wrapper.setProps({ disabled: false });
+    expect(fill("first\nsecond")).toBe("filled");
+    expect(fill("overwrite")).toBe("busy");
+    expect(wrapper.emitted("update:value")).toEqual([["first\nsecond"]]);
+    expect(wrapper.emitted("submit")).toBeUndefined();
+    expect(undo(EditorView.findFromDOM(el)!)).toBe(true);
+    expect(wrapper.vm.getValue()).toBe("");
+  });
   it.each(["", "天气"])(
     "undoes a resolved sticker in place of '%s' in one step",
     (original) => {

@@ -86,6 +86,8 @@ bun run control -- scroll --css .sessions-list --delta-y 300
 bun run control -- navigate --path /llm-chat
 ```
 
+聊天使用 CodeMirror 时，在新开的空白会话中用 `fill` 定位 `[data-testid="chat-message-editor"] .cm-content` 或对应 textbox 引用。只填入纯文本，另行观察和点击发送；已有文字或正在输入时返回 `DRAFT_BUSY`，保留原稿。普通富文本控件不支持此操作。
+
 CSS 定位要求唯一匹配。Element Plus 开关、复选框和单选框通过可见包装元素呈现语义；下拉框先点击打开，再 `observe`，使用弹层内选项的引用点击。原生 `select` 可使用 `select --value <值>`。
 
 `hover` 打开悬停详情和提示，`contextmenu` 打开右键菜单。两者派发页面鼠标事件，返回 `inputBackend: "dom"`，沿用目标可见、可用与遮挡检查。悬停到另一处可关闭前一个浮层。`wait` 等待指定目标可见，默认 3000 毫秒，可用 `--timeout` 设置 1–14000 毫秒，保持当前滚动位置。CSS `:hover` 效果与系统原生输入需使用开发控制的原生输入通道验证。

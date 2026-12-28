@@ -1,3 +1,4 @@
+import { editorFills } from "./editor-fill";
 import { ArtifactControls, artifactScope } from "./artifact";
 import type { ControlCommand } from "./protocol";
 import { safeText, sensitiveSelector, redactText } from "./redact";
@@ -383,6 +384,13 @@ export class ControlDom {
       return { clicked: true };
     }
     if (command.op === "fill") {
+      const fillEditor = editorFills.get(el);
+      if (fillEditor && !el.closest(sensitiveSelector)) {
+        const status = fillEditor(String(command.text ?? ""));
+        if (status === "readonly") fail("TARGET_READONLY", "输入框为只读。");
+        if (status === "busy") fail("DRAFT_BUSY", "请保留现有草稿，另开空白会话。");
+        return { filled: true };
+      }
       if (!(
         el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
       ))

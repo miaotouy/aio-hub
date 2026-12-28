@@ -233,6 +233,7 @@ function cSafeMessage(code: string) {
     INVALID_SELECTOR: "CSS 选择器格式无效，请检查后重试。",
     TARGET_PROTECTED: "该区域已排除界面控制。",
     TARGET_READONLY: "输入框为只读。",
+    DRAFT_BUSY: "聊天框已有草稿或正在输入，请另开空白会话。",
     UNKNOWN_OPTION: "选项无效或已禁用。",
     UNSUPPORTED_KEY: "支持 Enter、Escape、方向键、Home、End 和空格。",
     UNKNOWN_COMMAND: "未知操作，请使用 --help 查看支持的命令。",

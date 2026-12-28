@@ -38,6 +38,7 @@ import {
   StateEffect,
   Transaction,
 } from "@codemirror/state";
+import { editorFills } from "@/services/agent-control/editor-fill";
 import { useTheme } from "@/composables/useTheme";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
 import { markdown } from "@codemirror/lang-markdown";
@@ -598,14 +599,37 @@ onMounted(() => {
     ],
   });
 
-  view.value = new EditorView({
+  const editor = new EditorView({
     state,
     parent: editorContainer.value,
+  });
+  view.value = editor;
+  editorFills.set(editor.contentDOM, (text) => {
+    if (
+      isDestroyed ||
+      props.disabled ||
+      editor.state.readOnly ||
+      !editor.state.facet(EditorView.editable)
+    )
+      return "readonly";
+    if (
+      isComposing ||
+      editor.composing ||
+      props.value ||
+      editor.state.doc.length ||
+      isSyncingFromProps
+    )
+      return "busy";
+    editor.dispatch(editor.state.replaceSelection(text), {
+      userEvent: "input.paste",
+    });
+    return "filled";
   });
 });
 
 onBeforeUnmount(() => {
   isDestroyed = true;
+  if (view.value) editorFills.delete(view.value.contentDOM);
   view.value?.destroy();
   view.value = undefined;
 });

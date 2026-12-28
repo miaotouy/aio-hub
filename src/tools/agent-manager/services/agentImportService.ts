@@ -65,7 +65,7 @@ async function createPreflightResultFromBundle(
   bundle: ParsedAgentImportBundle,
   context: PreflightContext
 ): Promise<AgentImportPreflightResult> {
-  const combinedAgents = bundle.agents;
+  const combinedAgents = bundle.agents.map((agent) => ({ ...agent }));
   const combinedAssets = bundle.assets || {};
   const combinedBundledWorldbooks = bundle.bundledWorldbooks || {};
   const combinedWorldbooks = bundle.embeddedWorldbooks || {};

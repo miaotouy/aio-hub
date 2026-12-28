@@ -17,9 +17,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useResizeObserver } from "@vueuse/core";
-import type {
-  AgentImportPreflightResult,
-  ResolvedAgentToImport,
+import {
+  useAgentStore,
+  type AgentImportPreflightResult,
+  type ResolvedAgentToImport,
 } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { getPureModelId, parseModelCombo } from "@/utils/modelIdUtils";
@@ -27,6 +28,8 @@ import BaseDialog from "@/components/common/BaseDialog.vue";
 import Avatar from "@/components/common/Avatar.vue";
 import LlmModelSelector from "@/components/common/LlmModelSelector.vue";
 import { TriangleAlert, ShieldAlert } from "lucide-vue-next";
+import ToolApprovalModeSelect from "@/tools/tool-calling/components/ToolApprovalModeSelect.vue";
+import { useUserProfileStore } from "@/tools/user-profile-manager/stores/userProfileStore";
 import AgentPresetDetail from "./AgentPresetDetail.vue";
 import AgentPresetPreview from "./AgentPresetPreview.vue";
 import AgentImportResources from "./AgentImportResources.vue";
@@ -57,8 +60,17 @@ const emit = defineEmits<{
 }>();
 
 const { enabledProfiles } = useLlmProfiles();
+const users = useUserProfileStore();
+const store = useAgentStore();
+void users.loadProfiles();
 const showProblemsOnly = ref(false);
 const batchModelValue = ref("");
+const availableModels = computed(() => {
+  const models = new Set<string>();
+  for (const profile of enabledProfiles.value)
+    for (const model of profile.models) models.add(`${profile.id}:${model.id}`);
+  return models;
+});
 const avatarPreviewUrls = ref<Record<string, string>>({});
 
 const selectedIndex = ref(0);
@@ -116,73 +128,79 @@ const approvalNames = computed(() =>
   approveAllAgents.value.map((a) => a.displayName || a.name).join("、")
 );
 
-// 当预检结果变化时，初始化 resolvedAgents
-const initializeResolvedAgents = (result: AgentImportPreflightResult) => {
-  resolvedAgents.value = result.agents.map((agent) => {
-    const tempId = agent.id || "";
-    const recommendation = result.modelRecommendations?.[tempId];
+// 仅复制会编辑的嵌套配置，预设、开局列表和二进制资源保持只读。
+function createDraft(result: AgentImportPreflightResult, index: number) {
+  const agent = result.agents[index];
+  const tempId = agent.id || "";
+  const recommendation = result.modelRecommendations?.[tempId];
 
-    // 尝试为不匹配的模型找一个可用的
-    let finalProfileId = "";
-    let finalModelId = agent.modelId || "";
+  // 尝试为不匹配的模型找一个可用的
+  let finalProfileId = "";
+  let finalModelId = agent.modelId || "";
 
-    const recommendedProfile = recommendation?.profileId
-      ? enabledProfiles.value.find((p) => p.id === recommendation.profileId)
-      : undefined;
-    const recommendedModel = recommendedProfile?.models.find(
-      (m) => m.id === recommendation?.modelId
+  const recommendedProfile = recommendation?.profileId
+    ? enabledProfiles.value.find((p) => p.id === recommendation.profileId)
+    : undefined;
+  const recommendedModel = recommendedProfile?.models.find(
+    (m) => m.id === recommendation?.modelId
+  );
+
+  if (
+    agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
+    !agent.modelId
+  ) {
+    finalModelId = "";
+  } else if (recommendedProfile && recommendation?.reason === "vcp-host") {
+    finalProfileId = recommendedProfile.id;
+    finalModelId =
+      recommendedModel?.id ||
+      recommendedProfile.models[0]?.id ||
+      getPureModelId(agent.modelId);
+  } else if (recommendedProfile && recommendedModel) {
+    finalProfileId = recommendedProfile.id;
+    finalModelId = recommendedModel.id;
+  } else {
+    // 处理 modelId 可能包含 profileId 前缀的情况
+    const targetModelId = getPureModelId(agent.modelId);
+
+    // 查找本地是否有匹配的模型（即使 modelId 相同，profileId 也可能不同，需要重新匹配）
+    const matchedProfile = enabledProfiles.value.find((p) =>
+      p.models.some((m) => m.id === targetModelId)
     );
 
-    if (
-      agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
-      !agent.modelId
-    ) {
-      finalModelId = "";
-    } else if (recommendedProfile && recommendation?.reason === "vcp-host") {
-      finalProfileId = recommendedProfile.id;
-      finalModelId =
-        recommendedModel?.id ||
-        recommendedProfile.models[0]?.id ||
-        getPureModelId(agent.modelId);
-    } else if (recommendedProfile && recommendedModel) {
-      finalProfileId = recommendedProfile.id;
-      finalModelId = recommendedModel.id;
+    if (matchedProfile) {
+      finalProfileId = matchedProfile.id;
+      finalModelId = targetModelId; // 确保使用纯净的 modelId
     } else {
-      // 处理 modelId 可能包含 profileId 前缀的情况
-      const targetModelId = getPureModelId(agent.modelId);
-
-      // 查找本地是否有匹配的模型（即使 modelId 相同，profileId 也可能不同，需要重新匹配）
-      const matchedProfile = enabledProfiles.value.find((p) =>
-        p.models.some((m) => m.id === targetModelId)
-      );
-
-      if (matchedProfile) {
-        finalProfileId = matchedProfile.id;
-        finalModelId = targetModelId; // 确保使用纯净的 modelId
-      } else {
-        // 找不到匹配的模型（无论是标记为 unmatched 还是单纯没找到），回退到默认第一个
-        const firstProfile = enabledProfiles.value[0];
-        if (firstProfile && firstProfile.models.length > 0) {
-          finalProfileId = firstProfile.id;
-          finalModelId = firstProfile.models[0].id;
-        }
+      // 找不到匹配的模型（无论是标记为 unmatched 还是单纯没找到），回退到默认第一个
+      const firstProfile = enabledProfiles.value[0];
+      if (firstProfile && firstProfile.models.length > 0) {
+        finalProfileId = firstProfile.id;
+        finalModelId = firstProfile.models[0].id;
       }
     }
+  }
 
-    return {
-      ...agent,
-      finalProfileId,
-      finalModelId,
-      overwriteExisting: false,
-      importBundledWorldbooks: !!(
-        result.bundledWorldbooks && result.bundledWorldbooks[tempId]
-      ),
-      importEmbeddedWorldbook: !!(
-        result.embeddedWorldbooks && result.embeddedWorldbooks[tempId]
-      ),
-    };
-  });
-};
+  return {
+    ...agent,
+    toolCallConfig: agent.toolCallConfig && { ...agent.toolCallConfig },
+    finalProfileId,
+    finalModelId,
+    overwriteExisting: false,
+    importBundledWorldbooks: !!(
+      result.bundledWorldbooks && result.bundledWorldbooks[tempId]
+    ),
+    importEmbeddedWorldbook: !!(
+      result.embeddedWorldbooks && result.embeddedWorldbooks[tempId]
+    ),
+  };
+}
+const lostBindings = new Set<number>();
+function resetDraft(index: number) {
+  lostBindings.delete(index);
+  if (props.preflightResult)
+    resolvedAgents.value[index] = createDraft(props.preflightResult, index);
+}
 
 const dependencies = computed(() =>
   (props.preflightResult?.agents ?? []).map((agent) => {
@@ -212,10 +230,19 @@ function bookStatus(check?: BookCheck) {
   if (check?.hasNameConflict) return "同名，自动重命名";
   return "";
 }
+const displayName = (agent: ResolvedAgentToImport) =>
+  agent.displayName?.trim() || agent.name;
 const entries = computed(() => {
   const result = props.preflightResult;
   if (!result) return [];
   const unmatched = new Set(result.unmatchedModels.map((m) => m.agentIndex));
+  const names = new Set(store.agents.map((a) => a.displayName || a.name));
+  const duplicates = new Set<string>();
+  for (const agent of resolvedAgents.value) {
+    const name = displayName(agent);
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
   return resolvedAgents.value.map((agent, index) => {
     const id = agent.id || "";
     const source = result.sourceMeta?.[id];
@@ -224,9 +251,14 @@ const entries = computed(() => {
       agent.subAgentConfig?.modelBindingMode === "inherit_caller" &&
       !agent.modelId;
     const missingModel =
-      !inherited && (!agent.finalProfileId || !agent.finalModelId);
+      !inherited &&
+      !availableModels.value.has(
+        `${agent.finalProfileId}:${agent.finalModelId}`
+      );
     const recommendation = result.modelRecommendations?.[id];
+    const duplicate = duplicates.has(displayName(agent));
     const issues = [
+      duplicate && "显示名称重复",
       agent.toolCallConfig?.approveAll && "不审批",
       missingModel
         ? "待选择模型"
@@ -247,7 +279,8 @@ const entries = computed(() => {
       checks,
       files,
       avatar: avatarPreviewUrls.value[id] || "",
-      name: agent.displayName || agent.name,
+      name: displayName(agent),
+      duplicate,
       bundled: result.bundledWorldbooks?.[id],
       embedded: result.embeddedWorldbooks?.[id],
       missingModel,
@@ -263,14 +296,30 @@ const entries = computed(() => {
     };
   });
 });
+const duplicateNames = computed(() =>
+  entries.value.some((entry) => entry.duplicate)
+);
 const missingModels = computed(() =>
   entries.value.filter((entry) => entry.missingModel)
 );
 const problems = computed(() =>
   entries.value.filter((entry) => entry.issues.length)
 );
+watch(showProblemsOnly, (filtering) => {
+  if (
+    filtering &&
+    problems.value.length &&
+    !entries.value[selectedIndex.value]?.issues.length
+  )
+    selectedIndex.value = problems.value[0].index;
+});
+// 保留正在编辑的角色，避免冲突消失的第一个按键卸载输入框。
 const displayEntries = computed(() =>
-  showProblemsOnly.value ? problems.value : entries.value
+  showProblemsOnly.value
+    ? entries.value.filter(
+        (entry) => entry.issues.length || entry.index === selectedIndex.value
+      )
+    : entries.value
 );
 const current = computed(
   () =>
@@ -284,7 +333,9 @@ const resources = computed(() => {
   return result.sections.length ? result : undefined;
 });
 const batchTargets = computed(() =>
-  displayEntries.value.filter((entry) => !entry.inherited)
+  (showProblemsOnly.value ? problems.value : entries.value).filter(
+    (entry) => !entry.inherited
+  )
 );
 watch(
   () => current.value?.index,
@@ -297,28 +348,59 @@ function setModel(agent: ResolvedAgentToImport, value: string) {
   [agent.finalProfileId, agent.finalModelId] = parseModelCombo(value);
 }
 function applyBatchModel() {
-  if (!batchModelValue.value) return;
+  if (!availableModels.value.has(batchModelValue.value)) return;
   for (const { agent } of batchTargets.value)
     setModel(agent, batchModelValue.value);
   batchModelValue.value = "";
 }
 
-// 监听 props 和 enabledProfiles 变化以初始化数据
 watch(
-  [() => props.preflightResult, enabledProfiles],
-  ([newResult]) => {
-    if (newResult) {
-      initializeResolvedAgents(newResult);
-      createAvatarPreviews(newResult);
-    } else revokeAvatarPreviews();
+  () => props.preflightResult,
+  (result) => {
+    lostBindings.clear();
+    selectedIndex.value = 0;
+    showProblemsOnly.value = false;
+    batchModelValue.value = "";
+    resolvedAgents.value =
+      result?.agents.map((_, i) => createDraft(result, i)) ?? [];
+    if (result) createAvatarPreviews(result);
+    else revokeAvatarPreviews();
   },
   { immediate: true }
 );
 
+watch(
+  () => problems.value.length,
+  (count) => {
+    if (!count) showProblemsOnly.value = false;
+  }
+);
+// 渠道异步到达时补齐初始模型；已选绑定失效时请用户重选，保留其它编辑。
+watch(availableModels, (models) => {
+  if (!models.has(batchModelValue.value)) batchModelValue.value = "";
+  const result = props.preflightResult;
+  if (!result) return;
+  resolvedAgents.value.forEach((agent, index) => {
+    if (!agent.finalProfileId) {
+      if (lostBindings.has(index)) return;
+      const { finalProfileId, finalModelId } = createDraft(result, index);
+      Object.assign(agent, { finalProfileId, finalModelId });
+    } else if (!models.has(`${agent.finalProfileId}:${agent.finalModelId}`)) {
+      lostBindings.add(index);
+      agent.finalProfileId = agent.finalModelId = "";
+    }
+  });
+});
 onBeforeUnmount(revokeAvatarPreviews);
 
 const handleConfirm = () => {
-  if (!props.preflightResult) return;
+  if (
+    !props.preflightResult ||
+    duplicateNames.value ||
+    missingModels.value.length ||
+    props.loading
+  )
+    return;
 
   // 根据用户选择过滤世界书数据
   const filteredBundledWorldbooks: Record<
@@ -352,6 +434,8 @@ const handleConfirm = () => {
         props.preflightResult.embeddedWorldbooks[agentId];
     }
 
+    if (rest.displayName !== undefined)
+      rest.displayName = rest.displayName?.trim() || undefined;
     return rest;
   });
 
@@ -373,9 +457,7 @@ const handleCancel = () => {
     @update:model-value="$emit('update:visible', $event)"
     title="导入智能体预检"
     :width="batch ? '960px' : '660px'"
-    :height="
-      batch ? 'min(720px, 88vh)' : approveAllAgents.length ? '650px' : '564px'
-    "
+    height="min(740px, 88vh)"
     :close-on-backdrop-click="!loading"
     content-class="agent-import-content"
   >
@@ -434,6 +516,16 @@ const handleCancel = () => {
           :avatar="current.avatar"
           :resource-count="resources?.rows.length"
         >
+          <template #action>
+            <el-button
+              link
+              type="primary"
+              :disabled="loading"
+              title="重置此角色的全部预检选项，包括模型与世界书"
+              @click="resetDraft(current.index)"
+              >重置此角色</el-button
+            >
+          </template>
           <template #meta>
             <span
               v-if="
@@ -515,6 +607,24 @@ const handleCancel = () => {
                 <span>{{ resources.summary }}</span>
               </div>
               <div class="setting">
+                <strong>显示名称</strong>
+                <div class="choice">
+                  <el-input
+                    v-model="current.agent.displayName"
+                    aria-label="显示名称"
+                    :placeholder="current.agent.name"
+                    clearable
+                    maxlength="512"
+                  />
+                  <small v-if="current.duplicate" class="duplicate"
+                    >已有同名角色，请换一个显示名称</small
+                  >
+                  <small v-else
+                    >角色名与宏仍用「{{ current.agent.name }}」</small
+                  >
+                </div>
+              </div>
+              <div class="setting">
                 <strong>使用模型</strong>
                 <span v-if="current.inherited">继承调用方模型</span>
                 <div v-else class="choice">
@@ -551,6 +661,59 @@ const handleCancel = () => {
                     >
                   </small>
                 </div>
+              </div>
+              <div v-if="current.agent.toolCallConfig" class="setting">
+                <strong>工具调用</strong>
+                <div class="tool-options">
+                  <el-switch
+                    v-model="current.agent.toolCallConfig.enabled"
+                    aria-label="启用工具调用"
+                  />
+                  <span>审批模式</span>
+                  <ToolApprovalModeSelect
+                    :config="current.agent.toolCallConfig"
+                    @change="
+                      Object.assign(current.agent.toolCallConfig, $event)
+                    "
+                  />
+                </div>
+              </div>
+              <div class="setting">
+                <strong>用户档案</strong>
+                <el-select
+                  v-model="current.agent.userProfileId"
+                  aria-label="用户档案"
+                  clearable
+                  placeholder="跟随全局设置"
+                >
+                  <el-option
+                    v-for="profile in users.enabledProfiles"
+                    :key="profile.id"
+                    :label="profile.name"
+                    :value="profile.id"
+                  />
+                </el-select>
+              </div>
+              <div
+                v-if="
+                  current.agent.greetings && current.agent.greetings.length > 1
+                "
+                class="setting"
+              >
+                <strong>默认开局</strong>
+                <el-select
+                  v-model="current.agent.defaultGreetingId"
+                  aria-label="默认开局"
+                  clearable
+                  placeholder="第一条开局"
+                >
+                  <el-option
+                    v-for="(g, i) in current.agent.greetings"
+                    :key="g.id"
+                    :value="g.id"
+                    :label="g.name || '开局 ' + (i + 1)"
+                  />
+                </el-select>
               </div>
               <div
                 v-if="current.bundled?.length || current.embedded"
@@ -609,12 +772,16 @@ const handleCancel = () => {
               · {{ approvalNames }}
             </span>
             <p>
-              已授权的工具调用可跳过通用审批直接执行，底层禁止规则仍会拦截。导入后可在角色的「审批与限制」中切换审批模式。
+              已授权的工具调用可跳过通用审批直接执行，底层禁止规则仍会拦截。可在「概览
+              → 工具调用」中更改审批模式。
             </p>
           </div>
         </div>
         <div class="actions">
-          <small v-if="missingModels.length" role="status">
+          <small v-if="duplicateNames" class="duplicate" role="status"
+            >请修改重复的显示名称</small
+          >
+          <small v-else-if="missingModels.length" role="status">
             {{ missingModels.length }}
             个智能体待选模型，请先在渠道管理中启用模型
           </small>
@@ -623,7 +790,12 @@ const handleCancel = () => {
           <el-button
             type="primary"
             @click="handleConfirm"
-            :disabled="!entries.length || !!missingModels.length || loading"
+            :disabled="
+              !entries.length ||
+              duplicateNames ||
+              !!missingModels.length ||
+              loading
+            "
             :loading="loading"
           >
             {{
@@ -708,7 +880,7 @@ nav button[aria-pressed="true"] {
 .overview {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  gap: 12px;
   line-height: 1.65;
 }
 p {
@@ -731,6 +903,15 @@ p {
 }
 .setting > strong {
   line-height: 32px;
+}
+.tool-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+small.duplicate {
+  color: var(--el-color-danger);
 }
 .choice {
   display: grid;

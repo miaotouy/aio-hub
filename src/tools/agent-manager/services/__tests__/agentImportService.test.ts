@@ -51,11 +51,24 @@ vi.mock("../vcpChatAgentImportService", () => ({
 import {
   commitImportAgents,
   preflightImportAgents,
+  preflightParsedAgentImportBundle,
 } from "../agentImportService";
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.agents.splice(0);
   mocks.submit.mockResolvedValue({ saved: [], failed: [] });
+});
+it("numbers collisions without renaming the parsed source on cancel or retry", async () => {
+  const bundle = {
+    agents: [{ id: "one", name: "Self", modelId: "model", parameters: {} }],
+    assets: {},
+  };
+  const preview = await preflightParsedAgentImportBundle(bundle, {
+    existingAgentNames: ["Self"],
+    availableModelIds: ["model"],
+  });
+  expect(preview.agents[0].displayName).toBe("Self (1)");
+  expect(bundle.agents[0]).not.toHaveProperty("displayName");
 });
 const resolved = () =>
   ({

@@ -12,7 +12,10 @@ import {
   type Material,
 } from "@/services/imageLibrary";
 import type { useUserProfileStore } from "../stores/userProfileStore";
-import { getProfileStorageSubdirectory } from "./profileAssetUtils";
+import {
+  getProfileStorageSubdirectory,
+  isProfileAssetFilename,
+} from "./profileAssetUtils";
 import {
   bundleFormat,
   bundleLimit,
@@ -85,7 +88,10 @@ export async function exportProfile(p: UserProfile) {
   let icon = "";
   if (p.icon?.startsWith("/model-icons/")) icon = p.icon;
   else if (p.icon) {
-    if (!/^[\w.-]+\.(?:webp|png|jpe?g|avif|gif|bmp)$/i.test(p.icon))
+    if (
+      !isProfileAssetFilename(p.icon) ||
+      !/^.+\.(?:webp|png|jpe?g|avif|gif|bmp)$/i.test(p.icon)
+    )
       throw new BundleError("请先将当前头像换成本地图片或内置模型图标");
     const a = p.avatarSources?.[p.icon];
     const index = a?.library === ownerId(owner) ? find(a.entryId) : undefined;

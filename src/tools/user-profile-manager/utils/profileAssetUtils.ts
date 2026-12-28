@@ -14,20 +14,10 @@
 
 import { computed, type Ref } from "vue";
 
-/**
- * 判断一个图标字符串是否像一个内置的文件名
- * @param icon 图标字符串
- */
-function isLikelyFilename(icon: string): boolean {
-  if (!icon) return false;
-  // 排除 DataURL 和 协议头
-  if (icon.startsWith("data:") || icon.includes("://")) return false;
-  // 一个简单的检查：包含点（用于扩展名）且不包含路径分隔符
+/** 检查头像引用是否是档案目录下的单个文件名。 */
+export function isProfileAssetFilename(icon: string): boolean {
   return (
-    icon.includes(".") &&
-    !icon.includes("/") &&
-    !icon.includes("\\") &&
-    !icon.includes(":")
+    icon.includes(".") && icon !== "." && icon !== ".." && !/[\\/:]/.test(icon)
   );
 }
 
@@ -61,7 +51,7 @@ export function resolveProfileAvatarPath(
 
   // 自动推断：如果看起来像文件名（包含扩展名且无路径分隔符），
   // 则认为是 AppData 中的资源，自动拼接路径。
-  if (isLikelyFilename(icon)) {
+  if (isProfileAssetFilename(icon)) {
     return `appdata://${getProfileStorageSubdirectory(profile.id)}/${icon}`;
   }
 

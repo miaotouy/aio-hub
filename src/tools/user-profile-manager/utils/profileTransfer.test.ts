@@ -11,7 +11,8 @@ import {
 } from "@/shared/agents/library";
 import type { UserProfile } from "@/shared/user-profiles/types";
 import { getImageLibrary, addMaterial } from "@/services/imageLibrary";
-import { bundleFormat, parseBundle } from "./profileBundle";
+import { bundleFormat, BundleError, parseBundle } from "./profileBundle";
+import { getProfileStorageSubdirectory } from "./profileAssetUtils";
 import { exportProfile, importProfile } from "./profileTransfer";
 
 // Bridge the renderer to the real on-disk catalog, including its content deduplication.
@@ -159,4 +160,35 @@ it("uses the first remaining image when a cover moves, or no cover when the grou
   const empty = await parseBundle(await exportProfile(profile));
   expect(empty.packs).toHaveLength(1);
   expect(empty.packs[0].cover).toBeUndefined();
+});
+
+it("exports the original bytes of local avatars with Chinese names and spaces", async () => {
+  const directory = path.join(root, getProfileStorageSubdirectory(owner.id));
+  await fs.mkdir(directory, { recursive: true });
+  const bytes = Buffer.from(data, "base64");
+  for (const icon of [
+    "avatar-1.png",
+    "头像.png",
+    "头像 1.png",
+    "avatar copy.png",
+  ]) {
+    await fs.writeFile(path.join(directory, icon), bytes);
+    const bundle = await parseBundle(await exportProfile({ ...profile, icon }));
+    expect(bundle.avatar?.bytes).toEqual(new Uint8Array(bytes));
+  }
+});
+
+it("rejects avatar references outside the local image filename format", async () => {
+  for (const icon of [
+    "../头像.png",
+    "..\\头像.png",
+    "C:\\头像.png",
+    "appdata://test/头像.png",
+    "头像.png:other.png",
+    "头像.txt",
+  ]) {
+    await expect(exportProfile({ ...profile, icon })).rejects.toBeInstanceOf(
+      BundleError
+    );
+  }
 });

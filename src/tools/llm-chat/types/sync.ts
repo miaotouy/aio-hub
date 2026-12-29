@@ -12,61 +12,32 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/**
- * LLM Chat 窗口同步类型定义
- *
- * 本文件定义了 LLM Chat 模块专用的状态同步类型，
- * 将业务逻辑从基础设施层分离出来。
- */
+import type { ChatSessionDraft } from "@/shared/chat/session";
 
-/**
- * LLM Chat 状态键枚举
- *
- * 定义了 LLM Chat 模块中所有可同步的状态类型
- *
- * 同步策略：
- * - AGENTS: 同步完整的智能体列表，让分离窗口能访问所有Agent
- * - CURRENT_AGENT_ID: 同步当前选中的智能体ID（全局）
- * - SESSIONS: 同步完整的会话列表（包括每个会话的完整消息树），让分离窗口能切换会话
- * - CURRENT_SESSION_ID: 同步当前激活的会话ID
- * - PARAMETERS: 同步运行时参数（如 isSending 状态）
- */
+export type ChatSelection =
+  | { kind: "empty" }
+  | { kind: "draft"; draft: ChatSessionDraft }
+  | {
+      kind: "saved";
+      sessionId: string;
+      activeLeafId: string;
+      repositoryRevision: number;
+    };
+
 export type LlmChatStateKey =
-  | "chat-workspace-ui"
-  | "chat-agents" // 智能体列表（完整）
-  | "chat-current-agent-id" // 当前选中的智能体ID（全局）
-  | "chat-sessions" // 会话列表（完整，包含所有消息树）
-  | "chat-favorite-folders" // 收藏夹列表
-  | "chat-current-session-id" // 当前会话ID
-  | "chat-parameters" // 参数配置
-  | "chat-is-sending" // 是否正在发送消息
-  | "chat-generating-nodes" // 正在生成的节点集合
-  | "chat-input-state" // 输入框状态（文本内容）
-  | "chat-quick-action-index" // 快捷操作索引列表
-  | "chat-tool-pending-requests" // 工具调用待处理请求
-  | "chat-current-session-data" // 当前会话的完整数据（用于轻量级同步）
-  | "chat-new-session-draft"; // 尚未发送首条消息的虚拟新会话
+  (typeof CHAT_STATE_KEYS)[keyof typeof CHAT_STATE_KEYS];
 
-/**
- * LLM Chat 状态键常量
- *
- * 提供类型安全的常量访问方式
- */
 export const CHAT_STATE_KEYS = {
   WORKSPACE_UI: "chat-workspace-ui" as const,
   AGENTS: "chat-agents" as const,
   CURRENT_AGENT_ID: "chat-current-agent-id" as const,
   SESSIONS: "chat-sessions" as const,
   FAVORITE_FOLDERS: "chat-favorite-folders" as const,
-  CURRENT_SESSION_ID: "chat-current-session-id" as const,
+  SELECTION: "chat-selection" as const,
   PARAMETERS: "chat-parameters" as const,
-  IS_SENDING: "chat-is-sending" as const,
-  GENERATING_NODES: "chat-generating-nodes" as const,
   INPUT_STATE: "chat-input-state" as const,
   QUICK_ACTION_INDEX: "chat-quick-action-index" as const,
   TOOL_PENDING_REQUESTS: "chat-tool-pending-requests" as const,
-  CURRENT_SESSION_DATA: "chat-current-session-data" as const,
-  NEW_SESSION_DRAFT: "chat-new-session-draft" as const,
 } as const;
 
 /**
@@ -149,8 +120,7 @@ export function createChatSyncConfig<K extends LlmChatStateKey>(stateKey: K) {
     stateKey,
     autoPush: true,
     autoReceive: true,
-    enableDelta:
-      !isLargeArray && stateKey !== CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
+    enableDelta: !isLargeArray && stateKey !== CHAT_STATE_KEYS.SELECTION,
     deltaThreshold: 0.5,
     debounce: 100,
     requestOnMount: true, // 分离窗口启动时自动请求初始状态

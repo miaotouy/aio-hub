@@ -26,7 +26,7 @@ it("adds unloaded imported sessions and delegates changed loaded content without
     refresh,
   });
   await expect(read()).rejects.toThrow("draft conflict");
-  expect(refresh).toHaveBeenCalledExactlyOnceWith("loaded");
+  expect(refresh).toHaveBeenCalledExactlyOnceWith("loaded", 2);
   expect(state.sessionIndexMap.value.get("new")).toMatchObject({
     repositoryRevision: 1,
   });

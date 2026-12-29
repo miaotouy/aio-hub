@@ -80,7 +80,7 @@
 - **尺寸与生命周期**: `ResizeObserver` 在跟随期间对内容增高、缩短都重新对齐实际底部；阅读期间先保留浏览器已完成的锚定，再按原消息 ID 与视口偏移补偿遗漏的高度变化。若实际 scrollTop 已变化而 scroll 回调尚未派发，先等待滚动回调更新阅读快照，避免抵消用户刚完成的滚动。空会话进入有消息状态时重新绑定尺寸与可见性观察器；keep-alive 恢复时保留进入后台前的跟随意图。
 - **消息导航**: 当前可见序号按外层 `.message-slot` 二分查找，覆盖各类消息，并减少长会话每次滚动的几何测量。切换或新建兄弟版本时，将当前行的视口偏移交给新版本；后续行高变化继续校准，手动滚动后交还控制。
 
-长消息回放、思考显示、工具结果与分离窗口同步的原生复核复用 `bun run chat:pipeline:tauri`；分离窗口场景使用 `--sync`。运行方式与实例参数见[工具测试指南](../../../../../docs/guide/tool-testing-guide.md)。
+在[独立 HMR 实例](../../../../../docs/guide/dev-control.md)中运行 `bun run chat:pipeline:tauri -- --instance <实例名>`，可检查长消息回放、思考显示和工具结果。追加 `--sync` 可通过本机模拟模型和真实 Bun 仓储，核对中途分离、暂停续写、重开后继续显示和最终落库内容。详见[消息链路排查记录](../Plan/message-pipeline-review.md)。
 
 ### 3.2 消息导航器 (MessageNavigator)
 
@@ -184,10 +184,10 @@
 `llm-chat:chat-area` 注册整个 `ChatWorkspace`，输入区可单独分离。工作区外壳处理窗口拖动、分离和回收，正文保留消息交互与输入可见性判断。
 
 - **后台内容**：会话仓储、生成、分支调度、取消和工具审批由共享 Bun 后台持有。窗口观察后台快照及增量，关闭观察窗口后已受理生成继续执行。内容、角色与档案的保存边界见[数据持久化](./data-persistence.md)。
-- **窗口投影**：[useLlmChatSync](../../composables/chat/useLlmChatSync.ts) 与 [useLlmChatStateConsumer](../../composables/ui/useLlmChatStateConsumer.ts) 交换会话、角色、设置和工作区 UI 投影。[useWindowSyncBus](../../../../composables/useWindowSyncBus.ts) 提供握手、状态广播和操作请求／响应。窗口操作代理与后台命令分别沿各自通道取得结果。
+- **窗口投影**：[useLlmChatSync](../../composables/chat/useLlmChatSync.ts) 与 [useLlmChatStateConsumer](../../composables/ui/useLlmChatStateConsumer.ts) 交换会话索引、当前选择、待发会话草稿、角色、设置和工作区 UI 投影。[useWindowSyncBus](../../../../composables/useWindowSyncBus.ts) 提供握手、状态广播和操作请求／响应。窗口操作代理与后台命令分别沿各自通道取得结果。
 - **功能区**：`WORKSPACE_UI` 同步标签状态，`llm-chat:workspace-ui` 代理打开、关闭、选中、排序、宽度和 PiP 移交等操作。参数和工作区标签在会话间共享。[工作区页](../../components/workspace/WorkspaceFoldersPanel.vue) 用 `workspace(id, false)` 解析当前会话或全局目录，通过平台文件接口逐层列出内容，复用文档、图片和音视频查看器。草稿保存前展示全局目录，点击在文件管理器中打开根目录时才按需创建。会话或目录切换后丢弃旧查询结果。参数保存经 `llm-chat:parameters` 返回接受回执和 Agent 投影。
-- **流式投影**：正文与思考增量配合完整检查点更新窗口。接收器协调绝对偏移、重叠范围、落后快照和节点尚未到达的增量；后台终态决定生成结果。
-- **阅读与草稿**：阅读分支按窗口保存；输入草稿按会话隔离并跨窗同步。内容命令返回时保留可用阅读位置，创建新分支的窗口定位新节点。
+- **流式投影**：主窗、独立工具窗、分离聊天区和独立输入框均从 Bun 按生成游标续读。分离组件由 [detachedSessionReader](../../stores/session/detachedSessionReader.ts) 只观察当前会话，按仓储版本合并详情读取。首次挂载恢复历次生成，随后用 `sessions.observeHead` 查询版本、删除状态、生成总数和活动 ID。发现漏过的终态任务时恢复过程分组。单段正文使用本窗的回放流，结束后以已保存正文为准。
+- **阅读与草稿**：主窗和独立工具窗各自保存阅读位置。分离组件跟随上游指定的会话和分支，树编辑与历史操作交由上游提交。待发会话由上游提供草稿，首次保存后沿用原 ID 切换到仓储读取。输入草稿按会话隔离并跨窗同步。
 - **清理**：同步引擎、effect scope、事件监听和待推送任务随所属窗口或观察者释放；后台任务的主动停止使用取消命令。
 
 ## 7. 核心交互 (Core Interactions)

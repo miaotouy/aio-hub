@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { textMessageParts } from "../../../../../shared/chat/content";
 import { expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { ref, effectScope } from "vue";
+import { createDetachedSessionReader } from "../detachedSessionReader";
+import { createBackendGenerationManager } from "../backendGenerationManager";
+import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
+import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+import type { ChatSessionDraft } from "@/shared/chat/session";
 import { createObservedSessionReader } from "../observedSessionReader";
 import { applyRuntimeDetail } from "../../../composables/storage/runtimeSessionView";
 import type { SessionSnapshot } from "@/shared/runtime/sessions";
@@ -147,4 +152,129 @@ it("keeps reading the selected sibling when an external result arrives on the di
   const detail = await read("child");
   expect(detail?.activeLeafId).toBe("b");
   expect(detail?.nodes["external-result"].parentId).toBe("a");
+});
+
+vi.mock("@/platform/native/events", () => ({ listen: async () => () => {} }));
+vi.mock("../../../composables/storage/useChatStorageSeparated", () => ({
+  useChatStorageSeparated: () => ({}),
+}));
+
+it("ignores a late first opening and restores the live sibling when a short reply settles between scans", async () => {
+  const state = {
+    ...fixture().state,
+    newSessionDraft: ref<ChatSessionDraft | null>(null),
+    currentSessionId: ref<string | null>(null),
+    generatingNodes: ref(new Set<string>()),
+    waitingGenerationSessions: ref(new Map<string, string>()),
+  };
+  const scope = effectScope();
+  const manager = scope.run(() => createBackendGenerationManager(state))!;
+  const run = {
+    id: "live",
+    sessionId: "child",
+    nodeIds: ["a"],
+    assistantNodeId: "a",
+    status: "running",
+    revision: 1,
+    sessionRevision: 1,
+    updatedAt: 1,
+    acceptedAt: 1,
+  } as ChatGenerationSnapshot;
+  const list = vi
+    .spyOn(backendChatGenerationClient, "list")
+    .mockResolvedValue([run]);
+  const read = vi.spyOn(backendChatGenerationClient, "read").mockResolvedValue({
+    snapshot: run,
+    events: [],
+    cursor: { ownerId: "owner", sequence: 1 },
+    hasMore: false,
+    reconcile: true,
+    projection: [
+      { nodeId: "a", parts: textMessageParts("仍在生成"), activePartIds: [] },
+    ],
+  });
+  const before = snapshot();
+  const { nodes } = before.detail;
+  nodes.root.childrenIds.push("b");
+  nodes.b = {
+    ...nodes.a,
+    id: "b",
+    status: "complete",
+    content: textMessageParts("旧分支"),
+  };
+  const after = structuredClone(before);
+  after.detail.repositoryRevision = after.index.repositoryRevision = 2;
+  after.detail.nodes.b.content = textMessageParts("已落库的短回复");
+  let release!: (value: SessionSnapshot) => void;
+  const get = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise<SessionSnapshot>((resolve) => {
+          release = resolve;
+        })
+    )
+    .mockResolvedValueOnce(before)
+    .mockResolvedValue(after);
+  let revision = 1;
+  const observeHead = vi.fn(async () => ({
+    revision,
+    deleted: false,
+    runCount: revision,
+    activeRunIds: ["live"],
+  }));
+  const reader = createDetachedSessionReader(
+    state,
+    { get, observeHead },
+    manager.openDetachedView,
+    vi.fn(),
+    (error) => {
+      throw error;
+    }
+  );
+  const selected = {
+    kind: "saved",
+    sessionId: "child",
+    activeLeafId: "b",
+    repositoryRevision: 1,
+  } as const;
+  try {
+    reader.select(selected);
+    reader.select({ kind: "empty" });
+    reader.select(selected);
+    const detail = (await reader.refresh("child", 1))!;
+    await vi.waitFor(() =>
+      expect(detail.nodes.a.content).toMatchObject([{ text: "仍在生成" }])
+    );
+    release(snapshot());
+    revision = 2;
+    list.mockResolvedValue([
+      run,
+      {
+        ...run,
+        id: "short",
+        assistantNodeId: "b",
+        nodeIds: ["b"],
+        status: "completed",
+        sessionRevision: revision,
+      },
+    ]);
+    reader.check();
+    await vi.waitFor(() =>
+      expect(detail.nodes.b.content).toMatchObject([{ text: "已落库的短回复" }])
+    );
+    expect(manager.snapshots.get("short")?.nodeIds).toEqual(["b"]);
+    expect(state.sessionDetailMap.value.get("child")).toBe(detail);
+    expect(detail.activeLeafId).toBe("b");
+    expect(detail.nodes.a.content).toMatchObject([{ text: "仍在生成" }]);
+    reader.select({ ...selected, activeLeafId: "a", repositoryRevision: 2 });
+    expect(detail.activeLeafId).toBe("a");
+    expect(get).toHaveBeenCalledTimes(3);
+  } finally {
+    reader.clear();
+    manager.stop();
+    scope.stop();
+    list.mockRestore();
+    read.mockRestore();
+  }
 });

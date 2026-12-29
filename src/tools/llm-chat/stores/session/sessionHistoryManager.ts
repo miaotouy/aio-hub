@@ -15,7 +15,10 @@ interface HistoryState {
   sessionDetailMap: Ref<Map<string, ChatSessionDetail>>;
   currentSessionId: Ref<string | null>;
 }
-export function createSessionHistoryManager(state: HistoryState) {
+export function createSessionHistoryManager(
+  state: HistoryState,
+  submit = executeSessionTreeCommand
+) {
   const historyManagerMap = new Map<string, HistoryManager>();
   async function execute(
     mutation: SessionTreeMutation,
@@ -26,7 +29,7 @@ export function createSessionHistoryManager(state: HistoryState) {
     const detail = state.sessionDetailMap.value.get(id),
       index = state.sessionIndexMap.value.get(id);
     if (!detail || !index) return;
-    await executeSessionTreeCommand(index, detail, mutation);
+    await submit(index, detail, mutation);
   }
   function getHistoryManager(sessionId?: string | null): HistoryManager | null {
     const id = sessionId || state.currentSessionId.value;

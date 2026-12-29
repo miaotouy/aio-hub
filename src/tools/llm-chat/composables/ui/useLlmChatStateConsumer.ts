@@ -12,20 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/**
- * LLM Chat 状态消费者 Composable
- *
- * 封装了在分离的组件窗口 (detached-component) 中消费状态的逻辑。
- * 它负责从上游窗口（主窗口或分离的工具窗口）接收完整状态，并填充到当前窗口的 Pinia Store 中。
- *
- * 注意：分离的工具窗口 (detached-tool) 现在作为独立数据源运行，不再使用此 Consumer。
- * 此 Consumer 主要用于像 ChatArea 这样被单独分离出去的子组件。
- *
- * 核心原则：
- * - 只接收状态，不推送状态（autoPush: false）
- * - 不处理业务逻辑，所有操作都代理回上游窗口
- */
-import { ref, watch } from "vue";
+import { ref, watch, onScopeDispose } from "vue";
 import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatStore } from "../../stores/llmChatStore";
@@ -34,29 +21,14 @@ import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
 import { useLlmChatUiState } from "./useLlmChatUiState";
 import { useChatSettings } from "../settings/useChatSettings";
-import { createModuleLogger } from "@/utils/logger";
+import type { FavoriteFolder } from "@/shared/chat/types/persistence";
 import type { ChatAgent } from "../../../../shared/agents/types";
-import type {
-  ChatSessionIndex,
-  ChatSessionDetail,
-} from "../../../../shared/chat/session";
+import type { ChatSessionIndex } from "../../../../shared/chat/session";
+import type { ChatSelection } from "../../types/sync";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
 import { useChatWorkspace } from "./useChatWorkspace";
 
-const logger = createModuleLogger("LlmChatStateConsumer");
-
-interface ConsumerOptions {
-  /**
-   * 是否同步所有会话
-   * - true: 同步完整的 sessions 列表（适用于完整工具窗口）
-   * - false: 只同步当前激活的会话（适用于分离的 ChatArea，性能更好）
-   * @default true
-   */
-  syncAllSessions?: boolean;
-}
-
-export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
-  const { syncAllSessions = true } = options;
+export function useLlmChatStateConsumer() {
   const store = useLlmChatStore();
   const agentStore = useAgentStore();
   const userProfileStore = useUserProfileStore();
@@ -66,35 +38,18 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
   const workspace = useChatWorkspace();
   useChatSettings();
 
-  logger.info("初始化 LLM Chat 状态消费者", { syncAllSessions });
-
-  // 1. 创建本地 ref 用于接收所有需要同步的数据
   const syncedAgents = ref<ChatAgent[]>([]);
   const syncedCurrentAgentId = ref<string | null>(null);
   const syncedSessions = ref<ChatSessionIndex[]>([]);
-  const syncedFavoriteFolders = ref<any[]>([]);
-  const syncedCurrentSessionData = ref<ChatSessionDetail | null>(null);
-  const syncedCurrentSessionId = ref<string | null>(null);
-  const syncedIsSending = ref(false);
-  const syncedGeneratingNodes = ref<string[]>([]);
-  // const syncedParameters = ref({ isSending: false, disabled: true }); // 已废弃，使用独立的 IS_SENDING 和推导的 disabled
-
-  // 2. 为每个状态实例化一个只接收的同步引擎
+  const syncedFavoriteFolders = ref<FavoriteFolder[]>([]);
+  const selection = ref<ChatSelection>({ kind: "empty" });
   const engines = [
     { state: workspace.workspaceUi, key: CHAT_STATE_KEYS.WORKSPACE_UI },
     { state: syncedAgents, key: CHAT_STATE_KEYS.AGENTS },
     { state: syncedCurrentAgentId, key: CHAT_STATE_KEYS.CURRENT_AGENT_ID },
-    // 无论是否同步所有会话，都必须订阅当前会话数据，否则分离窗口无法显示消息
     { state: syncedSessions, key: CHAT_STATE_KEYS.SESSIONS },
     { state: syncedFavoriteFolders, key: CHAT_STATE_KEYS.FAVORITE_FOLDERS },
-    {
-      state: syncedCurrentSessionData,
-      key: CHAT_STATE_KEYS.CURRENT_SESSION_DATA,
-    },
-    { state: syncedCurrentSessionId, key: CHAT_STATE_KEYS.CURRENT_SESSION_ID },
-    { state: syncedIsSending, key: CHAT_STATE_KEYS.IS_SENDING }, // 关键修复：同步 isSending 状态
-    { state: syncedGeneratingNodes, key: CHAT_STATE_KEYS.GENERATING_NODES }, // 关键修复：同步 generatingNodes 状态
-    // { state: syncedParameters, key: CHAT_STATE_KEYS.PARAMETERS }, // 已废弃
+    { state: selection, key: CHAT_STATE_KEYS.SELECTION },
   ];
 
   for (const { state, key } of engines) {
@@ -105,93 +60,26 @@ export function useLlmChatStateConsumer(options: ConsumerOptions = {}) {
     });
   }
 
-  // 3. 一次性请求所有初始状态
-  bus.requestInitialState();
-
-  // 4. 监听同步数据的变化，并填充到对应的 Pinia Store
-  watch(
-    syncedAgents,
-    (newAgents) => {
-      if (newAgents && newAgents.length > 0) {
-        logger.info("接收到 agents 同步数据", { count: newAgents.length });
-        agentStore.agents = newAgents;
-      }
-    },
-    { deep: true }
-  );
-
-  watch(syncedCurrentAgentId, (newId) => {
-    if (newId) {
-      logger.info("接收到 currentAgentId 同步数据", { agentId: newId });
-      // 更新单例状态，不再在异步回调中重新调用 useLlmChatUiState
-      uiState.currentAgentId.value = newId;
-    }
+  watch(selection, (next) => store.selectDetachedSession?.(next));
+  const check = () => store.checkDetachedSession?.();
+  window.addEventListener("focus", check);
+  onScopeDispose(() => {
+    window.removeEventListener("focus", check);
+    store.releaseDetachedSession?.();
   });
+  void bus.requestInitialState();
 
-  // 全量会话同步
-  watch(syncedSessions, (newSessions) => {
-    if (newSessions && newSessions.length > 0) {
-      logger.info("接收到 sessions 同播数据", { count: newSessions.length });
-      // 使用 Store 提供的批量更新方法，只触发一次响应式更新
-      store.setSessions(newSessions as any);
-    }
+  watch(syncedAgents, (agents) => {
+    agentStore.agents = agents;
   });
-
-  watch(
-    syncedFavoriteFolders,
-    (newFolders) => {
-      if (Array.isArray(newFolders)) {
-        logger.info("接收到 favoriteFolders 同步数据", {
-          count: newFolders.length,
-        });
-        store.favoriteFolders = newFolders as any;
-      }
-    },
-    { deep: true }
-  );
-
-  // 会话详情数据同步（关键：包含消息树）
-  watch(syncedCurrentSessionData, (newSessionData) => {
-    if (newSessionData) {
-      const nodeCount = Object.keys(newSessionData.nodes || {}).length;
-      logger.info("接收到 currentSessionData 同步数据", {
-        sessionId: newSessionData.id,
-        nodeCount,
-      });
-
-      // 写入详情 Map（索引由 syncedSessions 独立同步）
-      store.sessionDetailMap.set(newSessionData.id, newSessionData);
-
-      // 如果当前 ID 还没设置，顺便设置一下，确保 UI 能够响应
-      if (!store.currentSessionId) {
-        store.currentSessionId = newSessionData.id;
-      }
-    }
+  watch(syncedCurrentAgentId, (id) => {
+    uiState.currentAgentId.value = id;
   });
-  watch(syncedCurrentSessionId, (newId) => {
-    if (newId) {
-      logger.info("接收到 currentSessionId 同步数据", { sessionId: newId });
-      store.currentSessionId = newId;
-    }
+  watch(syncedSessions, (sessions) => store.setSessions(sessions));
+  watch(syncedFavoriteFolders, (folders) => {
+    store.favoriteFolders = folders;
   });
 
   void userProfileStore.loadProfiles();
-
   void worldbookStore.loadWorldbooks();
-
-  watch(syncedIsSending, (newValue) => {
-    // isSending 已由 generatingNodes 推导；这里只保留订阅，兼容上游旧状态包。
-    void newValue;
-  });
-
-  watch(syncedGeneratingNodes, (newNodes) => {
-    if (newNodes) {
-      // logger.info('接收到 generatingNodes 同步数据', { count: newNodes.length });
-      store.generatingNodes = new Set(newNodes);
-    }
-  });
-
-  logger.info("LLM Chat 状态消费者已初始化，将与上游窗口完全同步");
-
-  return {};
 }

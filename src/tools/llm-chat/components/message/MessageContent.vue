@@ -598,7 +598,8 @@ const showStreamingIndicator = computed(() => {
 });
 
 const streamingSource = computed(() => {
-  if (!isGenerating.value || !singleText.value) return undefined;
+  if (!isGenerating.value || !singleText.value)
+    return undefined;
   return getOrCreateStreamingMessageSource(
     props.message.id,
     displayedContent.value || getMessageText(props.message)
@@ -612,7 +613,7 @@ watch([() => props.message.id, streamingSource], ([id, source], [oldId]) => {
 });
 
 const originalRendererContent = computed(() =>
-  isGenerating.value ? "" : displayedContent.value || ""
+  streamingSource.value ? "" : displayedContent.value || ""
 );
 
 const originalRendererEnterAnimation = computed(() =>

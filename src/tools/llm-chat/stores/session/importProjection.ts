@@ -13,7 +13,7 @@ export function createSessionImportProjection(
   },
   ports: {
     list(): Promise<{ sessions: ChatSessionIndex[] }>;
-    refresh(id: string): Promise<unknown>;
+    refresh(id: string, revision: number): Promise<unknown>;
   }
 ) {
   let pending: Promise<void> | undefined,
@@ -27,7 +27,7 @@ export function createSessionImportProjection(
       do {
         again = false;
         const catalog = await ports.list(),
-          updates: string[] = [];
+          updates: ChatSessionIndex[] = [];
         for (const index of catalog.sessions) {
           const local = state.sessionIndexMap.value.get(index.id),
             detail = state.sessionDetailMap.value.get(index.id);
@@ -49,10 +49,14 @@ export function createSessionImportProjection(
             local &&
             (detail.repositoryRevision ?? 0) < (index.repositoryRevision ?? 0)
           )
-            updates.push(index.id);
+            updates.push(index);
           else if (!detail) state.sessionIndexMap.value.set(index.id, index);
         }
-        await Promise.all(updates.map((id) => ports.refresh(id)));
+        await Promise.all(
+          updates.map((index) =>
+            ports.refresh(index.id, index.repositoryRevision!)
+          )
+        );
       } while (again);
     })().finally(() => {
       pending = undefined;

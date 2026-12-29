@@ -1,319 +1,432 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
+import type { App } from "vue";
+import type { MessagePart } from "@aiohub/llm-core";
+import { createSsePayload } from "../../tests/tauri-e2e/support/openai-mock-core";
 import type { DevConnection } from "../dev-control/connection";
-/** Use the real producer, native component windows and consumer; fixtures remain in isolated memory. */
+import { setupChatPreview } from "./chat-preview-page";
+
+const component = "llm-chat:chat-area";
+const label = `detached-${component}`;
+const paragraphs = [
+  "First paragraph from the local model.",
+  "Second paragraph arrived while the request was still open.",
+  "Third paragraph arrived after reopening the chat window.",
+];
+
+interface ChatNode {
+  id: string;
+  role: string;
+  status: string;
+  content: MessagePart[];
+  metadata?: { error?: string };
+}
+
+interface ChatProbeStore {
+  currentSessionId: string | null;
+  currentSessionDetail: { repositoryRevision?: number } | null;
+  currentActivePath: ChatNode[];
+  sessionIndexMap: ReadonlyMap<string, unknown>;
+  generatingNodes: ReadonlySet<string>;
+  switchSession(id: string): Promise<void>;
+}
+
+async function installChatProbe(trackSessionId: string | null) {
+  const [
+    { useLlmChatStore },
+    { getMessageText },
+    { backendSessionsClient },
+    { useDetachedManager },
+  ] = await Promise.all([
+    import("/src/" + "tools/llm-chat/stores/llmChatStore.ts") as Promise<{
+      useLlmChatStore(pinia: unknown): ChatProbeStore;
+    }>,
+    import("/src/" + "shared/chat/content.ts") as Promise<{
+      getMessageText(node: ChatNode): string;
+    }>,
+    import("/src/" + "services/backend-sessions-client.ts") as Promise<{
+      backendSessionsClient: {
+        get(
+          id: string
+        ): Promise<{ detail: { nodes: Record<string, ChatNode> } } | null>;
+      };
+    }>,
+    import("/src/" + "composables/useDetachedManager.ts") as Promise<{
+      useDetachedManager(): {
+        isDetached(id: string): boolean;
+        closeWindow(id: string): Promise<boolean>;
+      };
+    }>,
+  ]);
+  const app = (
+    document.querySelector("#app") as unknown as { __vue_app__: App }
+  ).__vue_app__;
+  const store = useLlmChatStore(app.config.globalProperties.$pinia);
+  const previous = store.currentSessionId;
+  const get = backendSessionsClient.get;
+  const fullReads = { count: 0, responseBytes: 0 };
+  if (trackSessionId) {
+    backendSessionsClient.get = async (sessionId) => {
+      const snapshot = await get(sessionId);
+      if (sessionId === trackSessionId && snapshot) {
+        fullReads.count++;
+        fullReads.responseBytes += new TextEncoder().encode(
+          JSON.stringify(snapshot)
+        ).byteLength;
+      }
+      return snapshot;
+    };
+  }
+  window.__NATIVE_CHAT_SYNC__ = {
+    sample() {
+      const node = [...store.currentActivePath]
+        .reverse()
+        .find((message) => message.role === "assistant");
+      return {
+        sessionId: store.currentSessionId,
+        revision: store.currentSessionDetail?.repositoryRevision,
+        id: node?.id,
+        text: node && getMessageText(node),
+        parts: node?.content,
+        status: node?.status,
+        error: node?.metadata?.error,
+        generating: !!node && store.generatingNodes.has(node.id),
+        fullReads: { ...fullReads },
+      };
+    },
+    async saved(sessionId: string, nodeId: string) {
+      const snapshot = await get(sessionId);
+      const node = snapshot?.detail.nodes[nodeId];
+      return (
+        node && {
+          text: getMessageText(node),
+          parts: node.content,
+          status: node.status,
+        }
+      );
+    },
+    async close(componentId: string) {
+      const manager = useDetachedManager();
+      if (manager.isDetached(componentId))
+        return manager.closeWindow(componentId);
+      return true;
+    },
+    async cleanup() {
+      try {
+        await window.__CHAT_PREVIEW__?.cleanup();
+        if (previous && store.sessionIndexMap.has(previous))
+          await store.switchSession(previous);
+      } finally {
+        if (trackSessionId) backendSessionsClient.get = get;
+        delete window.__NATIVE_CHAT_SYNC__;
+      }
+    },
+  };
+}
+
+declare global {
+  interface Window {
+    __NATIVE_CHAT_SYNC__?: {
+      sample(): {
+        sessionId: string | null;
+        revision?: number;
+        id?: string;
+        text?: string;
+        parts?: unknown;
+        status?: string;
+        error?: string;
+        generating: boolean;
+        fullReads: { count: number; responseBytes: number };
+      };
+      saved(
+        sessionId: string,
+        nodeId: string
+      ): Promise<{ text: string; parts: unknown; status: string } | undefined>;
+      close(componentId: string): Promise<boolean>;
+      cleanup(): Promise<void>;
+    };
+  }
+}
+
+function serveLocalModel(prompt: string) {
+  const request = { opened: 0, chunks: 0, finished: false, cancelled: false };
+  let output: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const encoder = new TextEncoder();
+  const push = () => {
+    assert(output && !request.cancelled, "Local model connection is closed");
+    const index = request.chunks++;
+    // End the Markdown paragraph before pausing so the renderer can commit its punctuation.
+    const content = paragraphs[index] + "\n\n";
+    const event = {
+      id: "native-chat-sync",
+      object: "chat.completion.chunk",
+      choices: [
+        {
+          index: 0,
+          delta: { ...(index === 0 ? { role: "assistant" } : {}), content },
+          finish_reason: null,
+        },
+      ],
+    };
+    output.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 120,
+    async fetch(req) {
+      const body = (await req.json()) as {
+        messages?: unknown;
+        stream?: boolean;
+      };
+      if (!body.stream || !JSON.stringify(body.messages ?? []).includes(prompt))
+        return Response.json({
+          choices: [
+            {
+              message: { role: "assistant", content: "Native sync" },
+              finish_reason: "stop",
+            },
+          ],
+        });
+      if (++request.opened !== 1)
+        return new Response("Duplicate local model request", { status: 409 });
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          output = controller;
+          push();
+        },
+        cancel() {
+          request.cancelled = true;
+          output = undefined;
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+        },
+      });
+    },
+  });
+  return {
+    baseUrl: `http://127.0.0.1:${server.port}`,
+    request,
+    push,
+    finish() {
+      assert(output, "Local model connection closed before completion");
+      output.enqueue(
+        encoder.encode(createSsePayload([], "stop", "native-chat-sync"))
+      );
+      request.finished = true;
+      output.close();
+    },
+    close: () => server.stop(true),
+  };
+}
+
+async function waitForAnswer(
+  page: Page,
+  { sessionId, id }: { sessionId: string; id?: string },
+  count: number,
+  final = false,
+  verifyDom = true
+) {
+  const expected = paragraphs.slice(0, count);
+  const result = await page.waitForFunction(
+    ({ sessionId, id, text, final }) => {
+      const sample = window.__NATIVE_CHAT_SYNC__?.sample();
+      return (
+        sample?.id &&
+        sample.sessionId === sessionId &&
+        (!id || sample.id === id) &&
+        sample.text === text &&
+        sample.status === (final ? "complete" : "generating") &&
+        sample.generating === !final &&
+        sample
+      );
+    },
+    { sessionId, id, text: expected.join("\n\n") + "\n\n", final },
+    { timeout: 15000 }
+  );
+  const sample = await result.jsonValue();
+  await result.dispose();
+  assert(sample && sample.id);
+  const message = page
+    .getByTestId("chat-message")
+    .and(page.locator(`[data-message-id="${sample.id}"]`));
+  for (const paragraph of verifyDom ? expected : []) {
+    const rendered = message.getByText(paragraph, { exact: true });
+    await rendered.waitFor({ state: "visible", timeout: 8000 });
+    assert.equal(await rendered.count(), 1, `Repeated paragraph: ${paragraph}`);
+  }
+  return { ...sample, id: sample.id };
+}
+
+/** Verify that native window generation stays live through detach and reopen. */
 export async function runChatSyncNative(connection: DevConnection, main: Page) {
-  const rows = [];
+  const rows: {
+    id: string;
+    elapsedMs: number;
+    sample: unknown;
+    passed: boolean;
+  }[] = [];
+  const original = new URL(main.url());
+  const route = original.pathname + original.search + original.hash;
+  await connection.verify(main, "main");
+  assert(
+    !(await connection.windows()).some(
+      (item) => item.description.windowLabel === label
+    ),
+    "Close the detached chat window in this isolated instance before running the probe"
+  );
+
+  const key = `native-sync-${Date.now()}`;
+  const model = serveLocalModel(`[preview:${key}]`);
   let child: Page | undefined;
-  const originalRoute = new URL(main.url()).pathname;
+  let ownsWindow = false;
+  let stage = "local-model-setup";
+  let started = performance.now();
+  const next = (id: string) => {
+    stage = id;
+    started = performance.now();
+  };
+  const record = (sample: unknown, passed = true) =>
+    rows.push({
+      id: stage,
+      elapsedMs: performance.now() - started,
+      sample,
+      passed,
+    });
+  const samplePage = (page?: Page) =>
+    page
+      ?.evaluate(() => window.__NATIVE_CHAT_SYNC__?.sample())
+      .catch(() => undefined);
+  const open = async (sessionId: string) => {
+    ownsWindow = true;
+    await main.evaluate(async (id) => {
+      const { invoke } = await import("/src/" + "platform/native/core.ts");
+      const sessionId = await invoke("begin_detach_session", {
+        config: {
+          id,
+          displayName: "Native sync fixture",
+          type: "component",
+          width: 900,
+          height: 750,
+          mouseX: 800,
+          mouseY: 450,
+          handleOffsetX: 400,
+          handleOffsetY: 20,
+          disableNativeResize: false,
+          disableDragDropHandler: false,
+        },
+      });
+      await invoke("finalize_detach_session", {
+        sessionId,
+        shouldDetach: true,
+      });
+    }, component);
+    child = await connection.window(label, 30000);
+    await child.waitForSelector(".message-list", { timeout: 30000 });
+    await child.evaluate(installChatProbe, sessionId);
+    return child;
+  };
+  const close = async () => {
+    const closed = main.evaluate(
+      (id) => window.__NATIVE_CHAT_SYNC__!.close(id),
+      component
+    );
+    if (child && !child.isClosed())
+      await Promise.all([
+        closed.then((ok) => assert(ok, "Detached chat close failed")),
+        child.waitForEvent("close", { timeout: 10000 }),
+      ]);
+    else assert(await closed, "Detached chat close failed");
+    ownsWindow = false;
+    child = undefined;
+  };
+
   try {
-    await connection.verify(main, "main");
     await main.evaluate(() =>
       window.__AIO_DEV_CONTROL__!.navigate("/llm-chat", 20000)
     );
-    await main.waitForSelector(".message-list", { timeout: 60000 });
-    await main.evaluate(async () => {
-      const { useLlmChatStore } = await import(
-        "/src/" + "tools/llm-chat/stores/llmChatStore.ts"
-      );
-      const { useChatSettings } = await import(
-        "/src/" + "tools/llm-chat/composables/settings/useChatSettings.ts"
-      );
-      const { createChatResponseHandler } = await import(
-        "/src/" + "tools/llm-chat/core/execution/responseHandler.ts"
-      );
-      const { useWindowSyncBus } = await import(
-        "/src/" + "composables/useWindowSyncBus.ts"
-      );
-      const {
-        appendStreamingMessageChunk,
-        completeAndDisposeStreamingMessageSource,
-      } = await import(
-        "/src/" +
-          "tools/llm-chat/composables/chat/useStreamingMessageSources.ts"
-      );
-      const { useNodeManager } = await import(
-        "/src/" + "tools/llm-chat/composables/session/useNodeManager.ts"
-      );
-      const app = (document.querySelector("#app") as any).__vue_app__;
-      const store = useLlmChatStore(app.config.globalProperties.$pinia);
-      const settings = useChatSettings().settings;
-      const save = settings.value.requestSettings.enableIncrementalSave;
-      settings.value.requestSettings.enableIncrementalSave = false;
-      const previous = store.currentSessionId;
-      const bus = useWindowSyncBus();
-      const handler = createChatResponseHandler({
-        getRequestSettings: () => settings.value.requestSettings,
-        persistSession: async () => {},
-        calculateTokens: async () => {
-          throw Error("Unexpected fixture token calculation");
-        },
-        processInlineData: async () => {
-          throw Error("Unexpected fixture attachment processing");
-        },
-        importAssetFromBytes: async () => {
-          throw Error("Unexpected fixture asset import");
-        },
-        publishDelta: (delta: unknown) =>
-          bus.syncState("chat:streaming-delta", delta, 0, true),
-        appendStreamChunk: appendStreamingMessageChunk,
-        completeStream: completeAndDisposeStreamingMessageSource,
-        scheduleFrame: (callback: () => void) =>
-          requestAnimationFrame(callback),
-        cancelFrame: (handle: number) => cancelAnimationFrame(handle),
-        isCancelled: () => false,
-        isAbortError: () => false,
-        isTimeoutError: () => false,
-        reportError() {},
-        logger: { info() {}, warn() {}, debug() {} },
-      });
-      let current: any;
-      const fixtures: any[] = [];
-      (window as any).__SYNC_PROBE__ = {
-        setup(cycle: number) {
-          const id = `native-sync-${Date.now()}-${cycle}`;
-          const create = useNodeManager().createNode;
-          const root = create({
-            role: "system",
-            content: "",
-            parentId: null,
-            status: "complete",
-          });
-          const user = create({
-            role: "user",
-            content: "Local sync fixture",
-            parentId: root.id,
-            status: "complete",
-          });
-          const assistant = create({
-            role: "assistant",
-            content: "",
-            parentId: user.id,
-            status: "waiting",
-            metadata: { requestStartTime: Date.now() },
-          });
-          const tool = create({
-            role: "tool",
-            content: "",
-            parentId: assistant.id,
-            status: "waiting",
-            metadata: {
-              requestStartTime: Date.now(),
-              toolCalls: [
-                {
-                  requestId: "fixture",
-                  toolName: "Fixture",
-                  status: "success",
-                },
-              ],
-            },
-          });
-          root.childrenIds = [user.id];
-          user.childrenIds = [assistant.id];
-          assistant.childrenIds = [tool.id];
-          const detail = {
-            id,
-            nodes: {
-              [root.id]: root,
-              [user.id]: user,
-              [assistant.id]: assistant,
-              [tool.id]: tool,
-            },
-            rootNodeId: root.id,
-            activeLeafId: tool.id,
-            updatedAt: new Date().toISOString(),
-            history: [],
-            historyIndex: -1,
-          };
-          store.sessionIndexMap.set(id, {
-            id,
-            name: "Native sync fixture",
-            messageCount: 3,
-            createdAt: detail.updatedAt,
-            updatedAt: detail.updatedAt,
-          });
-          store.sessionDetailMap.set(id, detail);
-          store.currentSessionId = id;
-          store.generatingNodes.add(assistant.id);
-          store.generatingNodes.add(tool.id);
-          current = { id, assistant: assistant.id, tool: tool.id };
-          fixtures.push(current);
-          return current;
-        },
-        reasoning() {
-          handler.handleStreamUpdate(
-            store.sessionDetailMap.get(current.id),
-            current.assistant,
-            "thinking",
-            true
-          );
-        },
-        chunks() {
-          const detail = store.sessionDetailMap.get(current.id);
-          handler.handleStreamUpdate(detail, current.assistant, "first");
-          handler.handleStreamUpdate(detail, current.tool, "tool-first");
-        },
-        more() {
-          const detail = store.sessionDetailMap.get(current.id);
-          handler.handleStreamUpdate(detail, current.assistant, " second");
-          handler.handleStreamUpdate(detail, current.tool, " tool-second");
-        },
-        finish() {
-          const detail = store.sessionDetailMap.get(current.id);
-          for (const id of [current.assistant, current.tool]) {
-            handler.completeStreamSegment(detail, id);
-            store.generatingNodes.delete(id);
-          }
-        },
-        async cleanup() {
-          await handler.dispose();
-          for (const fixture of fixtures) {
-            for (const id of [fixture.assistant, fixture.tool])
-              store.generatingNodes.delete(id);
-            store.sessionDetailMap.delete(fixture.id);
-            store.sessionIndexMap.delete(fixture.id);
-          }
-          store.currentSessionId = previous;
-          settings.value.requestSettings.enableIncrementalSave = save;
-          delete (window as any).__SYNC_PROBE__;
-        },
-      };
+    await main.waitForSelector(".chat-area", { timeout: 30000 });
+    await main.evaluate(installChatProbe, null);
+    await main.evaluate(setupChatPreview, {
+      baseUrl: model.baseUrl,
+      profileId: key,
     });
-    for (let cycle = 1; cycle <= 3; cycle++) {
-      const ids = await main.evaluate(
-        (cycle) => (window as any).__SYNC_PROBE__.setup(cycle),
-        cycle
-      );
-      await main.evaluate(async () => {
-        const invoke = (window as any).__TAURI_INTERNALS__.invoke;
-        const sessionId = await invoke("begin_detach_session", {
-          config: {
-            id: "llm-chat:chat-area",
-            displayName: "Native sync fixture",
-            type: "component",
-            width: 900,
-            height: 750,
-            mouseX: 800,
-            mouseY: 450,
-            handleOffsetX: 400,
-            handleOffsetY: 20,
-            disableNativeResize: false,
-            disableDragDropHandler: false,
-          },
-        });
-        await invoke("finalize_detach_session", {
-          sessionId,
-          shouldDetach: true,
-        });
-      });
-      let found;
-      for (let i = 0; i < 120; i++) {
-        found = (await connection.windows()).find(
-          (x) => x.description.windowLabel === "detached-llm-chat:chat-area"
-        );
-        if (found?.description.ready) break;
-        await Bun.sleep(500);
-      }
-      if (!found?.description.ready)
-        throw new Error("Detached component not ready");
-      child = found.page;
-      await child.evaluate(async () => {
-        const { useLlmChatStore } = await import(
-          "/src/" + "tools/llm-chat/stores/llmChatStore.ts"
-        );
-        const app = (document.querySelector("#app") as any).__vue_app__;
-        (window as any).__SYNC_STORE__ = useLlmChatStore(
-          app.config.globalProperties.$pinia
-        );
-      });
-      await child.waitForFunction(
-        ({ id, tool }) =>
-          !!(window as any).__SYNC_STORE__.sessionDetailMap.get(id)?.nodes[
-            tool
-          ],
-        ids,
-        { timeout: 30000 }
-      );
-      await main.evaluate(() => (window as any).__SYNC_PROBE__.reasoning());
-      await Bun.sleep(100);
-      const start = performance.now();
-      await main.evaluate(() => (window as any).__SYNC_PROBE__.chunks());
-      await child.waitForFunction(
-        ({ id, assistant, tool }) => {
-          const d = (window as any).__SYNC_STORE__.sessionDetailMap.get(id);
-          return (
-            d?.nodes[assistant]?.content === "first" &&
-            d?.nodes[tool]?.content === "tool-first"
-          );
-        },
-        ids,
-        { timeout: 1300 }
-      );
-      const deltaMs = performance.now() - start;
-      await main.evaluate(() => (window as any).__SYNC_PROBE__.more());
-      await Bun.sleep(2400);
-      const sample = await child.evaluate(({ id, assistant, tool }) => {
-        const d = (window as any).__SYNC_STORE__.sessionDetailMap.get(id);
-        return {
-          body: d.nodes[assistant].content,
-          reasoning: d.nodes[assistant].metadata.reasoningContent,
-          tool: d.nodes[tool].content,
-          toolSummary: document
-            .querySelector(".tool-preview-line .preview-text")
-            ?.textContent?.trim(),
-        };
-      }, ids);
-      await main.evaluate(() => (window as any).__SYNC_PROBE__.finish());
-      await child.waitForFunction(
-        ({ id, assistant, tool }) => {
-          const d = (window as any).__SYNC_STORE__.sessionDetailMap.get(id);
-          return (
-            d?.nodes[assistant]?.status === "complete" &&
-            d?.nodes[tool]?.status === "complete"
-          );
-        },
-        ids,
-        { timeout: 5000 }
-      );
-      rows.push({
-        id: `detached-sync-${cycle}`,
-        deltaMs,
-        sample,
-        passed:
-          sample.body === "first second" &&
-          sample.reasoning === "thinking" &&
-          sample.tool === "tool-first tool-second" &&
-          sample.toolSummary?.includes("tool-first tool-second"),
-      });
-      await main.evaluate(async () => {
-        const { useDetachedManager } = await import(
-          "/src/" + "composables/useDetachedManager.ts"
-        );
-        await useDetachedManager().closeWindow("llm-chat:chat-area");
-      });
-      child = undefined;
-      await Bun.sleep(700);
-    }
-  } finally {
-    if (main) {
-      await main
-        .evaluate(async () => {
-          const { useDetachedManager } = await import(
-            "/src/" + "composables/useDetachedManager.ts"
-          );
-          if (useDetachedManager().isDetached("llm-chat:chat-area"))
-            await useDetachedManager().closeWindow("llm-chat:chat-area");
-          await (window as any).__SYNC_PROBE__?.cleanup();
-        })
-        .catch(() => {});
-    }
-    await main.evaluate(
-      (route) => window.__AIO_DEV_CONTROL__!.navigate(route, 20000),
-      originalRoute
-    );
-    child = undefined;
-  }
+    await main.evaluate((id) => window.__CHAT_PREVIEW__!.send(id), key);
+    const sessionId = (await samplePage(main))?.sessionId;
+    assert(sessionId, "Fixture session did not become current");
 
+    next("detached-first-paragraph");
+    const { id } = await waitForAnswer(main, { sessionId }, 1, false, false);
+    assert.equal(model.request.opened, 1);
+    const target = { sessionId, id };
+    let detached = await open(sessionId);
+    record(await waitForAnswer(detached, target, 1));
+
+    next("detached-second-paragraph-while-generating");
+    model.push();
+    record(await waitForAnswer(detached, target, 2));
+
+    next("detached-reopen-while-generating");
+    await close();
+    detached = await open(sessionId);
+    record(await waitForAnswer(detached, target, 2));
+
+    next("detached-continues-after-reopen");
+    model.push();
+    record(await waitForAnswer(detached, target, 3));
+
+    next("detached-matches-saved-answer");
+    model.finish();
+    const final = await waitForAnswer(detached, target, 3, true);
+    const saved = await main.evaluate(
+      ({ sessionId, id }) => window.__NATIVE_CHAT_SYNC__!.saved(sessionId, id),
+      target
+    );
+    assert.deepEqual(saved, {
+      text: final.text,
+      parts: final.parts,
+      status: final.status,
+    });
+    assert.equal(model.request.opened, 1);
+    record({ ...final, saved, request: { ...model.request } });
+  } catch (error) {
+    const [mainSample, detachedSample] = await Promise.all([
+      samplePage(main),
+      samplePage(child),
+    ]);
+    record(
+      {
+        error: String(error),
+        request: { ...model.request },
+        main: mainSample,
+        detached: detachedSample,
+        rendered: await child
+          ?.getByTestId("chat-message")
+          .allInnerTexts()
+          .catch(() => undefined),
+      },
+      false
+    );
+  } finally {
+    model.close();
+    next("detached-cleanup");
+    if (ownsWindow)
+      await close().catch((error) => record({ error: String(error) }, false));
+    await main
+      .evaluate(() => window.__NATIVE_CHAT_SYNC__?.cleanup())
+      .catch((error) => record({ error: String(error) }, false));
+    await main
+      .evaluate(
+        (path) => window.__AIO_DEV_CONTROL__!.navigate(path, 20000),
+        route
+      )
+      .catch((error) => record({ error: String(error) }, false));
+  }
   return rows;
 }

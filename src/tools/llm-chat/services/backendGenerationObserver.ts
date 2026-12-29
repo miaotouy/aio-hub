@@ -38,7 +38,7 @@ interface Client {
   read(id: string, cursor?: ChatGenerationCursor): Promise<ChatGenerationRead>;
   cancel(id: string): Promise<ChatGenerationSnapshot>;
 }
-interface Ports {
+export interface GenerationObserverPorts {
   subscribeChanges?(wake: (ids: string[]) => void): Promise<() => void>;
   projectionCurrent?(run: ChatGenerationSnapshot): boolean;
   activeScan?(runs: ChatGenerationSnapshot[]): void;
@@ -77,7 +77,7 @@ export class BackendGenerationObserver {
   private scanPending?: Promise<void>;
   constructor(
     private client: Client,
-    private ports: Ports,
+    private ports: GenerationObserverPorts,
     private interval = 160
   ) {}
   ownsNode(id: string) {
@@ -132,8 +132,21 @@ export class BackendGenerationObserver {
         .flatMap((run) => run.nodeIds)
     );
   }
-  start() {
-    if (this.timer || this.scanPending || this.lifetime.signal.aborted) return;
+  /** This observer is scoped to one mounted session. A short run may have
+   * finished before its first active scan. Recover its ownership for tool groups. */
+  async discoverSessionRuns(
+    sessionId: string,
+    count: number,
+    activeIds: string[]
+  ) {
+    const unseen = activeIds.filter((id) => !this.runs.has(id));
+    if (this.runs.size + unseen.length < count) {
+      await this.attach(sessionId);
+      return;
+    }
+    for (const id of activeIds) this.watch(id);
+  }
+  listenForChanges() {
     void this.ports
       .subscribeChanges?.((ids) => {
         for (const id of ids) {
@@ -147,6 +160,10 @@ export class BackendGenerationObserver {
         else this.unsubscribe = stop;
       })
       .catch((e) => this.ports.error(e));
+  }
+  start() {
+    if (this.timer || this.scanPending || this.lifetime.signal.aborted) return;
+    this.listenForChanges();
     const scan = async () => {
       try {
         await this.scan();

@@ -58,7 +58,7 @@ export const detachableComponents: Record<
     component: () => import("./components/ChatWorkspace.vue"),
     logicHook: () => useDetachedChatAreaAdapter(),
     initializeEnvironment: () =>
-      useLlmChatStateConsumer({ syncAllSessions: true }),
+      useLlmChatStateConsumer(),
     disableNativeResize: true, // 禁用原生窗口边缘缩放，使用组件自带的缩放逻辑
   },
   // LLM Chat: 消息输入框
@@ -66,7 +66,7 @@ export const detachableComponents: Record<
     component: () => import("./components/message-input/MessageInput.vue"),
     logicHook: useDetachedChatInput,
     initializeEnvironment: () =>
-      useLlmChatStateConsumer({ syncAllSessions: true }),
+      useLlmChatStateConsumer(),
     disableNativeResize: true, // 禁用原生窗口边缘缩放，使用组件自带的缩放逻辑
   },
 };

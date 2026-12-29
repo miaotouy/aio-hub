@@ -4,7 +4,9 @@ import { createApp, defineComponent, h, reactive, ref, nextTick } from "vue";
 const mock = vi.hoisted(() => ({
   store: null as any,
   downstream: null as any,
-  engines: [] as any[],
+  send: vi.fn(),
+  initial: vi.fn(),
+  batch: vi.fn(),
 }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({
@@ -19,9 +21,6 @@ vi.mock("@/tools/llm-chat/stores/llmChatStore", () => ({
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
   useAgentStore: () => ({ agents: [] }),
 }));
-vi.mock("@/tools/llm-chat/stores/userProfileStore", () => ({
-  useUserProfileStore: () => ({ profiles: [], globalProfileId: null }),
-}));
 vi.mock("@/tools/st-worldbook-manager/stores/worldbookStore", () => ({
   useWorldbookStore: () => ({ initializeSync: () => {} }),
 }));
@@ -34,11 +33,6 @@ vi.mock("@/composables/useDetachedManager", () => ({
 vi.mock("@/tools/llm-chat/composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: ref(null) }),
 }));
-vi.mock("@/tools/llm-chat/composables/settings/useChatSettings", () => ({
-  useChatSettings: () => ({
-    settings: ref({ uiPreferences: { isStreaming: true } }),
-  }),
-}));
 vi.mock("@/tools/llm-chat/stores/toolCallingStore", () => ({
   useToolCallingStore: () => ({ pendingRequests: [] }),
 }));
@@ -47,41 +41,34 @@ vi.mock("@/composables/useWindowSyncBus", () => ({
     windowType: "main",
     hasDownstreamWindows: mock.downstream,
     onActionRequest: () => {},
+    onInitialStateRequest: mock.initial,
+    onReconnect: vi.fn(),
+    syncState: mock.send,
+    syncStateBatch: mock.batch,
   }),
 }));
-vi.mock("@/composables/useStateSyncEngine", () => ({
-  useStateSyncEngine: (_s: any, c: any) => {
-    const e = {
-      key: c.stateKey,
-      cleanup: vi.fn(),
-      setDebounce: vi.fn(),
-      manualPush: vi.fn(),
-    };
-    mock.engines.push(e);
-    return e;
-  },
-}));
 import { useLlmChatSync } from "../useLlmChatSync";
-// Reopening downstream windows must preserve one completion broadcast per send.
-// Store and transport are boundaries; the real composable owns watcher lifetimes.
-let app: ReturnType<typeof createApp> | undefined;
+
 afterEach(() => {
-  app?.unmount();
-  app = undefined;
-  mock.engines.length = 0;
+  vi.useRealTimers();
 });
-function host(sending = false) {
+
+it("sends the draft then the saved selection, keeping history out of reconnects and live updates", async () => {
+  vi.useFakeTimers();
+  const detail = {
+    id: "A",
+    activeLeafId: "root",
+    repositoryRevision: 0,
+    nodes: { root: { text: "" } },
+  };
   mock.store = reactive({
-    isSending: sending,
     sessions: [],
-    generatingNodes: new Set(),
     favoriteFolders: [],
-    currentSessionId: null,
-    currentSessionDetail: null,
-    newSessionDraft: null,
+    currentSessionDetail: detail,
+    newSessionDraft: { index: { id: "A" }, detail },
   });
-  mock.downstream = ref(false);
-  app = createApp(
+  mock.downstream = ref(true);
+  const app = createApp(
     defineComponent({
       setup() {
         useLlmChatSync();
@@ -90,51 +77,55 @@ function host(sending = false) {
     })
   );
   app.mount(document.createElement("div"));
-}
-it("keeps one completion broadcast across reopen and cancels watchers after close/unmount", async () => {
-  host();
-  for (let cycle = 0; cycle < 3; cycle++) {
-    mock.downstream.value = true;
+  try {
+    const initial = mock.initial.mock.calls[0][0];
+    await initial("chat-area");
+    expect(mock.batch.mock.calls[0][0]).toContainEqual(
+      expect.objectContaining({
+        stateType: "chat-selection",
+        data: { kind: "draft", draft: mock.store.newSessionDraft },
+      })
+    );
+    const saved = mock.store.currentSessionDetail;
+    mock.store.newSessionDraft = null;
+    saved.repositoryRevision = 1;
     await nextTick();
-    const engine = mock.engines
-      .filter((e) => e.key === "chat-current-session-data")
-      .slice(-1)[0];
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mock.send.mock.calls[0].slice(0, 2)).toEqual([
+      "chat-selection",
+      {
+        kind: "saved",
+        sessionId: "A",
+        activeLeafId: "root",
+        repositoryRevision: 1,
+      },
+    ]);
+    mock.send.mockClear();
     mock.store.isSending = true;
+    saved.nodes.root.text = "history-marker";
     await nextTick();
-    engine.manualPush.mockClear();
-    mock.store.isSending = false;
-    await nextTick();
-    expect(engine.manualPush).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(mock.send).not.toHaveBeenCalled();
     mock.downstream.value = false;
     await nextTick();
-    expect(engine.cleanup).toHaveBeenCalledTimes(1);
-    mock.store.isSending = true;
+    mock.downstream.value = true;
     await nextTick();
-    mock.store.isSending = false;
+    saved.activeLeafId = "sibling";
     await nextTick();
-    expect(engine.manualPush).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(
+      mock.send.mock.calls.map(([key, value]) => [key, value.activeLeafId])
+    ).toEqual([["chat-selection", "sibling"]]);
+    await initial("chat-input");
+    const batch = mock.batch.mock.calls.at(-1)![0];
+    expect(batch).toContainEqual(
+      expect.objectContaining({
+        stateType: "chat-selection",
+        data: expect.objectContaining({ activeLeafId: "sibling" }),
+      })
+    );
+    expect(JSON.stringify(batch)).not.toContain("history-marker");
+  } finally {
+    app.unmount();
   }
-  mock.downstream.value = true;
-  await nextTick();
-  const engine = mock.engines
-    .filter((e) => e.key === "chat-current-session-data")
-    .slice(-1)[0];
-  app!.unmount();
-  app = undefined;
-  mock.store.isSending = true;
-  await nextTick();
-  mock.store.isSending = false;
-  await nextTick();
-  expect(engine.manualPush).not.toHaveBeenCalled();
-  expect(engine.cleanup).toHaveBeenCalledTimes(1);
-});
-it("opens during generation with the streaming sync interval immediately", async () => {
-  host(true);
-  mock.downstream.value = true;
-  await nextTick();
-  const engine = mock.engines
-    .filter((e) => e.key === "chat-current-session-data")
-    .slice(-1)[0];
-  expect(engine.setDebounce).toHaveBeenCalledWith(2000);
-  expect(engine.manualPush).not.toHaveBeenCalled();
 });

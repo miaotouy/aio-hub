@@ -21,7 +21,8 @@ import { sessionViews } from "../storage/sessionViews";
 export function useGraphActions(
   currentSession: Ref<ChatSessionDetail | null>,
   sessionIndexMap?: Ref<Map<string, ChatSessionIndex>>,
-  sessionDetailMap?: Ref<Map<string, ChatSessionDetail>>
+  sessionDetailMap?: Ref<Map<string, ChatSessionDetail>>,
+  submit = executeSessionTreeCommand
 ) {
   const { currentAgentId } = useLlmChatUiState();
   const branchManager = useBranchManager();
@@ -46,7 +47,7 @@ export function useGraphActions(
     const detail = resolveSession(nodeId, sessionId);
     const index = detail && sessionIndexMap?.value.get(detail.id);
     if (!detail || !index) throw new Error("会话已被删除，请重新打开会话");
-    await executeSessionTreeCommand(index, detail, mutation, operation);
+    await submit(index, detail, mutation, operation);
   }
   async function editMessage(
     nodeId: string,

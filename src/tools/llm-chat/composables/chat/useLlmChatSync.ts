@@ -25,8 +25,8 @@ import {
   onUnmounted,
   effectScope,
   type EffectScope,
-  onScopeDispose,
 } from "vue";
+import { executeSessionTreeCommand } from "../session/sessionTreeCommands";
 import { reportSendFailure } from "../../services/composerFeedback";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -37,11 +37,10 @@ import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useStateSyncEngine } from "@/composables/useStateSyncEngine";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
 import { createModuleLogger } from "@/utils/logger";
-import type { LlmChatStateKey } from "../../types/sync";
+import type { ChatSelection, LlmChatStateKey } from "../../types/sync";
 import { CHAT_STATE_KEYS, createChatSyncConfig } from "../../types/sync";
 import { useChatWorkspace } from "../ui/useChatWorkspace";
 import { executeChatParameterAction } from "../ui/useChatParameterActions";
-import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 const logger = createModuleLogger("LlmChatSync");
 
@@ -61,8 +60,7 @@ export function useLlmChatSync() {
   const stateEngines: ReturnType<typeof useStateSyncEngine>[] = [];
 
   // 核心引擎引用，用于在 Action 处理中手动触发同步
-  let sessionDataEngine: ReturnType<typeof useStateSyncEngine> | null = null;
-  let sessionIdEngine: ReturnType<typeof useStateSyncEngine> | null = null;
+  let selectionEngine: ReturnType<typeof useStateSyncEngine> | null = null;
   let workspaceEngine: ReturnType<typeof useStateSyncEngine> | null = null;
   let agentsEngine: ReturnType<typeof useStateSyncEngine> | null = null;
 
@@ -81,8 +79,7 @@ export function useLlmChatSync() {
       stateEngines.forEach((engine) => engine.cleanup());
       stateEngines.length = 0;
     }
-    sessionDataEngine = null;
-    sessionIdEngine = null;
+    selectionEngine = null;
     workspaceEngine = null;
     agentsEngine = null;
     isInitialized = false;
@@ -106,56 +103,19 @@ export function useLlmChatSync() {
   }
 
   function initializeEngines() {
-    // 1. 状态定义 - 同步完整的 Store 状态，而不是衍生状态
     const allAgents = toRef(agentStore, "agents");
-
-    // 性能优化：同步会话列表时只同步索引信息
-    // 由于 store.sessions 已经是 computed 的索引数组，直接使用即可
-    const allSessionsIndex = computed({
-      get: () => store.sessions,
-      set: (val) => {
-        if (Array.isArray(val) && bus.windowType === "detached-component") {
-          logger.debug("同步引擎尝试写入会话列表", { count: val.length });
-          store.setSessions(val);
-        }
-      },
+    const selection = computed<ChatSelection>(() => {
+      const detail = store.currentSessionDetail;
+      if (!detail) return { kind: "empty" };
+      const draft = store.newSessionDraft;
+      if (draft?.index.id === detail.id) return { kind: "draft", draft };
+      return {
+        kind: "saved",
+        sessionId: detail.id,
+        activeLeafId: detail.activeLeafId,
+        repositoryRevision: detail.repositoryRevision ?? 0,
+      };
     });
-
-    // 使用 computed 获取当前会话对象，用于单独同步
-    // 注意：这里发送的是 Detail，消费端需要对应处理
-    const currentSessionData = computed({
-      get: () => store.currentSessionDetail,
-      set: (val) => {
-        // 仅在非 Data Owner 窗口（如 detached-component）中应用同步过来的数据
-        if (val && val.id && bus.windowType === "detached-component") {
-          // 增加更详细的日志，方便排查加载问题
-          const nodeCount = Object.keys(val.nodes || {}).length;
-          logger.info("同步引擎应用会话详情", {
-            sessionId: val.id,
-            nodeCount,
-            activeLeafId: val.activeLeafId,
-          });
-
-          store.sessionDetailMap.set(val.id, val);
-
-          // 如果当前 ID 不匹配，也同步更新 ID，确保 UI 能够响应
-          if (store.currentSessionId !== val.id) {
-            logger.info("同步引擎顺便更新了 currentSessionId", {
-              old: store.currentSessionId,
-              new: val.id,
-            });
-            store.currentSessionId = val.id;
-          }
-        }
-      },
-    });
-
-    const currentSessionId = toRef(store, "currentSessionId");
-    const isSending = toRef(store, "isSending");
-    // 将 generatingNodes Set 转换为数组进行同步
-    const generatingNodesArray = computed(() =>
-      Array.from(store.generatingNodes)
-    );
     // 同步工具调用请求（排除不可序列化的 resolve 函数）
     const toolPendingRequests = computed(() =>
       toolCallingStore.pendingRequests.map((r) => {
@@ -171,12 +131,7 @@ export function useLlmChatSync() {
       // 创建引擎并收集到数组中
       const engine = useStateSyncEngine(stateSource, {
         ...createChatSyncConfig(stateKey),
-        ...(stateKey === CHAT_STATE_KEYS.WORKSPACE_UI
-          ? { autoReceive: false }
-          : {}),
-        ...(stateKey === CHAT_STATE_KEYS.CURRENT_SESSION_DATA
-          ? { autoPushEnabled: () => !store.isSending }
-          : {}),
+        autoReceive: false,
       });
       stateEngines.push(engine);
       return engine;
@@ -190,67 +145,12 @@ export function useLlmChatSync() {
     );
     // 同步当前选中的智能体ID（全局）
     createStateEngine(currentAgentId, CHAT_STATE_KEYS.CURRENT_AGENT_ID);
-    // 同步会话列表索引（不包含消息树）
-    createStateEngine(
-      allSessionsIndex as Ref<ChatSessionIndex[]>,
-      CHAT_STATE_KEYS.SESSIONS
-    );
-    createStateEngine(
-      toRef(store, "newSessionDraft"),
-      CHAT_STATE_KEYS.NEW_SESSION_DRAFT
-    );
+    createStateEngine(toRef(store, "sessions"), CHAT_STATE_KEYS.SESSIONS);
     createStateEngine(
       toRef(store, "favoriteFolders"),
       CHAT_STATE_KEYS.FAVORITE_FOLDERS
     );
-
-    // 同步当前会话的完整数据
-    sessionDataEngine = createStateEngine(
-      currentSessionData as Ref<any>,
-      CHAT_STATE_KEYS.CURRENT_SESSION_DATA
-    );
-
-    // Streaming owns the hot fields; checkpoints bound recovery latency without deep traversal.
-    let checkpoint: ReturnType<typeof setInterval> | undefined;
-    const stopCheckpoint = () => {
-      clearInterval(checkpoint);
-      checkpoint = undefined;
-    };
-    onScopeDispose(stopCheckpoint);
-    watch(
-      isSending,
-      (sending, wasSending) => {
-        stopCheckpoint();
-        if (sending) {
-          checkpoint = setInterval(
-            () => sessionDataEngine?.manualPush(true),
-            2000
-          );
-        }
-        sessionDataEngine?.setDebounce(sending ? 2000 : 100);
-        if (wasSending !== undefined) sessionDataEngine?.manualPush(true);
-      },
-      { immediate: true }
-    );
-    watch(
-      () => [store.currentSessionId, store.currentSessionDetail?.activeLeafId],
-      () => {
-        if (store.isSending) sessionDataEngine?.manualPush(true);
-      }
-    );
-
-    // 同步当前激活的会话ID
-    sessionIdEngine = createStateEngine(
-      currentSessionId,
-      CHAT_STATE_KEYS.CURRENT_SESSION_ID
-    );
-    // 同步发送状态
-    createStateEngine(isSending, CHAT_STATE_KEYS.IS_SENDING);
-    // 同步正在生成的节点列表
-    createStateEngine(
-      generatingNodesArray as Ref<string[]>,
-      CHAT_STATE_KEYS.GENERATING_NODES
-    );
+    selectionEngine = createStateEngine(selection, CHAT_STATE_KEYS.SELECTION);
     // 同步工具调用请求
     createStateEngine(
       toolPendingRequests as Ref<any[]>,
@@ -326,7 +226,9 @@ export function useLlmChatSync() {
           agentId: params.agentId,
           sessionId: params.sessionId,
         };
-        return store.sendMessage(params.content, options).catch(reportSendFailure);
+        return store
+          .sendMessage(params.content, options)
+          .catch(reportSendFailure);
       }
       case "regenerate-from-node":
         return store.regenerateFromNode(params.nodeId || params.messageId, {
@@ -351,12 +253,29 @@ export function useLlmChatSync() {
         );
       case "delete-message":
         return (store as any).deleteMessage(params.messageId, params.sessionId);
-      case "switch-sibling":
-        return (store as any).switchToSiblingBranch(
-          params.nodeId,
-          params.direction,
-          params.sessionId
+      case "mutate-tree": {
+        const index = store.getSessionIndexById(params.sessionId);
+        const detail = store.getSessionDetailById(params.sessionId);
+        if (!index || !detail || detail.repositoryRevision !== params.revision)
+          return Promise.reject(new Error("会话已更新，请确认消息后重试"));
+        return executeSessionTreeCommand(index, detail, params.mutation).then(
+          async () => {
+            await selectionEngine?.manualPush(true);
+            return detail.repositoryRevision ?? 0;
+          }
         );
+      }
+      case "switch-branch":
+      case "switch-sibling":
+        if (action === "switch-branch")
+          store.switchBranch(params.nodeId, params.sessionId);
+        else
+          store.switchToSiblingBranch(
+            params.nodeId,
+            params.direction,
+            params.sessionId
+          );
+        return selectionEngine?.manualPush(true) ?? Promise.resolve();
       case "toggle-enabled":
         return (store as any).toggleNodeEnabled(
           params.nodeId,
@@ -386,13 +305,6 @@ export function useLlmChatSync() {
             useMessageInputStore().toolbarCustomizeVisible = true;
           }
         );
-      case "get-session-detail":
-        return store
-          .ensureSessionDetailLoaded(params.sessionId)
-          .then((detail) => ({
-            index: store.getSessionIndexById(params.sessionId),
-            detail,
-          }));
       case "switch-session":
         logger.info("主窗口处理 switch-session 请求", {
           sessionId: params.sessionId,
@@ -437,18 +349,7 @@ export function useLlmChatSync() {
       case "update-new-session-agent":
         return store.updateNewSessionAgent(params.agentId ?? null);
       case "create-session":
-        return store
-          .createSession(params.agentId, params.name)
-          .then((sessionId: string) => {
-            // 性能优化：创建会话后立即强制推送关键状态，不等待 debounce 延迟
-            // 这能显著提升悬浮窗创建会话后的响应速度
-            logger.info("主窗口 createSession 完成，强制推送状态", {
-              sessionId,
-            });
-            if (sessionIdEngine) sessionIdEngine.manualPush(true);
-            if (sessionDataEngine) sessionDataEngine.manualPush(true);
-            return sessionId;
-          });
+        return store.createSession(params.agentId, params.name);
       case "select-agent":
         return useLlmChatUiState().selectAgent(params.agentId, params.options);
       case "complete-input":

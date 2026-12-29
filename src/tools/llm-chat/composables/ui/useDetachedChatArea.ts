@@ -43,6 +43,8 @@ export function useDetachedChatArea() {
 
   // 1. 操作代理
   const sendMessage = (payload: {
+    sessionId?: string;
+    parentId?: string;
     content: string;
     attachments?: import("@/types/asset-management").Asset[];
     virtualAttachments?: import("@/shared/chat/types/virtual-attachment").VirtualTextAttachment[];
@@ -52,17 +54,13 @@ export function useDetachedChatArea() {
     disableMacroParsing?: boolean;
   }) => {
     const { content, attachments, ...options } = payload;
-    logger.info("代理发送消息操作", {
-      content,
-      attachmentCount: attachments?.length,
-      sessionId: store.currentSessionId,
-    });
     return bus.requestAction("llm-chat:send-message", {
       content,
       options: {
         ...options,
         attachments,
-        sessionId: store.currentSessionId,
+        sessionId: payload.sessionId ?? store.currentSessionId,
+        parentId: payload.parentId ?? store.currentSessionDetail?.activeLeafId,
       },
     });
   };

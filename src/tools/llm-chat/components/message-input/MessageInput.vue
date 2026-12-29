@@ -723,18 +723,6 @@ provideChatContext({
   },
 });
 
-// A detached input owns its own window view; discover already accepted queue items on mount/switch.
-watch(
-  () => props.isDetached && chatStore.currentSessionId,
-  (id) => {
-    if (id)
-      void chatStore
-        .observeInputQueue(id)
-        .catch((error) => logger.warn("待发送消息暂未同步", error));
-  },
-  { immediate: true }
-);
-
 // 运行中切换编辑器后，附件占位符替换也要使用当前实例。
 watch(textareaRef, (editor) => inputManager.registerEditor(editor), {
   flush: "post",

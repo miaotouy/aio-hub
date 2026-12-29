@@ -34,6 +34,10 @@ interface Ports {
   getAgentId?: () => string | null;
   isVolatile?: (id: string) => boolean;
   refreshStats?: () => void;
+  refreshDetached?: (
+    id: string,
+    minimum: number
+  ) => Promise<ChatSessionDetail | null> | undefined;
   conflict?: (error: Error) => void;
 }
 /** Window observations never own compression execution, cancellation or persistence. */
@@ -90,6 +94,14 @@ export function createBackendCompressionManager(
       projections.set(detail, applied);
     }
     const pending = (async () => {
+      const detached = ports.refreshDetached?.(
+        task.sessionId,
+        task.sessionRevision ?? 0
+      );
+      if (detached) {
+        if (await detached) ports.refreshStats?.();
+        return true;
+      }
       const snapshot = await sessions.get(task.sessionId);
       lifetime.signal.throwIfAborted();
       if (

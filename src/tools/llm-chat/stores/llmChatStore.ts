@@ -25,6 +25,7 @@ import { DEFAULT_MAX_OUTPUT_TOKENS } from "@aiohub/llm-core";
 import { defineStore } from "pinia";
 import { computed, ref, watch, onScopeDispose } from "vue";
 import { createBackendGenerationManager } from "./session/backendGenerationManager";
+import { createDetachedSessionReader } from "./session/detachedSessionReader";
 import { createObservedSessionReader } from "./session/observedSessionReader";
 import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
@@ -37,6 +38,7 @@ import {
 import { BranchNavigator } from "../utils/BranchNavigator";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
+import { executeSessionTreeCommand } from "../composables/session/sessionTreeCommands";
 import { useGraphActions } from "../composables/visualization/useGraphActions";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatContextStats } from "../composables/features/useChatContextStats";
@@ -116,6 +118,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     currentSessionId,
   });
   const bus = useWindowSyncBus();
+  const isDetachedComponent = bus.windowType === "detached-component";
   const waitingGenerationSessions = ref(new Map<string, string>());
   const currentSessionWaitingApproval = computed(() =>
     [...waitingGenerationSessions.value.values()].some(
@@ -128,15 +131,26 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     sessionDetailMap,
     generatingNodes,
   });
+  const detached = isDetachedComponent
+    ? createDetachedSessionReader(
+        { sessionIndexMap, sessionDetailMap, currentSessionId, newSessionDraft },
+        backendSessionsClient,
+        backendGenerations.openDetachedView,
+        () => void bus.requestInitialState(),
+        (error) => logger.warn("分离窗口会话同步失败，将自动重试", error)
+      )
+    : undefined;
   const backendCompressions = createBackendCompressionManager(
     { sessionIndexMap, sessionDetailMap },
     {
+      refreshDetached: detached?.refresh,
       refreshStats: () => {
         void refreshContextStats();
       },
     }
   );
   onScopeDispose(() => {
+    detached?.clear();
     backendGenerations.stop();
     backendCompressions.stop();
   });
@@ -169,7 +183,8 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     { sessionIndexMap, sessionDetailMap },
     {
       list: () => backendSessionsClient.list(),
-      refresh: refreshObservedSession,
+      refresh: (id, revision) => detached?.refresh(id, revision)
+        ?? refreshObservedSession(id),
     }
   );
   const stopCatalogEvents: (() => void)[] = [];
@@ -206,11 +221,20 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     queuedSessionAgentIds,
     findSessionIdByNodeId: sessionAccess.findSessionIdByNodeId,
   });
-  const sessionHistory = createSessionHistoryManager({
-    sessionIndexMap,
-    sessionDetailMap,
-    currentSessionId,
-  });
+  // MessageList and history controls call the store directly, bypassing component emits.
+  const submitTree: typeof executeSessionTreeCommand = detached
+    ? async (index, detail, mutation) => {
+        const revision = await bus.requestAction<unknown, number>(
+          "llm-chat:mutate-tree",
+          { sessionId: index.id, revision: detail.repositoryRevision, mutation }
+        );
+        await detached.refresh(index.id, revision);
+      }
+    : executeSessionTreeCommand;
+  const sessionHistory = createSessionHistoryManager(
+    { sessionIndexMap, sessionDetailMap, currentSessionId },
+    submitTree
+  );
   const inputManager = useChatInputManager();
   const toolCallingStore = useToolCallingStore();
   // 装配 JEV 审批仲裁器（幂等；渠道设置异步加载）
@@ -537,7 +561,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     params: any,
     localFn: () => T | Promise<T>
   ): Promise<T> {
-    if (bus.windowType === "detached-component") {
+    if (isDetachedComponent) {
       logger.info(`代理操作到主窗口: ${action}`, { params });
       return bus.requestAction<any, T>(`llm-chat:${action}`, params);
     }
@@ -600,7 +624,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   } = sessionLifecycle;
 
   // Detached components attach their explicitly observed sessions on demand.
-  if (bus.windowType !== "detached-component") {
+  if (!isDetachedComponent) {
     backendGenerations.start();
     void sessionGeneration
       .recoverSubmissions()
@@ -613,7 +637,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   watch(
     () => {
       const draft = newSessionDraft.value;
-      if (!draft) return null;
+      if (isDetachedComponent || !draft) return null;
 
       return {
         id: draft.index.id,
@@ -667,14 +691,11 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   async function ensureSessionDetailLoaded(
     sessionId: string
   ): Promise<ChatSessionDetail | null> {
-    if (bus.windowType === "detached-component") {
-      const payload = await bus.requestAction<
-        { sessionId: string },
-        { index: ChatSessionIndex | null; detail: ChatSessionDetail | null }
-      >("llm-chat:get-session-detail", { sessionId });
-      if (payload.index) sessionIndexMap.value.set(sessionId, payload.index);
-      if (payload.detail) sessionDetailMap.value.set(sessionId, payload.detail);
-      return payload.detail;
+    if (detached) {
+      return detached.refresh(sessionId, sessionIndexMap.value.get(sessionId)?.repositoryRevision ?? 0)
+        ?? sessionAccess.getSessionDetail(sessionId)
+        ?? (await backendSessionsClient.get(sessionId))?.detail
+        ?? null;
     }
     const existing = sessionAccess.getSessionDetail(sessionId);
     if (existing) return existing;
@@ -713,8 +734,15 @@ export const useLlmChatStore = defineStore("llmChat", () => {
   const graphActions = useGraphActions(
     currentSessionDetail,
     sessionIndexMap,
-    sessionDetailMap
+    sessionDetailMap,
+    submitTree
   );
+  function requestBranch(nodeId: string, sessionId?: string | null, direction?: "prev" | "next") {
+    return bus.requestAction<unknown, void>(
+      direction ? "llm-chat:switch-sibling" : "llm-chat:switch-branch",
+      { nodeId, direction, sessionId: sessionId ?? currentSessionId.value }
+    );
+  }
 
   // ==================== Token 操作 (委托给 Service) ====================
 
@@ -1011,14 +1039,13 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     currentSessionId,
     sessionRecovery,
     parameters,
+    selectDetachedSession: detached?.select,
+    checkDetachedSession: detached?.check,
+    releaseDetachedSession: detached?.clear,
     isSending,
     abortControllers,
     generatingNodes,
 
-    observeInputQueue: async (sessionId: string) => {
-      backendGenerations.start();
-      await backendGenerations.attach(sessionId);
-    },
     branchQueue: backendGenerations.queued,
     generationSnapshots: backendGenerations.snapshots,
     nativeToolPreviews: backendGenerations.nativeToolPreviews,
@@ -1033,7 +1060,17 @@ export const useLlmChatStore = defineStore("llmChat", () => {
     setSessions: (sessions: ChatSessionIndex[]) => {
       // 性能优化：创建一个新的 Map 并一次性替换，避免逐个 set 触发响应式风暴
       const newMap = new Map<string, ChatSessionIndex>();
-      sessions.forEach((s) => newMap.set(s.id, s));
+      for (const incoming of sessions) {
+        const current = sessionIndexMap.value.get(incoming.id);
+        if (current && sessionDetailMap.value.has(incoming.id)) {
+          if ((incoming.repositoryRevision ?? 0) >= (current.repositoryRevision ?? 0))
+            Object.assign(current, incoming);
+          newMap.set(incoming.id, current);
+        } else newMap.set(incoming.id, incoming);
+      }
+      // Selection and catalog travel independently during creation and deletion.
+      const selected = currentSession.value;
+      if (selected && !newMap.has(selected.id)) newMap.set(selected.id, selected);
       if (newSessionDraft.value) {
         newMap.set(newSessionDraft.value.index.id, newSessionDraft.value.index);
       }
@@ -1135,6 +1172,11 @@ export const useLlmChatStore = defineStore("llmChat", () => {
 
     // 图操作 (从 useGraphActions 展开)
     ...graphActions,
+    switchBranch: detached ? requestBranch : graphActions.switchBranch,
+    switchToSiblingBranch: detached
+      ? (nodeId: string, direction: "prev" | "next", sessionId?: string | null) =>
+          requestBranch(nodeId, sessionId, direction)
+      : graphActions.switchToSiblingBranch,
 
     currentFullSession,
 

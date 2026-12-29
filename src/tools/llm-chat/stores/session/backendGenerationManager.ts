@@ -10,6 +10,8 @@ import { backendChatGenerationClient } from "@/services/backend-chat-generation-
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import {
   BackendGenerationObserver,
+  type GenerationObserverPorts,
+  type GenerationOutput,
   generationControlNode,
   generationIsActive,
 } from "../../services/backendGenerationObserver";
@@ -22,6 +24,7 @@ import {
 } from "../../composables/storage/runtimeSessionView";
 import {
   completeAndDisposeStreamingMessageSource,
+  disposeStreamingMessageSource,
   setStreamingActiveParts,
   setStreamingArtifact,
   syncStreamingMessageContent,
@@ -147,7 +150,17 @@ export function createBackendGenerationManager(state: {
         session.updatedAt = timestamp;
     }
   };
-  const observer = new BackendGenerationObserver(backendChatGenerationClient, {
+  function showOutput(detail: ChatSessionDetail, output: GenerationOutput[]) {
+    for (const item of output) {
+      const node = detail.nodes[item.nodeId];
+      if (!node) continue;
+      setStreamingActiveParts(item.nodeId, item.activePartIds);
+      if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
+      if (node.role === "assistant")
+        syncStreamingMessageContent(item.nodeId, getMessageText(node));
+    }
+  }
+  const ports: GenerationObserverPorts = {
     subscribeChanges: (wake) =>
       listen<string[]>("chat-generation://changed", ({ payload }) => {
         if (Array.isArray(payload)) wake(payload);
@@ -304,8 +317,7 @@ export function createBackendGenerationManager(state: {
           if (!warned.has(run.sessionId)) {
             warned.add(run.sessionId);
             errors.handle(new Error("当前会话有尚未确认的编辑"), {
-              userMessage:
-                "后台回复已更新，当前窗口仍有待保存的修改",
+              userMessage: "后台回复已更新，当前窗口仍有待保存的修改",
               showToUser: true,
             });
           }
@@ -332,14 +344,7 @@ export function createBackendGenerationManager(state: {
       }
       updateSessionActivity(run, previousActivity);
       if (!generationIsActive(run)) return;
-      for (const item of output) {
-        const node = detail.nodes[item.nodeId];
-        if (!node) continue;
-        setStreamingActiveParts(item.nodeId, item.activePartIds);
-        if (!projectRuntimeStream(detail, item.nodeId, item.parts)) continue;
-        if (node.role === "assistant")
-          syncStreamingMessageContent(item.nodeId, getMessageText(node));
-      }
+      showOutput(detail, output);
     },
     settled: (run) => {
       if (
@@ -392,8 +397,70 @@ export function createBackendGenerationManager(state: {
         logger.warn("生成观察暂时中断，将继续连接", error);
       }
     },
-  });
+  };
+
+  // A detached view follows the upstream leaf and has no local editing baseline.
+  // Each mounting owns its readers, so closing A and reopening A cannot reuse a late read.
+  function openDetachedView(
+    id: string,
+    refresh: (minimum: number) => Promise<ChatSessionDetail | null>
+  ) {
+    const streams = new Map<string, GenerationOutput[]>();
+    const reader = new BackendGenerationObserver(backendChatGenerationClient, {
+      ...ports,
+      projectionCurrent: (run) =>
+        (state.sessionDetailMap.value.get(id)?.repositoryRevision ?? 0) >=
+        run.sessionRevision,
+      async project(run, output, signal) {
+        const detail = await refresh(run.sessionRevision);
+        signal.throwIfAborted();
+        if (!detail) return false;
+        if (generationIsActive(run)) {
+          streams.set(run.id, output);
+          showOutput(detail, output);
+        } else streams.delete(run.id);
+      },
+    });
+    reader.listenForChanges();
+    return {
+      attach: () => reader.attach(id),
+      discover: (count: number, activeIds: string[]) =>
+        reader.discoverSessionRuns(id, count, activeIds),
+      replay(detail: ChatSessionDetail) {
+        for (const output of streams.values()) showOutput(detail, output);
+      },
+      stop() {
+        reader.stop();
+        clearInterrupted(id);
+        for (const run of snapshots.values()) {
+          if (run.sessionId !== id) continue;
+          snapshots.delete(run.id);
+          activeRuns.delete(run.id);
+          queued.delete(run.id);
+          contextUsage.delete(run.id);
+          preparation.delete(run.id);
+          state.waitingGenerationSessions.value.delete(run.id);
+          const preview = previewOwners.get(run.id);
+          if (preview) nativeToolPreviews.delete(preview);
+          previewOwners.delete(run.id);
+          for (const nodeId of run.nodeIds) {
+            branchOf.delete(nodeId);
+            if (streams.has(run.id)) {
+              setStreamingActiveParts(nodeId, []);
+              disposeStreamingMessageSource(nodeId);
+            }
+          }
+        }
+        streams.clear();
+      },
+    };
+  }
+  const observer = new BackendGenerationObserver(
+    backendChatGenerationClient,
+    ports
+  );
   return Object.assign(observer, {
+    openDetachedView,
     syncSession,
     snapshots,
     nativeToolPreviews,

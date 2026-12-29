@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   appendStreamingMessageChunk,
   completeAndDisposeStreamingMessageSource,
@@ -55,17 +55,33 @@ describe("useStreamingMessageSources", () => {
     disposeStreamingMessageSource(id);
   });
 
-  it("notifies completion subscribers", async () => {
-    const nodeId = `node-${Date.now()}-${Math.random()}`;
-    const completed: boolean[] = [];
-
-    const source = getOrCreateStreamingMessageSource(nodeId, "done");
-    source.onComplete?.(() => completed.push(true));
-
-    completeAndDisposeStreamingMessageSource(nodeId, 0);
-    expect(completed).toEqual([true]);
-
-    await Promise.resolve();
+  it("releases completed history but keeps a replacement stream for the same node", async () => {
+    vi.useFakeTimers();
+    const id = "reused-node";
+    try {
+      const completed = vi.fn();
+      getOrCreateStreamingMessageSource(id, "old").onComplete?.(completed);
+      completeAndDisposeStreamingMessageSource(id, 100);
+      expect(completed).toHaveBeenCalledOnce();
+      syncStreamingMessageContent(id, "new");
+      await vi.advanceTimersByTimeAsync(100);
+      const received: string[] = [];
+      getOrCreateStreamingMessageSource(id).subscribe((text) =>
+        received.push(text)
+      );
+      await Promise.resolve();
+      expect(received).toEqual(["new"]);
+      completeAndDisposeStreamingMessageSource(id, 100);
+      await vi.advanceTimersByTimeAsync(100);
+      getOrCreateStreamingMessageSource(id, "fresh").subscribe((text) =>
+        received.push(text)
+      );
+      await Promise.resolve();
+      expect(received).toEqual(["new", "fresh"]);
+    } finally {
+      disposeStreamingMessageSource(id);
+      vi.useRealTimers();
+    }
   });
 });
 

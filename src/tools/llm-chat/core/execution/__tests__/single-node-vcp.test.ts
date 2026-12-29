@@ -1,6 +1,7 @@
 // Copyright 2025-2026 miaotouy(Github@miaotouy)
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { shallowRef } from "vue";
+import { getMessageText } from "@/shared/chat/content";
 import { executionNodes } from "@/backend/chat/execution-nodes";
 import { useNodeManager } from "../../../composables/session/useNodeManager";
 const nodes = () => executionNodes;
@@ -28,10 +29,6 @@ const mocks = vi.hoisted(() => ({
   sendRequest: vi.fn(),
   executePipeline: vi.fn(),
   checkAndCompress: vi.fn(),
-  handleStreamUpdate: vi.fn(),
-  handleMessagePart: vi.fn(),
-  finalizeNode: vi.fn(),
-  completeStreamSegment: vi.fn(),
 }));
 import { singleNodeFixture } from "./execution-fixture";
 import type { ChatSettings } from "../../../../../shared/chat/types/settings";
@@ -43,10 +40,6 @@ const single = () =>
     executePipeline: mocks.executePipeline,
     sendRequest: mocks.sendRequest,
     checkAndCompress: mocks.checkAndCompress,
-    handleStreamUpdate: mocks.handleStreamUpdate,
-    handleMessagePart: mocks.handleMessagePart,
-    finalizeNode: mocks.finalizeNode,
-    completeStreamSegment: mocks.completeStreamSegment,
     validateAndFixUsage: async () => {},
   });
 
@@ -113,7 +106,7 @@ describe("VCP message splitting preference", () => {
         options.onResponseChunk?.(chunk);
         if (chunk.content) options.onStream?.(chunk.content);
       }
-      return response;
+      return { ...response };
     });
   });
 
@@ -123,8 +116,8 @@ describe("VCP message splitting preference", () => {
       finish = resolve;
     });
     mocks.checkAndCompress.mockReturnValueOnce(compression);
-    await execute(false);
-    expect(mocks.finalizeNode).toHaveBeenCalled();
+    const session = await execute(false);
+    expect(session.nodes.assistant.status).toBe("complete");
     expect(mocks.checkAndCompress).toHaveBeenCalledOnce();
     finish({ success: true });
     await compression;
@@ -141,26 +134,29 @@ describe("VCP message splitting preference", () => {
         isStreaming: streaming,
         splitVcpResponses: enabled,
       };
-      const session = await execute(vcp);
-      const options = mocks.sendRequest.mock.calls[0][0];
-      expect(options.onResponseChunk).toBeUndefined();
-      expect(Object.keys(session.nodes)).toEqual(["assistant"]);
-      expect(mocks.finalizeNode).toHaveBeenCalledWith(
-        session,
-        "assistant",
-        response,
-        "agent",
-        false
+      const session = createSession();
+      const live: string[] = [];
+      mocks.sendRequest.mockImplementationOnce(
+        async (options: LlmRequestOptions) => {
+          if (options.stream) {
+            for (const chunk of chunks) {
+              options.onResponseChunk?.(chunk);
+              if (chunk.content) {
+                options.onStream?.(chunk.content);
+                live.push(getMessageText(session.nodes.assistant));
+              }
+            }
+          }
+          return { ...response };
+        }
       );
-      if (streaming) {
-        expect(
-          mocks.handleStreamUpdate.mock.calls.map((call) => call.slice(1))
-        ).toEqual([
-          ["assistant", "查询中", false],
-          ["assistant", "工具结果", false],
-          ["assistant", "最终回答", false],
-        ]);
-      }
+      await execute(vcp, session);
+      expect(live).toEqual(
+        streaming ? ["查询中", "查询中工具结果", response.content] : []
+      );
+      expect(Object.keys(session.nodes)).toEqual(["assistant"]);
+      expect(session.nodes.assistant.status).toBe("complete");
+      expect(getMessageText(session.nodes.assistant)).toBe(response.content);
     }
   );
 
@@ -213,7 +209,7 @@ describe("VCP message splitting preference", () => {
             finishReason: "stop",
             usage: secondUsage,
           });
-          return response;
+          return { ...response };
         }
       );
       try {
@@ -260,32 +256,13 @@ describe("VCP message splitting preference", () => {
     expect(mocks.sendRequest.mock.calls[1][0].streamOptions).toEqual({
       includeUsage: true,
     });
-    expect(Object.values(session.nodes).map((node) => node.role)).toEqual([
-      "assistant",
-      "tool",
-      "assistant",
-    ]);
+    const path = nodes().getNodePath(session, session.activeLeafId);
     expect(
-      nodes()
-        .getNodePath(session, session.activeLeafId)
-        .map((node) => node.role)
-    ).toEqual(["assistant", "tool", "assistant"]);
-    expect(
-      mocks.finalizeNode.mock.calls
-        .slice(1)
-        .map((call) => [session.nodes[call[1]].role, call[2].content])
+      path.map((node) => [node.role, getMessageText(node), node.status])
     ).toEqual([
-      ["assistant", "查询中"],
-      ["assistant", "最终回答"],
-    ]);
-    expect(
-      mocks.handleMessagePart.mock.calls
-        .filter(([, , event]) => event.type === "part-delta")
-        .map(([, nodeId, event]) => [session.nodes[nodeId].role, event.delta])
-    ).toEqual([
-      ["assistant", "查询中"],
-      ["tool", "工具结果"],
-      ["assistant", "最终回答"],
+      ["assistant", "查询中", "complete"],
+      ["tool", "工具结果", "complete"],
+      ["assistant", "最终回答", "complete"],
     ]);
   });
 });
@@ -354,7 +331,7 @@ describe("VCP response splitting with queued messages", () => {
             );
             expect(unrelated.parentId).toBe("assistant");
           }
-          return response;
+          return { ...response };
         }
       );
 
@@ -421,7 +398,7 @@ describe("VCP response splitting with queued messages", () => {
         expect(session.activeLeafId).toBe(unrelated.id);
         expect(session.nodes.assistant.lastSelectedChildId).toBe(unrelated.id);
       }
-      return response;
+      return { ...response };
     });
     await execute(true, session);
     expect(unrelated.parentId).toBe("assistant");

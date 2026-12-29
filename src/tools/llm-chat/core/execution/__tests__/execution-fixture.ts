@@ -16,10 +16,6 @@ import {
 import { executionNodes } from "@/backend/chat/execution-nodes";
 import { DEFAULT_SETTINGS } from "../../../../../shared/chat/default-settings";
 import { isAbortError, isTimeoutError } from "@/llm-apis/errors";
-import {
-  appendStreamingMessageChunk,
-  completeAndDisposeStreamingMessageSource,
-} from "../../../composables/chat/useStreamingMessageSources";
 const logger = { info() {}, warn() {}, debug() {} };
 export function responseFixture(ports: Partial<ChatResponsePorts> = {}) {
   return createChatResponseHandler({
@@ -36,8 +32,6 @@ export function responseFixture(ports: Partial<ChatResponsePorts> = {}) {
       throw Error("Unexpected generated asset import");
     },
     publishDelta() {},
-    appendStreamChunk: appendStreamingMessageChunk,
-    completeStream: completeAndDisposeStreamingMessageSource,
     scheduleFrame: (callback) => requestAnimationFrame(callback),
     cancelFrame: (handle) => cancelAnimationFrame(handle as number),
     isCancelled: () => false,

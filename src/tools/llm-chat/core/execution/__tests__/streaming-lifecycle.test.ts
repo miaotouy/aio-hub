@@ -11,7 +11,7 @@ import type { ChatSessionDetail } from "../../../../../shared/chat/session";
 
 const mocks = vi.hoisted(() => ({
   sendRequest: vi.fn(),
-  syncState: vi.fn(),
+  publishDelta: vi.fn<(delta: ChatStreamDelta) => void>(),
   parseToolRequests: vi.fn(),
   processCycle: vi.fn(),
   calculateTokens: vi.fn(),
@@ -31,17 +31,13 @@ import {
 } from "./execution-fixture";
 import { executionNodes } from "@/backend/chat/execution-nodes";
 import type { ChatSettings } from "../../../../../shared/chat/types/settings";
-import {
-  disposeStreamingMessageSource,
-  getOrCreateStreamingMessageSource,
-} from "../../../composables/chat/useStreamingMessageSources";
+import type { ChatStreamDelta } from "@/backend/chat/execution/response-handler";
 const nodes = () => executionNodes;
 const response = () =>
   responseFixture({
     getRequestSettings: () =>
       mocks.settings.value.requestSettings as ChatSettings["requestSettings"],
-    publishDelta: (delta) =>
-      mocks.syncState("chat:streaming-delta", delta, 0, true),
+    publishDelta: mocks.publishDelta,
   });
 const single = () =>
   singleNodeFixture({
@@ -67,7 +63,6 @@ describe("interrupted streaming replies", () => {
   });
 
   afterEach(() => {
-    disposeStreamingMessageSource("assistant");
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -238,37 +233,33 @@ describe("live reasoning activity", () => {
       handler.handleStreamUpdate(session, node.id, chunk, isReasoning);
     };
 
-    try {
-      // Several reasoning chunks arrive before the first animation frame.
-      send(0, "think", true);
-      send(100, " more", true);
-      send(1000, "answer");
-      const ended = { ...node.metadata };
-      send(2000, " part two");
-      send(3000, " part three");
-      expect(node.metadata).toMatchObject({
-        reasoningActive: false,
-        reasoningEndTime: start + 1000,
-        reasoningDurationMs: 1000,
-      });
-      expect(node.metadata?.reasoningEndTime).toBe(ended.reasoningEndTime);
-      expect(getMessageReasoning(node)).toBe("think more");
+    // Several reasoning chunks arrive before the first animation frame.
+    send(0, "think", true);
+    send(100, " more", true);
+    send(1000, "answer");
+    const ended = { ...node.metadata };
+    send(2000, " part two");
+    send(3000, " part three");
+    expect(node.metadata).toMatchObject({
+      reasoningActive: false,
+      reasoningEndTime: start + 1000,
+      reasoningDurationMs: 1000,
+    });
+    expect(node.metadata?.reasoningEndTime).toBe(ended.reasoningEndTime);
+    expect(getMessageReasoning(node)).toBe("think more");
 
-      // A later reasoning phase in the same reply still accumulates its duration.
-      send(4000, "resume", true);
-      send(4100, " thinking", true);
-      send(4500, "continued answer");
-      send(5000, " final part");
-      handler.completeStreamSegment(session, node.id);
-      expect(node.metadata).toMatchObject({
-        reasoningActive: false,
-        reasoningEndTime: start + 4500,
-        reasoningDurationMs: 1500,
-      });
-      expect(getMessageReasoning(node)).toBe("think moreresume thinking");
-    } finally {
-      disposeStreamingMessageSource(node.id);
-    }
+    // A later reasoning phase in the same reply still accumulates its duration.
+    send(4000, "resume", true);
+    send(4100, " thinking", true);
+    send(4500, "continued answer");
+    send(5000, " final part");
+    handler.completeStreamSegment(session, node.id);
+    expect(node.metadata).toMatchObject({
+      reasoningActive: false,
+      reasoningEndTime: start + 4500,
+      reasoningDurationMs: 1500,
+    });
+    expect(getMessageReasoning(node)).toBe("think moreresume thinking");
   });
 
   beforeEach(() => {
@@ -333,22 +324,17 @@ describe("live reasoning activity", () => {
         usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
       };
     });
-    try {
-      await single().execute({
-        session,
-        assistantNode: first,
-        currentPathToUserNode: [],
-        splitVcpResponses: true,
-        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-        executionAgent: { id: "agent" } as ChatAgent,
-        effectiveUserProfile: null,
-        abortController: new AbortController(),
-      });
-      expect(getMessageText(session.nodes[toolNodeId])).toBe(result + summary);
-    } finally {
-      for (const id of Object.keys(session.nodes))
-        disposeStreamingMessageSource(id);
-    }
+    await single().execute({
+      session,
+      assistantNode: first,
+      currentPathToUserNode: [],
+      splitVcpResponses: true,
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: { id: "agent" } as ChatAgent,
+      effectiveUserProfile: null,
+      abortController: new AbortController(),
+    });
+    expect(getMessageText(session.nodes[toolNodeId])).toBe(result + summary);
   });
 
   it("stops and resumes visible reasoning timing in each VCP response", async () => {
@@ -397,21 +383,16 @@ describe("live reasoning activity", () => {
         usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
       };
     });
-    try {
-      await single().execute({
-        session,
-        assistantNode: first,
-        currentPathToUserNode: [],
-        splitVcpResponses: true,
-        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-        executionAgent: { id: "agent" } as ChatAgent,
-        effectiveUserProfile: null,
-        abortController: new AbortController(),
-      });
-    } finally {
-      for (const id of Object.keys(session.nodes))
-        disposeStreamingMessageSource(id);
-    }
+    await single().execute({
+      session,
+      assistantNode: first,
+      currentPathToUserNode: [],
+      splitVcpResponses: true,
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: { id: "agent" } as ChatAgent,
+      effectiveUserProfile: null,
+      abortController: new AbortController(),
+    });
   });
 });
 // A tool result starts a fresh assistant response. Its visible reasoning and
@@ -481,33 +462,28 @@ describe("reasoning across tool-call iterations", () => {
       };
     });
 
-    try {
-      const result = await orchestration().orchestrate({
-        session,
-        assistantNode: first,
-        pathToUserNode: [],
-        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-        executionAgent: {
-          id: "agent",
-          toolCallConfig: { enabled: true, protocol: "vcp", maxIterations: 3 },
-        } as ChatAgent,
-        effectiveUserProfile: null,
-        abortControllers: new Map(),
-        generatingNodes: new Set(),
-        consumeTextCallsLocally: true,
-      });
+    const result = await orchestration().orchestrate({
+      session,
+      assistantNode: first,
+      pathToUserNode: [],
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: {
+        id: "agent",
+        toolCallConfig: { enabled: true, protocol: "vcp", maxIterations: 3 },
+      } as ChatAgent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+      consumeTextCallsLocally: true,
+    });
 
-      expect(result.error).toBeUndefined();
-      const last = session.nodes[session.activeLeafId];
-      expect(getMessageText(last)).toBe("answer");
-      expect(liveReasoning).toBe("reasoning 2");
-      expect(last.metadata?.reasoningDurationMs).toBe(500);
-      expect(getMessageReasoning(first)).toBe("reasoning 1");
-      expect(first.metadata?.reasoningDurationMs).toBe(1000);
-    } finally {
-      for (const id of Object.keys(session.nodes))
-        disposeStreamingMessageSource(id);
-    }
+    expect(result.error).toBeUndefined();
+    const last = session.nodes[session.activeLeafId];
+    expect(getMessageText(last)).toBe("answer");
+    expect(liveReasoning).toBe("reasoning 2");
+    expect(last.metadata?.reasoningDurationMs).toBe(500);
+    expect(getMessageReasoning(first)).toBe("reasoning 1");
+    expect(first.metadata?.reasoningDurationMs).toBe(1000);
   });
 });
 
@@ -558,129 +534,38 @@ describe("tool result local media", () => {
       })
       .mockResolvedValueOnce({ hasToolRequests: false });
     mocks.sendRequest.mockResolvedValue({ content: "answer" });
-    try {
-      const result = await orchestration().orchestrate({
-        session,
-        assistantNode: first,
-        pathToUserNode: [],
-        isReparse: true,
-        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-        executionAgent: {
-          id: "agent",
-          toolCallConfig: { enabled: true, protocol: "vcp", maxIterations: 3 },
-        } as ChatAgent,
-        effectiveUserProfile: null,
-        abortControllers: new Map(),
-        generatingNodes: new Set(),
-        consumeTextCallsLocally: true,
-      });
-      expect(result.error).toBeUndefined();
-      const toolNode = Object.values(session.nodes).find(
-        (node) => node.role === "tool"
-      );
-      expect(toolNode?.localMedia).toEqual([media]);
-      expect(toolNode?.attachments).toBeUndefined();
-      expect(toolNode && getMessageText(toolNode)).toBe("tool result");
-      expect(session.nodes[session.activeLeafId].parentId).toBe(toolNode?.id);
-    } finally {
-      for (const id of Object.keys(session.nodes))
-        disposeStreamingMessageSource(id);
-    }
+    const result = await orchestration().orchestrate({
+      session,
+      assistantNode: first,
+      pathToUserNode: [],
+      isReparse: true,
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: {
+        id: "agent",
+        toolCallConfig: { enabled: true, protocol: "vcp", maxIterations: 3 },
+      } as ChatAgent,
+      effectiveUserProfile: null,
+      abortControllers: new Map(),
+      generatingNodes: new Set(),
+      consumeTextCallsLocally: true,
+    });
+    expect(result.error).toBeUndefined();
+    const toolNode = Object.values(session.nodes).find(
+      (node) => node.role === "tool"
+    );
+    expect(toolNode?.localMedia).toEqual([media]);
+    expect(toolNode?.attachments).toBeUndefined();
+    expect(toolNode && getMessageText(toolNode)).toBe("tool result");
+    expect(session.nodes[session.activeLeafId].parentId).toBe(toolNode?.id);
   });
 });
 
-// Stream events must use the bus data envelope and absolute ranges across buffered persistence.
-it("sends replay-safe body and reasoning ranges through the state envelope", async () => {
-  vi.useFakeTimers();
-  vi.clearAllMocks();
-  const n = {
-    ...nodes().createNode({
-      role: "assistant",
-      content: "prefix",
-      parentId: null,
-      status: "generating",
-    }),
-    id: "sync-ranges",
-    metadata: { requestStartTime: 10 },
-  };
-  const session: ChatSessionDetail = {
-    id: "range-session",
-    nodes: { [n.id]: n },
-    rootNodeId: n.id,
-    activeLeafId: n.id,
-    updatedAt: "",
-    history: [],
-    historyIndex: -1,
-  };
-  try {
-    const handler = response();
-    handler.handleStreamUpdate(session, n.id, "one");
-    await vi.advanceTimersByTimeAsync(20);
-    handler.handleStreamUpdate(session, n.id, "two");
-    await vi.advanceTimersByTimeAsync(20);
-    handler.handleStreamUpdate(session, n.id, "think", true);
-    // A body transition before the reasoning frame must still transmit that reasoning.
-    handler.handleStreamUpdate(session, n.id, "tail");
-    await vi.advanceTimersByTimeAsync(20);
-    const frames = mocks.syncState.mock.calls.map(
-      ([key, data, _version, isFull]) => {
-        expect(key).toBe("chat:streaming-delta");
-        expect(isFull).toBe(true);
-        expect(data).toMatchObject({
-          nodeId: n.id,
-          sessionId: session.id,
-          requestStartTime: 10,
-        });
-        return data.update;
-      }
-    );
-    const starts = frames.filter((frame) => frame.type === "part-start");
-    expect(starts.map((frame) => [frame.index, frame.part.type])).toEqual([
-      [1, "text"],
-      [2, "reasoning"],
-      [3, "text"],
-    ]);
-    expect(frames.filter((frame) => frame.type === "part-delta")).toEqual([
-      {
-        type: "part-delta",
-        partId: starts[0].part.id,
-        delta: "one",
-        offset: 0,
-      },
-      {
-        type: "part-delta",
-        partId: starts[0].part.id,
-        delta: "two",
-        offset: 3,
-      },
-      {
-        type: "part-delta",
-        partId: starts[1].part.id,
-        delta: "think",
-        offset: 0,
-      },
-      {
-        type: "part-delta",
-        partId: starts[2].part.id,
-        delta: "tail",
-        offset: 0,
-      },
-    ]);
-  } finally {
-    disposeStreamingMessageSource(n.id);
-    vi.clearAllTimers();
-    vi.useRealTimers();
-  }
-});
-
-// A repeated tail must have the same visible and persisted text on completion or cancellation.
 describe("continuation streaming lifecycle", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
   });
   afterEach(() => {
-    disposeStreamingMessageSource("continuation");
     vi.clearAllTimers();
     vi.useRealTimers();
   });
@@ -711,18 +596,15 @@ describe("continuation streaming lifecycle", () => {
         id: "session",
         nodes: { [node.id]: node },
       } as ChatSessionDetail;
-      let visible = "";
-      getOrCreateStreamingMessageSource(node.id, prefix).subscribe((delta) => {
-        visible += delta;
-      });
-      await Promise.resolve();
       const handler = response();
       handler.handleStreamUpdate(session, node.id, "接着思考", true);
       const output = tail + "他拆开了信。";
       for (const char of output)
         handler.handleStreamUpdate(session, node.id, char);
       await vi.advanceTimersByTimeAsync(25);
-      expect(visible).toBe(prefix + (deduplicate ? "" : tail) + "他拆开了信。");
+      const suffix = (deduplicate ? "" : tail) + "他拆开了信。";
+      const expected = prefix + suffix;
+      expect(getMessageText(node)).toBe(expected);
       expect(getMessageReasoning(node)).toBe("接着思考");
       if (ending === "complete") {
         await handler.finalizeNode(
@@ -742,23 +624,22 @@ describe("continuation streaming lifecycle", () => {
           "续写"
         );
       }
-      expect(getMessageText(node)).toBe(visible);
+      expect(getMessageText(node)).toBe(expected);
       expect(node.status).toBe(ending === "complete" ? "complete" : "error");
       await vi.advanceTimersByTimeAsync(2500);
-      expect(getMessageText(node)).toBe(visible);
+      expect(getMessageText(node)).toBe(expected);
       expect(
-        mocks.syncState.mock.calls
-          .map(([, value]) => value.update)
-          .filter(
-            (update) =>
-              update.type === "part-delta" &&
-              node.content.some(
-                (part) => part.id === update.partId && part.type === "text"
-              )
+        mocks.publishDelta.mock.calls
+          .flatMap(([{ update }]) =>
+            update.type === "part-delta" &&
+            node.content.some(
+              (part) => part.id === update.partId && part.type === "text"
+            )
+              ? [update.delta]
+              : []
           )
-          .map((update) => update.delta)
           .join("")
-      ).toBe((deduplicate ? "" : tail) + "他拆开了信。");
+      ).toBe(suffix);
     }
   );
 });
@@ -801,25 +682,20 @@ describe("completed VCP response segments", () => {
   }
 
   async function execute(session: ChatSessionDetail) {
-    try {
-      await singleNodeFixture({
-        getSettings: () => mocks.settings.value as ChatSettings,
-        sendRequest: mocks.sendRequest,
-        ...responseFixture({ calculateTokens: mocks.calculateTokens }),
-      }).execute({
-        session,
-        assistantNode: session.nodes[session.rootNodeId!],
-        currentPathToUserNode: [],
-        splitVcpResponses: true,
-        agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
-        executionAgent: { id: "agent" } as ChatAgent,
-        effectiveUserProfile: null,
-        abortController: new AbortController(),
-      });
-    } finally {
-      for (const id of Object.keys(session.nodes))
-        disposeStreamingMessageSource(id);
-    }
+    await singleNodeFixture({
+      getSettings: () => mocks.settings.value as ChatSettings,
+      sendRequest: mocks.sendRequest,
+      ...responseFixture({ calculateTokens: mocks.calculateTokens }),
+    }).execute({
+      session,
+      assistantNode: session.nodes[session.rootNodeId!],
+      currentPathToUserNode: [],
+      splitVcpResponses: true,
+      agentConfig: { profileId: "profile", modelId: "model", parameters: {} },
+      executionAgent: { id: "agent" } as ChatAgent,
+      effectiveUserProfile: null,
+      abortController: new AbortController(),
+    });
   }
 
   it.each([false, true])(

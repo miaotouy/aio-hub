@@ -1,6 +1,8 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, it, vi } from "vitest";
+import type { ChatSessionDetail } from "@/shared/chat/session";
+import { responseFixture } from "../../core/execution/__tests__/execution-fixture";
 import {
   BackendGenerationObserver,
   generationControlNode,
@@ -149,6 +151,75 @@ it("projects fresh usage when a stream reports counts without changing its text 
     usage(2),
     usage(5),
   ]);
+});
+it("replays interleaved response parts across reads while preserving the existing prefix", async () => {
+  vi.useFakeTimers();
+  const { client, ports, observer } = fixture();
+  const prefix = { id: "base", type: "text" as const, text: "prefix " };
+  const detail = {
+    id: "session",
+    nodes: {
+      assistant: {
+        id: "assistant",
+        role: "assistant",
+        status: "waiting",
+        content: [prefix],
+      },
+    },
+  } as unknown as ChatSessionDetail;
+  let sequence = 1;
+  const events: ChatGenerationRead["events"] = [];
+  const handler = responseFixture({
+    publishDelta: ({ nodeId, update }) => {
+      events.push({ ...update, nodeId, sequence: ++sequence, at: Date.now() });
+    },
+  });
+  client.read.mockResolvedValueOnce(
+    read("running", {
+      projection: [{ nodeId: "assistant", parts: [prefix], activePartIds: [] }],
+    })
+  );
+  const publish = () =>
+    client.read.mockResolvedValueOnce(
+      read("running", {
+        snapshot: { ...run(), sequence, revision: sequence },
+        reconcile: false,
+        projection: undefined,
+        events: events.splice(0),
+        cursor: { ownerId: "owner", sequence },
+      })
+    );
+  handler.handleStreamUpdate(detail, "assistant", "A😀");
+  await vi.advanceTimersByTimeAsync(20);
+  publish();
+  handler.handleStreamUpdate(detail, "assistant", "!");
+  handler.handleStreamUpdate(detail, "assistant", "thought", true);
+  handler.handleStreamUpdate(detail, "assistant", "B");
+  handler.completeStreamSegment(detail, "assistant");
+  publish();
+  client.read.mockResolvedValueOnce(
+    read("completed", {
+      snapshot: { ...run("completed"), revision: sequence + 1, sequence },
+      reconcile: false,
+      projection: undefined,
+      cursor: { ownerId: "owner", sequence },
+    })
+  );
+  const done = observer.watch("run");
+  await vi.advanceTimersByTimeAsync(100);
+  await done;
+  const [first] = ports.project.mock.calls[1][1];
+  expect(first.parts.map((part) => part.text)).toEqual(["prefix ", "A😀"]);
+  expect(first.activePartIds).toEqual([first.parts[1].id]);
+  const [last] = ports.project.mock.calls[2][1];
+  expect(last.parts.map(({ type, text }) => [type, text])).toEqual([
+    ["text", "prefix "],
+    ["text", "A😀!"],
+    ["reasoning", "thought"],
+    ["text", "B"],
+  ]);
+  expect(last.activePartIds).toEqual([]);
+  expect(ports.error).not.toHaveBeenCalled();
 });
 it("reconciles replayed offsets and requests a new projection after a gap before accepting a terminal result", async () => {
   const { client, ports, observer } = fixture();

@@ -130,7 +130,7 @@ export async function runMessagePipelinePage() {
       childrenIds: [],
       role: "tool",
       status: "generating",
-      content: "first result",
+      content: [{ id: "result", type: "text", text: "first result" }],
       timestamp: Date.now(),
       metadata: {
         toolCalls: [
@@ -148,6 +148,8 @@ export async function runMessagePipelinePage() {
       }
     ).__vue_app__;
     app._context.provides = Object.create(owner._context.provides);
+    app._context.components = Object.create(owner._context.components);
+    app._context.directives = Object.create(owner._context.directives);
     app.mount(root);
     await vue.nextTick();
     record(
@@ -161,14 +163,15 @@ export async function runMessagePipelinePage() {
       () =>
         root.querySelector(".tool-result-text")?.textContent === "first result"
     );
-    message.content = '{"value":12';
+    message.content[0].text = '{"value":12';
     await sleep(150);
     record(
       "tool-live-raw",
-      root.querySelector(".tool-result-text")?.textContent === message.content,
+      root.querySelector(".tool-result-text")?.textContent ===
+        message.content[0].text,
       { text: root.querySelector(".tool-result-text")?.textContent }
     );
-    message.content = '{"value":123}';
+    message.content[0].text = '{"value":123}';
     message.status = "complete";
     await wait(
       () =>
@@ -180,7 +183,7 @@ export async function runMessagePipelinePage() {
     });
     root.querySelector<HTMLElement>(".tool-header")!.click();
     await vue.nextTick();
-    message.content = JSON.stringify({
+    message.content[0].text = JSON.stringify({
       results: Array.from({ length: 3000 }, (_, i) => ({
         name: `file-${i}`,
         text: "result ".repeat(20),
@@ -211,10 +214,10 @@ export async function runMessagePipelinePage() {
     record(
       "tool-large-viewer",
       !!actual &&
-        JSON.stringify(JSON.parse(actual)) === message.content &&
+        JSON.stringify(JSON.parse(actual)) === message.content[0].text &&
         lines < 300,
       {
-        sourceChars: message.content.length,
+        sourceChars: message.content[0].text.length,
         displayedChars: actual?.length,
         mountedLines: lines,
         height: root

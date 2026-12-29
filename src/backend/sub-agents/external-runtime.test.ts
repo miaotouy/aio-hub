@@ -798,6 +798,7 @@ describe("Codex Desktop task settlement", () => {
         sessionId: "source",
         dispatchNodeId: "dispatch",
         executor: "Codex Desktop",
+        status: "completed",
         text: "Codex 下游任务已完成\n本次结果",
       });
       expect(
@@ -1552,6 +1553,7 @@ it("dispatches a source Chat request to DSH and delivers its result once", async
       sessionId: "source",
       dispatchNodeId: "dispatch",
       executor: "DSH",
+      status: "completed",
       text: `DSH 下游任务已完成\n收到：${message}`,
     });
     expect(
@@ -1564,7 +1566,14 @@ it("dispatches a source Chat request to DSH and delivers its result once", async
   }
 });
 
-it("correlates DSH permission decisions with ordered tool_call commands", async () => {
+it.each([8000, 8001])(
+  "handles a %i-character DSH command and a long patch",
+  checkDshApprovalPreview
+);
+
+async function checkDshApprovalPreview(length: number) {
+  const command = "x".repeat(length - 1) + "!";
+  const patch = "y".repeat(8000) + "!";
   const root = await mkdtemp(join(tmpdir(), "aio-dsh-permission-"));
   const nativeId = "dsh-permission-session";
   const dsh = new AcpAgent("dsh");
@@ -1573,48 +1582,58 @@ it("correlates DSH permission decisions with ordered tool_call commands", async 
     { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
     { optionId: "reject-once", name: "Reject", kind: "reject_once" },
   ];
-  const fake = fakeDshProcess(nativeId, (id, _params, deliver, onResponse) => {
-    const request = (callId: string, command: string, permissionId: number) => {
-      deliver({
-        method: "session/update",
-        params: {
-          sessionId: nativeId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: callId,
-            title: "pwsh",
-            kind: "other",
-            status: "in_progress",
-            rawInput: { command },
+  const fake = fakeDshProcess(
+    nativeId,
+    (id, _params, deliver, onResponse) => {
+      const request = (
+        callId: string,
+        title: string,
+        rawInput: object,
+        permissionId: number
+      ) => {
+        deliver({
+          method: "session/update",
+          params: {
+            sessionId: nativeId,
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: callId,
+              title,
+              kind: "other",
+              status: "in_progress",
+              rawInput,
+            },
           },
-        },
-      });
-      deliver({
-        id: permissionId,
-        method: "session/request_permission",
-        params: {
-          sessionId: nativeId,
-          toolCall: { toolCallId: callId },
-          options,
-        },
-      });
-    };
-    request("call-allow", "Set-Content note.txt 'one'", 401);
-    onResponse(401, () => request("call-reject", "Remove-Item note.txt", 402));
-    onResponse(402, () => {
-      deliver({
-        method: "session/update",
-        params: {
-          sessionId: nativeId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "DSH 决策完成" },
+        });
+        deliver({
+          id: permissionId,
+          method: "session/request_permission",
+          params: {
+            sessionId: nativeId,
+            toolCall: { toolCallId: callId },
+            options,
           },
-        },
+        });
+      };
+      request("call-allow", "pwsh", { command }, 401);
+      onResponse(401, () =>
+        request("call-reject", "apply_patch", { input: patch }, 402)
+      );
+      onResponse(402, () => {
+        deliver({
+          method: "session/update",
+          params: {
+            sessionId: nativeId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "DSH 决策完成" },
+            },
+          },
+        });
+        deliver({ id, result: { stopReason: "end_turn" } });
       });
-      deliver({ id, result: { stopReason: "end_turn" } });
-    });
-  });
+    }
+  );
   const owner = new ExternalAgentRuntime(
     root,
     {} as BackendServices,
@@ -1648,11 +1667,32 @@ it("correlates DSH permission decisions with ordered tool_call commands", async 
       ]);
       expect(page.approvals).toHaveLength(1);
       expect(page.approvals![0]).toMatchObject({
-        command: "Set-Content note.txt 'one'",
+        command: command.slice(0, 8000),
+        truncatedFields: length > 8000 ? ["command"] : undefined,
         canApprove: true,
       });
       return page.approvals![0].id;
     });
+    const request = { linkId: link.id, approvalId: firstApproval };
+    if (length > 8000) {
+      await expect(
+        call("externalAgents.decide", { ...request, decision: "approve" })
+      ).rejects.toThrow("请先查看完整请求");
+      const other = await call("externalAgents.link", {
+        project: root,
+        executor: "Other DSH",
+        runtime: "dsh-acp",
+      });
+      await expect(
+        call("externalAgents.approvalDetails", {
+          ...request,
+          linkId: other.id,
+        })
+      ).rejects.toThrow("属于其他会话");
+      await expect(
+        call("externalAgents.approvalDetails", request)
+      ).resolves.toEqual({ command, change: undefined });
+    }
     expect(fake.responses).toEqual([]);
     await call("externalAgents.decide", {
       linkId: link.id,
@@ -1663,11 +1703,30 @@ it("correlates DSH permission decisions with ordered tool_call commands", async 
       const page = await read();
       expect(page.approvals).toHaveLength(1);
       expect(page.approvals![0]).toMatchObject({
-        command: "Remove-Item note.txt",
+        change: patch.slice(0, 8000),
+        truncatedFields: ["change"],
         canApprove: true,
       });
       return page.approvals![0].id;
     });
+    await expect(
+      call("externalAgents.approvalDetails", request)
+    ).rejects.toThrow("该审批已结束");
+    await expect(
+      call("externalAgents.decide", {
+        linkId: link.id,
+        approvalId: secondApproval,
+        decision: "approve",
+      })
+    ).rejects.toThrow("请先查看完整请求");
+    if (length === 8000) {
+      await expect(
+        call("externalAgents.approvalDetails", {
+          linkId: link.id,
+          approvalId: secondApproval,
+        })
+      ).resolves.toEqual({ command: undefined, change: patch });
+    }
     await call("externalAgents.decide", {
       linkId: link.id,
       approvalId: secondApproval,
@@ -1696,11 +1755,12 @@ it("correlates DSH permission decisions with ordered tool_call commands", async 
     fake.runProcess.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
-});
+}
 
 it("cancels a pending DSH permission request with the managed turn", async () => {
   const root = await mkdtemp(join(tmpdir(), "aio-dsh-cancel-"));
   const nativeId = "dsh-cancel-session";
+  const command = "x".repeat(8001);
   const dsh = new AcpAgent("dsh");
   vi.spyOn(dsh, "executable").mockResolvedValue("dsh");
   const fake = fakeDshProcess(nativeId, (id, _params, deliver, onResponse) => {
@@ -1714,7 +1774,7 @@ it("cancels a pending DSH permission request with the managed turn", async () =>
           title: "pwsh",
           kind: "other",
           status: "in_progress",
-          rawInput: { command: "Remove-Item important.txt" },
+          rawInput: { command },
         },
       },
     });
@@ -1765,10 +1825,15 @@ it("cancels a pending DSH permission request with the managed turn", async () =>
       ]);
       expect(page.approvals).toHaveLength(1);
       expect(page.approvals![0]).toMatchObject({
-        command: "Remove-Item important.txt",
+        command: command.slice(0, 8000),
+        truncatedFields: ["command"],
       });
       return page.approvals![0].id;
     });
+    const request = { linkId: link.id, approvalId };
+    await expect(
+      call("externalAgents.approvalDetails", request)
+    ).resolves.toMatchObject({ command });
     expect(
       await call("externalAgents.stop", {
         linkId: link.id,
@@ -1786,6 +1851,9 @@ it("cancels a pending DSH permission request with the managed turn", async () =>
     expect(
       page.receipts.find((item) => item.taskId === receipt.taskId)
     ).toMatchObject({ status: "cancelled" });
+    await expect(
+      call("externalAgents.approvalDetails", request)
+    ).rejects.toThrow("该审批已结束");
     await expect(
       call("externalAgents.decide", {
         linkId: link.id,

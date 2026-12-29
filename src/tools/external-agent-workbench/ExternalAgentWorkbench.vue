@@ -12,10 +12,12 @@ const sendOperations = new Map<
 import {
   computed,
   nextTick,
+  onDeactivated,
   onMounted,
   onUnmounted,
   reactive,
   ref,
+  shallowRef,
   watch,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -58,6 +60,7 @@ import type {
   ExternalAgentRuntimeKind,
   ExternalAgentSession,
   ExternalApproval,
+  ExternalApprovalDetails,
   ExternalApprovalSettings,
   ExternalNativeState,
 } from "@/shared/runtime/external-agents";
@@ -149,6 +152,28 @@ const terminalResumeCommands = ref<Record<string, string | undefined>>({});
 const codexControl = ref<Record<string, boolean>>({});
 const codexActiveTurns = ref<Record<string, string | null | undefined>>({});
 const approvals = ref<Record<string, ExternalApproval[]>>({});
+const approvalDetails = shallowRef<{
+  linkId: string;
+  approval: ExternalApproval;
+  details?: ExternalApprovalDetails;
+  error?: string;
+}>();
+const approvalDetailsPending = computed(() => {
+  const request = approvalDetails.value;
+  return (
+    !!request &&
+    request.linkId === selection.value &&
+    approvals.value[request.linkId]?.some(
+      (item) => item.id === request.approval.id
+    ) === true
+  );
+});
+watch(approvalDetailsPending, (pending) => {
+  if (!pending) approvalDetails.value = undefined;
+});
+onDeactivated(() => {
+  approvalDetails.value = undefined;
+});
 const questions = ref<Record<string, ExternalAgentQuestion[]>>({});
 const previews = ref<
   Record<string, { taskId?: string; text: string } | undefined>
@@ -1040,12 +1065,40 @@ async function saveApprovalPolicy() {
   }
 }
 
+async function viewApprovalDetails(approval: ExternalApproval) {
+  const linkId = selection.value;
+  const request = { linkId, approval };
+  error.value = "";
+  approvalDetails.value = request;
+  const isCurrent = () =>
+    approvalDetails.value === request && approvalDetailsPending.value;
+  try {
+    const details = await callExternalAgent("externalAgents.approvalDetails", {
+      linkId,
+      approvalId: approval.id,
+    });
+    if (isCurrent()) approvalDetails.value = { ...request, details };
+  } catch (cause) {
+    if (isCurrent())
+      approvalDetails.value = { ...request, error: messageOf(cause) };
+  }
+}
+
 async function decide(
   approval: ExternalApproval,
   decision: "approve" | "deny"
 ) {
   const linkId = selection.value;
   if (!linkId || decidingLinks.has(linkId) || observationError.value) return;
+  const request = approvalDetails.value;
+  if (
+    decision === "approve" &&
+    approval.truncatedFields?.length &&
+    (!request?.details ||
+      request.approval.id !== approval.id ||
+      !approvalDetailsPending.value)
+  )
+    return;
   error.value = "";
   if (approvalsPanel.value?.contains(document.activeElement))
     approvalsPanel.value.focus({ preventScroll: true });
@@ -1056,6 +1109,11 @@ async function decide(
       approvalId: approval.id,
       decision,
     });
+    if (
+      request?.approval.id === approval.id &&
+      approvalDetails.value === request
+    )
+      approvalDetails.value = undefined;
     void read(linkId);
   } catch (cause) {
     if (linkId === selection.value) error.value = messageOf(cause);
@@ -1682,6 +1740,18 @@ onUnmounted(() => {
                         {{ path }}
                       </li>
                     </ul>
+                    <p
+                      v-if="approval.truncatedFields?.length"
+                      class="approval-truncation"
+                    >
+                      {{
+                        approval.truncatedFields
+                          .map((field) =>
+                            field === "command" ? "命令" : "修改内容"
+                          )
+                          .join("和")
+                      }}预览已截断。请先查看完整请求。
+                    </p>
                     <pre v-if="approval.command" class="approval-command">{{
                       approval.command
                     }}</pre>
@@ -1699,7 +1769,13 @@ onUnmounted(() => {
                         >{{ approval.denyLabel ?? "拒绝" }}</el-button
                       >
                       <el-button
-                        v-if="approval.canApprove"
+                        v-if="approval.truncatedFields?.length"
+                        size="small"
+                        @click="viewApprovalDetails(approval)"
+                        >查看完整请求</el-button
+                      >
+                      <el-button
+                        v-else-if="approval.canApprove"
                         type="primary"
                         size="small"
                         :disabled="
@@ -2052,6 +2128,59 @@ onUnmounted(() => {
       </aside>
     </div>
   </div>
+
+  <BaseDialog
+    :model-value="approvalDetailsPending"
+    title="完整审批请求"
+    width="720px"
+    @update:model-value="approvalDetails = undefined"
+  >
+    <template v-if="approvalDetails">
+      <strong>{{ approvalDetails.approval.title }}</strong>
+      <ul
+        v-if="approvalDetails.approval.paths.length"
+        class="approval-paths"
+        aria-label="涉及路径"
+      >
+        <li v-for="path in approvalDetails.approval.paths" :key="path">
+          {{ path }}
+        </li>
+      </ul>
+      <template v-if="approvalDetails.details">
+        <template v-if="approvalDetails.details.command">
+          <p>命令</p>
+          <pre class="approval-command approval-command-full" tabindex="0">{{
+            approvalDetails.details.command
+          }}</pre>
+        </template>
+        <template v-if="approvalDetails.details.change">
+          <p>修改内容</p>
+          <pre class="approval-command approval-command-full" tabindex="0">{{
+            approvalDetails.details.change
+          }}</pre>
+        </template>
+      </template>
+      <p v-else-if="approvalDetails.error" role="alert">
+        无法读取完整请求。{{ approvalDetails.error }}
+      </p>
+      <p v-else role="status">正在读取完整请求…</p>
+      <p v-if="error" role="alert">{{ error }}</p>
+    </template>
+    <template #footer>
+      <el-button @click="approvalDetails = undefined">关闭</el-button>
+      <el-button
+        v-if="approvalDetails?.approval.canApprove"
+        type="primary"
+        :disabled="
+          !approvalDetails.details ||
+          decidingLinks.has(selection) ||
+          !!observationError
+        "
+        @click="decide(approvalDetails.approval, 'approve')"
+        >允许一次</el-button
+      >
+    </template>
+  </BaseDialog>
 
   <BaseDialog
     v-model="dialogOpen"
@@ -2871,6 +3000,10 @@ small,
   margin: 6px 0;
   padding-inline-start: 17px;
 }
+.approval-truncation {
+  margin: 6px 0;
+  color: var(--text-color);
+}
 .approval-command {
   margin: 6px 0;
   padding: 8px 9px;
@@ -2881,6 +3014,9 @@ small,
   border-radius: 5px;
   background: var(--input-bg);
   font-size: 12px;
+}
+.approval-command-full {
+  max-height: 45vh;
 }
 .approval-card summary {
   cursor: pointer;

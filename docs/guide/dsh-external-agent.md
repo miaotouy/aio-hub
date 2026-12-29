@@ -28,6 +28,8 @@ Tauri 后台按明确的环境变量允许列表启动。支持 DSH Home、权�
 
 DSH 的原生权限预设和沙箱继续生效。官方 acp Profile 默认 `workspace-write`，原生权限范围内的操作可能直接执行。DSH 发往 AIO 的 ACP 权限请求使用工作台的独立下游审批策略。审批记录覆盖工作台实际处理的请求。
 
+长命令或长变更的审批卡会标明预览已截断。打开「查看完整请求」并成功加载详情后，才可以点击「允许一次」。仍在等待审批的请求可以直接拒绝。
+
 工具详情不足时，模型策略不会自动允许。`apply_patch` 请求展示补丁文本。由于路径尚不能可靠映射，允许操作须由用户决定。启用 JEV 时，符合拒绝阈值的请求仍可自动拒绝。
 
 Windows 上，DSH 的 workspace-write 沙箱命令可能在项目目录留下持久的 ACL 和可继承 Low 完整性标签，包括只读模式下的一次性 workspace-write 升权。带有继承标签的 Electron 构建产物可能无法启动。详见 [Windows 工作区完整性标签](./electron-development.md#windows-工作区完整性标签)及 [DSH 沙箱说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/sandbox/sandbox-windows-acl/README.zh.md)。写入测试使用独立工作副本。

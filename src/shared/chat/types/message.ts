@@ -35,6 +35,7 @@ import type {
 
 import type { KnowledgeReference } from "@/shared/knowledge/types";
 import type { MessageOrigin } from "@/services/background-tasks";
+import type { ExternalAgentTerminalStatus } from "../../runtime/external-agents";
 
 export interface HostedVcpBatch {
   /** Position among the owning node's ordered text/reasoning parts. */
@@ -542,5 +543,6 @@ export interface ChatMessageNode {
      * （user_intervention）；完整渲染在 Phase 3 落地。
      */
     origin?: MessageOrigin;
+    externalTaskStatus?: ExternalAgentTerminalStatus;
   };
 }

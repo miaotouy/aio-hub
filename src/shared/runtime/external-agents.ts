@@ -99,13 +99,17 @@ export const DEFAULT_EXTERNAL_APPROVAL_SETTINGS: ExternalApprovalSettings = {
   confidenceThreshold: 0.7,
 };
 
-export interface ExternalApproval {
+export interface ExternalApprovalDetails {
+  command?: string;
+  change?: string;
+}
+
+export interface ExternalApproval extends ExternalApprovalDetails {
   id: string;
   taskId?: string;
   title: string;
   paths: string[];
-  command?: string;
-  change?: string;
+  truncatedFields?: Array<keyof ExternalApprovalDetails>;
   reviewReason?: string;
   canApprove: boolean;
   denyLabel?: string;
@@ -172,6 +176,14 @@ export interface ExternalAgentEvent {
   taskId?: string;
 }
 
+export type ExternalAgentTerminalStatus = "completed" | "cancelled" | "failed";
+
+export function isExternalAgentTerminalStatus(
+  value: unknown
+): value is ExternalAgentTerminalStatus {
+  return value === "completed" || value === "cancelled" || value === "failed";
+}
+
 export interface ExternalAgentReceipt {
   taskId: string;
   status:
@@ -181,10 +193,8 @@ export interface ExternalAgentReceipt {
     | "awaiting_approval"
     | "awaiting_input"
     | "stopping"
-    | "completed"
-    | "cancelled"
     | "uncertain"
-    | "failed";
+    | ExternalAgentTerminalStatus;
   queueItemId?: string;
   queuePosition?: number;
   turnId?: string;
@@ -288,6 +298,10 @@ export interface ExternalAgentRpc {
     params: { settings?: ExternalApprovalSettings };
     result: ExternalApprovalSettings;
   };
+  "externalAgents.approvalDetails": {
+    params: { linkId: string; approvalId: string };
+    result: ExternalApprovalDetails;
+  };
   "externalAgents.decide": {
     params: {
       linkId: string;
@@ -318,6 +332,7 @@ export const EXTERNAL_AGENT_METHODS = [
   "externalAgents.stop",
   "externalAgents.controlCodexTurn",
   "externalAgents.approvalPolicy",
+  "externalAgents.approvalDetails",
   "externalAgents.decide",
   "externalAgents.answer",
 ] as const satisfies readonly (keyof ExternalAgentRpc)[];

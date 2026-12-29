@@ -66,6 +66,8 @@ const acpLaunch: Record<
   },
 };
 
+const PERMISSION_PREVIEW_LIMIT = 8000;
+
 export interface AcpPermission {
   title: string;
   kind: string;
@@ -74,6 +76,7 @@ export interface AcpPermission {
   command?: string;
   change?: string;
   completeDetails: boolean;
+  fullDetails?: { command?: string; change?: string };
   approve?: string;
   deny?: string;
 }
@@ -220,7 +223,7 @@ function dshPermission(
       const permissionMode = string(input.sandbox_permissions);
       if (permissionMode) command += `\n原生权限：${permissionMode}`;
       kind = "execute";
-      completeDetails = command.length <= 8000;
+      completeDetails = command.length <= PERMISSION_PREVIEW_LIMIT;
     }
   } else if (toolName === "read" || toolName === "read_image") {
     kind = "read";
@@ -249,7 +252,7 @@ function dshPermission(
       paths = [path];
       change = content;
       completePaths = true;
-      completeDetails = content.length <= 8000;
+      completeDetails = content.length <= PERMISSION_PREVIEW_LIMIT;
     }
   } else if (toolName === "apply_patch") {
     kind = "edit";
@@ -264,13 +267,20 @@ function dshPermission(
   } else {
     return base;
   }
+  const fullDetails: AcpPermission["fullDetails"] = {};
+  if (command && command.length > PERMISSION_PREVIEW_LIMIT)
+    fullDetails.command = command;
+  if (change && change.length > PERMISSION_PREVIEW_LIMIT)
+    fullDetails.change = change;
   return {
     kind,
     title,
     paths,
     completePaths,
-    command: command?.slice(0, 8000) || undefined,
-    change: change?.slice(0, 8000) || undefined,
+    command: command?.slice(0, PERMISSION_PREVIEW_LIMIT) || undefined,
+    change: change?.slice(0, PERMISSION_PREVIEW_LIMIT) || undefined,
+    fullDetails:
+      fullDetails.command || fullDetails.change ? fullDetails : undefined,
     completeDetails,
     approve: base.approve,
     deny: base.deny,

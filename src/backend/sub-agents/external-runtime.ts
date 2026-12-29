@@ -13,6 +13,7 @@ import type {
   ExternalAgentRpc,
   ExternalAgentRuntimeKind,
   ExternalApproval,
+  ExternalApprovalDetails,
   ExternalApprovalSettings,
   ExternalDispatchPermission,
 } from "../../shared/runtime/external-agents";
@@ -21,6 +22,7 @@ import {
   DEFAULT_EXTERNAL_APPROVAL_SETTINGS,
   externalAgentCapabilities,
   externalAgentRuntimeName,
+  isExternalAgentTerminalStatus,
 } from "../../shared/runtime/external-agents";
 import { buildApprovalConversation } from "../../shared/chat/approval-context";
 import { DEFAULT_DECISION_ARBITRATION_CONFIG } from "../../services/decision-arbiter/types";
@@ -158,6 +160,8 @@ interface ManagedRun {
 interface WaitingApproval {
   linkId: string;
   detail: ExternalApproval;
+  fullDetails?: ExternalApprovalDetails;
+  detailsFetched?: boolean;
   decide: (value: "approve" | "deny") => void;
 }
 
@@ -664,9 +668,15 @@ export class ExternalAgentRuntime {
       paths: request.paths,
       command: request.command,
       change: request.change,
+      truncatedFields: request.fullDetails
+        ? (Object.keys(request.fullDetails) as Array<
+            keyof ExternalApprovalDetails
+          >)
+        : undefined,
       reviewReason,
       canApprove: !!request.approve,
     };
+    if (signal.aborted) return;
     const current = this.taskRow(db, taskId)!;
     if (
       current.receipt.status !== "running" &&
@@ -677,11 +687,15 @@ export class ExternalAgentRuntime {
     this.saveTask(db, current);
     const decision = await new Promise<"approve" | "deny" | undefined>(
       (resolve) => {
-        const abort = () => resolve(undefined);
+        const abort = () => {
+          this.approvals.delete(id);
+          resolve(undefined);
+        };
         signal.addEventListener("abort", abort, { once: true });
         this.approvals.set(id, {
           linkId: link.detail.id,
           detail,
+          fullDetails: request.fullDetails,
           decide: (value) => {
             signal.removeEventListener("abort", abort);
             resolve(value);
@@ -1418,8 +1432,10 @@ export class ExternalAgentRuntime {
       }
       const task = this.taskRow(db, taskId)!;
       const source = task.source;
+      const status = task.receipt.status;
       if (
         task.delivery === "pending" &&
+        isExternalAgentTerminalStatus(status) &&
         source &&
         !this.backend.chatSessions.resourceRuns(source.sourceSessionId).length
       ) {
@@ -1432,6 +1448,7 @@ export class ExternalAgentRuntime {
             sessionId: source.sourceSessionId,
             dispatchNodeId: source.dispatchNodeId,
             executor,
+            status,
             text: `${name} 下游任务${task.receipt.status === "completed" ? "已完成" : "已结束"}\n${task.outcome || "请打开工作台查看。"}`,
           })
         );
@@ -1646,6 +1663,20 @@ export class ExternalAgentRuntime {
       pending.answer(validateAnswers(value.answers, pending.detail));
       return { accepted: true };
     }
+    if (method === "externalAgents.approvalDetails") {
+      const pending =
+        typeof value.approvalId === "string"
+          ? this.approvals.get(value.approvalId)
+          : undefined;
+      if (!pending || pending.linkId !== link.detail.id)
+        return invalid("该审批已结束，或属于其他会话。");
+      if (!pending.fullDetails) return invalid("该审批没有截断的详情。");
+      pending.detailsFetched = true;
+      return {
+        command: pending.fullDetails.command ?? pending.detail.command,
+        change: pending.fullDetails.change ?? pending.detail.change,
+      } satisfies ExternalApprovalDetails;
+    }
     if (method === "externalAgents.decide") {
       const id = value.approvalId;
       const decision = value.decision;
@@ -1679,6 +1710,12 @@ export class ExternalAgentRuntime {
         (decision !== "approve" || !pending.detail.canApprove)
       )
         return invalid("请选择该请求支持的审批操作。");
+      if (
+        decision === "approve" &&
+        pending.fullDetails &&
+        !pending.detailsFetched
+      )
+        return invalid("请先查看完整请求，再允许执行。");
       this.approvals.delete(pending.detail.id);
       pending.decide(decision);
       return { accepted: true };

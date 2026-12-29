@@ -7,7 +7,10 @@ import { ArrowUpRight, CornerDownRight } from "lucide-vue-next";
 import { getMessageText } from "@/shared/chat/message-parts";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { callExternalAgent } from "@/services/backend-external-agents-client";
-import type { ExternalAgentReceipt } from "@/shared/runtime/external-agents";
+import {
+  isExternalAgentTerminalStatus,
+  type ExternalAgentReceipt,
+} from "@/shared/runtime/external-agents";
 
 const props = defineProps<{
   receipts: unknown[];
@@ -62,23 +65,30 @@ const links = computed(() =>
     const delivered = props.resultNodes?.["external-result-" + taskId];
     const result =
       delivered?.metadata?.origin?.taskId === taskId ? delivered : undefined;
-    const recordedCompletion =
-      result &&
-      / 下游任务已完成$/.test(getMessageText(result).split(/\r?\n/, 1)[0]);
-    const liveStatus = recordedCompletion
-      ? "completed"
-      : (statuses.value[taskId] ?? String(status));
-    const knownStatus = Object.hasOwn(labels, liveStatus)
-      ? (liveStatus as TaskStatus)
-      : undefined;
+    const recordedStatus = result?.metadata?.externalTaskStatus;
+    const liveStatus = statuses.value[taskId];
+    const terminalStatus = isExternalAgentTerminalStatus(recordedStatus)
+      ? recordedStatus
+      : isExternalAgentTerminalStatus(liveStatus)
+        ? liveStatus
+        : isExternalAgentTerminalStatus(status)
+          ? status
+          : undefined;
+    const displayStatus =
+      terminalStatus ?? (result ? undefined : (liveStatus ?? status));
+    const knownStatus =
+      typeof displayStatus === "string" && Object.hasOwn(labels, displayStatus)
+        ? (displayStatus as TaskStatus)
+        : undefined;
     return [
       {
         taskId,
         linkId,
         executor,
-        track: !["completed", "failed", "cancelled"].includes(liveStatus),
+        track: !terminalStatus,
+        hasResult: !!result,
         state: knownStatus,
-        label: knownStatus ? labels[knownStatus] : "已提交",
+        label: knownStatus ? labels[knownStatus] : result ? "已结束" : "已提交",
         summary:
           resultExcerpt(result) || (knownStatus && taskHints[knownStatus]),
       },
@@ -134,7 +144,11 @@ onUnmounted(() => clearInterval(timer));
         query: { linkId: link.linkId, taskId: link.taskId },
       }"
     >
-      {{ link.state === "completed" ? "查看完整结果" : "查看运行" }}
+      {{
+        link.hasResult || link.state === "completed"
+          ? "查看完整结果"
+          : "查看运行"
+      }}
       <ArrowUpRight :size="13" aria-hidden="true" />
     </RouterLink>
   </article>

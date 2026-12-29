@@ -45,6 +45,7 @@ import {
   type SummaryAssemblyResult,
 } from "./execution/compression-summary";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
+import { convertAudioToMp3 } from "./audio-input";
 import { chatMediaTokenOptions } from "./media-input";
 import { CompressionContextCache } from "./execution/compression-context-cache";
 const logger = createModuleLogger("backend/chat/pipeline");
@@ -69,7 +70,7 @@ export class ChatPipelineRuntime {
   private preparing = new Set<Promise<unknown>>();
   private scopes = new Set<() => Promise<void>>();
   constructor(
-    root: string,
+    private readonly root: string,
     private backend: BackendServices,
     private resources: BackgroundContextServices,
     private llm: Pick<LlmConfiguration, "load">,
@@ -201,7 +202,10 @@ export class ChatPipelineRuntime {
         const vcpWsUrl = typeof vcp?.wsUrl === "string" ? vcp.wsUrl : undefined;
         const modules = createChatModuleContributions(this.backend, vcpWsUrl);
         const processors = createContextProcessors({
-          sessionLoader: tokenPorts,
+          sessionLoader: {
+            ...tokenPorts,
+            getAssetById: attachments.getAssetById,
+          },
           regexProcessor: { logger },
           worldbookProcessor: { logger },
           variableProcessor: { logger },
@@ -252,6 +256,8 @@ export class ChatPipelineRuntime {
             ...scope,
             attachmentLimits: options.attachmentLimits,
             getAttachmentBuffer: attachments.read,
+            convertAudioToMp3: (buffer) =>
+              convertAudioToMp3(buffer, this.root, this.configuration, signal),
             convertPdfToImages: scope.convertPdfToImages,
           },
         });

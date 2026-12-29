@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { getBrowserClipboard } from "@/platform/browser";
 
-import { computed, defineAsyncComponent, ref, watch, onUnmounted } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { convertFileSrc } from "@/platform/native/core";
 import { useAttachmentAsset } from "../composables/features/useAttachmentAsset";
 import {
@@ -40,12 +40,12 @@ import { useImageViewer } from "@/composables/useImageViewer";
 import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
+import { needsMediaCheck } from "@/shared/media-formats";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { generateAssetPlaceholder } from "../../../shared/chat/asset-placeholders";
-import { createModuleLogger } from "@utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { customMessage } from "@/utils/customMessage";
 import {
@@ -54,7 +54,7 @@ import {
   isOpenDocumentTextAssetLike,
 } from "@/utils/document-types";
 import BaseDialog from "@/components/common/BaseDialog.vue";
-import { generateVideoThumbnail } from "@/utils/mediaThumbnailUtils";
+import { useAssetThumbnail } from "@/composables/useAssetThumbnail";
 
 const CollectAssetDialog = defineAsyncComponent(
   () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
@@ -67,7 +67,6 @@ const FileIcon = defineAsyncComponent({
   suspensible: false,
 });
 
-const logger = createModuleLogger("AttachmentCard");
 const errorHandler = createModuleErrorHandler("AttachmentCard");
 
 interface Props {
@@ -107,7 +106,6 @@ const { show: showImage } = useImageViewer();
 const { previewVideo } = useVideoViewer();
 const { previewPlaylist: previewAudioPlaylist } = useAudioViewer();
 const transcriptionViewer = useTranscriptionViewer();
-const { saveAssetThumbnail } = assetManagerEngine;
 const {
   tasks,
   getTranscriptionStatus,
@@ -121,8 +119,6 @@ const {
 const chatInputManager = useChatInputManager();
 const { settings } = useChatSettings();
 
-const assetUrl = ref<string>("");
-const isLoadingUrl = ref(true);
 const loadError = ref(false);
 const basePath = ref<string>("");
 const showDocumentPreview = ref(false);
@@ -156,11 +152,6 @@ const formattedSize = computed(() => {
 
 // 是否为图片类型
 const isImage = computed(() => props.asset.type === "image");
-// 是否为视频类型
-const isVideo = computed(() => props.asset.type === "video");
-// 是否为音频类型
-const isAudio = computed(() => props.asset.type === "audio");
-
 // 是否应该使用长条形式（非图片类型都用长条）
 const isBarLayout = computed(() => !isImage.value);
 
@@ -199,8 +190,22 @@ const isAssetTranscribable = (asset: Asset) => {
 const isTranscribable = computed(() => isAssetTranscribable(props.asset));
 const internalAsset = useAttachmentAsset(
   () => props.asset,
-  () => props.showTranscription && isTranscribable.value
+  () =>
+    (props.showTranscription && isTranscribable.value) ||
+    (!props.asset.inlineData &&
+      (!props.asset.importStatus || props.asset.importStatus === "complete") &&
+      needsMediaCheck(props.asset.mimeType, props.asset.name))
 );
+const previewAsset = computed(() => {
+  const current = internalAsset.value;
+  if (
+    current.path === props.asset.path &&
+    current.type !== props.asset.type &&
+    (current.type === "audio" || current.type === "video")
+  )
+    return current;
+  return props.asset;
+});
 
 const hasMultipleTranscribableAssets = computed(() => {
   if (!props.allAssets || props.allAssets.length <= 1) return false;
@@ -349,93 +354,35 @@ const handleTranscriptionClick = async (e: Event) => {
   }
 };
 
-// 加载资产 URL
-const loadAssetUrl = async () => {
-  isLoadingUrl.value = true;
-  loadError.value = false;
-  try {
-    // 判断是否为 pending/importing 状态
-    const isPending =
-      props.asset.importStatus === "pending" ||
-      props.asset.importStatus === "importing";
-
-    if (!basePath.value && !isPending) {
-      basePath.value = await assetManagerEngine.getAssetBasePath();
-    }
-
-    if (isPending) {
-      // pending 状态
-      const originalPath = props.asset.originalPath || props.asset.path;
-      if (!originalPath) throw new Error("缺少原始路径");
-
-      // 如果是 blob URL，直接使用，不需要转换
-      const fileUrl = originalPath.startsWith("blob:")
-        ? originalPath
-        : convertFileSrc(originalPath);
-
-      if (isVideo.value) {
-        // 视频：尝试生成预览
-        assetUrl.value = await generateVideoThumbnail(fileUrl);
-      } else if (isImage.value) {
-        // 图片：直接使用文件 URL
-        assetUrl.value = fileUrl;
-      } else {
-        // 音频或其他：暂时显示图标，等待后端处理完成
-        assetUrl.value = "";
-      }
-    } else {
-      // 已导入状态
-      if (props.asset.thumbnailPath) {
-        // 有缩略图（图片、音频、或者后端生成的视频缩略图）
-        assetUrl.value = assetManagerEngine.convertToAssetProtocol(
-          props.asset.thumbnailPath,
-          basePath.value
-        );
-      } else if (isImage.value) {
-        // 图片本身
-        assetUrl.value = assetManagerEngine.convertToAssetProtocol(
-          props.asset.path,
-          basePath.value
-        );
-      } else if (isVideo.value) {
-        // 视频且无缩略图：前端动态生成并保存
-        const videoPathUrl = assetManagerEngine.convertToAssetProtocol(
-          props.asset.path,
-          basePath.value
-        );
-        try {
-          const base64 = await generateVideoThumbnail(videoPathUrl);
-          assetUrl.value = base64;
-          // 异步保存到后端
-          saveAssetThumbnail(props.asset.id, base64).catch((err) => {
-            logger.warn("保存视频缩略图失败", {
-              error: err,
-              assetId: props.asset.id,
-            });
-          });
-        } catch (e) {
-          logger.warn("生成视频缩略图失败", { error: e, asset: props.asset });
-        }
-      } else {
-        // 其他情况（如没有封面的音频），不设置 assetUrl，使用默认图标
-        assetUrl.value = "";
-      }
-    }
-  } catch (error) {
-    logger.warn("加载资产预览失败", { error, asset: props.asset });
-    // 不设置 loadError，这样会显示默认图标而不是错误图标
-    assetUrl.value = "";
-  }
-
-  isLoadingUrl.value = false;
-};
-
 // 是否正在导入
 const isImporting = computed(
   () =>
     props.asset.importStatus === "pending" ||
     props.asset.importStatus === "importing"
 );
+
+const {
+  displayUrl: assetUrl,
+  loading: isLoadingUrl,
+  iconType,
+  handleImageError,
+} = useAssetThumbnail(
+  () => previewAsset.value,
+  () => {
+    const asset = previewAsset.value;
+    if (isImporting.value) {
+      const path = previewFilePath.value;
+      if (!path || (asset.type !== "video" && !isImage.value)) return "";
+      return path.startsWith("blob:") ? path : convertFileSrc(path);
+    }
+    if (!asset.thumbnailPath && !isImage.value && asset.type !== "video")
+      return "";
+    return assetManagerEngine.getAssetUrl(asset, true);
+  }
+);
+
+const isVideo = computed(() => iconType.value === "video");
+const isAudio = computed(() => iconType.value === "audio");
 
 // 是否导入失败
 const hasImportError = computed(() => props.asset.importStatus === "error");
@@ -476,7 +423,7 @@ const handlePreview = async () => {
   // 视频类型：打开视频预览
   if (isVideo.value) {
     // 传入当前缩略图作为 poster，提升体验
-    previewVideo(props.asset, { poster: assetUrl.value });
+    previewVideo(previewAsset.value, { poster: assetUrl.value });
     return;
   }
 
@@ -498,7 +445,13 @@ const handleAudioPreview = async () => {
   try {
     // 获取所有音频类型的附件
     const allAssets = props.allAssets || [props.asset];
-    const audioAssets = allAssets.filter((asset) => asset.type === "audio");
+    const audioAssets = allAssets
+      .map((asset) =>
+        asset.id === props.asset.id
+          ? { ...previewAsset.value, type: "audio" as const }
+          : asset
+      )
+      .filter((asset) => asset.type === "audio");
 
     // 查找当前音频在音频列表中的索引
     const currentIndex = audioAssets.findIndex(
@@ -621,24 +574,8 @@ const handleCopyPlaceholder = async () => {
   }
 };
 
-// 监听 asset 变化，重新加载 URL
-watch(
-  () => props.asset,
-  () => {
-    // 如果旧 URL 是 Blob URL，先释放
-    if (assetUrl.value && assetUrl.value.startsWith("blob:")) {
-      URL.revokeObjectURL(assetUrl.value);
-    }
-    loadAssetUrl();
-  },
-  { immediate: true }
-);
-
-// 组件卸载时释放资源
-onUnmounted(() => {
-  if (assetUrl.value && assetUrl.value.startsWith("blob:")) {
-    URL.revokeObjectURL(assetUrl.value);
-  }
+watch(assetUrl, (url, _, onCleanup) => {
+  if (url.startsWith("blob:")) onCleanup(() => URL.revokeObjectURL(url));
 });
 </script>
 
@@ -680,16 +617,22 @@ onUnmounted(() => {
             </template>
             <template v-else>
               <div v-if="assetUrl" class="bar-thumbnail-wrapper">
-                <img :src="assetUrl" class="bar-thumbnail-image" alt="预览" />
+                <img
+                  :key="assetUrl"
+                  :src="assetUrl"
+                  class="bar-thumbnail-image"
+                  alt="预览"
+                  @error="handleImageError"
+                />
                 <!-- 视频需要播放图标暗示，音频封面直接展示即可 -->
                 <div v-if="isVideo" class="bar-media-overlay">
                   <Play class="play-icon" :size="16" fill="currentColor" />
                 </div>
               </div>
-              <div v-else class="file-type-badge" :data-type="asset.type">
+              <div v-else class="file-type-badge" :data-type="iconType">
                 <FileIcon
                   :file-name="asset.name"
-                  :file-type="asset.type"
+                  :file-type="iconType"
                   :size="20"
                 />
               </div>
@@ -829,7 +772,7 @@ onUnmounted(() => {
             <div v-else class="file-icon">
               <FileIcon
                 :file-name="asset.name"
-                :file-type="asset.type"
+                :file-type="iconType"
                 :size="36"
               />
             </div>

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import type { Asset } from "../../types/asset-management";
 import type { ToolCallContext } from "../tools/types";
@@ -33,7 +34,7 @@ it.each([
       origins: [],
     };
     const getAsset = vi.fn(async () => asset);
-    const file = `assets/${asset.path}`;
+    const file = fileURLToPath(import.meta.url);
     const inspect = inspectAssetMedia({
       getAsset,
       resolveAssetPath: async () => file,
@@ -52,7 +53,19 @@ it.each([
       success: true,
       assetIds: [asset.id],
       question,
-      localMedia: [{ id: asset.id, type, mimeType, path: file }],
+      media: { type, mimeType, size: expect.any(Number) },
+      localMedia: [
+        { id: asset.id, type, mimeType, path: file, assetPath: asset.path },
+      ],
+    });
+    const missing = inspectAssetMedia({
+      getAsset,
+      resolveAssetPath: async () => file + ".missing",
+    });
+    await expect(
+      missing.invoke({ asset_id: asset.id }, context)
+    ).rejects.toMatchObject({
+      code: "MEDIA_ASSET_UNAVAILABLE",
     });
     getAsset.mockClear();
     const unrelated = { ...context, referenceMediaAssetIds: [] };

@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { resolveMediaSource } from "@/utils/mediaSource";
 
-/** 从可播放媒体地址读取一帧；结束、错误和超时均释放媒体与文件授权。 */
+/** 读取一帧。纯音频也能由 video 播放，缺少画面时返回 null。 */
 export async function generateVideoThumbnail(
   videoUrl: string
-): Promise<string> {
+): Promise<string | null> {
   const lease = await resolveMediaSource(videoUrl);
   return new Promise((resolve, reject) => {
     const video = document.createElement("video");
@@ -14,7 +14,7 @@ export async function generateVideoThumbnail(
       () => finish(new Error("生成缩略图超时")),
       10000
     );
-    function finish(error?: unknown, image?: string) {
+    function finish(error?: unknown, image: string | null = null) {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
@@ -28,18 +28,22 @@ export async function generateVideoThumbnail(
       video.load();
       void lease.release();
       if (error) reject(error);
-      else resolve(image!);
+      else resolve(image);
     }
     function capture() {
       if (finished || video.readyState < 2 || video.seeking) return;
+      if (!video.videoWidth || !video.videoHeight) {
+        finish();
+        return;
+      }
       try {
         const scale = Math.min(
           1,
           400 / Math.max(video.videoWidth, video.videoHeight)
         );
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(video.videoWidth * scale);
-        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
         const context = canvas.getContext("2d");
         if (!context) throw new Error("无法创建视频缩略图画布");
         context.drawImage(video, 0, 0, canvas.width, canvas.height);

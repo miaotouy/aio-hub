@@ -1312,7 +1312,7 @@ it("never overwrites a file that appears between destination validation and excl
   ]);
 });
 
-it("extracts modern Office text in the backend and returns a local media reference", async () => {
+it("extracts modern Office text in the backend", async () => {
   const docx = new JSZip();
   docx.file(
     "[Content_Types].xml",
@@ -1351,10 +1351,27 @@ it("extracts modern Office text in the backend and returns a local media referen
     expect(read.data.content).toContain(expected);
     expect(read.content[0].text).toContain(expected);
   }
+});
+
+it("reads images by default and attaches audio-only MP4 segments on request", async () => {
   await fs.writeFile(file("image.png"), Buffer.from([137, 80, 78, 71]));
   const media = await invoke("read_file", { path: file("image.png") });
   expect(media.localMedia).toMatchObject([
     { path: file("image.png"), type: "image", mimeType: "image/png", size: 4 },
+  ]);
+  const path = file("recording.m4s");
+  await fs.writeFile(
+    path,
+    Buffer.from(
+      "000000106674797069736f6d00000000" + // ftyp isom
+        "0000002c6d6f6f76000000247472616b0000001c6d646961" + // moov/trak/mdia
+        "0000001468646c720000000000000000736f756e",
+      "hex" // hdlr soun
+    )
+  );
+  const audio = await invoke("read_file", { path, includeMedia: true });
+  expect(audio.localMedia).toMatchObject([
+    { path, type: "audio", mimeType: "audio/mp4" },
   ]);
 });
 

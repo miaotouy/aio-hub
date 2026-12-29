@@ -3,6 +3,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { JsonValue } from "@aiohub/llm-core";
+import {
+  isVideoTrack,
+  localMediaInput,
+} from "../../background-runtime/assets/media-tracks";
 import { assetPath } from "../../background-runtime/host/asset-path";
 import type { BackgroundContextHostCapabilities } from "../../background-runtime/host/capabilities";
 import {
@@ -92,10 +96,8 @@ async function probe(ffprobe: string, input: string[], signal?: AbortSignal) {
     signal
   );
   const { streams, format } = JSON.parse(bytes.toString("utf8"));
-  const video = streams.find(
-    (s: { codec_type: string; disposition?: { attached_pic?: number } }) =>
-      s.codec_type === "video" && !s.disposition?.attached_pic
-  );
+  const video = streams.find(isVideoTrack);
+  if (!video) throw new Error("媒体中没有可读取的视频轨道");
   const rate = (value: string) => {
     const [n, d] = value.split("/").map(Number);
     return n / d;
@@ -274,15 +276,7 @@ export function createVideoReader(
             : new Uint8Array(source.data);
         await fs.writeFile(filename, bytes, { signal });
       } else throw new Error("需要本地视频附件");
-      // Restrict demuxing to self-contained media; never follow playlists or remote URLs.
-      const input = [
-        "-protocol_whitelist",
-        "file",
-        "-format_whitelist",
-        "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,h264,hevc",
-        "-i",
-        filename,
-      ];
+      const input = localMediaInput(filename);
       const metadata = await probe(ffprobe, input, signal);
       return {
         metadata,

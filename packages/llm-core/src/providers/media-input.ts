@@ -9,6 +9,21 @@ const AUDIO_FORMAT_ALIASES: Record<string, string> = {
   "audio/vnd.wave": "wav",
   "audio/mpeg": "mp3",
   "audio/mp3": "mp3",
+  "audio/x-m4a": "mp4",
+  "audio/m4a": "mp4",
+  "audio/x-flac": "flac",
+  "audio/x-aiff": "aiff",
+  "audio/x-caf": "caf",
+  "audio/x-tta": "tta",
+  "audio/x-ms-wma": "wma",
+  "audio/x-ms-asf": "asf",
+  "audio/x-matroska": "mka",
+  "audio/matroska": "mka",
+  "audio/vnd.avi": "avi",
+  "audio/vnd.dts": "dts",
+  "audio/x-flv": "flv",
+  "audio/wavpack": "wv",
+  "audio/basic": "au",
 };
 
 /**
@@ -73,8 +88,40 @@ export function documentFilename(
   return `document.${extension}`;
 }
 
-/** Strips a `data:<mime>;base64,` prefix, returning the raw base64 payload. */
-export function base64FromDataUrl(value: string): string | undefined {
-  const match = /^data:[^;,]+;base64,(.+)$/s.exec(value);
-  return match ? match[1] : undefined;
+/** Chat Completions takes raw bytes and a format, Responses takes a MIME data URL. */
+export function readAudioInput(value: JsonValue, mediaType?: string) {
+  const source =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? value
+      : undefined;
+  let data =
+    typeof value === "string" ? value : readStringField(source, "data");
+  if (!data || /^https?:\/\//i.test(data))
+    throw new Error("音频输入需要 Base64 数据，请检查原附件");
+  if (data.startsWith("data:")) {
+    const prefix = /^data:([^;,]+)(?:;[^,]*)?;base64,/i.exec(data);
+    if (!prefix || data.length === prefix[0].length)
+      throw new Error("音频数据地址缺少有效的 Base64 内容");
+    mediaType = prefix[1];
+    data = data.slice(prefix[0].length);
+  }
+  const mime = (
+    mediaType ??
+    readStringField(source, "contentType") ??
+    readStringField(source, "mediaType") ??
+    readStringField(source, "media_type") ??
+    readStringField(source, "mimeType") ??
+    readStringField(source, "mime_type")
+  )
+    ?.split(";", 1)[0]
+    ?.trim()
+    .toLowerCase();
+  const format = audioInputFormat(mime);
+  const canonical =
+    format === "mp3"
+      ? "audio/mpeg"
+      : ["wav", "flac", "aiff", "mp4"].includes(format)
+        ? "audio/" + format
+        : mime;
+  return { data, format, mime: canonical };
 }

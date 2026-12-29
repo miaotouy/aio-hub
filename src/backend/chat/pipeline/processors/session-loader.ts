@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { needsMediaCheck } from "../../../../shared/media-formats";
 import { effectiveChatHistory } from "../../../../shared/chat/effective-history";
 import {
   getMessageText,
@@ -48,20 +49,44 @@ import type { ChatMessageNode } from "../../../../shared/chat/types/message";
 import type { ChatSessionDetail } from "../../../../shared/chat/session";
 import type { LlmThinkRule } from "../../../../shared/rich-text/types";
 import {
+  type PipelineAttachment,
   fromAsset,
   fromLocalMedia,
   fromVirtualTextAttachment,
 } from "../../../../shared/chat/pipeline-attachment";
 
 import type { ContextLogger } from "../../../../shared/chat/pipeline/ports";
+import type { Asset } from "../../../../types/asset-management";
 
 /** Original processor implementation, with execution-owner services. */
 export function createSessionLoader({
   logger,
   getContextTokenCalculator,
-}: { logger: ContextLogger } & Partial<
-  Pick<ContextTokenPorts, "getContextTokenCalculator">
->) {
+  getAssetById,
+}: {
+  logger: ContextLogger;
+  getAssetById?: (id: string) => Promise<Asset | null>;
+} & Partial<Pick<ContextTokenPorts, "getContextTokenCalculator">>) {
+  // 历史快照可能仍按容器标记媒体。先纠正本次请求的副本，再生成引用、选择转写或视频工具。
+  async function refreshMedia(attachments: PipelineAttachment[]) {
+    if (!getAssetById) return;
+    for (const attachment of attachments) {
+      if (
+        attachment.source.kind !== "asset-library" ||
+        !needsMediaCheck(attachment.mimeType, attachment.name)
+      )
+        continue;
+      const current = await getAssetById(attachment.id);
+      if (
+        current?.path === attachment.source.path &&
+        (current.type === "audio" || current.type === "video")
+      ) {
+        attachment.type = current.type;
+        attachment.mimeType = current.mimeType;
+      }
+    }
+  }
+
   // Cache only pure conversion output; per-message metadata and attachments remain fresh.
   const htmlConversionCache = new Map<
     string,
@@ -209,6 +234,7 @@ export function createSessionLoader({
           const attachments = (resultNode.localMedia ?? [])
             .filter(replayMediaAttachment)
             .map(fromLocalMedia);
+          await refreshMedia(attachments);
           const refs = toolMediaReferences(resultNode);
           // One slot keeps depth injection, role merging and truncation outside the group.
           messages.push({
@@ -263,6 +289,7 @@ export function createSessionLoader({
           ...(node.attachments?.map(fromAsset) ?? []),
           ...(node.localMedia?.map(fromLocalMedia) ?? []),
         ];
+        await refreshMedia(libraryAttachments);
         const refs = mediaReferences(libraryAttachments);
         const attachments = [
           ...libraryAttachments.filter((attachment) => {
@@ -324,8 +351,13 @@ export function createSessionLoader({
         // Add boundaries after HTML conversion so role merging keeps the summary distinct.
         const nativeHistory = describeNativeHistory(node, nodes, resultNode);
         if (nativeHistory)
-          finalContent = (node.role === "tool" ? [nativeHistory, finalContent] : [finalContent, nativeHistory])
-            .filter(Boolean).join("\n\n");
+          finalContent = (
+            node.role === "tool"
+              ? [nativeHistory, finalContent]
+              : [finalContent, nativeHistory]
+          )
+            .filter(Boolean)
+            .join("\n\n");
         if (node.metadata?.isCompressionNode) {
           finalContent = `\n[上下文摘要]\n${formatFencedText(finalContent)}\n`;
         }
@@ -438,6 +470,7 @@ export function createSessionLoader({
         const { VIRTUAL_NODE_PREFIX } =
           await import("../../../../shared/chat/context");
         const attachments = pendingInput.attachments?.map(fromAsset) ?? [];
+        await refreshMedia(attachments);
         const refs = mediaReferences(attachments);
         messages.push({
           role: "user",

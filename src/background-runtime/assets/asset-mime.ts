@@ -17,6 +17,8 @@ import path from "node:path";
 import { lookup } from "mime-types";
 import { read as readCompound, find as findCompound } from "cfb";
 import { fileTypeFromFile } from "file-type";
+import { mediaMimeHint } from "../../shared/media-formats";
+import { resolveMediaMime } from "./media-tracks";
 import type { AssetType } from "./asset-store";
 const textExtensions = new Set([
   "txt",
@@ -103,13 +105,14 @@ const textExtensions = new Set([
 const office = new Set(["docx", "xlsx", "pptx", "odt", "ott", "fodt"]);
 export async function detectAssetMime(
   filename: string,
-  name = filename
+  name = filename,
+  ffprobe?: string
 ): Promise<string> {
   const extension = path.extname(name).slice(1).toLowerCase();
   const guessed =
     extension === "wps"
       ? "application/kswps"
-      : lookup(name) || "application/octet-stream";
+      : mediaMimeHint(name) || lookup(name) || "application/octet-stream";
   if (["odt", "ott", "fodt"].includes(extension))
     return "application/vnd.oasis.opendocument.text";
   if (office.has(extension)) return guessed;
@@ -153,9 +156,9 @@ export async function detectAssetMime(
     return guessed;
   }
   if (detected?.mime && detected.mime !== "application/x-cfb")
-    return detected.mime;
+    return resolveMediaMime(filename, detected.mime, ffprobe, name);
   if (textExtensions.has(extension)) return "text/" + extension;
-  return guessed;
+  return resolveMediaMime(filename, guessed, ffprobe, name);
 }
 export async function assetTypeFor(
   mime: string,

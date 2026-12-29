@@ -29,6 +29,7 @@ import {
   limitOutputTokens,
   isSamplingParameterUnsupported,
 } from "@aiohub/llm-core";
+import { mediaMimeHint } from "../shared/media-formats";
 import { isAggregateChannelType } from "@aiohub/llm-core";
 import type {
   LlmMessageContent,
@@ -432,26 +433,9 @@ export function inferMediaMimeType(
     return imageMimeType;
   }
 
-  // 扩展支持音频、视频等其他媒体类型
   if (fileExt) {
-    const extMap: Record<string, string> = {
-      // 音频
-      mp3: "audio/mpeg",
-      wav: "audio/wav",
-      ogg: "audio/ogg",
-      aac: "audio/aac",
-      flac: "audio/flac",
-      // 视频
-      mp4: "video/mp4",
-      mpeg: "video/mpeg",
-      mov: "video/quicktime",
-      avi: "video/x-msvideo",
-      webm: "video/webm",
-      // 文档
-      pdf: "application/pdf",
-    };
-    const ext = fileExt.toLowerCase().replace(".", "");
-    if (extMap[ext]) return extMap[ext];
+    if (/^\.?pdf$/i.test(fileExt)) return "application/pdf";
+    return mediaMimeHint(fileExt) ?? imageMimeType;
   }
 
   // 如果都没匹配到，返回默认值

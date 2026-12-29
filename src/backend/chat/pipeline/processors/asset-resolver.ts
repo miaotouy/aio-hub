@@ -16,7 +16,7 @@ import {
   agentImageUnavailable,
   isAgentImageDelivery,
 } from "../../image-references";
-import { usesClientVideo } from "../../media-input";
+import { needsMp3, usesClientVideo } from "../../media-input";
 import { BUILTIN_CONTEXT_PROCESSORS } from "../../../../shared/chat/pipeline/processor-catalogue";
 import {
   AttachmentSizeError,
@@ -70,6 +70,7 @@ export function createAssetResolver({
   getImageDimensions,
   resizeImage,
   getAttachmentBuffer,
+  convertAudioToMp3,
   processImageSlices,
 }: AssetResolverPorts) {
   const mediaPlaceholders = new Map<LlmMessageContent["type"], string>([
@@ -302,8 +303,8 @@ export function createAssetResolver({
    * 处理音视频附件
    */
   async function processMediaAsset(
-    asset: PipelineAttachment,
-    buffer: ArrayBuffer,
+    mimeType: string,
+    buffer: ArrayBuffer | Uint8Array,
     type: "audio" | "video",
     reserve: ReserveInlineMedia,
     run: RunAttachmentStage
@@ -317,7 +318,7 @@ export function createAssetResolver({
         type,
         source: {
           type: "base64",
-          media_type: asset.mimeType,
+          media_type: mimeType,
           data: base64,
         },
       } as LlmMessageContent,
@@ -465,7 +466,6 @@ export function createAssetResolver({
             if (
               asset.type === "video" &&
               asset.source.kind === "asset-library" &&
-              !asset.toolAssetMedia &&
               usesClientVideo(profile, context.agentConfig.modelId)
             ) {
               appendMedia([
@@ -543,8 +543,25 @@ export function createAssetResolver({
               case "audio":
               case "video": {
                 const mediaType = asset.type;
-                parts = await run("媒体处理", () =>
-                  processMediaAsset(asset, buffer, mediaType, reserve, run)
+                let data: ArrayBuffer | Uint8Array = buffer;
+                let mime = asset.mimeType;
+                if (
+                  mediaType === "audio" &&
+                  convertAudioToMp3 &&
+                  needsMp3(profile, context.agentConfig.modelId, mime)
+                ) {
+                  data = await run("FFmpeg 音频转换", () =>
+                    convertAudioToMp3(buffer)
+                  );
+                  mime = "audio/mpeg";
+                }
+                if (!data.byteLength) throw new Error("媒体内容为空");
+                parts = await processMediaAsset(
+                  mime,
+                  data,
+                  mediaType,
+                  reserve,
+                  run
                 );
                 break;
               }
@@ -578,7 +595,11 @@ export function createAssetResolver({
               deferMedia();
               continue;
             }
-            if (error instanceof ContextDependencyError) throw error;
+            if (
+              error instanceof ContextDependencyError &&
+              !(asset.toolAssetMedia && error instanceof ContextAttachmentError)
+            )
+              throw error;
             if (
               !isAgentImageDelivery(asset) &&
               !asset.toolAssetMedia &&
@@ -595,6 +616,17 @@ export function createAssetResolver({
             }
             context.signal?.throwIfAborted();
             errorCount++;
+            if (asset.toolAssetMedia && !isAgentImageDelivery(asset)) {
+              newContentParts.push({
+                type: "text",
+                text:
+                  "[工具附件「" +
+                  asset.name +
+                  "」" +
+                  stage +
+                  "失败，本轮未收到媒体内容。请检查原文件后重试。]",
+              });
+            }
             if (asset.source.kind === "local-file") {
               const reason =
                 error instanceof Error ? error.message : String(error);

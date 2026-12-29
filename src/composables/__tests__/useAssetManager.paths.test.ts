@@ -71,35 +71,20 @@ it("keeps the new directory after an older lookup settles following reset", asyn
 // The asset protocol must address the same file on POSIX, Windows drives and UNC shares.
 it.each([
   [
-    "/home/mty/AIO assets",
+    "/home/mty/AIO assets/",
     "memory/图片 1.png",
     "/home/mty/AIO assets/memory/图片 1.png",
-    false,
   ],
-  [
-    "/home/mty/assets/",
-    "memory/image.png",
-    "/home/mty/assets/memory/image.png",
-    false,
-  ],
-  [
-    "C:\\AIO assets",
-    "memory\\image.png",
-    "C:/AIO assets/memory/image.png",
-    true,
-  ],
+  ["C:\\AIO assets", "memory\\image.png", "C:/AIO assets/memory/image.png"],
   [
     "\\\\server\\share\\assets",
     "memory/image.png",
     "//server/share/assets/memory/image.png",
-    true,
   ],
-])("resolves an attachment under %s", (base, relative, expected, windows) => {
-  const url = assetManagerEngine.convertToAssetProtocol(
-    String(relative),
-    String(base)
+])("resolves an attachment under %s", (base, relative, expected) => {
+  const url = assetManagerEngine.convertToAssetProtocol(relative, base);
+  const decoded = decodeURIComponent(url);
+  expect(base.startsWith("/") ? decoded : decoded.replace(/\\/g, "/")).toBe(
+    `asset://localhost/${expected}`
   );
-  expect(url.startsWith("asset://localhost/")).toBe(true);
-  const file = decodeURIComponent(url.slice("asset://localhost/".length));
-  expect(windows ? file.replace(/\\/g, "/") : file).toBe(expected);
 });

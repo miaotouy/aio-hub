@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
+import * as processes from "../src/background-runtime/host/process-runner";
 import { AssetManager, type AssetHost } from "./asset-manager";
 import type {
   Asset,
@@ -68,6 +69,34 @@ afterEach(async () => {
   await fs.rm(directory, { recursive: true, force: true });
 });
 describe("Electron asset workflows", () => {
+  it("distinguishes cover art from a real video track and keeps the container on probe failure", async () => {
+    const audio = { codec_type: "audio" };
+    const video = { codec_type: "video" };
+    const cover = { ...video, disposition: { attached_pic: 1 } };
+    const probe = vi.spyOn(processes, "runCapturedProcess");
+    const output = (streams: unknown[]) => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: JSON.stringify({ streams }),
+    });
+    try {
+      probe.mockResolvedValueOnce(output([audio, cover]));
+      expect(
+        await importBytes("recording.mkv", {}, Buffer.from("audio with cover"))
+      ).toMatchObject({ type: "audio", mimeType: "audio/matroska" });
+      probe.mockResolvedValueOnce(output([audio, video]));
+      expect(
+        await importBytes("clip.ogg", {}, Buffer.from("audio first"))
+      ).toMatchObject({ type: "video", mimeType: "video/ogg" });
+      probe.mockRejectedValueOnce(new Error("missing ffprobe"));
+      expect(
+        await importBytes("clip.webm", {}, Buffer.from("unknown tracks"))
+      ).toMatchObject({ type: "video", mimeType: "video/webm" });
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
   it("reuses an unchanged source without rewriting the catalog and still announces the import", async () => {
     const first = await importBytes("notes.txt", { sourceModule: "chat" });
     const catalog = path.join(await base(), ".catalog/assets.jsonl");

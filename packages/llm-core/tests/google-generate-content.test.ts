@@ -155,6 +155,10 @@ describe("Google GenerateContent provider adapter", () => {
             content: [
               { type: "text", text: "Inspect." },
               {
+                type: "audio",
+                source: "data:audio/ogg; codecs=opus;base64,AQID",
+              },
+              {
                 type: "image",
                 source: {
                   type: "base64",
@@ -219,6 +223,7 @@ describe("Google GenerateContent provider adapter", () => {
               role: "user",
               parts: [
                 { text: "Inspect." },
+                { inlineData: { mimeType: "audio/ogg", data: "AQID" } },
                 {
                   inlineData: {
                     mimeType: "image/png",

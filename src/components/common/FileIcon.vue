@@ -58,8 +58,12 @@ const containerStyle = computed(() => ({
  * 计算最终使用的图标路径
  */
 const iconSrc = computed(() => {
-  // 1. 优先根据文件名匹配
-  if (props.fileName) {
+  // 同一容器可能只有音轨，优先使用已识别的媒体类型。
+  if (
+    props.fileName &&
+    props.fileType !== "audio" &&
+    props.fileType !== "video"
+  ) {
     // NumPy 的 .npz 是包含多个数组文件的 ZIP 归档。
     const iconName = /\.npz$/i.test(props.fileName)
       ? "zip"
@@ -72,7 +76,7 @@ const iconSrc = computed(() => {
     }
   }
 
-  // 2. 使用文件类型的 fallback
+  // 使用文件类型的 fallback
   let fallbackIcon = "document";
   if (props.fileType) {
     switch (props.fileType) {

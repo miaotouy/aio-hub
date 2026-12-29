@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { mediaMimeHint } from "../../media-formats";
 import type { PresetAttachmentRef } from "../types/message";
 import type { AgentAsset, ChatAgent } from "../../agents/types";
 import { resolvePresetAsset } from "../../agents/asset-refs";
@@ -61,18 +62,6 @@ export function createPresetAttachmentResolver({
       svg: "image/svg+xml",
       bmp: "image/bmp",
       ico: "image/x-icon",
-      // 音频
-      mp3: "audio/mpeg",
-      wav: "audio/wav",
-      ogg: "audio/ogg",
-      flac: "audio/flac",
-      m4a: "audio/mp4",
-      aac: "audio/aac",
-      // 视频
-      mp4: "video/mp4",
-      webm: "video/webm",
-      mkv: "video/x-matroska",
-      avi: "video/x-msvideo",
       // 文档
       pdf: "application/pdf",
       docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -83,7 +72,11 @@ export function createPresetAttachmentResolver({
       csv: "text/csv",
       xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     };
-    return mimeMap[ext || ""] || "application/octet-stream";
+    return (
+      mediaMimeHint(filename) ||
+      mimeMap[ext || ""] ||
+      "application/octet-stream"
+    );
   }
 
   function resolvePresetAttachments(

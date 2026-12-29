@@ -62,6 +62,7 @@ import {
   typeDirectories,
 } from "./asset-store";
 import { assetTypeFor, detectAssetMime } from "./asset-mime";
+import { needsMediaCheck } from "../../shared/media-formats";
 import type { Asset, AssetType, CatalogEntry } from "./asset-store";
 import {
   DocumentConverter,
@@ -123,6 +124,7 @@ const retentionLogger = createModuleLogger("backend/assets/retention");
 /** One durable catalog owner across renderer windows; operations serialize through a single queue. */
 export class AssetManager {
   private store: AssetStore;
+  private checkedMedia = new WeakSet<CatalogEntry>();
   private documents: DocumentConverter;
   private queue = Promise.resolve<unknown>(undefined);
   private closing = false;
@@ -447,6 +449,28 @@ export class AssetManager {
       console.warn("资产月度索引保存失败，可通过重建哈希索引恢复", error);
     }
   }
+  // 旧索引可能把纯音轨放在 videos/，也可能把有画面的 Ogg 放在 audio/。
+  // 只在实际使用时检查，保留 ID 和路径，后续目录写入会带上纠正后的类型。
+  private async checkMedia(entry: CatalogEntry) {
+    if (
+      this.checkedMedia.has(entry) ||
+      !needsMediaCheck(entry.mimeType, entry.name)
+    )
+      return;
+    const full = await assetPath(this.store.root, entry.path);
+    if (!(await exists(full))) return;
+    const mime = await detectAssetMime(
+      full,
+      entry.name,
+      this.store.ffprobePath
+    );
+    if (mime.startsWith("audio/") || mime.startsWith("video/")) {
+      entry.assetType = mime.startsWith("audio/") ? "audio" : "video";
+      entry.mimeType = mime;
+    }
+    this.checkedMedia.add(entry);
+  }
+
   private async findHash(
     hash: string,
     type?: AssetType
@@ -455,17 +479,17 @@ export class AssetManager {
     const month = new Date().toISOString().slice(0, 7);
     let original: CatalogEntry | undefined;
     for (const entry of this.store.entries.values()) {
-      if (type && entry.assetType !== type) continue;
+      if (entry.sha256 !== hash && entry.originalSha256 !== hash) continue;
+      const folder = path.posix.dirname(entry.path);
       if (
-        !entry.path.startsWith(
-          typeDirectories[entry.assetType] + "/" + month + "/"
+        !assetTypes.some(
+          (kind) => folder === typeDirectories[kind] + "/" + month
         )
       )
         continue;
-      if (
-        (entry.sha256 === hash || entry.originalSha256 === hash) &&
-        (await exists(await assetPath(this.store.root, entry.path)))
-      ) {
+      await this.checkMedia(entry);
+      if (type && entry.assetType !== type) continue;
+      if (await exists(await assetPath(this.store.root, entry.path))) {
         // Prefer a completed conversion when the original-format asset was imported earlier.
         if (entry.originalSha256 === hash) return entry;
         original ??= entry;
@@ -629,7 +653,7 @@ export class AssetManager {
         async () => {
           const mimeType = backupRaw
             ? text(args.originalMimeType)
-            : await detectAssetMime(temporary, name);
+            : await detectAssetMime(temporary, name, this.store.ffprobePath);
           const type = await assetTypeFor(
             mimeType,
             temporary,
@@ -752,10 +776,10 @@ export class AssetManager {
         );
       }
       asset.metadata!.importTiming = timing.snapshot();
+      const entry = entryFromAsset(asset);
+      if (!backupRaw) this.checkedMedia.add(entry);
       await timing.measure("saveCatalog", () =>
-        this.store.save(
-          new Map(this.store.entries).set(id, entryFromAsset(asset))
-        )
+        this.store.save(new Map(this.store.entries).set(id, entry))
       );
       saved = true;
       await timing.measure("syncMonth", () =>
@@ -796,9 +820,9 @@ export class AssetManager {
     const id = assetId(path.posix.parse(relative).name);
     const existing = this.store.entries.get(id);
     const old = existing?.path === relative ? existing : undefined;
-    const mimeType = await detectAssetMime(full);
+    const mimeType = await detectAssetMime(full, full, this.store.ffprobePath);
     const assetType = await assetTypeFor(mimeType, full);
-    return {
+    const entry: CatalogEntry = {
       id,
       path: relative,
       name: old?.name ?? path.basename(full),
@@ -810,7 +834,12 @@ export class AssetManager {
       ...(old ? structuredClone(old) : {}),
       sha256: await hashFile(full),
       ...(old ? { path: relative, size: info.size } : {}),
+      ...(assetType === "audio" || assetType === "video"
+        ? { assetType, mimeType }
+        : {}),
     };
+    this.checkedMedia.add(entry);
+    return entry;
   }
   private async scan(): Promise<string[]> {
     const files = new Set<string>();
@@ -1169,7 +1198,9 @@ export class AssetManager {
         return this.listAll();
       case "get_asset_by_id": {
         const entry = this.store.entries.get(assetId(args.assetId));
-        return entry ? this.store.asset(entry) : null;
+        if (!entry) return null;
+        await this.checkMedia(entry);
+        return this.store.asset(entry);
       }
       case "get_asset_binary":
         return Array.from(
@@ -1307,7 +1338,9 @@ export class AssetManager {
         return this.update(entry);
       }
       case "update_audio_waveform": {
-        const entry = structuredClone(this.store.get(args.assetId));
+        const current = this.store.get(args.assetId);
+        await this.checkMedia(current);
+        const entry = structuredClone(current);
         if (entry.assetType !== "audio") throw new Error("资产需为音频类型");
         const waveform = binary(args.waveform);
         if (!waveform.length || waveform.length > 1024)

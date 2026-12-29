@@ -28,6 +28,8 @@ import { extractOfficeText } from "../../background-runtime/documents/office-tex
 import { LegacyDocumentText } from "../../background-runtime/documents/legacy-text";
 import { utf8Prefix } from "../../shared/chat/request-budget";
 import { DEFAULT_MAX_READ_TEXT_BYTES } from "../../shared/file-operator/security-defaults";
+import { detectAssetMime } from "../../background-runtime/assets/asset-mime";
+import { needsMediaCheck } from "../../shared/media-formats";
 import { MIME_TYPE_MAP } from "../../utils/fileTypeMetadata";
 import { EditDrafts, fileDiffEdits } from "./edit-drafts";
 import { FileOperationLanes } from "./lanes";
@@ -343,47 +345,54 @@ export function createFileOperatorTool(
           case "read_file": {
             const name = path.basename(real),
               extension = path.extname(name).slice(1).toLowerCase(),
-              mimeType = MIME_TYPE_MAP[extension] ?? "application/octet-stream",
-              mediaType = mimeType.split("/")[0];
-            if (["image", "audio", "video"].includes(mediaType)) {
+              hint = MIME_TYPE_MAP[extension] ?? "application/octet-stream";
+            let mimeType = hint;
+            if (extension === "ts" || /^(image|audio|video)\//.test(hint)) {
               const info = await fs.stat(real);
               if (!info.isFile()) fail("INVALID_FILE", "请选择普通文件");
               access.security.ensureSize(info.size);
               await access.guard();
-              if (
-                args.startLine !== undefined ||
-                args.endLine !== undefined ||
-                args.offset !== undefined
-              )
-                fail("INVALID_ARGUMENTS", "媒体读取请省略行范围和正文偏移");
-              const details = {
-                path: real,
-                name,
-                mimeType,
-                mediaType,
-                size: info.size,
-              };
-              if (!bool(args.includeMedia, mediaType === "image"))
-                return result(
-                  "已读取媒体信息。需要查看原始媒体时，请用 includeMedia: true",
-                  details
-                );
-              return {
-                ...result("本地媒体引用已读取", details),
-                localMedia: [
-                  {
-                    id: crypto.randomUUID(),
-                    type: mediaType,
-                    name,
-                    path: real,
-                    mimeType,
-                    size: info.size,
-                    ...(access.policy.approvalGranted
-                      ? { approvalGranted: true }
-                      : {}),
-                  },
-                ],
-              };
+              if (extension === "ts" || needsMediaCheck(hint, name)) {
+                mimeType = await detectAssetMime(real, name);
+                await access.guard();
+              }
+              const mediaType = mimeType.split("/")[0];
+              if (["image", "audio", "video"].includes(mediaType)) {
+                if (
+                  args.startLine !== undefined ||
+                  args.endLine !== undefined ||
+                  args.offset !== undefined
+                )
+                  fail("INVALID_ARGUMENTS", "媒体读取请省略行范围和正文偏移");
+                const details = {
+                  path: real,
+                  name,
+                  mimeType,
+                  mediaType,
+                  size: info.size,
+                };
+                if (!bool(args.includeMedia, mediaType === "image"))
+                  return result(
+                    "已读取媒体信息。需要查看原始媒体时，请用 includeMedia: true",
+                    details
+                  );
+                return {
+                  ...result("本地媒体引用已读取", details),
+                  localMedia: [
+                    {
+                      id: crypto.randomUUID(),
+                      type: mediaType,
+                      name,
+                      path: real,
+                      mimeType,
+                      size: info.size,
+                      ...(access.policy.approvalGranted
+                        ? { approvalGranted: true }
+                        : {}),
+                    },
+                  ],
+                };
+              }
             }
             const data = await readBytes(filename, access, context.signal);
             let content: string;

@@ -41,6 +41,22 @@ export function assertChatMedia(
     );
 }
 
+async function mediaFileInfo(localPath: string, signal: AbortSignal) {
+  const info = await fs
+    .stat(localPath)
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+  if (!info?.isFile())
+    throw new ToolRuntimeError(
+      "MEDIA_ASSET_UNAVAILABLE",
+      "媒体原文件已移除，请重新发送附件"
+    );
+  signal.throwIfAborted();
+  return info;
+}
+
 export function inspectAssetMedia(
   ports: AssetMediaPorts,
   inspectImage?: (
@@ -169,6 +185,12 @@ export function inspectAssetMedia(
           "该资产已移除或无法作为媒体读取，请重新发送附件"
         );
       const path = await ports.resolveAssetPath(asset.path, context.signal);
+      const file = await mediaFileInfo(path, context.signal);
+      if (!file.size)
+        throw new ToolRuntimeError(
+          "MEDIA_ASSET_UNAVAILABLE",
+          "媒体文件为空，请重新发送附件"
+        );
       const info =
         asset.type === "image"
           ? await imageInfo?.(path, context.signal)
@@ -179,7 +201,7 @@ export function inspectAssetMedia(
           type: asset.type,
           name: asset.name,
           mimeType: asset.mimeType,
-          size: asset.size,
+          size: file.size,
           path,
           assetPath: asset.path,
           ...(asset.type === "image"
@@ -190,6 +212,13 @@ export function inspectAssetMedia(
       return {
         success: true,
         assetIds: [id],
+        ...(asset.type !== "image" && {
+          media: {
+            type: asset.type,
+            mimeType: asset.mimeType,
+            size: file.size,
+          },
+        }),
         ...(info ? { images: [{ source: id, ...info }] } : {}),
         ...(question ? { question } : {}),
         localMedia,
@@ -247,18 +276,7 @@ export function getAssetMediaPath(ports: AssetMediaPorts): ToolMethod {
         asset.path,
         context.signal
       );
-      const info = await fs
-        .stat(localPath)
-        .catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-          return undefined;
-        });
-      if (!info?.isFile())
-        throw new ToolRuntimeError(
-          "MEDIA_ASSET_UNAVAILABLE",
-          "媒体原文件已移除，请重新发送附件"
-        );
-      context.signal.throwIfAborted();
+      const info = await mediaFileInfo(localPath, context.signal);
       return {
         success: true,
         id,

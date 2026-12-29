@@ -1,7 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy) SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, shallowMount, type VueWrapper } from "@vue/test-utils";
-import { ref } from "vue";
 import ElementPlus, { ElMessageBox } from "element-plus";
 import type {
   Asset,
@@ -18,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   previewCleanup: vi.fn(),
   commitCleanup: vi.fn(),
   setFavorite: vi.fn(),
-  setDiscarded: vi.fn(),
   showImage: vi.fn(),
   writeText: vi.fn(),
   writeImage: vi.fn(),
@@ -108,7 +106,6 @@ const makeAsset = (id: number) =>
 let viewportHeight = 1000;
 let resultCount = 65;
 const manager = {
-  assets: ref<GalleryAsset[]>([]),
   getAssetUrl: async (asset: Asset, thumbnail = false) =>
     (thumbnail && asset.thumbnailPath) || `${asset.id}.png`,
   getAssetBasePath: vi.fn(),
@@ -123,13 +120,10 @@ beforeEach(() => {
   mocks.save.mockResolvedValue(null);
   viewportHeight = 1000;
   resultCount = 65;
-  manager.assets.value = [];
   mocks.list.mockImplementation(async ({ page, pageSize }: GalleryQuery) => {
     const items = Array.from({ length: resultCount }, (_, index) =>
       makeAsset(index)
     ).slice((page - 1) * pageSize, page * pageSize);
-    manager.assets.value =
-      page === 1 ? items : [...manager.assets.value, ...items];
     return {
       items,
       page,
@@ -148,7 +142,7 @@ beforeEach(() => {
       return this.classList.contains("gallery-grid")
         ? Math.max(
             viewportHeight,
-            Math.ceil(manager.assets.value.length / 5) * 200
+            Math.ceil(this.querySelectorAll(".gallery-item").length / 5) * 200
           )
         : 0;
     }
@@ -179,36 +173,32 @@ async function openGallery() {
 }
 
 describe("media gallery pagination", () => {
-  it("fills a tall viewport, shows the full count, then continues on downward scroll", async () => {
+  it("fills the visible grid, preloads on scroll and stops at the last page", async () => {
+    viewportHeight = 0;
     const gallery = await openGallery();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(40);
-    expect(gallery.get(".stats").text()).toContain("65");
-    expect(mocks.list).toHaveBeenCalledTimes(2);
     const grid = gallery.get(".gallery-grid");
+    const count = () => grid.findAll(".gallery-item").length;
+    expect(count()).toBe(20);
+
+    viewportHeight = 1000;
+    mocks.resize();
+    await flushPromises();
+    expect(count()).toBe(40);
+    expect(gallery.get(".stats").text()).toContain("65");
+
     // There is still more than a row left before the bottom.
     grid.element.scrollTop = 250;
     await grid.trigger("scroll");
     await flushPromises();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(60);
-    expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 3 })
-    );
-  });
+    expect(count()).toBe(60);
 
-  it("waits for a visible grid, refills after resizing, and stops at the last page", async () => {
-    viewportHeight = 0;
-    const gallery = await openGallery();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(20);
-    expect(mocks.list).toHaveBeenCalledTimes(1);
-    viewportHeight = 1000;
-    mocks.resize();
-    await flushPromises();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(40);
     viewportHeight = 4000;
     mocks.resize();
     await flushPromises();
-    expect(gallery.findAll(".gallery-item")).toHaveLength(65);
-    expect(mocks.list).toHaveBeenCalledTimes(4);
+    expect(count()).toBe(65);
+    expect(mocks.list.mock.calls.map(([query]) => query.page)).toEqual([
+      1, 2, 3, 4,
+    ]);
   });
 
   it("keeps source, view and keyword on subsequent search pages and resets when cleared", async () => {
@@ -267,8 +257,6 @@ describe("media gallery operations", () => {
   });
 
   it("uses saved generation data for prompt, parameters and Chat references after task removal", async () => {
-    resultCount = 1;
-    const gallery = await openGallery();
     const reference = { ...makeAsset(99), path: "ref.png" };
     const data = {
       prompt: "原始提示词",
@@ -278,10 +266,13 @@ describe("media gallery operations", () => {
       seed: 42,
       params: { profileId: "profile", inputAttachments: [reference] },
     };
-    manager.assets.value[0].metadata = {
-      generation: data,
-    } as Asset["metadata"];
-    await flushPromises();
+    const asset = { ...makeAsset(0), metadata: { generation: data } };
+    mocks.list.mockResolvedValueOnce({
+      items: [asset],
+      totalItems: 1,
+      hasMore: false,
+    });
+    const gallery = await openGallery();
     const card = gallery.get(".gallery-item");
     await card.getComponent('[aria-label="复制提示词"]').trigger("click");
     expect(mocks.writeText).toHaveBeenCalledWith("原始提示词");
@@ -301,7 +292,7 @@ describe("media gallery operations", () => {
     expect(gallery.emitted("edit-input")).toHaveLength(1);
     const menu = card.getComponent({ name: "MediaResultMoreMenu" });
     expect(menu.props("references")).toEqual([reference]);
-    expect(menu.props("assets")).toEqual([manager.assets.value[0]]);
+    expect(menu.props("assets")).toEqual([asset]);
   });
 
   it("returns to the workbench only when reference input accepts the image", async () => {
@@ -313,7 +304,7 @@ describe("media gallery operations", () => {
     expect(gallery.emitted("edit-input")).toBeUndefined();
     mocks.addAsset.mockReturnValue(true);
     await button.trigger("click");
-    expect(mocks.addAsset).toHaveBeenCalledWith(manager.assets.value[0]);
+    expect(mocks.addAsset).toHaveBeenCalledWith(makeAsset(0));
     expect(gallery.emitted("edit-input")).toHaveLength(1);
   });
 

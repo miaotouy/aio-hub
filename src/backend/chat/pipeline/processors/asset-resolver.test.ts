@@ -267,6 +267,55 @@ describe("asset resolver media-only requests", () => {
     }
   });
 
+  it.each([
+    ["gemini-generate-content", "audio/mp4"],
+    ["gemini-generate-content", "audio/ogg; codecs=opus"],
+    ["openai-responses", "audio/matroska"],
+  ] as const)(
+    "sends converted %s tool audio with matching bytes and MIME for %s",
+    async (adapterId, mimeType) => {
+      const ctx = context([
+        {
+          role: "user",
+          content: "inspect",
+          _attachments: [
+            {
+              id: "inspect",
+              name: "recording",
+              type: "audio",
+              mimeType,
+              toolAssetMedia: true,
+              source: { kind: "asset-library", path: "audio/inspect" },
+            },
+          ],
+        },
+      ]);
+      ctx.sharedData.set("profile", {
+        id: "test",
+        type: "new-api",
+        name: "Test",
+        enabled: true,
+        baseUrl: "https://example.invalid",
+        apiKeys: [],
+        models: [
+          {
+            id: "test",
+            name: "Test",
+            routing: { bindings: { chat: { adapterId } } },
+          },
+        ],
+      });
+      await createAssetResolver({
+        ...ports,
+        convertAudioToMp3: async () => Uint8Array.of(1, 2, 3),
+      }).execute(ctx);
+      expect(ctx.messages[0].content).toContainEqual({
+        type: "audio",
+        source: { type: "base64", media_type: "audio/mpeg", data: "AQID" },
+      });
+    }
+  );
+
   it("keeps both uploads when their combined encoding exceeds 16 MiB", async () => {
     const video = {
       ...attachment,
@@ -474,9 +523,9 @@ describe("asset resolver media-only requests", () => {
     });
   });
 
-  it("keeps tool media optional and uses successfully resolved media for placeholder labels", async () => {
+  it("reports an unavailable tool attachment while still sending the other audio", async () => {
     getAttachmentBuffer.mockImplementation(async (asset) => {
-      if (asset.type === "image") throw new Error("unavailable");
+      if (asset.id === "missing") throw new Error("unavailable");
       return new ArrayBuffer(1);
     });
     const audio = mediaCases[1];
@@ -485,15 +534,23 @@ describe("asset resolver media-only requests", () => {
         role: "user",
         content: "",
         _attachments: [
-          { ...attachment, toolAssetMedia: true },
+          {
+            ...attachment,
+            id: "missing",
+            name: "missing.m4s",
+            type: "audio",
+            mimeType: "audio/mp4",
+            source: { kind: "asset-library", path: "audio/missing.m4s" },
+            toolAssetMedia: true,
+          },
           { ...attachment, type: audio.type, mimeType: audio.mimeType },
         ],
       },
     ]);
     await assetResolver.execute(ctx);
     expect(ctx.messages[0].content).toEqual([
-      { type: "text", text: "[音频]" },
       audio.content,
+      { type: "text", text: expect.stringContaining("missing.m4s") },
     ]);
   });
 

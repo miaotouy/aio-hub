@@ -84,9 +84,7 @@ export function useGalleryListing() {
           async (asset) => {
             const [original, thumbnail] = await Promise.all([
               getAssetUrl(asset),
-              asset.thumbnailPath && asset.type !== "audio"
-                ? getAssetUrl(asset, true)
-                : "",
+              asset.thumbnailPath ? getAssetUrl(asset, true) : "",
             ]);
             urls[asset.id] = original;
             thumbs[asset.id] = thumbnail;

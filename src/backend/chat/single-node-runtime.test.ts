@@ -4151,6 +4151,95 @@ it.each([
   }
 );
 
+it("sends audio-only M4S history as Responses audio even when the saved message says video", async () => {
+  await runtime.shutdown();
+  runtime = createRuntime(true);
+  await runtime.backend!.initialize();
+  const saved = await runtime.configuration!.load();
+  saved.profiles[0].type = "openai-responses";
+  saved.profiles[0].models[0].capabilities = { audio: true, video: true };
+  await runtime.configuration!.save(saved.profiles, saved.revision);
+
+  // Both fixtures share an extension and contain "vide" in the media payload.
+  const box = (name: string, ...contents: Buffer[]) => {
+    const data = Buffer.concat([Buffer.alloc(8), ...contents]);
+    data.writeUInt32BE(data.length);
+    data.write(name, 4);
+    return data;
+  };
+  const track = (kind: string) =>
+    box("trak", box("mdia", box("hdlr", Buffer.alloc(8), Buffer.from(kind))));
+  const recording = (...tracks: Buffer[]) =>
+    Buffer.concat([
+      box("ftyp", Buffer.from("isom"), Buffer.alloc(4)),
+      box("mdat", Buffer.from("vide")),
+      box("moov", ...tracks),
+    ]);
+  const upload = (bytes: Buffer) =>
+    runtime.assets!.run("import_asset_from_bytes", {
+      originalName: "recording.m4s",
+      bytes,
+    }) as Promise<Asset>;
+  const bytes = recording(track("soun"));
+  const audio = await upload(bytes);
+  expect(audio).toMatchObject({ type: "audio", mimeType: "audio/mp4" });
+  // Simulate both the old catalog and the message snapshot marking the same recording as video.
+  await runtime.shutdown();
+  const base = path.join(root, "assets");
+  const oldPath = audio.path.replace(/^audio\//, "videos/");
+  const catalog = path.join(base, ".catalog", "assets.jsonl");
+  const entry = JSON.parse((await fs.readFile(catalog, "utf8")).trim());
+  await fs.mkdir(path.dirname(path.join(base, oldPath)), { recursive: true });
+  await fs.rename(path.join(base, audio.path), path.join(base, oldPath));
+  await fs.writeFile(
+    catalog,
+    JSON.stringify({
+      ...entry,
+      assetType: "video",
+      mimeType: "video/mp4",
+      path: oldPath,
+    }) + "\n"
+  );
+  runtime = createRuntime(true);
+  await runtime.backend!.initialize();
+  expect(await upload(recording(track("soun"), track("vide")))).toMatchObject({
+    type: "video",
+    mimeType: "video/mp4",
+  });
+  frames = async function* () {
+    yield 'data: {"type":"response.completed","response":{"id":"resp_audio","status":"completed","output":[{"id":"msg_audio","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}\n\n';
+  };
+  const { owner, executor, execute, pipeline } = await scope();
+  try {
+    pipeline.settings.transcription.enabled = false;
+    owner.session.nodes.user.attachments = [
+      { ...audio, path: oldPath, type: "video", mimeType: "video/mp4" },
+    ];
+    await execute();
+    const body = requests.find((request) =>
+      request.url.endsWith("/responses")
+    )?.body;
+    if (body?.kind !== "json") throw Error("Expected a Responses request");
+    const { input, tools = [] } = Object(body.value);
+    expect(
+      input.flatMap((message: { content: unknown }) => message.content)
+    ).toContainEqual({
+      type: "input_audio",
+      audio_url: "data:audio/mp4;base64," + bytes.toString("base64"),
+    });
+    expect(tools).not.toContainEqual(
+      expect.objectContaining({ type: "video_read" })
+    );
+    expect(await upload(bytes)).toMatchObject({
+      id: audio.id,
+      path: oldPath,
+      type: "audio",
+    });
+  } finally {
+    await executor.dispose();
+  }
+});
+
 it("sends a 12.7 MiB M4A upload intact in the model request", async () => {
   const saved = await runtime.configuration!.load();
   saved.profiles[0].models[0].capabilities = { audio: true };
@@ -4184,7 +4273,7 @@ it("sends a 12.7 MiB M4A upload intact in the model request", async () => {
     const part = messages.at(-1).content.find(
       (item: { type: string }) => item.type === "input_audio"
     );
-    expect(part?.input_audio?.data).toBeTypeOf("string");
+    expect(part?.input_audio?.format).toBe("mp4");
     const sent = Buffer.from(part.input_audio.data, "base64");
     expect(sent.equals(bytes)).toBe(true);
   } finally {
@@ -4664,6 +4753,91 @@ it.each(["read_file", "inspect_media"])(
     ).not.toContain(image);
   }
 );
+
+it("delivers inspect_media audio after the native Responses receipt", async () => {
+  await visionFixture("native", "aio-file-operator");
+  const config = await runtime.configuration!.load();
+  const profile = config.profiles[0];
+  profile.type = "openai-responses";
+  profile.models[0].capabilities = { toolUse: true, audio: true, video: true };
+  await runtime.configuration!.save(config.profiles, config.revision);
+  const bytes = Buffer.from("recording");
+  const asset: Asset = {
+    id: "recording",
+    type: "audio",
+    name: "recording.m4s",
+    mimeType: "audio/mp4",
+    path: "audio/recording.m4s",
+    createdAt: "2026-11-14",
+    origins: [],
+    sourceModule: "llm-chat",
+    size: bytes.length,
+  };
+  await fs.mkdir(path.join(root, "assets/audio"), { recursive: true });
+  await fs.writeFile(path.join(root, "assets", asset.path), bytes);
+  lookup = async (id) => (id === asset.id ? asset : null);
+  let round = 0;
+  frames = async function* () {
+    const body = requests.at(-1)?.body;
+    if (body?.kind !== "json") throw Error("Expected Responses body");
+    const name = Object(body.value).tools?.find((tool: { name?: string }) =>
+      tool.name?.includes("inspect_media")
+    )?.name;
+    const output =
+      ++round === 1
+        ? [
+            {
+              type: "function_call",
+              id: "fc_inspect",
+              call_id: "call_inspect",
+              name,
+              arguments: JSON.stringify({ asset_id: asset.id }),
+              status: "completed",
+            },
+          ]
+        : [
+            {
+              type: "message",
+              id: "msg_done",
+              role: "assistant",
+              content: [{ type: "output_text", text: "done" }],
+            },
+          ];
+    yield "data: " +
+      JSON.stringify({
+        type: "response.completed",
+        response: { id: "resp_" + round, status: "completed", output },
+      }) +
+      "\n\n";
+  };
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      input: { text: "Listen", attachmentIds: [asset.id] },
+    })
+  );
+  await completed(receipt.id);
+  expect(requests).toHaveLength(2);
+  const second = requests[1].body;
+  if (second?.kind !== "json") throw Error("Expected Responses body");
+  const input = Object(second.value).input;
+  const index = input.findIndex(
+    (part: { call_id?: string; type?: string }) =>
+      part.type === "function_call_output" && part.call_id === "call_inspect"
+  );
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(input.slice(index + 1)).toContainEqual(
+    expect.objectContaining({
+      role: "user",
+      content: expect.arrayContaining([
+        {
+          type: "input_audio",
+          audio_url: "data:audio/mp4;base64," + bytes.toString("base64"),
+        },
+      ]),
+    })
+  );
+});
 
 function nativeFileCall(
   id: string,

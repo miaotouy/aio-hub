@@ -29,7 +29,7 @@ import type {
   TokenUsage,
 } from "../types/response";
 import type { WireRequest, WireResponse } from "../types/transport";
-import { audioInputFormat, documentFilename } from "./media-input";
+import { readAudioInput, documentFilename } from "./media-input";
 import {
   normalizeDeepSeekProfile,
   resolveDeepSeekBetaChatUrl,
@@ -602,15 +602,11 @@ function mapOpenAiContent(part: LlmMessageContent): {
         },
       };
     case "audio": {
-      const source = asObject(part.source);
-      const contentType = part.mediaType ?? readMediaType(source);
+      const audio = readAudioInput(part.source, part.mediaType);
       return {
         content: {
           type: "input_audio",
-          input_audio: {
-            data: readString(source?.data) ?? "",
-            format: audioInputFormat(contentType),
-          },
+          input_audio: { data: audio.data, format: audio.format },
         },
       };
     }

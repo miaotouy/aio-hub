@@ -20,6 +20,7 @@
       <!-- 只有在 URL 准备好时才渲染图片 -->
       <div v-if="displayUrl" class="thumbnail-container">
         <img
+          :key="displayUrl"
           :src="displayUrl"
           :alt="asset.name"
           class="asset-image"
@@ -43,13 +44,16 @@
           </svg>
         </div>
       </div>
-      <div v-else-if="showLoading" class="loading-placeholder">
+      <div
+        v-else-if="showLoading && (loading || !assetUrl)"
+        class="loading-placeholder"
+      >
         <div class="spinner-small"></div>
       </div>
       <div v-else class="file-icon-wrapper fallback">
         <FileIcon
           :file-name="asset.name"
-          :file-type="asset.type"
+          :file-type="iconType"
           :size="iconSize"
         />
       </div>
@@ -88,7 +92,7 @@
     <div v-else class="file-icon-wrapper">
       <FileIcon
         :file-name="asset.name"
-        :file-type="asset.type"
+        :file-type="iconType"
         :size="iconSize"
       />
     </div>
@@ -96,12 +100,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from "vue";
+import { ref, watch, onUnmounted } from "vue";
 import type { Asset } from "@/types/asset-management";
 import { useAssetManager } from "@/composables/useAssetManager";
 import FileIcon from "@/components/common/FileIcon.vue";
 import AudioWaveform from "@/components/common/AudioWaveform.vue";
-import { generateVideoThumbnail } from "@/utils/mediaThumbnailUtils";
+import { useAssetThumbnail } from "@/composables/useAssetThumbnail";
 
 interface Props {
   asset: Asset;
@@ -117,9 +121,11 @@ const props = withDefaults(defineProps<Props>(), {
   showLoading: false,
 });
 
-const { saveAssetThumbnail, ensureAudioWaveform } = useAssetManager();
-const localThumbnail = ref<string | null>(null);
-const isProcessing = ref(false);
+const { ensureAudioWaveform } = useAssetManager();
+const { displayUrl, loading, iconType, handleImageError } = useAssetThumbnail(
+  () => props.asset,
+  () => props.assetUrl
+);
 const audioWaveform = ref<number[]>([]);
 const samplingAssetIds = new Set<string>();
 let isUnmounted = false;
@@ -130,50 +136,6 @@ const shouldShowThumbnail = (asset: Asset) => {
   if (asset.type === "audio" && asset.thumbnailPath) return true;
   if (asset.type === "video") return true; // 视频总是尝试显示
   return false;
-};
-
-// 获取显示的 URL
-const displayUrl = computed(() => {
-  // 1. 优先使用本地生成的 Base64 缩略图
-  if (localThumbnail.value) {
-    return localThumbnail.value;
-  }
-
-  // 2. 如果有外部传入的 URL
-  if (props.assetUrl) {
-    // 如果是视频，且没有后端缩略图，说明这个 URL 是原视频路径
-    // 我们不应该在 img 标签中显示原视频路径，而应该等待本地缩略图生成
-    if (props.asset.type === "video" && !props.asset.thumbnailPath) {
-      return undefined;
-    }
-    return props.assetUrl;
-  }
-
-  return undefined;
-});
-
-const handleImageError = () => {
-  // console.error('图片加载失败:', props.asset.name);
-};
-
-// 处理视频缩略图生成
-const processVideoThumbnail = async () => {
-  if (isProcessing.value) return;
-  if (localThumbnail.value) return; // 已经有本地缩略图了
-  if (props.asset.thumbnailPath) return; // 已经有后端缩略图了
-  if (!props.assetUrl) return; // 没有视频源地址
-
-  isProcessing.value = true;
-
-  try {
-    const base64 = await generateVideoThumbnail(props.assetUrl);
-    localThumbnail.value = base64;
-    await saveAssetThumbnail(props.asset.id, base64);
-  } catch (error) {
-    console.error("生成视频缩略图失败:", props.asset.name, error);
-  } finally {
-    isProcessing.value = false;
-  }
 };
 
 // 加载音频波形数据
@@ -214,24 +176,13 @@ const loadAudioWaveform = async () => {
   }
 };
 
-// 监听变化以触发视频缩略图生成和音频波形加载
-watch(
-  [() => props.asset, () => props.assetUrl],
-  ([newAsset, newUrl]) => {
-    if (newAsset.type === "video" && !newAsset.thumbnailPath && newUrl) {
-      processVideoThumbnail();
-    }
-    if (newAsset.type === "audio") {
-      loadAudioWaveform();
-    }
-  },
-  { immediate: true }
-);
+watch([() => props.asset, () => props.assetUrl], loadAudioWaveform, {
+  immediate: true,
+});
 
 // 清理
 onUnmounted(() => {
   isUnmounted = true;
-  localThumbnail.value = null;
 });
 </script>
 

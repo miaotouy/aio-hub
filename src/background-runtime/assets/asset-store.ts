@@ -234,6 +234,7 @@ function loadEntry(value: unknown): CatalogEntry {
 }
 export class AssetStore {
   root = "";
+  ffprobePath = "ffprobe";
   entries = new Map<string, CatalogEntry>();
   constructor(private userData: string) {}
   invalidate() {
@@ -245,6 +246,7 @@ export class AssetStore {
     options: { createRoot?: boolean } = {}
   ): Promise<void> {
     let custom = "";
+    this.ffprobePath = "ffprobe";
     try {
       const settings = JSON.parse(
         await fs.readFile(
@@ -254,6 +256,8 @@ export class AssetStore {
       );
       if (settings && typeof settings.customAssetPath === "string")
         custom = settings.customAssetPath;
+      if (typeof settings?.environment?.ffprobePath === "string")
+        this.ffprobePath = settings.environment.ffprobePath.trim() || "ffprobe";
     } catch (error) {
       if (
         !(error instanceof SyntaxError) &&

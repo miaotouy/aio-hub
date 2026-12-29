@@ -81,6 +81,7 @@ export interface ContextResizeOptions {
 }
 export interface AssetResolverPorts extends ContextServicePorts {
   attachmentLimits?: Map<string, string>;
+  convertAudioToMp3?(buffer: ArrayBuffer): Promise<Uint8Array>;
   convertArrayBufferToBase64(data: ArrayBuffer | Uint8Array): Promise<string>;
   convertPdfToImages(
     buffer: ArrayBuffer | Uint8Array,

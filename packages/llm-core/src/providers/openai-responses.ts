@@ -30,8 +30,7 @@ import type {
 } from "../types/response";
 import type { WireRequest, WireResponse } from "../types/transport";
 import {
-  audioInputFormat,
-  base64FromDataUrl,
+  readAudioInput,
   documentFilename,
   readStringField,
 } from "./media-input";
@@ -893,22 +892,11 @@ function buildResponsesContentPart(
     const fileId = readStringField(source, "file_id");
     if (fileId) return { type: "input_audio", file_id: fileId };
 
-    const data =
-      typeof content.source === "string"
-        ? content.source
-        : readString(source?.data);
-    if (!data) return undefined;
-    const isDataUrl = data.startsWith("data:");
-    const raw = isDataUrl ? base64FromDataUrl(data) : data;
-    if (!raw) return undefined;
-    const mediaType = isDataUrl
-      ? data.slice(5, data.indexOf(";"))
-      : (content.mediaType ?? readMediaType(source));
-    const format = audioInputFormat(mediaType);
-    let mime = `audio/${format}`;
-    if (format === "mp3") mime = "audio/mpeg";
-    if (format === "m4a" || format === "x-m4a") mime = "audio/mp4";
-    return { type: "input_audio", audio_url: `data:${mime};base64,${raw}` };
+    const audio = readAudioInput(content.source, content.mediaType);
+    return {
+      type: "input_audio",
+      audio_url: "data:" + audio.mime + ";base64," + audio.data,
+    };
   }
   const videoId = readStringField(asObject(content.source), "video_id");
   if (!videoId) throw new Error("Responses 视频需要绑定本轮的本地视频引用");

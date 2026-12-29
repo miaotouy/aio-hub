@@ -1,18 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  anthropicMessagesAdapter,
   buildAnthropicMessagesRequest,
   buildOpenAiCompatibleRequest,
   buildOpenAiResponsesRequest,
-  openAiCompatibleAdapter,
   type LlmRequest,
   type ProviderProfile,
   type WireRequest,
 } from "../src";
-import {
-  audioInputFormat,
-  documentFilename,
-} from "../src/providers/media-input";
+import { documentFilename } from "../src/providers/media-input";
 
 const openAiProfile: ProviderProfile = {
   provider: "openai-compatible",
@@ -67,15 +62,60 @@ function anthropicMessageContent(wire: WireRequest): MessageContent {
 }
 
 describe("media input wire normalization", () => {
-  it("maps audio MIME types to their real input_audio encodings", () => {
-    expect(audioInputFormat("audio/wav")).toBe("wav");
-    expect(audioInputFormat("audio/x-wav")).toBe("wav");
-    expect(audioInputFormat("audio/mpeg")).toBe("mp3");
-    expect(audioInputFormat("audio/ogg; codecs=opus")).toBe("ogg");
-    expect(audioInputFormat("audio/flac")).toBe("flac");
-    expect(audioInputFormat("audio/webm")).toBe("webm");
-    expect(audioInputFormat(undefined)).toBe("mp3");
-    expect(audioInputFormat("application/octet-stream")).toBe("octet-stream");
+  it.each([
+    ["audio/x-wav", "wav", "audio/wav"],
+    ["audio/mpeg", "mp3", "audio/mpeg"],
+    ["audio/x-m4a", "mp4", "audio/mp4"],
+    ["audio/ogg; codecs=opus", "ogg", "audio/ogg"],
+    ["audio/x-flac", "flac", "audio/flac"],
+    ["audio/webm", "webm", "audio/webm"],
+    ["audio/matroska", "mka", "audio/matroska"],
+    ["audio/mp2t", "mp2t", "audio/mp2t"],
+  ])(
+    "keeps the bytes and format of %s for both OpenAI APIs",
+    (mime, format, wireMime) => {
+      const url = "data:" + mime + ";base64,AQID";
+      const request = singlePartRequest([
+        { type: "audio", source: url },
+        { type: "audio", source: { data: url } },
+        { type: "audio", mediaType: mime, source: "BAUG" },
+        { type: "audio", source: { data: "BwgJ", media_type: mime } },
+      ]);
+      const bytes = ["AQID", "AQID", "BAUG", "BwgJ"];
+      expect(
+        openAiMessageContent(
+          buildOpenAiCompatibleRequest(openAiProfile, request)
+        )
+      ).toEqual(
+        bytes.map((data) => ({
+          type: "input_audio",
+          input_audio: { data, format },
+        }))
+      );
+      expect(
+        responsesInputContent(
+          buildOpenAiResponsesRequest(responsesProfile, request)
+        )
+      ).toEqual(
+        bytes.map((data) => ({
+          type: "input_audio",
+          audio_url: "data:" + wireMime + ";base64," + data,
+        }))
+      );
+    }
+  );
+
+  it("reports an empty audio data URL instead of sending a text-only request", () => {
+    const request = singlePartRequest([
+      { type: "text", text: "Listen" },
+      { type: "audio", source: "data:audio/ogg;base64," },
+    ]);
+    expect(() =>
+      buildOpenAiResponsesRequest(responsesProfile, request)
+    ).toThrow(/Base64/);
+    expect(() => buildOpenAiCompatibleRequest(openAiProfile, request)).toThrow(
+      /Base64/
+    );
   });
 
   it("derives document filenames from explicit names or MIME types", () => {
@@ -93,27 +133,6 @@ describe("media input wire normalization", () => {
     expect(documentFilename(undefined, "application/x-custom")).toBe(
       "document.x-custom"
     );
-  });
-
-  it("sends OpenAI-compatible audio with its real encoding, not a forced mp3 label", () => {
-    const wire = buildOpenAiCompatibleRequest(
-      openAiProfile,
-      singlePartRequest([
-        {
-          type: "audio",
-          mediaType: "audio/ogg",
-          source: { type: "base64", data: "b2dn", contentType: "audio/ogg" },
-        },
-      ])
-    );
-    const content = openAiMessageContent(wire);
-
-    expect(content).toEqual([
-      {
-        type: "input_audio",
-        input_audio: { data: "b2dn", format: "ogg" },
-      },
-    ]);
   });
 
   it("emits the standard OpenAI file shape for non-PDF documents with a MIME-derived filename", () => {
@@ -208,26 +227,16 @@ describe("media input wire normalization", () => {
     });
   });
 
-  it("sends Responses audio as MIME-qualified data URLs or file references", () => {
+  it("preserves Responses audio file references alongside text", () => {
     const wire = buildOpenAiResponsesRequest(
       responsesProfile,
       singlePartRequest([
-        { type: "text", text: "Compare these recordings" },
-        {
-          type: "audio",
-          source: { type: "base64", media_type: "audio/wav", data: "d2F2" },
-        },
-        { type: "audio", source: "data:audio/mpeg;base64,bXAz" },
-        { type: "audio", mediaType: "audio/x-m4a", source: "bTRh" },
+        { type: "text", text: "Listen" },
         { type: "audio", source: { file_id: "file-123" } },
       ])
     );
-
     expect(responsesInputContent(wire)).toEqual([
-      { type: "input_text", text: "Compare these recordings" },
-      { type: "input_audio", audio_url: "data:audio/wav;base64,d2F2" },
-      { type: "input_audio", audio_url: "data:audio/mpeg;base64,bXAz" },
-      { type: "input_audio", audio_url: "data:audio/mp4;base64,bTRh" },
+      { type: "input_text", text: "Listen" },
       { type: "input_audio", file_id: "file-123" },
     ]);
   });
@@ -256,10 +265,5 @@ describe("media input wire normalization", () => {
         file_data: "data:text/markdown;base64,IyBIZWxsbw==",
       },
     ]);
-  });
-
-  it("keeps provider adapters exported for request building", () => {
-    expect(openAiCompatibleAdapter.buildRequest).toBeDefined();
-    expect(anthropicMessagesAdapter.buildRequest).toBeDefined();
   });
 });

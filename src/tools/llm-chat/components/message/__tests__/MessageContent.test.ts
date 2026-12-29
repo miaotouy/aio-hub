@@ -3,7 +3,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { h, nextTick, reactive, ref, type VNode } from "vue";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Asset } from "@/types/asset-management";
 import { getMessageText, textMessageParts } from "@/shared/chat/content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -19,9 +19,13 @@ import MessageEditFileArea from "../MessageEditFileArea.vue";
 import ChatTextareaEditor from "../../message-input/ChatTextareaEditor.vue";
 import AttachmentCard from "../../AttachmentCard.vue";
 
-const fileInteraction = vi.hoisted(() => ({ state: null as any }));
+const isPasting = ref(false);
 vi.mock("@/composables/useFileInteraction", () => ({
-  useChatFileInteraction: () => fileInteraction.state,
+  useChatFileInteraction: () => ({
+    isDraggingOver: ref(false),
+    isPasting,
+    isProcessing: ref(false),
+  }),
 }));
 vi.mock("../../../composables/settings/useChatSettings", () => ({
   useChatSettings: () => ({
@@ -97,11 +101,16 @@ vi.mock("@/tools/rich-text-renderer/RichTextRenderer.vue", () => ({
       const parts: (string | VNode)[] = [];
       let offset = 0;
       for (const match of content.matchAll(/【file::([^】]+)】/g)) {
-        parts.push(content.slice(offset, match.index), this.renderFilePlaceholder?.(match[1]) ?? match[0]);
+        parts.push(
+          content.slice(offset, match.index),
+          this.renderFilePlaceholder?.(match[1]) ?? match[0]
+        );
         offset = match.index + match[0].length;
       }
       return h("div", { class: "test-prose" }, [
-        ...parts, content.slice(offset), ...(this.$slots["after-content"]?.() ?? []),
+        ...parts,
+        content.slice(offset),
+        ...(this.$slots["after-content"]?.() ?? []),
       ]);
     },
   },
@@ -134,6 +143,9 @@ vi.mock("../../message-input/ChatTextareaEditor.vue", () => ({
 }));
 
 let wrapper: ReturnType<typeof mount> | undefined;
+beforeEach(() => {
+  isPasting.value = false;
+});
 afterEach(() => {
   wrapper?.unmount();
   vi.clearAllMocks();
@@ -142,11 +154,6 @@ afterEach(() => {
 async function editMessage(
   virtualAttachments?: ChatMessageNode["virtualAttachments"]
 ) {
-  fileInteraction.state = {
-    isDraggingOver: ref(false),
-    isPasting: ref(false),
-    isProcessing: ref(false),
-  };
   wrapper = mount(MessageContent, {
     props: {
       message: {
@@ -169,12 +176,7 @@ async function editMessage(
   return wrapper;
 }
 
-it("shows a repeated image inline and keeps every other attachment card", async () => {
-  fileInteraction.state = {
-    isDraggingOver: ref(false),
-    isPasting: ref(false),
-    isProcessing: ref(false),
-  };
+it("keeps the image card hidden while any inline copy is visible", async () => {
   const picture: Asset = {
     id: "picture",
     type: "image",
@@ -203,19 +205,22 @@ it("shows a repeated image inline and keeps every other attachment card", async 
     },
     global: { plugins: [ElementPlus] },
   });
-  const inline = wrapper.findAll(".message-inline-image img");
+  const view = wrapper;
+  const inline = view.findAll(".message-inline-image img");
   expect(inline).toHaveLength(2);
   for (const image of inline) await image.trigger("load");
-  const cards = wrapper.findAllComponents(AttachmentCard);
-  expect(cards.map((card) => card.props("asset").id)).toEqual([other.id]);
+  const cardIds = () =>
+    view
+      .findAllComponents(AttachmentCard)
+      .map((card) => card.props("asset").id);
+  expect(cardIds()).toEqual([other.id]);
+  await inline[0].trigger("error");
+  expect(cardIds()).toEqual([other.id]);
+  await inline[1].trigger("error");
+  expect(cardIds()).toEqual([picture.id, other.id]);
 });
 
 it("edits a call without inserting an empty body or coercing typed arguments", async () => {
-  fileInteraction.state = {
-    isDraggingOver: ref(false),
-    isPasting: ref(false),
-    isProcessing: ref(false),
-  };
   const args = { script: "line A\nnext", nested: { enabled: false }, list: [3, "3"] };
   wrapper = mount(MessageContent, {
     props: {
@@ -249,11 +254,6 @@ it("edits a call without inserting an empty body or coercing typed arguments", a
 });
 
 it("keeps unmatched native notes and edited requests visible alongside a partial receipt", async () => {
-  fileInteraction.state = {
-    isDraggingOver: ref(false),
-    isPasting: ref(false),
-    isProcessing: ref(false),
-  };
   const note = (id: string, content: string) => ({
     requestId: id, toolId: "vcp:DailyNote", toolName: "日记", methodName: "create",
     nativeArguments: JSON.stringify({ Content: content }),
@@ -303,11 +303,6 @@ it.each([
 ])(
   "displays recorded reasoning duration when reopening a message: %o",
   async (timing) => {
-    fileInteraction.state = {
-      isDraggingOver: ref(false),
-      isPasting: ref(false),
-      isProcessing: ref(false),
-    };
     wrapper = mount(MessageContent, {
       props: {
         message: {
@@ -379,7 +374,7 @@ function pendingAsset() {
 it("blocks saving and branching during paste preparation and upload, then submits the completed asset and current draft", async () => {
   const view = await editMessage();
   const saves = () => view.findAll(".edit-buttons button").slice(0, 2);
-  fileInteraction.state.isPasting.value = true;
+  isPasting.value = true;
   await nextTick();
   expect(
     saves().every((button) => button.attributes("disabled") !== undefined)
@@ -389,7 +384,7 @@ it("blocks saving and branching during paste preparation and upload, then submit
 
   const asset = pendingAsset();
   view.getComponent(MessageEditFileArea).props("handleAssets")([asset]);
-  fileInteraction.state.isPasting.value = false;
+  isPasting.value = false;
   await nextTick();
   await saves()[1].trigger("click");
   await view
@@ -448,11 +443,6 @@ it("keeps a failed upload in the editor and allows saving after removing it", as
 it.each(["edit", "branch"] as const)(
   "keeps the %s draft through a pending save and a conflict, then closes on acceptance",
   async (mode) => {
-    fileInteraction.state = {
-      isDraggingOver: ref(false),
-      isPasting: ref(false),
-      isProcessing: ref(false),
-    };
     const message: ChatMessageNode = {
       id: "edited-message",
       parentId: "parent",
@@ -531,11 +521,6 @@ it.each(["edit", "branch"] as const)(
 );
 
 it("binds only complete assistant markers to saved works and keeps surrounding prose in order", async () => {
-  fileInteraction.state = {
-    isDraggingOver: ref(false),
-    isPasting: ref(false),
-    isProcessing: ref(false),
-  };
   const marker = "【embed::workspace:map.md】";
   const message: ChatMessageNode = {
     id: "works",
@@ -553,7 +538,7 @@ it("binds only complete assistant markers to saved works and keeps surrounding p
   });
   wrapper = view;
   try {
-    expect(view.findAll(".streaming-indicator .dot")).toHaveLength(3);
+    expect(view.find(".streaming-indicator").exists()).toBe(true);
     await view.setProps({ hideStreamingIndicator: true });
     expect(view.find(".streaming-indicator").exists()).toBe(false);
     expect(view.findAll(".chat-artifact, .embed-status")).toHaveLength(0);

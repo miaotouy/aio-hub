@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { MEDIA_MIME_BY_EXTENSION } from "../shared/media-formats";
 import { WPS_MIME } from "./wps";
 export const MIME_TYPE_MAP: Record<string, string> = {
   // 图片
@@ -15,21 +16,7 @@ export const MIME_TYPE_MAP: Record<string, string> = {
   tif: "image/tiff",
   avif: "image/avif",
 
-  // 音频
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  ogg: "audio/ogg",
-  flac: "audio/flac",
-  aac: "audio/aac",
-  m4a: "audio/mp4",
-
-  // 视频
-  mp4: "video/mp4",
-  webm: "video/webm",
-  avi: "video/x-msvideo",
-  mov: "video/quicktime",
-  mkv: "video/x-matroska",
-  flv: "video/x-flv",
+  ...MEDIA_MIME_BY_EXTENSION,
 
   // 文档
   pdf: "application/pdf",
@@ -206,7 +193,7 @@ export function isTextMimeType(mimeType: string): boolean {
 }
 
 export function isTextFile(fileName: string, mimeType: string): boolean {
-  // 检查 MIME 类型
+  if (/^(audio|video)\//i.test(mimeType)) return false;
   if (isTextMimeType(mimeType)) {
     return true;
   }

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { mediaMimeHint } from "@/shared/media-formats";
 import { invokeAsset } from "@/services/backend-assets-client";
 import { getBrowserClipboard } from "@/platform/browser";
 
@@ -1061,18 +1062,14 @@ export const assetUtils = {
    * 检查文件是否为支持的音频格式
    */
   isAudioFile: (fileName: string): boolean => {
-    const audioExtensions = ["mp3", "wav", "ogg", "flac", "aac", "m4a"];
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    return ext ? audioExtensions.includes(ext) : false;
+    return mediaMimeHint(fileName)?.startsWith("audio/") ?? false;
   },
 
   /**
    * 检查文件是否为支持的视频格式
    */
   isVideoFile: (fileName: string): boolean => {
-    const videoExtensions = ["mp4", "webm", "avi", "mov", "mkv", "flv"];
-    const ext = fileName.split(".").pop()?.toLowerCase();
-    return ext ? videoExtensions.includes(ext) : false;
+    return mediaMimeHint(fileName)?.startsWith("video/") ?? false;
   },
 
   /**

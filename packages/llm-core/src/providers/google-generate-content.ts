@@ -258,12 +258,19 @@ function buildMediaPart(source: JsonValue, mediaType?: string): JsonObject {
   const contentType =
     readString(sourceObject?.media_type) ??
     readString(sourceObject?.mimeType) ??
+    readString(sourceObject?.contentType) ??
+    mediaType ??
     "application/octet-stream";
   const data = readString(sourceObject?.data);
   const uri =
     readString(sourceObject?.uri) ?? readString(sourceObject?.fileUri);
   if (type === "base64" || data) {
-    return { inlineData: { mimeType: contentType, data: data ?? "" } };
+    const url = data && parseDataUrl(data);
+    return {
+      inlineData: url
+        ? { mimeType: url.contentType, data: url.data }
+        : { mimeType: contentType, data: data ?? "" },
+    };
   }
   if (type === "uri" || uri) {
     return { fileData: { mimeType: contentType, fileUri: uri ?? "" } };
@@ -892,7 +899,7 @@ function normalizeThinkingLevel(level: string): string {
 }
 
 function parseDataUrl(value: string) {
-  const match = /^data:([^;,]+);base64,(.*)$/s.exec(value);
+  const match = /^data:([^;,]+)(?:;[^,]*)?;base64,(.*)$/is.exec(value);
   return match ? { contentType: match[1], data: match[2] } : undefined;
 }
 

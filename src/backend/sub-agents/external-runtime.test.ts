@@ -765,7 +765,9 @@ describe("Codex Desktop task settlement", () => {
         name: string,
         options: { activity?: number } = {}
       ) => {
-        const method = tool.methods.find(({ metadata }) => metadata.name === name)!;
+        const method = tool.methods.find(
+          ({ metadata }) => metadata.name === name
+        )!;
         const output = await method.invoke({ taskId: id, ...options }, context);
         return JSON.parse(output as string);
       };
@@ -806,7 +808,10 @@ describe("Codex Desktop task settlement", () => {
       ).toMatchObject({
         receipts: [{ status: "completed", resultDelivery: "delivered" }],
       });
-      const status = expect.objectContaining({ taskId: id, status: "completed" });
+      const status = expect.objectContaining({
+        taskId: id,
+        status: "completed",
+      });
       const summary = "本次结果";
       const activities = activityEvents.map(({ text }) =>
         expect.objectContaining({ kind: "tool", text })
@@ -875,6 +880,9 @@ describe("Codex Desktop task settlement", () => {
       await vi.waitFor(() => expect(deliverExternal).toHaveBeenCalledTimes(2), {
         timeout: 3_500,
       });
+      expect(deliverExternal).toHaveBeenLastCalledWith(
+        expect.objectContaining({ taskId: pendingId, status: "cancelled" })
+      );
     } finally {
       await owner.shutdown();
       await rm(root, { recursive: true, force: true });
@@ -1454,7 +1462,13 @@ function fakeDshProcess(
   return { runProcess, requests, responses };
 }
 
-it("dispatches a source Chat request to DSH and delivers its result once", async () => {
+it.each([
+  ["end_turn", "completed"],
+  ["refusal", "failed"],
+  ["cancelled", "cancelled"],
+] as const)("delivers DSH %s to the source Chat once as %s", checkDshDispatch);
+
+async function checkDshDispatch(stopReason: string, status: string) {
   const root = await mkdtemp(join(tmpdir(), "aio-dsh-dispatch-"));
   const nativeId = "dsh-source-session";
   const dsh = new AcpAgent("dsh");
@@ -1471,7 +1485,7 @@ it("dispatches a source Chat request to DSH and delivers its result once", async
         },
       },
     });
-    deliver({ id, result: { stopReason: "end_turn" } });
+    deliver({ id, result: { stopReason } });
   });
   const deliverExternal = vi.fn(async () => true);
   const backend = {
@@ -1553,8 +1567,16 @@ it("dispatches a source Chat request to DSH and delivers its result once", async
       sessionId: "source",
       dispatchNodeId: "dispatch",
       executor: "DSH",
-      status: "completed",
-      text: `DSH 下游任务已完成\n收到：${message}`,
+      status,
+      text:
+        status === "completed"
+          ? `DSH 下游任务已完成\n收到：${message}`
+          : expect.stringContaining(`收到：${message}`),
+    });
+    expect(
+      await call("externalAgents.read", { linkId: link.id })
+    ).toMatchObject({
+      receipts: [{ taskId, status, resultDelivery: "delivered" }],
     });
     expect(
       fake.requests.filter((item) => item.method === "session/prompt")
@@ -1564,14 +1586,20 @@ it("dispatches a source Chat request to DSH and delivers its result once", async
     fake.runProcess.mockRestore();
     await rm(root, { recursive: true, force: true });
   }
-});
+}
 
-it.each([8000, 8001])(
-  "handles a %i-character DSH command and a long patch",
+it.each([
+  [8000, "manual"],
+  [8001, "model"],
+] as const)(
+  "reviews a %i-character DSH command and a long patch under %s approval",
   checkDshApprovalPreview
 );
 
-async function checkDshApprovalPreview(length: number) {
+async function checkDshApprovalPreview(
+  length: number,
+  policy: "manual" | "model"
+) {
   const command = "x".repeat(length - 1) + "!";
   const patch = "y".repeat(8000) + "!";
   const root = await mkdtemp(join(tmpdir(), "aio-dsh-permission-"));
@@ -1582,61 +1610,73 @@ async function checkDshApprovalPreview(length: number) {
     { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
     { optionId: "reject-once", name: "Reject", kind: "reject_once" },
   ];
-  const fake = fakeDshProcess(
-    nativeId,
-    (id, _params, deliver, onResponse) => {
-      const request = (
-        callId: string,
-        title: string,
-        rawInput: object,
-        permissionId: number
-      ) => {
-        deliver({
-          method: "session/update",
-          params: {
-            sessionId: nativeId,
-            update: {
-              sessionUpdate: "tool_call",
-              toolCallId: callId,
-              title,
-              kind: "other",
-              status: "in_progress",
-              rawInput,
-            },
+  const fake = fakeDshProcess(nativeId, (id, _params, deliver, onResponse) => {
+    const request = (
+      callId: string,
+      title: string,
+      rawInput: object,
+      permissionId: number
+    ) => {
+      deliver({
+        method: "session/update",
+        params: {
+          sessionId: nativeId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: callId,
+            title,
+            kind: "other",
+            status: "in_progress",
+            rawInput,
           },
-        });
-        deliver({
-          id: permissionId,
-          method: "session/request_permission",
-          params: {
-            sessionId: nativeId,
-            toolCall: { toolCallId: callId },
-            options,
-          },
-        });
-      };
-      request("call-allow", "pwsh", { command }, 401);
-      onResponse(401, () =>
-        request("call-reject", "apply_patch", { input: patch }, 402)
-      );
-      onResponse(402, () => {
-        deliver({
-          method: "session/update",
-          params: {
-            sessionId: nativeId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "DSH 决策完成" },
-            },
-          },
-        });
-        deliver({ id, result: { stopReason: "end_turn" } });
+        },
       });
-    }
-  );
+      deliver({
+        id: permissionId,
+        method: "session/request_permission",
+        params: {
+          sessionId: nativeId,
+          toolCall: { toolCallId: callId },
+          options,
+        },
+      });
+    };
+    const requestCommand = () =>
+      request("call-allow", "pwsh", { command }, 401);
+    if (policy === "model") {
+      // Same preview, but only the first command is complete and can run automatically.
+      onResponse(400, requestCommand);
+      request(
+        "call-complete",
+        "pwsh",
+        { command: command.slice(0, 8000) },
+        400
+      );
+    } else requestCommand();
+    onResponse(401, () =>
+      request("call-reject", "apply_patch", { input: patch }, 402)
+    );
+    onResponse(402, () => {
+      deliver({
+        method: "session/update",
+        params: {
+          sessionId: nativeId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "DSH 决策完成" },
+          },
+        },
+      });
+      deliver({ id, result: { stopReason: "end_turn" } });
+    });
+  });
   const owner = new ExternalAgentRuntime(
     root,
-    {} as BackendServices,
+    {
+      toolApprovalPolicy: {
+        reviewContext: async () => ({ action: "approve" }),
+      },
+    } as unknown as BackendServices,
     undefined,
     undefined,
     undefined,
@@ -1654,18 +1694,33 @@ async function checkDshApprovalPreview(length: number) {
       executor: "DSH",
       runtime: "dsh-acp",
     })) as ExternalAgentLink;
+    if (policy === "model")
+      await call("externalAgents.approvalPolicy", {
+        settings: {
+          ...DEFAULT_EXTERNAL_APPROVAL_SETTINGS,
+          policy,
+          autoApprove: true,
+        },
+      });
     const receipt = await call("externalAgents.send", {
       linkId: link.id,
       operationId: crypto.randomUUID(),
       message: "Update note.txt",
     });
     const read = () => call("externalAgents.read", { linkId: link.id });
+    const automatic =
+      policy === "model"
+        ? [[400, { outcome: { outcome: "selected", optionId: "allow-once" } }]]
+        : [];
+    const decisions = () =>
+      fake.responses.map(({ id, result }) => [id, result]);
     const firstApproval = await vi.waitFor(async () => {
       const page = await read();
       expect(page.receipts).toMatchObject([
         { taskId: receipt.taskId, status: "awaiting_approval" },
       ]);
       expect(page.approvals).toHaveLength(1);
+      expect(decisions()).toEqual(automatic);
       expect(page.approvals![0]).toMatchObject({
         command: command.slice(0, 8000),
         truncatedFields: length > 8000 ? ["command"] : undefined,
@@ -1693,7 +1748,7 @@ async function checkDshApprovalPreview(length: number) {
         call("externalAgents.approvalDetails", request)
       ).resolves.toEqual({ command, change: undefined });
     }
-    expect(fake.responses).toEqual([]);
+    expect(decisions()).toEqual(automatic);
     await call("externalAgents.decide", {
       linkId: link.id,
       approvalId: firstApproval,
@@ -1746,7 +1801,8 @@ async function checkDshApprovalPreview(length: number) {
         })
       );
     });
-    expect(fake.responses.map(({ id, result }) => [id, result])).toEqual([
+    expect(decisions()).toEqual([
+      ...automatic,
       [401, { outcome: { outcome: "selected", optionId: "allow-once" } }],
       [402, { outcome: { outcome: "selected", optionId: "reject-once" } }],
     ]);

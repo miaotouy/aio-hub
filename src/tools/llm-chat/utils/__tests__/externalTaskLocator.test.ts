@@ -17,9 +17,11 @@ function createTaskLink(taskId: string) {
   return { link, scrollIntoView, focus };
 }
 
-it("waits for a lazily mounted dispatch link before focusing it", async () => {
+it("waits for the requested dispatch even when a sibling link is already visible", async () => {
   const root = document.createElement("div");
+  const sibling = createTaskLink("task-2");
   const { link, scrollIntoView, focus } = createTaskLink("task-1");
+  root.append(sibling.link);
   document.body.append(root);
   requestAnimationFrame(() => requestAnimationFrame(() => root.append(link)));
   try {
@@ -31,6 +33,8 @@ it("waits for a lazily mounted dispatch link before focusing it", async () => {
         maxFrames: 10,
       })
     ).resolves.toBe(true);
+    expect(document.activeElement).toBe(link);
+    expect(sibling.focus).not.toHaveBeenCalled();
     expect(scrollIntoView).toHaveBeenCalledWith({
       block: "nearest",
       inline: "nearest",

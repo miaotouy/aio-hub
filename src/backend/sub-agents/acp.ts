@@ -118,9 +118,9 @@ async function findNodeExecutable(preferredRoot?: string) {
   const programFilesX86 = process.env["ProgramFiles(x86)"];
   const roots = [
     preferredRoot,
+    ...(process.env.PATH ?? "").split(delimiter),
     programFiles && join(programFiles, "nodejs"),
     programFilesX86 && join(programFilesX86, "nodejs"),
-    ...(process.env.PATH ?? "").split(delimiter),
   ];
   for (const root of roots) {
     if (!root || !isAbsolute(root)) continue;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as processRunner from "../../background-runtime/host/process-runner";
@@ -384,7 +384,7 @@ describe("DSH ACP connector", () => {
   });
 
   it.runIf(process.platform === "win32")(
-    "launches an npm dsh shim through its Node entry",
+    "runs the npm DSH entry with the Node selected on PATH before the system fallback",
     async () => {
       const prefix = await mkdtemp(join(tmpdir(), "aio-dsh-npm-"));
       const shim = join(prefix, "dsh.cmd");
@@ -396,23 +396,44 @@ describe("DSH ACP connector", () => {
         join(packageRoot, "package.json"),
         JSON.stringify({ name: "@deepseek-ai/dsh", bin: { dsh: "lib/bin.js" } })
       );
-      await writeFile(entry, "#!/usr/bin/env node\n");
-      const agent = new AcpAgent("dsh");
-      vi.spyOn(agent, "executable").mockResolvedValue(shim);
+      await writeFile(
+        entry,
+        `const lines = require("node:readline").createInterface({ input: process.stdin });
+        lines.on("line", line => {
+          const { id, method } = JSON.parse(line);
+          const send = frame => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+          if (method === "initialize") send({ id, result: { protocolVersion: 1 } });
+          else if (method === "session/new") send({ id, result: { sessionId: "native" } });
+          else if (method === "session/prompt") {
+            send({ method: "session/update", params: { sessionId: "native", update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: process.argv.slice(2).join(" ") }
+            } } });
+            send({ id, result: { stopReason: "end_turn" } });
+          } else send({ id, error: { code: -32601, message: "Unsupported" } });
+        });`
+      );
+      await mkdir(join(prefix, "nodejs"));
+      await writeFile(join(prefix, "nodejs", "node.exe"), "unusable fallback");
+      vi.stubEnv("ProgramFiles", prefix);
+      vi.stubEnv("USERPROFILE", prefix);
+      vi.stubEnv("APPDATA", prefix);
+      vi.stubEnv("PATH", [prefix, dirname(process.execPath)].join(delimiter));
       try {
-        const launch = await (
-          agent as unknown as {
-            launch: () => Promise<{
-              executable: string;
-              args: string[];
-              env: Record<string, string>;
-            }>;
-          }
-        ).launch();
-        expect(launch.executable).toMatch(/node(?:\.exe)?$/i);
-        expect(launch.args).toEqual([entry, "--profile", "acp"]);
-        expect(launch.env).toEqual({});
+        const reply = await new AcpAgent("dsh").prompt({
+          project: prefix,
+          message: "hello",
+          signal: AbortSignal.timeout(8000),
+          onSession: () => {},
+          onReady: () => {},
+          onText: () => {},
+          onActivity: () => {},
+          decide: async () => undefined,
+          ask: async () => undefined,
+        });
+        expect(reply).toBe("--profile acp");
       } finally {
+        vi.unstubAllEnvs();
         await rm(prefix, { recursive: true, force: true });
       }
     }

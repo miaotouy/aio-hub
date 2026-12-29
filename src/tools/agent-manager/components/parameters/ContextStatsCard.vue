@@ -55,8 +55,13 @@ const summary = computed(() =>
 const shares = computed(() =>
   inputShares(props.requestUsage?.breakdown, props.simple)
 );
-const occupancy = computed(
-  () => ((summary.value.input ?? 0) / props.maxContextTokens) * 100
+const usageInput = computed(() =>
+  props.enabled && props.maxContextTokens > 0 ? summary.value.input : undefined
+);
+const occupancy = computed(() =>
+  usageInput.value === undefined
+    ? 0
+    : (usageInput.value / props.maxContextTokens) * 100
 );
 const compressionThreshold = computed(() =>
   activeCompressionThreshold(props.compression, props.maxContextTokens)
@@ -71,46 +76,49 @@ const compressionPercent = computed(() =>
 
 <template>
   <div v-if="requestUsage || stats" class="context-stats-card">
-    <!-- 核心指标卡片 -->
     <div class="summary-card">
-      <!-- 总数 -->
-      <div class="total-section">
-        <div class="stat-label">{{ summary.label }} · 输入 Token</div>
-        <div class="total-value">
-          <span class="number">{{
-            summary.input === undefined
-              ? "---"
-              : formatTokenCount(summary.input, summary.estimated)
+      <div
+        class="total-section"
+        :class="{ warning: occupancy > 80, exceeded: occupancy > 100 }"
+      >
+        <div class="usage-pair">
+          <strong>{{ summary.label }} · 输入 Token</strong>
+          <span v-if="requestUsage"
+            >输出
+            <b>{{
+              formatTokenCount(
+                requestUsage.output,
+                !requestUsage.outputReported
+              )
+            }}</b>
+          </span>
+          <span v-else-if="!summary.estimated && stats?.tokenizerName">{{
+            stats.tokenizerName
           }}</span>
         </div>
-
-        <!-- 使用率展示 -->
-        <div
-          v-if="enabled && maxContextTokens > 0 && summary.input !== undefined"
-          class="usage-info"
-        >
-          <div class="usage-text">
-            <span>
-              输入占用
-              {{ summary.estimated ? "~" : "" }}{{ formatShare(occupancy) }}
-            </span>
-            <span class="limit-text"
-              >上限 {{ maxContextTokens.toLocaleString() }}</span
+        <div class="usage-pair">
+          <div class="total-value">
+            <strong>{{
+              summary.input === undefined
+                ? "—"
+                : formatTokenCount(summary.input, summary.estimated)
+            }}</strong>
+            <span v-if="usageInput !== undefined"
+              >/ {{ formatTokenCount(maxContextTokens) }}</span
             >
           </div>
+          <strong v-if="usageInput !== undefined" class="occupancy">
+            {{ summary.estimated ? "~" : "" }}{{ formatShare(occupancy) }}
+          </strong>
+        </div>
+        <template v-if="usageInput !== undefined">
           <div class="usage-track">
             <el-progress
+              aria-label="输入占用"
               :percentage="Math.min(100, occupancy)"
-              :color="
-                summary.input > maxContextTokens
-                  ? '#F56C6C'
-                  : summary.input > maxContextTokens * 0.8
-                    ? '#E6A23C'
-                    : '#67C23A'
-              "
+              color="var(--usage-color)"
               :show-text="false"
               :stroke-width="6"
-              class="mini-progress"
             />
             <span
               v-if="
@@ -122,52 +130,41 @@ const compressionPercent = computed(() =>
               aria-hidden="true"
             />
           </div>
-          <div v-if="compressionThreshold" class="compression-hint">
-            自动压缩线 {{ compressionThreshold.toLocaleString() }} Token
-            <span v-if="compressionThreshold > maxContextTokens">
-              · 高于当前输入上限</span
+          <div v-if="compressionThreshold" class="usage-pair compression-hint">
+            <span>自动压缩线 {{ formatTokenCount(compressionThreshold) }}</span>
+            <span v-if="compressionThreshold > maxContextTokens"
+              >高于输入上限</span
             >
-            <span v-else-if="summary.input >= compressionThreshold">
-              · 已达到</span
-            >
-            <span v-else>
-              · 还差
-              {{
-                (compressionThreshold - summary.input).toLocaleString()
-              }}</span
+            <span v-else-if="usageInput >= compressionThreshold">已达到</span>
+            <span v-else
+              >还差
+              {{ formatTokenCount(compressionThreshold - usageInput) }}</span
             >
           </div>
-        </div>
-
-        <div
-          v-if="!requestUsage && !summary.estimated && stats?.tokenizerName"
-          class="tokenizer-badge"
-        >
-          <span>{{ stats.tokenizerName }}</span>
-        </div>
+        </template>
       </div>
 
-      <div v-if="requestUsage" class="breakdown-section">
-        <div class="item-header">
-          <span class="item-label">输出 Token</span>
-          <span class="item-value">{{
-            formatTokenCount(requestUsage.output, !requestUsage.outputReported)
-          }}</span>
+      <div v-if="requestUsage && shares.total" class="input-shares">
+        <div class="usage-pair">
+          <strong>输入构成</strong>
+          <span>本地估算 {{ formatTokenCount(shares.total, true) }}</span>
         </div>
-        <div v-if="shares.total" class="item-header item-label">
-          <span>输入构成 · 本地估算</span
-          ><span>{{ formatTokenCount(shares.total, true) }}</span>
-        </div>
-        <div v-for="row in shares.rows" :key="row.key" class="item-header">
-          <span class="item-label">{{ row.label }}</span>
-          <span class="item-value"
-            >{{ formatTokenCount(row.count) }} ·
-            {{ formatShare(row.percent) }}</span
-          >
+        <div class="share-list">
+          <div v-for="row in shares.rows" :key="row.key" class="share-row">
+            <span>{{ row.label }}</span>
+            <div class="progress-bg" aria-hidden="true">
+              <div
+                class="progress-bar"
+                :style="{ width: row.percent + '%' }"
+              ></div>
+            </div>
+            <span>{{ formatTokenCount(row.count) }}</span>
+            <span class="share-percent">{{ formatShare(row.percent) }}</span>
+          </div>
         </div>
       </div>
       <!-- 分布详情 -->
-      <div v-else-if="stats" class="breakdown-section">
+      <div v-else-if="!requestUsage && stats" class="breakdown-section">
         <!-- 预设消息 -->
         <div class="breakdown-item">
           <div class="item-icon preset-icon">
@@ -404,9 +401,64 @@ const compressionPercent = computed(() =>
 </template>
 
 <style scoped>
+.context-stats-card {
+  container-type: inline-size;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-color);
+  --track-color: color-mix(in srgb, var(--text-color) 13%, transparent);
+}
+
+.total-section {
+  --usage-color: var(--primary-color);
+  display: grid;
+  gap: 6px;
+}
+
+.total-section.warning {
+  --usage-color: var(--el-color-warning);
+}
+
+.total-section.exceeded {
+  --usage-color: var(--el-color-danger);
+}
+
+.usage-pair {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--text-color-secondary);
+}
+
+.usage-pair strong,
+.usage-pair b {
+  color: var(--text-color);
+  font-weight: 600;
+}
+
+.total-value strong {
+  font-size: 21px;
+  line-height: 1.2;
+  margin-right: 5px;
+}
+
+.usage-pair .occupancy {
+  color: color-mix(in srgb, var(--usage-color) 78%, var(--text-color));
+  font-size: 17px;
+}
+
 .usage-track {
   position: relative;
+  margin-block: 3px;
 }
+
+.usage-track :deep(.el-progress-bar__outer),
+.share-row .progress-bg {
+  background: var(--track-color);
+}
+
 .compression-marker {
   position: absolute;
   top: -3px;
@@ -414,13 +466,58 @@ const compressionPercent = computed(() =>
   width: 2px;
   transform: translateX(-1px);
   background: var(--text-color);
+  border-radius: 1px;
 }
+
 .compression-hint {
-  margin-top: 8px;
   font-size: 11px;
-  color: var(--text-color-light);
+}
+
+.input-shares {
+  border-top: 1px solid var(--track-color);
+  padding-top: 10px;
+}
+
+.share-list {
+  display: grid;
+  grid-template-columns: max-content 1fr max-content max-content;
+  gap: 6px 10px;
+  margin-top: 8px;
+}
+
+.share-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  text-align: right;
+  line-height: 1.5;
+}
+
+.share-row > :first-child {
   text-align: left;
 }
+
+.share-row .progress-bar {
+  min-width: 1px;
+  background: var(--primary-color);
+}
+
+.share-percent {
+  color: var(--text-color-secondary);
+}
+
+@container (max-width: 235px) {
+  .share-list {
+    grid-template-columns: 1fr max-content max-content;
+    column-gap: 6px;
+  }
+
+  .share-row .progress-bg {
+    display: none;
+  }
+}
+
 .stats-feedback {
   display: flex;
   flex-direction: column;
@@ -437,60 +534,7 @@ const compressionPercent = computed(() =>
 .summary-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-/* 总数区域 */
-.total-section {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  border-bottom: 1px solid var(--border-color-light);
-  padding-bottom: 16px;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--text-color-secondary);
-  margin-bottom: 4px;
-  font-weight: 50;
-}
-
-.total-value .number {
-  font-size: 36px;
-  font-weight: 700;
-  color: var(--primary-color);
-  font-family: "Consolas", "Monaco", monospace;
-  letter-spacing: -1px;
-  line-height: 1.2;
-}
-
-.tokenizer-badge {
-  margin-top: 8px;
-  padding: 2px 8px;
-  background-color: var(--bg-color-soft);
-  color: var(--text-color-secondary);
-  border-radius: 4px;
-  font-size: 11px;
-}
-
-.usage-info {
-  width: 100%;
-  margin-top: 12px;
-}
-
-.usage-text {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-size: 11px;
-  margin-bottom: 4px;
-  color: var(--text-color-secondary);
-}
-
-.limit-text {
-  opacity: 0.7;
+  gap: 12px;
 }
 
 /* 分布详情 */

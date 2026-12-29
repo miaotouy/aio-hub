@@ -503,6 +503,7 @@ const hasActivePostProcessingRules = computed(() => {
     <ConfigSection
       v-if="showGroup('contextManagement')"
       data-setting-id="parameters.contextManagement"
+      :class="{ 'sidebar-context': sidebar }"
       title="上下文管理"
       :action-label="sidebar ? '压缩与处理' : undefined"
       @action="emit('open-settings', { sectionId: 'model.context' })"
@@ -548,7 +549,14 @@ const hasActivePostProcessingRules = computed(() => {
             "
           />
         </label>
-        <div class="param-desc">
+        <div v-if="sidebar" class="param-desc">
+          {{
+            localParams.contextManagement?.enabled === false
+              ? "保留全部历史，超限时提示你缩小范围。"
+              : "超限时优先移除较早的消息。"
+          }}
+        </div>
+        <div v-else class="param-desc">
           预算不足时优先移除较早的历史。关闭后保留历史，超过预算时会提示你缩小范围。
         </div>
       </div>
@@ -563,44 +571,51 @@ const hasActivePostProcessingRules = computed(() => {
             >{{ inputBudget.toLocaleString() }} Token</span
           >
         </div>
-        <el-radio-group
-          v-model="contextLimitMode"
-          aria-label="上下文上限方式"
-          size="small"
-        >
-          <el-radio-button value="model">跟随模型</el-radio-button>
-          <el-radio-button value="custom">自定义</el-radio-button>
-        </el-radio-group>
-        <el-select
-          v-if="contextLimitMode === 'custom'"
-          :model-value="localParams.contextManagement?.maxContextTokens"
-          aria-label="自定义上下文 Token 上限"
-          filterable
-          allow-create
-          default-first-option
-          placeholder="选择预设或输入 Token 数"
-          class="context-limit-input"
-          @update:model-value="updateCustomContextLimit"
-        >
-          <el-option
-            v-for="preset in contextLimitPresets"
-            :key="preset.value"
-            :label="preset.label"
-            :value="preset.value"
+        <div :class="{ 'context-limit-controls': sidebar }">
+          <el-radio-group
+            v-model="contextLimitMode"
+            aria-label="上下文上限方式"
+            size="small"
           >
-            <div class="context-limit-preset">
-              <span>{{ preset.label }}</span>
-              <span class="context-limit-preset-value">{{
-                preset.value.toLocaleString()
-              }}</span>
-            </div>
-          </el-option>
-        </el-select>
+            <el-radio-button value="model">跟随模型</el-radio-button>
+            <el-radio-button value="custom">自定义</el-radio-button>
+          </el-radio-group>
+          <el-select
+            v-if="contextLimitMode === 'custom'"
+            :model-value="localParams.contextManagement?.maxContextTokens"
+            aria-label="自定义上下文 Token 上限"
+            :size="sidebar ? 'small' : 'default'"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="选择预设或输入 Token 数"
+            class="context-limit-input"
+            @update:model-value="updateCustomContextLimit"
+          >
+            <el-option
+              v-for="preset in contextLimitPresets"
+              :key="preset.value"
+              :label="preset.label"
+              :value="preset.value"
+            >
+              <div class="context-limit-preset">
+                <span>{{ preset.label }}</span>
+                <span class="context-limit-preset-value">{{
+                  preset.value.toLocaleString()
+                }}</span>
+              </div>
+            </el-option>
+          </el-select>
+        </div>
         <div
           v-if="!sidebar || contextLimitMode === 'custom' || !modelContextLimit"
           class="param-desc"
         >
-          <template v-if="modelContextLimit">
+          <template v-if="sidebar && modelContextLimit">
+            模型上限为
+            {{ modelContextLimit.toLocaleString() }} Token，超出时按上限计算。
+          </template>
+          <template v-else-if="modelContextLimit">
             模型设置上限 {{ modelContextLimit.toLocaleString() }} Token。
             <template v-if="contextLimitMode === 'custom'"
               >取自定义值与模型上限中的较小值。</template
@@ -975,6 +990,44 @@ const hasActivePostProcessingRules = computed(() => {
   display: flex;
   width: 100%;
   margin-top: 12px;
+}
+
+.sidebar-context .param-group:not(:first-child) {
+  border-top: 1px solid color-mix(in srgb, var(--text-color) 13%, transparent);
+  padding-top: 10px;
+}
+
+.sidebar-context .param-label {
+  margin-bottom: 4px;
+}
+
+.sidebar-context .param-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-color);
+}
+
+.sidebar-context .param-desc {
+  color: var(--text-color-secondary);
+  line-height: 1.5;
+}
+
+.sidebar-context :deep(.el-switch) {
+  --el-switch-off-color: color-mix(in srgb, var(--text-color) 28%, transparent);
+}
+
+.context-limit-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.context-limit-controls .context-limit-input {
+  display: block;
+  flex: 1 1 110px;
+  min-width: 0;
+  margin-top: 0;
 }
 
 .context-limit-preset {

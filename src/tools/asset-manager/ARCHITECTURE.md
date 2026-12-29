@@ -15,8 +15,8 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 资产查询与管理操作通过共享后台服务统一受理，`useAssetManager` 提供窗口内的列表投影和交互状态，各工具复用同一资产目录。
 
 - **统一存储**: 所有工具的资产都保存到统一的资产根目录。存储根按以下规则解析（见共享目录实现 [`asset-store.ts`](../../background-runtime/assets/asset-store.ts)）：
-  1. 优先读取应用设置（`$APPDATA/app-settings/settings.json`）中的 `customAssetPath`；该字段存在且非空时，直接以其作为资产根，目录不存在会自动创建。
-  2. 未配置或字段为空时，回退到应用数据根下的 `$APPDATA/assets/` 目录。
+  1. 从应用数据根下的 `app-settings/settings.json` 读取 `customAssetPath`。指定绝对路径时使用该目录，按需创建。
+  2. 字段缺省或为空字符串时，使用应用数据根下的 `assets/`。设置文件损坏、字段类型错误或路径无效时，当前操作报错，修复后可重试。
   - 资产根目录切换后，索引与文件都跟随新的根目录，旧根目录中的既有资产不会自动迁移。
   - 前端可在「设置 → 通用 → 资产存储」中修改该路径（见 [`src/views/Settings/general/AssetSettings.vue`](../../views/Settings/general/AssetSettings.vue)）。
 - **索引相对位置**: 中央索引固定位于资产根下的 `.catalog/assets.jsonl`（即 `$ASSET_ROOT/.catalog/assets.jsonl`），随资产根一同切换。
@@ -29,10 +29,7 @@ Asset Manager 是应用的**中央资产管理中心**，提供统一的资产�
 
 ### 1.2. 存储根与索引布局 (Storage Root & Index Layout)
 
-资产管理器通过后台查询 `get_asset_base_path` 统一取得宿主解析的资产根目录，前端不自行拼接固定的 `$APPDATA/assets/` 路径：
-
-- 如果应用设置中的 `customAssetPath` 存在且非空，则优先使用该路径作为资产根，并在需要时创建目录。
-- 如果未配置有效的 `customAssetPath`，则使用应用数据根下的 `assets` 目录作为默认资产根。
+- 资产管理器通过后台查询 `get_asset_base_path` 统一取得当前资产根目录。
 - 索引文件相对资产根的位置固定为 `.catalog/assets.jsonl`，即 `$ASSET_ROOT/.catalog/assets.jsonl`。导入、查询、去重和重建索引均基于当前解析出的资产根；更改自定义路径不会自动迁移旧根目录中的文件和索引。
 
 ### 1.3. 后台索引所有权

@@ -18,7 +18,12 @@ import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { assetPath } from "../host/asset-path";
 export { assetPath } from "../host/asset-path";
-import { absoluteFilePath, writeAtomic } from "../host/application-files";
+import { writeAtomic } from "../host/application-files";
+import {
+  readStorageSettings,
+  storageDirectory,
+} from "../host/storage-settings";
+import { dataObject } from "../../backend/storage/json-document";
 import type {
   Asset,
   AssetMetadata,
@@ -247,29 +252,17 @@ export class AssetStore {
     allowRecovery = false,
     options: { createRoot?: boolean } = {}
   ): Promise<void> {
-    let custom = "";
-    this.ffprobePath = "ffprobe";
-    try {
-      const settings = JSON.parse(
-        await fs.readFile(
-          path.join(this.userData, "app-settings/settings.json"),
-          "utf8"
-        )
-      );
-      if (settings && typeof settings.customAssetPath === "string")
-        custom = settings.customAssetPath;
-      if (typeof settings?.environment?.ffprobePath === "string")
-        this.ffprobePath = settings.environment.ffprobePath.trim() || "ffprobe";
-    } catch (error) {
-      if (
-        !(error instanceof SyntaxError) &&
-        (error as NodeJS.ErrnoException).code !== "ENOENT"
-      )
-        throw error;
-    }
-    const root = custom
-      ? absoluteFilePath(custom)
-      : path.join(this.userData, "assets");
+    const settings = await readStorageSettings(this.userData);
+    const root = storageDirectory(
+      this.userData,
+      "assets",
+      settings.customAssetPath
+    );
+    const environment = settings.environment;
+    this.ffprobePath =
+      dataObject(environment) && typeof environment.ffprobePath === "string"
+        ? environment.ffprobePath.trim() || "ffprobe"
+        : "ffprobe";
     if (options.createRoot !== false) await fs.mkdir(root, { recursive: true });
     if (root === this.root) return;
     const entries = new Map<string, CatalogEntry>();

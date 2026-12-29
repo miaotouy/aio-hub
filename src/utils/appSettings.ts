@@ -387,6 +387,12 @@ export const appSettingsManager = createConfigManager<AppSettings>({
   atomicSave: true,
   createDefault: () => defaultAppSettings,
   mergeConfig: (defaultConfig, loadedConfig) => {
+    if (
+      !loadedConfig ||
+      typeof loadedConfig !== "object" ||
+      Array.isArray(loadedConfig)
+    )
+      throw new SyntaxError("应用设置需要 JSON 对象");
     // 深度合并 toolsVisible 对象
     const mergedToolsVisible = {
       ...defaultConfig.toolsVisible,

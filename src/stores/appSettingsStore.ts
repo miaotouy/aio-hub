@@ -16,6 +16,7 @@ import { defineStore } from "pinia";
 import { ref, computed } from "vue";
 import { debounce } from "lodash-es";
 import { setAppTimezoneProvider } from "@/utils/appTimezone";
+import { customMessage } from "@/utils/customMessage";
 import { avoidSemanticColorHueCollisions } from "@/utils/themeColors";
 import {
   appSettingsManager,
@@ -33,6 +34,9 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
   const settings = ref<AppSettings>({ ...defaultAppSettings });
   const isLoaded = ref(false);
   let loading: Promise<AppSettings> | undefined;
+  let damagedSettings = false;
+  const settingsError =
+    "应用设置文件已损坏，修改暂时无法保存。请修复 app-settings/settings.json 后重新加载，或在设置中恢复默认值。";
   let writes = Promise.resolve();
 
   function enqueueSave(save: () => Promise<void>): Promise<void> {
@@ -54,11 +58,21 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
   function load(): Promise<AppSettings> {
     // Theme and root initialization can request the same first-time file together.
     loading ??= appSettingsManager
-      .load()
+      .load({ throwOnError: true })
       .then((loaded) => {
+        damagedSettings = false;
         settings.value = loaded;
         isLoaded.value = true;
         return loaded;
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof SyntaxError)) throw error;
+        // Keep the window usable without letting a theme change overwrite storage paths.
+        damagedSettings = true;
+        _debouncedSave.cancel();
+        isLoaded.value = true;
+        customMessage.error(settingsError);
+        return settings.value;
       })
       .finally(() => {
         loading = undefined;
@@ -72,13 +86,14 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
    */
   function update(updates: Partial<AppSettings>): void {
     settings.value = { ...settings.value, ...updates };
-    _debouncedSave();
+    if (!damagedSettings) _debouncedSave();
   }
 
   /**
    * 立即保存当前设置，用于变更后马上需要后端读取 settings.json 的场景
    */
   async function saveNow(updates?: Partial<AppSettings>): Promise<void> {
+    if (damagedSettings) throw new Error(settingsError);
     _debouncedSave.cancel();
     await enqueueSave(async () => {
       await appSettingsManager.save({ ...settings.value, ...updates });
@@ -111,6 +126,7 @@ export const useAppSettingsStore = defineStore("appSettings", () => {
     _debouncedSave.cancel();
     await enqueueSave(async () => {
       await appSettingsManager.save(defaultAppSettings);
+      damagedSettings = false;
       settings.value = { ...defaultAppSettings };
     });
     return defaultAppSettings;

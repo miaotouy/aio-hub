@@ -24,71 +24,74 @@ const AIOHUB_DATA_DIR_REGISTRY_KEY: &str = r"Software\com.mty.aiohub";
 const AIOHUB_DATA_DIR_REGISTRY_VALUE: &str = "DataDir";
 
 #[cfg(windows)]
-fn installer_selected_data_dir() -> Option<PathBuf> {
+fn installer_selected_data_dir() -> Result<Option<PathBuf>, String> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
 
-    let current_user = RegKey::predef(HKEY_CURRENT_USER);
-    let value = current_user
+    let value = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(AIOHUB_DATA_DIR_REGISTRY_KEY)
-        .ok()?
-        .get_value::<String, _>(AIOHUB_DATA_DIR_REGISTRY_VALUE)
-        .ok()?;
-    let path = PathBuf::from(value);
-
-    path.is_absolute().then_some(path)
-}
-
-#[cfg(not(windows))]
-fn installer_selected_data_dir() -> Option<PathBuf> {
-    None
-}
-
-/// 获取应用数据目录，支持便携模式
-pub fn get_app_data_dir(config: &tauri::Config) -> PathBuf {
-    let path = resolve_app_data_dir(config);
-    // Unix FS scope checks leave nonexistent destinations unresolved. Use the
-    // same physical root for backend paths and the cached frontend appPath.
-    #[cfg(unix)]
-    let path = std::fs::canonicalize(&path).unwrap_or(path);
-    path
-}
-
-fn resolve_app_data_dir(config: &tauri::Config) -> PathBuf {
-    // 优先检查显式设置的数据目录
-    if let Ok(data_dir) = std::env::var("AIO_PORTABLE_DATA_DIR") {
-        let path = PathBuf::from(data_dir);
-        if !path.exists() {
-            let _ = std::fs::create_dir_all(&path);
-        }
-        return path;
-    }
-
-    // 兼容旧的便携模式检查逻辑
-    if let Ok(portable_mode) = std::env::var("AIO_PORTABLE_MODE") {
-        if portable_mode == "1" {
-            if let Ok(exe_path) = std::env::current_exe() {
-                if let Some(exe_dir) = exe_path.parent() {
-                    let portable_dir = exe_dir.join("data");
-                    if !portable_dir.exists() {
-                        let _ = std::fs::create_dir_all(&portable_dir);
-                    }
-                    return portable_dir;
-                }
+        .and_then(|key| key.get_value::<String, _>(AIOHUB_DATA_DIR_REGISTRY_VALUE));
+    match value {
+        Ok(value) => {
+            let path = PathBuf::from(value);
+            if !path.is_absolute() {
+                return Err(format!("安装时设置的数据目录无效：{}", path.display()));
             }
+            Ok(Some(path))
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("无法读取安装时设置的数据目录：{error}")),
     }
+}
 
-    // Windows 安装器保存的数据目录。便携模式和显式环境变量仍优先于它。
-    if let Some(data_dir) = installer_selected_data_dir() {
-        if std::fs::create_dir_all(&data_dir).is_ok() && data_dir.is_dir() {
-            return data_dir;
+// Keep the root stable for the lifetime of the data lock, including across installer updates.
+pub(crate) fn startup_data_dir(config: &tauri::Config) -> Result<&'static PathBuf, String> {
+    static ROOT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| prepare_data_dir(resolve_app_data_dir(config)?))
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub fn get_app_data_dir(config: &tauri::Config) -> PathBuf {
+    startup_data_dir(config)
+        .expect("data directory validated at startup")
+        .clone()
+}
+
+fn resolve_app_data_dir(config: &tauri::Config) -> Result<PathBuf, String> {
+    if let Some(value) = std::env::var_os("AIO_PORTABLE_DATA_DIR") {
+        if value.is_empty() {
+            return Err("请指定有效的数据目录".into());
         }
+        return std::path::absolute(value).map_err(|e| format!("无法解析指定的数据目录：{e}"));
     }
-
-    // 回退到标准目录
+    if std::env::var("AIO_PORTABLE_MODE").as_deref() == Ok("1") {
+        let exe = std::env::current_exe().map_err(|e| format!("无法定位便携版：{e}"))?;
+        return exe
+            .parent()
+            .map(|dir| dir.join("data"))
+            .ok_or_else(|| "无法定位便携版目录".into());
+    }
+    #[cfg(windows)]
+    if let Some(path) = installer_selected_data_dir()? {
+        return Ok(path);
+    }
     data_dir()
         .map(|p| p.join(&config.identifier))
-        .expect("Failed to get app data dir")
+        .ok_or_else(|| "无法获取系统数据目录".into())
+}
+
+fn prepare_data_dir(path: PathBuf) -> Result<PathBuf, String> {
+    let failed = |e| {
+        format!(
+            "无法打开数据目录 {}，请检查磁盘和访问权限。\n{e}",
+            path.display()
+        )
+    };
+    std::fs::create_dir_all(&path).map_err(failed)?;
+    // Unix FS scope checks need the same physical root as the frontend.
+    #[cfg(unix)]
+    let path = std::fs::canonicalize(&path).map_err(failed)?;
+    Ok(path)
 }
 
 // 打印当前窗口列表
@@ -103,4 +106,20 @@ pub(crate) fn print_window_list(app_handle: &tauri::AppHandle) {
         log::info!("  [{}] {}", index + 1, label);
     }
     log::info!("========================================");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_selected_root_reports_the_actual_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("occupied");
+        std::fs::write(&file, b"original").unwrap();
+        let selected = file.join("data");
+        let error = prepare_data_dir(selected.clone()).unwrap_err();
+        assert!(error.contains(&selected.display().to_string()));
+        assert_eq!(std::fs::read(file).unwrap(), b"original");
+    }
 }

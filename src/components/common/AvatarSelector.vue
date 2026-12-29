@@ -46,7 +46,8 @@ import {
   showOpenDialog,
   readDirectory,
   removeFileOrDir,
-  BaseDirectory,
+  getAppConfigDir,
+  joinPath,
 } from "@/platform";
 
 /**
@@ -177,9 +178,7 @@ const historyAvatars = computed(() => {
 });
 // 仅根目录中实际列出的头像文件由选择器管理。导入包内的图片可能还被素材等引用。
 const listAvatarFiles = async (directory: string) => {
-  const entries = await readDirectory(directory, {
-    baseDir: BaseDirectory.AppData,
-  });
+  const entries = await readDirectory(directory);
   return entries
     .filter(
       (entry) =>
@@ -194,7 +193,9 @@ const loadHistoryAvatars = async () => {
   isLoadingHistory.value = true;
 
   try {
-    const foundAvatars = await listAvatarFiles(props.storageSubdirectory);
+    const foundAvatars = await listAvatarFiles(
+      await joinPath(await getAppConfigDir(), props.storageSubdirectory)
+    );
     const unique = new Map<string, string>();
     for (const value of [...foundAvatars, ...props.avatarHistory])
       unique.set(resolveAvatarSource(value), value);
@@ -244,14 +245,16 @@ const deleteHistoryAvatar = async (filename: string, event: Event) => {
     } else {
       const prefix = `appdata://${directory}/`;
       const name = source.startsWith(prefix) ? source.slice(prefix.length) : "";
+      const absoluteDirectory = await joinPath(
+        await getAppConfigDir(),
+        directory
+      );
       if (
         name &&
         isLikelyFilename(name) &&
-        (await listAvatarFiles(directory)).includes(name)
+        (await listAvatarFiles(absoluteDirectory)).includes(name)
       ) {
-        await removeFileOrDir(`${directory}/${name}`, {
-          baseDir: BaseDirectory.AppData,
-        });
+        await removeFileOrDir(await joinPath(absoluteDirectory, name));
         deletedFile = true;
       }
     }

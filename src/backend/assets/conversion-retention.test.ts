@@ -197,6 +197,30 @@ it("retries a busy orphan on a later sweep and stops the periodic scan once both
   expect((await fs.stat(next)).isDirectory()).toBe(true);
 });
 
+it("keeps imports out of the default library while storage settings are damaged and retries after repair", async () => {
+  const file = path.join(root, "app-settings/settings.json");
+  const custom = path.join(root, "自定义 素材");
+  const upload = () =>
+    assets.run("import_asset_from_bytes", {
+      bytes: [1, 2, 3],
+      originalName: "example.txt",
+      options: { sourceModule: "test", generateThumbnail: false },
+    }) as Promise<Asset>;
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  for (const invalid of ["{", '{"customAssetPath":42}']) {
+    await fs.writeFile(file, invalid);
+    await expect(upload()).rejects.toThrow(/应用设置|资产存储目录/);
+  }
+  await fs.writeFile(file, JSON.stringify({ customAssetPath: custom }));
+  const imported = await upload();
+  expect(await fs.readFile(path.join(custom, imported.path))).toEqual(
+    Buffer.from([1, 2, 3])
+  );
+  await expect(fs.stat(path.join(root, "assets"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
 it("closes an in-progress scan before restored settings switch the asset root", async () => {
   await aged(path.join(root, "assets/.incoming", crypto.randomUUID()));
   expect((await assets.manager.pruneTemporaryWorkspaces()).pending).toBe(true);

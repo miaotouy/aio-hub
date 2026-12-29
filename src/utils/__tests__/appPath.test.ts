@@ -49,16 +49,19 @@ describe("getAppConfigDir", () => {
     expect(tauri.appDataDir).not.toHaveBeenCalled();
   });
 
-  it("falls back to Tauri's platform default when the native command is unavailable", async () => {
-    tauri.invoke.mockRejectedValue(new Error("Tauri unavailable"));
+  it("retries the selected data root after an IPC failure without caching the platform default", async () => {
+    const selected = "D:\\AIO Hub\\com.mty.aiohub";
+    tauri.invoke
+      .mockRejectedValueOnce(new Error("Tauri unavailable"))
+      .mockResolvedValueOnce(selected);
     tauri.appDataDir.mockResolvedValue(
       "C:\\Users\\AIO\\AppData\\Roaming\\com.mty.aiohub"
     );
     const { getAppConfigDir } = await import("../appPath");
 
-    await expect(getAppConfigDir()).resolves.toBe(
-      "C:\\Users\\AIO\\AppData\\Roaming\\com.mty.aiohub"
-    );
-    expect(tauri.appDataDir).toHaveBeenCalledTimes(1);
+    await expect(getAppConfigDir()).rejects.toThrow("Tauri unavailable");
+    await expect(getAppConfigDir()).resolves.toBe(selected);
+    await expect(getAppConfigDir()).resolves.toBe(selected);
+    expect(tauri.invoke).toHaveBeenCalledTimes(2);
   });
 });

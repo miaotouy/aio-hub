@@ -98,11 +98,7 @@ fn main() {
             exe_dir.join("data")
         };
 
-        // Ensure directory exists
-        if !target_dir.exists() {
-            std::fs::create_dir_all(&target_dir).expect("Failed to create data directory");
-        }
-
+        // The shared startup path creates the directory and reports failures to the user.
         let target_path_str = target_dir.to_string_lossy().to_string();
 
         // Set environment variables to redirect data

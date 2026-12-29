@@ -160,10 +160,31 @@ pub fn run_with_assets(assets: tauri::utils::assets::EmbeddedAssets) {
     run_with_context(tauri::generate_context!(assets = assets));
 }
 
+fn report_startup_error(context: tauri::Context<tauri::Wry>, message: String) {
+    use tauri_plugin_dialog::DialogExt;
+    eprintln!("{message}");
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(message)
+                .title("无法打开数据目录")
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .run(context)
+        .expect("failed to display startup error");
+}
+
 pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     // 注意：Linux WebKitGTK 环境变量已在 main.rs 中通过智能检测设置
     // 不再在此处重复设置 WEBKIT_DISABLE_DMABUF_RENDERER
 
+    let root = match utils::startup_data_dir(context.config()) {
+        Ok(root) => root,
+        Err(message) => return report_startup_error(context, message),
+    };
     // 读取配置以获取时区、窗口特效和窗口位置
     let startup_config = load_startup_config(context.config());
     let StartupConfig {
@@ -178,9 +199,13 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     // backend-YYYY-MM-DD.log，并保留按大小归档的历史文件。
     let log_timezone = backend_logging::LogTimezone::from_setting(&timezone_str);
     let now_formatted = log_timezone.format_now();
-    let log_dir = get_app_data_dir(context.config()).join("logs");
-    backend_logging::install(log_dir, log_timezone)
-        .expect("failed to initialize durable backend logger");
+    let log_dir = root.join("logs");
+    if let Err(error) = backend_logging::install(log_dir.clone(), log_timezone) {
+        return report_startup_error(
+            context,
+            format!("无法写入日志目录 {}，请检查磁盘和访问权限。\n{error}", log_dir.display()),
+        );
+    }
 
     let builder = tauri::Builder::<tauri::Wry>::default();
 

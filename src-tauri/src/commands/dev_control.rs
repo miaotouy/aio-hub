@@ -40,7 +40,7 @@ pub fn dev_control_identity(window: tauri::WebviewWindow) -> Option<DevControlId
     }
 }
 
-/// All development WebViews sharing a profile need the same environment options.
+/// All application WebViews sharing a profile need the same environment options.
 pub fn configure_webview<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     builder: tauri::WebviewWindowBuilder<'a, R, M>,
     _config: &tauri::Config,
@@ -52,9 +52,8 @@ pub fn configure_webview<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
         builder
     };
 
-    // Ordinary dev instances also need an explicit profile: changing APPDATA /
-    // LOCALAPPDATA does not redirect the Windows known folder used by WebView2.
-    #[cfg(all(debug_assertions, target_os = "windows"))]
+    // WebView2's default known folder ignores the installer and portable data roots.
+    #[cfg(target_os = "windows")]
     let builder = builder.data_directory(crate::get_app_data_dir(_config).join("webview2-profile"));
 
     #[cfg(all(debug_assertions, target_os = "windows"))]

@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { JsonDocumentFile } from "../../backend/storage/json-document";
+import { readStorageSettings, storageDirectory } from "./storage-settings";
 import { applicationPath, canonicalPath } from "./application-files";
 
 /** The shared directory is user-selectable. Session files live outside that implicit grant. */
@@ -38,21 +38,6 @@ export async function getToolWorkDirectory(
   sessionId?: string
 ): Promise<string> {
   if (sessionId) return (await sessionWorkspaces(root, sessionId)).current!;
-  const settings = new JsonDocumentFile({
-    root,
-    file: "app-settings/settings.json",
-    code: "APP_SETTINGS",
-    label: "应用设置",
-  });
-  const { value } = await settings.read();
-  const custom = value.customToolWorkDir;
-  if (custom === undefined || custom === "")
-    return applicationPath(root, "workspace");
-  if (
-    typeof custom !== "string" ||
-    !path.isAbsolute(custom) ||
-    custom.includes("\0")
-  )
-    throw Error("工具工作目录无效，请在「数据与存储」中重新选择目录");
-  return path.resolve(custom);
+  const settings = await readStorageSettings(root);
+  return storageDirectory(root, "workspace", settings.customToolWorkDir);
 }

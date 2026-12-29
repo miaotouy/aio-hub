@@ -58,6 +58,36 @@ it("allows retry after a failed startup load", async () => {
   }
 });
 
+it("preserves unreadable storage settings across UI changes and resumes saving after repair", async () => {
+  vi.useFakeTimers();
+  const repaired = { ...defaultAppSettings, customAssetPath: "D:/library" };
+  const load = vi
+    .spyOn(appSettingsManager, "load")
+    .mockRejectedValueOnce(new SyntaxError("damaged"))
+    .mockResolvedValueOnce(repaired);
+  const save = vi
+    .spyOn(appSettingsManager, "save")
+    .mockResolvedValue(undefined);
+  try {
+    const store = useAppSettingsStore();
+    await store.load();
+    store.update({ theme: "dark" });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(store.saveNow()).rejects.toThrow();
+    expect(save).not.toHaveBeenCalled();
+    await store.load();
+    await store.saveNow({ theme: "light" });
+    expect(save.mock.lastCall?.[0]).toMatchObject({
+      customAssetPath: "D:/library",
+      theme: "light",
+    });
+  } finally {
+    save.mockRestore();
+    load.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it("persists the latest proxy when an earlier debounced save is still writing", async () => {
   vi.useFakeTimers();
   const store = useAppSettingsStore();

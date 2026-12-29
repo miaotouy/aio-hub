@@ -49,7 +49,7 @@ const directories = computed(() =>
         key: "customToolWorkDir",
         title: "工具工作目录",
         description:
-          "文件操作器和进程工具的默认工作目录。此目录自动加入文件操作器白名单，已有文件留在原处。",
+          "文件操作器和进程工具共用的全局工作区，自动加入文件操作器白名单。聊天会话各有独立工作区，随应用数据目录保存。更改目录后，已有文件留在原处。",
         defaultPath: defaultToolPath.value,
       },
     ] as const

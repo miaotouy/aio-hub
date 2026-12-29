@@ -13,55 +13,24 @@
 // limitations under the License.
 
 import { invoke } from "@/platform/native/core";
-import { appDataDir, join } from "@/platform/native/path";
-// 注意：此文件不能导入 logger.ts，因为 logger.ts 依赖本文件（会造成循环依赖导致 TDZ 错误）
-// 使用 console.log/warn 代替
+import { join } from "@/platform/native/path";
 
-let cachedConfigDir: string | null = null;
-// Promise 缓存：防止并发调用时多次触发后端请求
-let pendingPromise: Promise<string> | null = null;
+// Only the host knows which data directory it locked. Retry failed requests on next use.
+let configDir: Promise<string> | undefined;
 
-/**
- * 获取应用数据根目录。
- *
- * 安装器选择的位置、便携模式和平台默认目录均由后端统一解析。
- * 后端不可用时回退到 Tauri 默认的 appDataDir()。
- * 使用 Promise 缓存确保并发调用只触发一次后端请求。
- */
-export async function getAppConfigDir(): Promise<string> {
-  if (cachedConfigDir) {
-    return cachedConfigDir;
-  }
-  if (pendingPromise) {
-    return pendingPromise;
-  }
-
-  pendingPromise = (async () => {
-    try {
-      const configDir = await invoke<string>("get_app_config_dir");
-      cachedConfigDir = configDir;
-      console.debug("[AppPath] 已通过后端获取应用配置目录", {
-        path: configDir,
-      });
-      return configDir;
-    } catch (error) {
-      console.warn(
-        "[AppPath] 通过后端获取应用配置目录失败，将使用默认路径",
-        error
-      );
-      const defaultDir = await appDataDir();
-      cachedConfigDir = defaultDir;
-      return defaultDir;
-    } finally {
-      pendingPromise = null;
-    }
-  })();
-
-  return pendingPromise;
+export function getAppConfigDir(): Promise<string> {
+  configDir ??= invoke<string>("get_app_config_dir")
+    .then((root) => {
+      if (!root?.trim()) throw new Error("无法获取应用数据目录");
+      return root;
+    })
+    .catch((error) => {
+      configDir = undefined;
+      throw error;
+    });
+  return configDir;
 }
 
 export async function getDefaultAppWorkDir(): Promise<string> {
-  const root = await getAppConfigDir();
-  if (!root) throw new Error("无法获取应用数据目录");
-  return join(root, "workspace");
+  return join(await getAppConfigDir(), "workspace");
 }

@@ -109,6 +109,10 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         open_url,
         get_local_ips,
         get_app_config_dir,
+        #[cfg(windows)]
+        crate::data_migration::app_data_migration_status,
+        #[cfg(windows)]
+        crate::data_migration::migrate_app_data,
         update_tray_setting,
         get_tray_setting,
         exit_app,

@@ -57,7 +57,7 @@ pub fn get_app_data_dir(config: &tauri::Config) -> PathBuf {
         .clone()
 }
 
-fn resolve_app_data_dir(config: &tauri::Config) -> Result<PathBuf, String> {
+pub(crate) fn resolve_app_data_dir(config: &tauri::Config) -> Result<PathBuf, String> {
     if let Some(value) = std::env::var_os("AIO_PORTABLE_DATA_DIR") {
         if value.is_empty() {
             return Err("请指定有效的数据目录".into());
@@ -78,6 +78,15 @@ fn resolve_app_data_dir(config: &tauri::Config) -> Result<PathBuf, String> {
     data_dir()
         .map(|p| p.join(&config.identifier))
         .ok_or_else(|| "无法获取系统数据目录".into())
+}
+
+#[cfg(windows)]
+pub(crate) fn save_installer_data_dir(path: &std::path::Path) -> Result<(), String> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(AIOHUB_DATA_DIR_REGISTRY_KEY)
+        .and_then(|(key, _)| key.set_value(AIOHUB_DATA_DIR_REGISTRY_VALUE, &path.as_os_str()))
+        .map_err(|e| format!("已复制到 {}，但保存数据目录设置失败：{e}", path.display()))
 }
 
 fn prepare_data_dir(path: PathBuf) -> Result<PathBuf, String> {

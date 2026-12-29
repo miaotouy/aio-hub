@@ -17,6 +17,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { FolderOpened } from "@element-plus/icons-vue";
+import BaseDialog from "@/components/common/BaseDialog.vue";
+import { isTauriRuntime } from "@/platform/core/env";
 import { invoke } from "@/platform/native/core";
 import { open as openDialog } from "@/platform/native/dialog";
 import { isAbsolute, join, normalize } from "@/platform/native/path";
@@ -32,6 +34,21 @@ const appSettingsStore = useAppSettingsStore();
 const defaultAssetPath = ref("");
 const defaultToolPath = ref("");
 const busy = ref(false);
+const dataRoot = ref("");
+const windowsTauri = isTauriRuntime() && platform() === "windows";
+const migrationHint = ref<string | null>();
+const migrationVisible = ref(false);
+const parentInput = ref("");
+const migrationError = ref("");
+const parent = computed(() =>
+  parentInput.value.trim().replace(/^"(.*)"$/, "$1")
+);
+const target = computed(() =>
+  parent.value ? parent.value.replace(/[\\/]+$/, "") + "\\com.mty.aiohub" : ""
+);
+const externalDirectories = computed(() =>
+  directories.value.filter((entry) => entry.customPath)
+);
 type StorageKey = "customAssetPath" | "customToolWorkDir";
 const drafts = reactive<Partial<Record<StorageKey, string>>>({});
 
@@ -128,22 +145,68 @@ async function applyDirectory(directory: StorageDirectory, input: string) {
   }
 }
 
-async function openDirectory(directory: StorageDirectory) {
+async function openDirectory(directory?: StorageDirectory) {
   try {
-    if (!directory.customPath)
+    if (directory && !directory.customPath)
       await invoke("create_dir_force", { path: directory.currentPath });
-    await invoke("open_file_directory", { filePath: directory.currentPath });
+    await invoke("open_file_directory", {
+      filePath: directory?.currentPath ?? dataRoot.value,
+    });
   } catch (error) {
     errorHandler.error(error, "打开目录失败");
   }
 }
 
+function showMigration() {
+  parentInput.value = "";
+  migrationError.value = "";
+  migrationVisible.value = true;
+}
+
+async function chooseParent() {
+  busy.value = true;
+  try {
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "选择新数据目录的上级文件夹",
+    });
+    if (typeof selected === "string") {
+      parentInput.value = selected;
+      migrationError.value = "";
+    }
+  } catch (error) {
+    errorHandler.error(error, "选择目录失败");
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function migrate() {
+  if (busy.value || !parent.value) return;
+  busy.value = true;
+  migrationError.value = "";
+  try {
+    await invoke("migrate_app_data", { parent: parent.value });
+    // The host is now shutting down and will restart once to copy the data.
+  } catch (error) {
+    busy.value = false;
+    migrationError.value =
+      error instanceof Error ? error.message : String(error);
+  }
+}
+
 onMounted(async () => {
   try {
+    dataRoot.value = await getAppConfigDir();
     [defaultAssetPath.value, defaultToolPath.value] = await Promise.all([
-      getAppConfigDir().then((root) => join(root, "assets")),
+      join(dataRoot.value, "assets"),
       getDefaultAppWorkDir(),
     ]);
+    if (windowsTauri)
+      migrationHint.value = await invoke<string | null>(
+        "app_data_migration_status"
+      );
   } catch (error) {
     errorHandler.error(error, "加载默认目录失败");
   }
@@ -152,6 +215,37 @@ onMounted(async () => {
 
 <template>
   <div class="storage-settings">
+    <section class="storage-directory" aria-labelledby="data-root-title">
+      <h4 id="data-root-title" class="directory-title">应用数据目录</h4>
+      <p class="directory-description">
+        保存设置、聊天记录、知识库、会话工作区和默认资产库。
+        {{ migrationHint }}
+      </p>
+      <div class="directory-row">
+        <div class="directory-location">
+          <span class="location-label">当前目录</span>
+          <p class="location-path">{{ dataRoot || "目录暂不可用" }}</p>
+        </div>
+        <div class="directory-actions">
+          <el-button
+            :icon="FolderOpened"
+            :disabled="busy || !dataRoot"
+            @click="openDirectory()"
+          >
+            打开目录
+          </el-button>
+          <el-button
+            v-if="windowsTauri && migrationHint === null"
+            type="primary"
+            plain
+            :disabled="busy"
+            @click="showMigration"
+          >
+            迁移数据…
+          </el-button>
+        </div>
+      </div>
+    </section>
     <section
       v-for="directory in directories"
       :key="directory.key"
@@ -231,11 +325,91 @@ onMounted(async () => {
       </div>
     </section>
   </div>
+  <BaseDialog
+    v-model="migrationVisible"
+    title="迁移应用数据"
+    width="600px"
+    :before-close="() => !busy"
+  >
+    <div class="migration-form">
+      <div>
+        <span class="location-label">当前目录</span>
+        <p class="location-path">{{ dataRoot }}</p>
+      </div>
+      <div>
+        <label for="migration-parent" class="location-label"
+          >新位置的上级文件夹</label
+        >
+        <div class="directory-row">
+          <el-input
+            id="migration-parent"
+            v-model="parentInput"
+            class="directory-input"
+            :disabled="busy"
+            placeholder="选择文件夹或粘贴完整路径"
+            @input="migrationError = ''"
+          />
+          <el-button :icon="FolderOpened" :disabled="busy" @click="chooseParent"
+            >选择目录</el-button
+          >
+        </div>
+        <p class="location-path">
+          {{
+            target
+              ? "将新建 " + target
+              : "将在所选位置新建 com.mty.aiohub 文件夹"
+          }}
+        </p>
+      </div>
+      <div v-if="externalDirectories.length">
+        <span class="location-label">以下自定义路径将继续使用原位置</span>
+        <p
+          v-for="entry in externalDirectories"
+          :key="entry.key"
+          class="location-path"
+        >
+          {{ entry.title }} · {{ entry.customPath }}
+        </p>
+      </div>
+      <p class="location-path">
+        请先保存工作并等待任务结束。应用将退出，复制完成后从新目录启动。原目录会保留，迁移期间请勿再次打开应用。
+      </p>
+      <p v-if="migrationError" class="migration-error" role="alert">
+        {{ migrationError }}
+      </p>
+    </div>
+    <template #footer>
+      <el-button :disabled="busy" @click="migrationVisible = false"
+        >取消</el-button
+      >
+      <el-button
+        type="primary"
+        :disabled="!parent || busy"
+        :loading="busy"
+        @click="migrate"
+        >迁移并重启</el-button
+      >
+    </template>
+  </BaseDialog>
 </template>
 
 <style scoped>
 .storage-directory {
   padding: 12px 8px 20px;
+}
+
+.migration-form {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.migration-form .directory-row {
+  margin: 6px 0;
+}
+.migration-error {
+  margin: 0;
+  color: var(--el-color-danger);
 }
 
 .storage-directory + .storage-directory {

@@ -71,6 +71,8 @@ export interface CommandMap {
 
   // === 路径与文件系统 (Force / AppData) ===
   get_app_config_dir: CommandDefinition<void, string>;
+  app_data_migration_status: CommandDefinition<void, string | null>;
+  migrate_app_data: CommandDefinition<{ parent: string }, void>;
   path_exists: CommandDefinition<{ path: string }, boolean>;
   is_directory: CommandDefinition<{ path: string }, boolean>;
   read_text_file_force: CommandDefinition<{ path: string }, string>;

@@ -15,6 +15,8 @@
 // 模块声明
 mod backend_logging;
 mod data_directory_lock;
+#[cfg(windows)]
+mod data_migration;
 mod commands;
 mod content_deduplicator;
 mod dir_search;
@@ -181,6 +183,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     // 注意：Linux WebKitGTK 环境变量已在 main.rs 中通过智能检测设置
     // 不再在此处重复设置 WEBKIT_DISABLE_DMABUF_RENDERER
 
+    #[cfg(windows)]
+    data_migration::finish_restart(context.config());
     let root = match utils::startup_data_dir(context.config()) {
         Ok(root) => root,
         Err(message) => return report_startup_error(context, message),
@@ -208,6 +212,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
     }
 
     let builder = tauri::Builder::<tauri::Wry>::default();
+    #[cfg(windows)]
+    let builder = builder.manage(data_migration::Pending::default());
 
     #[cfg(windows)]
     let builder = builder.register_uri_scheme_protocol(
@@ -546,6 +552,10 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
+        #[cfg(windows)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            data_migration::start_successor(app_handle);
+        }
         #[cfg(desktop)]
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
             if code == Some(0) {

@@ -16,7 +16,6 @@ const props = defineProps<{
   group: MessagePresentationGroup;
   last: boolean;
   screenshotMode: boolean;
-  toolbarTarget?: HTMLElement | null;
   rowProps: (
     message: ChatMessageNode,
     row: MessagePresentationRow,
@@ -89,11 +88,6 @@ defineEmits<{ "select-segment": [id: string] }>();
           true,
           last && member === process.members[process.members.length - 1]
         )
-      "
-      :toolbar-host="
-        member === process.members[process.members.length - 1]
-          ? toolbarTarget
-          : undefined
       "
       @select-segment="$emit('select-segment', $event)"
     />

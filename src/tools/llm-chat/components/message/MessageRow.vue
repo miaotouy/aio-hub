@@ -29,7 +29,10 @@ import MessageHeader from "./MessageHeader.vue";
 import MessageGroupFooter from "./MessageGroupFooter.vue";
 import MessageStatistics from "./MessageStatistics.vue";
 import MessageBackdrop from "./MessageBackdrop.vue";
-import { getPresentationCharacterCount } from "../../composables/ui/useMessagePresentation";
+import {
+  getGroupToolbar,
+  getPresentationCharacterCount,
+} from "../../composables/ui/useMessagePresentation";
 import type { MessageEditHandler } from "../../utils/messageEditAttempt";
 
 type RowEditHandler = MessageEditHandler<string | ChatMessageNode["content"]>;
@@ -61,7 +64,6 @@ const props = defineProps<{
   };
   embedded?: boolean;
   processTitle?: string;
-  toolbarHost?: HTMLElement | null;
   pairedToolResult?: ChatMessageNode;
 }>();
 const activityHeading = computed(() => {
@@ -121,18 +123,17 @@ const headerMessage = computed(() =>
 const eagerAvatar = computed(
   () => !!props.group.loopActive && headerMessage.value.role === "assistant"
 );
-const footerToolbar = shallowRef<HTMLElement | null>(null);
-const messageBody = shallowRef<HTMLElement | null>(null);
 const compactFrame = computed(
   () =>
     props.bubbleLayout.continuous && !props.message.metadata?.isCompressionNode
 );
-const toolbarTarget = computed(
-  () =>
-    props.toolbarHost ??
-    (compactFrame.value && !grouped.value
-      ? messageBody.value
-      : footerToolbar.value)
+const compactActions = computed(
+  () => grouped.value && props.message.id !== props.group.members.at(-1)?.id
+);
+const toolbarTarget = computed(() =>
+  compactFrame.value && !compactActions.value
+    ? getGroupToolbar(props.group).value
+    : null
 );
 const sharedHeader = computed(() => grouped.value && !props.presentation.first);
 const compactHeader = computed(
@@ -296,7 +297,7 @@ const common = computed(() => ({
       :size="bubbleLayout.avatarSize"
     />
     <div
-      ref="messageBody"
+      :ref="compactFrame && !grouped ? getGroupToolbar(group) : undefined"
       class="message-body chat-message-body"
       :class="{ 'has-external-header': outsideHeader }"
     >
@@ -362,7 +363,6 @@ const common = computed(() => ({
           </div>
           <slot
             v-if="$slots.default"
-            :toolbar-target="toolbarTarget"
             :paired-tool-result="pairedToolResult"
           />
           <CompressionMessage
@@ -380,7 +380,7 @@ const common = computed(() => ({
             :siblings="siblingInfo.siblings"
             :current-sibling-index="siblingInfo.currentIndex"
             :hide-statistics="grouped"
-            :compact-actions="grouped && !presentation.last"
+            :compact-actions="compactActions"
             :on-edit="(content, operation) => actions?.edit?.(content, undefined, undefined, undefined, operation)"
             :on-save-to-branch="(content, operation) => actions?.['save-to-branch']?.(content, undefined, undefined, undefined, operation)"
             v-on="forwardedActions"
@@ -403,7 +403,7 @@ const common = computed(() => ({
             :hide-header-avatar="hideHeaderAvatar"
             :inline-status="bubbleLayout.mode === 'bubble'"
             :hide-statistics="grouped"
-            :compact-actions="grouped && !presentation.last"
+            :compact-actions="compactActions"
             :on-edit="actions?.edit"
             :on-save-to-branch="actions?.['save-to-branch']"
             v-on="forwardedActions"
@@ -441,7 +441,7 @@ const common = computed(() => ({
           />
           <div
             v-if="interactive && bubbleLayout.mode === 'card'"
-            ref="footerToolbar"
+            :ref="getGroupToolbar(group)"
             class="group-toolbar"
           />
         </div>
@@ -453,7 +453,7 @@ const common = computed(() => ({
           !embedded &&
           bubbleLayout.mode === 'bubble'
         "
-        ref="footerToolbar"
+        :ref="getGroupToolbar(group)"
         class="group-toolbar"
       />
     </div>

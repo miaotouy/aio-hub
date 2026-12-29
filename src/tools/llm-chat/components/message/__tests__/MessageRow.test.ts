@@ -1,6 +1,6 @@
 import { textMessageParts } from "../../../../../shared/chat/content";
 import { mount } from "@vue/test-utils";
-import { defineComponent, h, ref } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import { expect, it, vi } from "vitest";
 import MessageRow from "../MessageRow.vue";
 import MessageHeader from "../MessageHeader.vue";
@@ -51,7 +51,17 @@ vi.mock("../ChatMessage.vue", () => ({
 vi.mock("../CompressionMessage.vue", () => ({
   default: { template: "<div />" },
 }));
-vi.mock("../ToolCallMessage.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("../ToolCallMessage.vue", () => ({
+  default: {
+    props: ["toolbarTarget", "compactActions"],
+    emits: ["abort"],
+    template: `<div>
+      <Teleport :to="toolbarTarget ?? 'body'" :disabled="!toolbarTarget">
+        <button :data-compact="compactActions" @click="$emit('abort')" />
+      </Teleport>
+    </div>`,
+  },
+}));
 vi.mock("../MessageExternalAvatar.vue", () => ({
   default: { props: ["message", "eagerAvatar"], template: "<div />" },
 }));
@@ -219,6 +229,51 @@ it("紧凑组仅在最外层末行保留一组三点，过程开合不重复绘�
       presentation: { ...props.presentation, grouped: true, last: false },
     });
     expect(wrapper.find(".streaming-indicator").exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it("工具后还有独立记录卡时，组底栏保留完整操作并可停止折叠中的工具", async () => {
+  const props = rowProps();
+  const tool = {
+    ...props.message,
+    id: "t",
+    role: "tool" as const,
+    parentId: props.message.id,
+    status: "generating" as const,
+  };
+  const abort = vi.fn();
+  const shared = {
+    ...props,
+    group: { ...props.group, members: [props.message, tool] },
+    bubbleLayout: { ...layout, continuous: true },
+  };
+  const row = { ...props.presentation, first: false, grouped: true };
+  const wrapper = mount({
+    render: () =>
+      h("div", [
+        h(MessageRow, {
+          ...shared,
+          message: tool,
+          embedded: true,
+          presentation: { ...row, last: false },
+          actions: { abort },
+        }),
+        h(
+          MessageRow,
+          { ...shared, presentation: row },
+          { default: () => h("article") }
+        ),
+      ]),
+  });
+  try {
+    await nextTick();
+    const button = wrapper.get(".group-toolbar button");
+    expect(button.attributes("data-compact")).toBe("false");
+    expect(wrapper.findAll("button")).toHaveLength(1);
+    await button.trigger("click");
+    expect(abort).toHaveBeenCalledOnce();
   } finally {
     wrapper.unmount();
   }

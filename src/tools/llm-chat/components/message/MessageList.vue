@@ -1151,7 +1151,7 @@ defineExpose({
           >
             <template
               v-if="slot.kind !== 'message'"
-              #default="{ toolbarTarget, pairedToolResult }"
+              #default="{ pairedToolResult }"
             >
               <NativeRecordCards
                 v-if="slot.kind === 'records'"
@@ -1171,7 +1171,6 @@ defineExpose({
                   :group="presentation.groupById.get(slot.groupId)!"
                   :last="presentation.rows.get(slot.id)!.last"
                   :screenshot-mode="screenshotMode"
-                  :toolbar-target="toolbarTarget"
                   :row-props="rowProps"
                   @select-segment="selectedSegment = $event"
                 />

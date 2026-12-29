@@ -6,6 +6,7 @@ import {
   onBeforeUnmount,
   provide,
   reactive,
+  shallowRef,
   watch,
   type InjectionKey,
   type Ref,
@@ -13,11 +14,29 @@ import {
 } from "vue";
 import type { BubbleLayoutConfig } from "@/shared/chat/types/settings";
 import type { ChatMessageNode } from "../../../../shared/chat/types/message";
-import { projectMessagePresentation } from "../../utils/messagePresentation";
+import {
+  projectMessagePresentation,
+  type MessagePresentationGroup,
+} from "../../utils/messagePresentation";
 import { textCharacterCount } from "@/shared/chat/virtual-attachments";
 import { getMessageText } from "@/shared/chat/content";
 import { projectMessageProcesses } from "../../utils/messageProcesses";
 import type { ChatGenerationSnapshot } from "@/shared/runtime/chat-generation";
+
+// A trailing record card hosts the footer, but the last source message owns its actions.
+// Group objects belong to a single list, even when two lists show the same session.
+const groupToolbars = new WeakMap<
+  MessagePresentationGroup,
+  Ref<HTMLElement | null>
+>();
+export function getGroupToolbar(group: MessagePresentationGroup) {
+  let host = groupToolbars.get(group);
+  if (!host) {
+    host = shallowRef<HTMLElement | null>(null);
+    groupToolbars.set(group, host);
+  }
+  return host;
+}
 
 const sourceCharacterCounts = new WeakMap<
   ChatMessageNode,

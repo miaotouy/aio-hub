@@ -1899,6 +1899,8 @@ export class BackendServices {
           return null;
         case "sessions.get":
           return this.sessions.get(payload.id as string);
+        case "sessions.observeHead":
+          return this.sessions.observeHead(payload.id as string);
         case "sessions.workspaceFile":
           return resolveWorkspaceFile(
             this.root,

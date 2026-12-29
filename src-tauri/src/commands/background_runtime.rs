@@ -947,6 +947,7 @@ pub async fn background_runtime_call(
             | "sessions.saveSnapshotAttempt"
             | "sessions.clearSnapshots"
             | "sessions.get"
+            | "sessions.observeHead"
             | "sessions.mutateTree"
             | "sessions.save"
             | "sessions.importSession"

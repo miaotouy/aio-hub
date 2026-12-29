@@ -174,6 +174,50 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
 });
 
+it("observes a session revision and its active runs, including its deletion", async () => {
+  const owner = repository(),
+    journal = owner.generations;
+  expect(await owner.observeHead("missing")).toBeNull();
+  const { command, seed } = await prepare(owner);
+  expect(await owner.observeHead(command.sessionId)).toMatchObject({
+    runCount: 0,
+    activeRunIds: [],
+  });
+  const receipt = await journal.accept(command, seed, journal.ownerId);
+  await start(owner, "other-session");
+  const activeHead = {
+    revision: receipt.acceptedSessionRevision,
+    deleted: false,
+    runCount: 1,
+    activeRunIds: [receipt.id],
+  };
+  expect(await owner.observeHead(command.sessionId)).toEqual(activeHead);
+  let run = await journal.get(receipt.id);
+  for (const status of ["running", "waitingApproval"] as const) {
+    run = await journal.checkpoint({ ...checkpoint(run), status });
+    expect(await owner.observeHead(command.sessionId)).toEqual(activeHead);
+  }
+  await journal.cancel(receipt.id);
+  const saved = (await owner.get(command.sessionId))!;
+  expect(await owner.observeHead(command.sessionId)).toEqual({
+    revision: saved.index.repositoryRevision,
+    deleted: false,
+    runCount: 1,
+    activeRunIds: [],
+  });
+  const removed = await owner.delete({
+    id: command.sessionId,
+    operationId: "delete-observed-session",
+    expectedRevision: saved.index.repositoryRevision!,
+  });
+  expect(await owner.observeHead(command.sessionId)).toEqual({
+    revision: removed.revision,
+    deleted: true,
+    runCount: 1,
+    activeRunIds: [],
+  });
+});
+
 it("advances saved session activity on acceptance, output checkpoints and completion", async () => {
   const owner = repository();
   const prepared = await prepare(owner);

@@ -14,6 +14,12 @@ export interface SessionSnapshot {
   detail: ChatSessionDetail;
   contentHash: string;
 }
+export interface SessionObservationHead {
+  revision: number;
+  deleted: boolean;
+  runCount: number;
+  activeRunIds: string[];
+}
 export interface SessionRepositoryIssue {
   id: string;
   source: string;
@@ -85,6 +91,10 @@ export interface SessionRepositoryRpc {
   };
   "sessions.list": { params: null; result: SessionCatalog };
   "sessions.get": { params: { id: string }; result: SessionSnapshot | null };
+  "sessions.observeHead": {
+    params: { id: string };
+    result: SessionObservationHead | null;
+  };
   "sessions.importSession": {
     params: SessionWriteCommand;
     result: SessionWriteReceipt;
@@ -140,6 +150,7 @@ export const SESSION_REPOSITORY_METHODS = [
   "sessions.clearSnapshots",
   "sessions.list",
   "sessions.get",
+  "sessions.observeHead",
   "sessions.save",
   "sessions.importSession",
   "sessions.updateIndex",
@@ -188,6 +199,7 @@ export function createSessionRepositoryClient(
       transport.call("sessions.clearSnapshots", { id, operationId }),
     list: () => transport.call("sessions.list", null),
     get: (id: string) => transport.call("sessions.get", { id }),
+    observeHead: (id: string) => transport.call("sessions.observeHead", { id }),
     importSession: (command: SessionWriteCommand) =>
       transport.call("sessions.importSession", command),
     save: (command: SessionWriteCommand) =>

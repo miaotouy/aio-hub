@@ -74,6 +74,7 @@ import type {
   SessionCatalog,
   SessionCommand,
   SessionDocument,
+  SessionObservationHead,
   SessionSnapshot,
   SessionWriteCommand,
   SessionWriteReceipt,
@@ -770,6 +771,29 @@ export class SessionRepository {
     const row = this.row(id);
     if (!row || row.document_json === null) return null;
     return this.snapshot(row);
+  }
+  async observeHead(id: string): Promise<SessionObservationHead | null> {
+    identity(id);
+    await this.ensureInitialized();
+    const head = this.database
+      .prepare(
+        `SELECT h.revision, h.deleted, count(g.rowid) AS run_count,
+                json_group_array(g.id) FILTER (
+                  WHERE g.status IN ('queued', 'running', 'waitingApproval')
+                ) AS active_ids
+         FROM session_headers h
+         LEFT JOIN chat_generations g ON g.session_id = h.id
+         WHERE h.id = ?
+         GROUP BY h.id`
+      )
+      .get(id);
+    if (!head) return null;
+    return {
+      revision: Number(head.revision),
+      deleted: Boolean(head.deleted),
+      runCount: Number(head.run_count),
+      activeRunIds: JSON.parse(String(head.active_ids)),
+    };
   }
   /** Search reads only its versioned fields; reading a full editing snapshot stays independent. */
   getSearchDocument(id: string) {

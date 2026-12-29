@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
     list: vi.fn(),
     get: vi.fn(),
     save: vi.fn(),
+    importSession: vi.fn(),
     mutateTree: vi.fn(),
     updateIndex: vi.fn(),
     delete: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock("@/platform/native/window", () => ({
   getCurrentWindow: () => ({ label: state.label }),
 }));
 vi.mock("../../services/requestSnapshots", () => ({
-  requestSnapshots: { invalidateDeleted: vi.fn() },
+  requestSnapshots: { invalidateDeleted: vi.fn(), invalidateRestored: vi.fn() },
 }));
 import type { SessionSnapshot } from "@/shared/runtime/sessions";
 const snapshot = (): SessionSnapshot => ({
@@ -103,6 +104,34 @@ beforeEach(() => {
   }));
 });
 describe("session command adapter", () => {
+  it("sends history on explicit restore even with unchanged messages, then leaves it to the repository on ordinary saves", async () => {
+    const owner = await storage();
+    const { index, detail } = (await owner.loadSession("session"))!;
+    detail.history = [
+      {
+        isSnapshot: true,
+        actionTag: "INITIAL_STATE",
+        timestamp: 1,
+        context: {},
+        snapshot: structuredClone(detail.nodes),
+      },
+    ];
+    detail.historyIndex = 0;
+    state.client.importSession.mockResolvedValueOnce({ revision: 2 });
+    await owner.importSession(index, detail);
+    expect(state.client.importSession.mock.calls[0][0].session.history).toEqual(
+      detail.history
+    );
+    detail.nodes.a.content = textMessageParts("New question");
+    await owner.persistSession(index, detail);
+    const [command] = state.client.save.mock.calls[0];
+    expect(command.expectedRevision).toBe(2);
+    expect(getMessageText(command.session.nodes.a)).toBe("New question");
+    expect(command.session.history).toEqual([]);
+    expect(detail.history[0]).toMatchObject({
+      snapshot: { a: { content: textMessageParts("A") } },
+    });
+  });
   it("reloads the saved session without an editable file and adopts its current revision", async () => {
     const owner = await storage();
     await owner.loadSession("session");

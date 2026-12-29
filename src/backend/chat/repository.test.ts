@@ -742,6 +742,11 @@ describe("accepted tree commands", () => {
     ).rejects.toMatchObject({ code: "SESSION_REVISION_CONFLICT" });
     const undo = await reopened.mutateTree(command(2, { kind: "undo" }));
     expect(undo.snapshot!.detail.nodes).toEqual(populated().nodes);
+    // Dropping a message onto its existing parent must leave Redo available.
+    const unchanged = await reopened.mutateTree(
+      command(3, { kind: "move", nodeId: "child", parentId: "a" })
+    );
+    expect(unchanged.snapshot).toEqual(undo.snapshot);
     const redo = await reopened.mutateTree(command(3, { kind: "redo" }));
     expect(redo.snapshot!.detail.nodes[id]).toEqual(
       accepted.snapshot!.detail.nodes[id]

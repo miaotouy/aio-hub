@@ -8,28 +8,29 @@ import type {
   HistoryActionTag,
   HistoryContext,
 } from "./types/history";
-import { stableJson } from "../runtime/json";
-import type { JsonValue } from "../runtime/tools";
+import { isEqual } from "lodash-es";
 import { clearNodeTokenCache, NODE_TOKEN_CACHE_FIELDS } from "./content";
 import { treeFail } from "./tree";
 
 type Nodes = Record<string, ChatMessageNode>;
 const copy = <T>(value: T): T => structuredClone(value);
-const key = (value: unknown) => stableJson(value as JsonValue);
 function historyNodeContent(node: ChatMessageNode): ChatMessageNode {
-  const value = {
-    ...node,
-    ...(node.metadata ? { metadata: { ...node.metadata } } : {}),
-  };
+  if (!node.metadata) return node;
+  const value: ChatMessageNode = { ...node, metadata: { ...node.metadata } };
   clearNodeTokenCache(value);
   if (value.metadata && !Object.keys(value.metadata).length)
     delete value.metadata;
   return value;
 }
-function historyContentKey(nodes: Nodes): string {
-  return key(
-    Object.fromEntries(
-      Object.entries(nodes).map(([id, node]) => [id, historyNodeContent(node)])
+function matchesHistory(session: ChatSessionDetail, nodes: Nodes): boolean {
+  const history = historyNodes(session, session.historyIndex);
+  const ids = Object.keys(nodes);
+  return (
+    ids.length === Object.keys(history).length &&
+    ids.every(
+      (id) =>
+        Object.hasOwn(history, id) &&
+        isEqual(historyNodeContent(history[id]), historyNodeContent(nodes[id]))
     )
   );
 }
@@ -111,10 +112,7 @@ export function jumpTreeHistory(
   session: ChatSessionDetail,
   target: number
 ): void {
-  if (
-    historyContentKey(historyNodes(session, session.historyIndex)) !==
-    historyContentKey(session.nodes)
-  )
+  if (!matchesHistory(session, session.nodes))
     treeFail(
       "消息内容已在生成或更新，请重新加载后查看历史",
       "SESSION_HISTORY_DIVERGED"
@@ -125,7 +123,7 @@ export function jumpTreeHistory(
     clearNodeTokenCache(node);
     if (
       current &&
-      key(historyNodeContent(current)) === key(historyNodeContent(node))
+      isEqual(historyNodeContent(current), historyNodeContent(node))
     ) {
       for (const field of NODE_TOKEN_CACHE_FIELDS) {
         const value = current.metadata?.[field];
@@ -147,28 +145,6 @@ export function recordTreeHistory(
   context: HistoryContext,
   now = Date.now()
 ): void {
-  if (key(before) === key(session.nodes)) return;
-  let aligned = false;
-  try {
-    aligned =
-      historyContentKey(historyNodes(session, session.historyIndex)) ===
-      historyContentKey(before);
-  } catch {
-    /* Old history may have lost its first anchor. Keep the actual tree. */
-  }
-  if (!aligned) {
-    session.history = [
-      {
-        isSnapshot: true,
-        actionTag: "INITIAL_STATE",
-        timestamp: now,
-        context: {},
-        snapshot: copy(before),
-      },
-    ];
-    session.historyIndex = 0;
-  }
-  session.history = session.history.slice(0, session.historyIndex + 1);
   const deltas: HistoryDelta[] = [];
   for (const [id, node] of Object.entries(before)) {
     const next = session.nodes[id];
@@ -184,7 +160,7 @@ export function recordTreeHistory(
           },
         },
       });
-    else if (key(node) !== key(next))
+    else if (!isEqual(node, next))
       deltas.push({
         type: "update",
         payload: {
@@ -207,6 +183,26 @@ export function recordTreeHistory(
           },
         },
       });
+  if (!deltas.length) return;
+  let aligned = false;
+  try {
+    aligned = session.history.length > 0 && matchesHistory(session, before);
+  } catch {
+    /* Old history may have lost its first anchor. Keep the actual tree. */
+  }
+  if (!aligned) {
+    session.history = [
+      {
+        isSnapshot: true,
+        actionTag: "INITIAL_STATE",
+        timestamp: now,
+        context: {},
+        snapshot: copy(before),
+      },
+    ];
+    session.historyIndex = 0;
+  }
+  session.history = session.history.slice(0, session.historyIndex + 1);
   let sinceSnapshot = 0;
   for (
     let i = session.history.length - 1;

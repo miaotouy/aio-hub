@@ -443,10 +443,16 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   await capture("retry", "reply", "next", "new", 4, 2);
   for (let n = 0; n < SNAPSHOT_LIMITS.attempts + 1; n++)
     await capture("later" + n, "other", "u", "new", 5 + n, 2 + n);
-  await owner.save({
+  const renamed = await owner.save({
     session: { ...original, name: "编辑后" },
     expectedRevision: edit.revision,
     operationId: crypto.randomUUID(),
+  });
+  const changed = await owner.mutateTree({
+    id: "session",
+    operationId: crypto.randomUUID(),
+    expectedRevision: renamed.revision,
+    mutation: { kind: "edit", nodeId: "u", content: "修改提问" },
   });
   await owner.close();
   owner = new SessionRepository(root);
@@ -480,6 +486,7 @@ it("keeps branch-relative summaries after detail eviction, restart and portable 
   expect(JSON.stringify(entries)).not.toContain("private preview");
   const saved = (await owner.get("session"))!;
   expect(saved.detail.contextTrajectory).toEqual(entries);
+  expect(changed.snapshot).toEqual(saved);
   const copy = JSON.parse(
     await fs.readFile(await owner.materialize("session"), "utf8")
   );

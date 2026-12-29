@@ -13,11 +13,12 @@ function describe({ detail }: SessionSnapshot) {
   const nodes = new Map(
     Object.entries(detail.nodes).map(([id, node]) => [id, digest(node)])
   );
-  const history = detail.history.map((entry) =>
-    entry.isSnapshot
-      ? { hash: digest(entry), tree: digest(entry.snapshot) }
-      : { hash: digest(entry) }
-  );
+  const history = detail.history.map((entry) => {
+    if (!entry.isSnapshot) return { hash: digest(entry) };
+    const { snapshot, ...header } = entry;
+    const tree = digest(snapshot);
+    return { hash: digest({ ...header, tree }), tree };
+  });
   return { nodes, tree: digest(detail.nodes), history };
 }
 

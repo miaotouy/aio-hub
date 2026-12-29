@@ -39,8 +39,23 @@ import { join } from "@/platform/native/path";
 export type { FavoriteFolder } from "../../../../shared/chat/types/persistence";
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(toRaw(value)));
 const key = (value: unknown) => stableJson(value as JsonValue);
+// Existing sessions take their undo stack from the repository. Only creation
+// and explicit import can supply history, including a history-only restore.
+function savePayload(
+  session: SessionDocument,
+  expectedRevision: number | null
+) {
+  return expectedRevision === null
+    ? session
+    : { ...session, history: [], historyIndex: -1 };
+}
 const contentKey = async (session: SessionDocument) => {
-  const { updatedAt: _updatedAt, ...value } = session;
+  const {
+    updatedAt: _updatedAt,
+    history: _history,
+    historyIndex: _historyIndex,
+    ...value
+  } = session;
   return calculateHash(key(value));
 };
 let catalog: SessionCatalog | undefined;
@@ -167,6 +182,7 @@ async function persistSession(
     const expectedRevision = contentBaseline(index, detail);
     const serialized = await contentKey(snapshot);
     if (
+      !importing &&
       expectedRevision !== null &&
       baselines.get(`${index.id}:${expectedRevision}`) === serialized
     )
@@ -174,7 +190,7 @@ async function persistSession(
     const command = {
       operationId: crypto.randomUUID(),
       expectedRevision,
-      session: snapshot,
+      session: importing ? snapshot : savePayload(snapshot, expectedRevision),
     };
     await submit(index.id, async () => {
       const receipt = await (importing
@@ -260,7 +276,7 @@ async function mutateTree(
       const checkpoint = {
         operationId: crypto.randomUUID(),
         expectedRevision,
-        session: snapshot,
+        session: savePayload(snapshot, expectedRevision),
       };
       await submit(index.id, async () => {
         const receipt = await client.save(checkpoint);
@@ -714,13 +730,12 @@ export function useChatStorageSeparated() {
       const revision = contentBaseline(index, detail);
       if (revision === null) return;
       const draft = runtimeDraft(index, detail);
-      const serialized = key(draft);
       const hash = await contentKey(draft);
       if (
         queues.has(index.id) ||
         pending.has(index.id) ||
         baselines.get(`${index.id}:${revision}`) !== hash ||
-        serialized !== key(runtimeDraft(index, detail))
+        !isEqual(draft, runtimeDraft(index, detail))
       )
         return;
       sessionViews.remember(detail);

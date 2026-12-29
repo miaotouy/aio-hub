@@ -648,11 +648,11 @@ export class SessionRepository {
   private put(
     document: SessionDocument,
     revision: number,
-    replaceTrajectory = false
+    replaceTrajectory = false,
+    bodyHash = sessionBodyHash(document)
   ): SessionWriteReceipt {
     const { contextTrajectory, ...editable } = document;
     this.searchIndex.invalidate(document.id);
-    const bodyHash = sessionBodyHash(editable as SessionDocument);
     const hash = sessionFingerprint(editable as SessionDocument, bodyHash),
       index = sessionIndex(document, revision);
     this.database
@@ -815,7 +815,19 @@ export class SessionRepository {
   private snapshot(
     row: Record<string, string | number | null>
   ): SessionSnapshot {
-    const value = documentFromRow(row);
+    return this.projectSnapshot(
+      documentFromRow(row),
+      JSON.parse(String(row.index_json)),
+      Number(row.revision),
+      String(row.content_hash)
+    );
+  }
+  private projectSnapshot(
+    value: SessionDocument,
+    index: SessionSnapshot["index"],
+    revision: number,
+    contentHash: string
+  ): SessionSnapshot {
     const {
       name: _name,
       isFavorite: _favorite,
@@ -834,12 +846,11 @@ export class SessionRepository {
           b.id.localeCompare(a.id)
       );
     detail.activeLeafId = leaves[0]?.id ?? detail.rootNodeId;
-    const index = JSON.parse(String(row.index_json));
     const subAgent = this.subAgents.sessionNavigationNow(value.id);
     return {
       index: subAgent ? { ...index, subAgent } : index,
-      detail: { ...detail, repositoryRevision: Number(row.revision) },
-      contentHash: String(row.content_hash),
+      detail: { ...detail, repositoryRevision: revision },
+      contentHash,
     };
   }
   /** Backend-owned append, committed against the latest tree and replayable after a lost receipt. */
@@ -924,6 +935,7 @@ export class SessionRepository {
           : (JSON.stringify(updated) ?? "")
         ).match(messageAssetPattern) ?? []
       ));
+    let committed: SessionDocument | undefined;
     const receipt = this.accepted(input, "tree", () => {
       // Explicit body saves are applied to the current node. Undo records its
       // actual previous contents. Structural and history commands keep their CAS.
@@ -951,10 +963,11 @@ export class SessionRepository {
           "消息操作未完成，请保留当前内容并重新加载会话"
         );
       }
-      let normalized = normalizeDocument(document);
+      const normalized = normalizeDocument(document);
+      const bodyHash = sessionBodyHash(normalized);
       if (
         (row.body_hash
-          ? sessionFingerprint(normalized)
+          ? sessionFingerprint(normalized, bodyHash)
           : fingerprint(normalized)) === row.content_hash
       )
         return {
@@ -965,14 +978,26 @@ export class SessionRepository {
           targetNodeId,
         };
       normalized.updatedAt = new Date().toISOString();
+      // This transaction already holds the current trajectory. Carry it forward
+      // directly instead of asking SQLite to parse the previous document again.
+      if (Array.isArray(document.contextTrajectory))
+        normalized.contextTrajectory = document.contextTrajectory;
+      committed = normalized;
       return {
-        ...this.put(normalized, Number(row.revision) + 1),
+        ...this.put(normalized, Number(row.revision) + 1, true, bodyHash),
         targetNodeId,
       };
     });
     // Receipts stay small and durable. A replay after a later edit never masquerades
     // that edit as this command's accepted projection.
-    const snapshot = await this.get(input.id);
+    const snapshot = committed
+      ? this.projectSnapshot(
+          committed,
+          sessionIndex(committed, receipt.revision),
+          receipt.revision,
+          receipt.contentHash
+        )
+      : await this.get(input.id);
     return {
       receipt,
       snapshot:

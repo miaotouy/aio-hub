@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { computed, type Ref, type ComputedRef } from "vue";
+import { roleToolSettings } from "../components/roleToolSettings";
 import type { MethodMetadata } from "@/services/types";
 
 export interface DiscoveredToolMethods {
@@ -96,6 +97,17 @@ export function useToolSearch(
       maxScore = Math.max(maxScore, SCORE_WEIGHTS.TOOL_DESC_CONTAINS);
     }
 
+    const settings = roleToolSettings(tool);
+    if (
+      settings &&
+      (settings.fields.some(({ name, label, description }) =>
+        [name, label, description].some((v) => v?.toLowerCase().includes(query))
+      ) ||
+        settings.schema.some(({ label, hint, keywords }) =>
+          [label, hint, keywords].some((v) => v?.toLowerCase().includes(query))
+        ))
+    )
+      maxScore = Math.max(maxScore, SCORE_WEIGHTS.METHOD_NAME_CONTAINS);
     return maxScore;
   };
 

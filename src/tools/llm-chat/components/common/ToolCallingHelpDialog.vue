@@ -54,11 +54,11 @@ const handleClose = () => {
           </div>
           <p class="section-desc">
             点输入区的扳手，在面板标题栏开关工具调用、选择审批模式或切换「JS
-            编排」。这些设置直接保存到当前角色。点右上角的齿轮可进入以下设置：
+            编排」。这些设置直接保存到当前角色。点工具行的齿轮可就地修改设置。右上角的齿轮直达「工具与方法」，进入后可切换页面：
           </p>
           <div class="macro-info">
             <div class="macro-item">
-              <strong>工具详情</strong>
+              <strong>工具与方法</strong>
               <span>选择可用的工具和方法，设置放行、权限与说明。</span>
             </div>
             <div class="macro-item">

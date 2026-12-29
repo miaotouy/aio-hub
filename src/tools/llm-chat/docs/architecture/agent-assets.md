@@ -49,7 +49,7 @@ Agent 资产是指与特定智能体绑定的媒体文件（如表情包、背�
 
 ### 4.2 换会话继续用收藏的图片
 
-1. 在工具调用中启用「资产库」和所需方法。旧角色可勾选「已启用的方法应用于全部素材库」。`query_assets({})` 返回分组及可用库；开启跨库后，`user_library` 为本轮用户，`public_library` 为公共库。将相应的 `shortId` 传入 `library`。
+1. 在工具调用中启用「资产库」和所需方法。点击扳手面板中「资产库」一行的齿轮，可切换「允许管理其他素材库」。`query_assets({})` 返回分组及可用库；开启跨库后，`user_library` 为本轮用户，`public_library` 为公共库。将相应的 `shortId` 传入 `library`。
 2. 调用 `collect_asset({source: "workspace:蹲一个.webp", group: "handmade", name: "蹲一个", description: "双手捧手机等消息，适合蹲后续、等更新。"})`。`source` 也接受当前聊天可读的图片资产 ID，兼容旧参数 `asset_id`。省略 `group` 时存到未分组（`default`）。相同图片返回已有地址，副本独立于原文件。聊天图片和画廊也保留手动收藏入口。
 3. 换会话后用 `query_assets({group: "handmade"})` 查询该组，直接使用结果里的 `ref`。`{{assets}}` 默认列出可用素材的名称。只列指定分组的预设可加 `{{assets::handmade::full}}`，让模型直接看到完整地址和使用场景。
 

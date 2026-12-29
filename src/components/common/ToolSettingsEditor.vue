@@ -12,6 +12,7 @@ const props = withDefaults(
     fields: ToolSettingField[];
     modelValue: ToolArguments;
     inherited?: boolean;
+    inlineSelects?: boolean;
     inheritedSettings?: ToolArguments;
     inheritedOptionsDisabled?: boolean;
   }>(),
@@ -209,6 +210,7 @@ watch(
         </p>
       </template>
       <el-select
+        :teleported="!inlineSelects"
         v-else-if="field.options"
         :id="prefix + field.name"
         :model-value="selectedOption(field)"
@@ -225,6 +227,7 @@ watch(
         />
       </el-select>
       <el-select
+        :teleported="!inlineSelects"
         v-else-if="field.type === 'boolean'"
         :id="prefix + field.name"
         :model-value="

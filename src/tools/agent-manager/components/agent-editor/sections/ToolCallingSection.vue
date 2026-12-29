@@ -472,7 +472,7 @@ const pasteAllToolSettings = async () => {
             <el-input
               v-model="searchQuery"
               aria-label="搜索工具或方法"
-              placeholder="搜索工具名称、ID、方法或描述"
+              placeholder="搜索工具、ID、方法、设置或描述"
               size="small"
               clearable
               :prefix-icon="Search"

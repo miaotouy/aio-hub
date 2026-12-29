@@ -1272,9 +1272,9 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       {
         name: "allLibraries",
         type: "boolean",
-        label: "已启用的方法应用于全部素材库",
+        label: "允许管理其他素材库",
         description:
-          "包括本机角色、用户和公共图库。看图和生成可将原图发给模型，删除和换图可在最近删除中恢复。",
+          "已开启的操作也可用于本机其他角色、用户的素材库和公共图库。看图和生成可将原图发给模型；若启用删除或换图，也可更改这些库中的素材。",
       },
     ],
     methods: [
@@ -1341,7 +1341,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
           displayName: "查询素材",
           agentCallable: true,
           description:
-            "query_assets({}) 查自身，groups 列出分组。开启全部素材库后，user_library 为本轮用户，public_library 为公共图库，libraries 列出可用短码。素材可直接使用 ref。翻页请将 next_offset 传给 offset。",
+            "query_assets({}) 查自身，groups 列出分组。允许管理其他素材库后，user_library 为本轮用户，public_library 为公共图库，libraries 列出可用短码。素材可直接使用 ref。翻页请将 next_offset 传给 offset。",
           parameters: [
             field("library", "默认 self，也可填写素材库短码"),
             field(
@@ -1405,7 +1405,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
             field("asset_id", "旧版参数，可代替 source 传入聊天图片资产 ID"),
             field(
               "group",
-              "分组 ID，默认未分组（default）。开启全部素材库与建组后可自动创建"
+              "分组 ID，默认未分组（default）。允许管理其他素材库并启用建组后可自动创建"
             ),
             field("name", "单张收藏时的素材名称，角色内唯一"),
             ...batchFields("collect"),

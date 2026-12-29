@@ -41,10 +41,6 @@ import {
   type ToolDisplayPreferences,
 } from "@/shared/chat/tool-display";
 import {
-  MEDIA_AGENT_TOOL_ID,
-  MEDIA_AGENT_IMAGE_RETURN_SETTING,
-} from "@/shared/runtime/media-generation";
-import {
   approvalHint,
   usesGeneralApproval,
   skillApprovalLocation,
@@ -92,13 +88,11 @@ import ProcessPermissionsButton from "@/tools/tool-calling/components/process/Pr
 import { computed, ref, inject, watch, type Component } from "vue";
 import { ArrowDown, CopyDocument, Edit, Files } from "@element-plus/icons-vue";
 import { Cpu, Power, Zap } from "lucide-vue-next";
-import { toolPresentationRegistry } from "@/presentation/tools";
+
 import { VcpToolCallingProtocol } from "@/tools/tool-calling/core/protocols/vcp-protocol";
-import ToolSettingsEditor from "@/components/common/ToolSettingsEditor.vue";
-import { toolCatalog } from "@/services/tool-catalog";
-import { backendToolsClient } from "@/services/backend-tools-client";
-import type { ToolArguments } from "@/shared/runtime/tools";
-import SettingListRenderer from "@/components/common/SettingListRenderer.vue";
+import RoleToolSettingsEditor from "@/tools/tool-calling/components/RoleToolSettingsEditor.vue";
+import { roleToolSettings } from "@/tools/tool-calling/components/roleToolSettings";
+import type { ToolSettingField } from "@/shared/runtime/tool-settings";
 import { customMessage } from "@/utils/customMessage";
 import { writeText, readText } from "@/platform/native/clipboard";
 import {
@@ -107,7 +101,10 @@ import {
 } from "../toolPreview";
 
 const props = defineProps<{
-  tool: ToolDefinitionInput & { icon?: Component };
+  tool: ToolDefinitionInput & {
+    icon?: Component;
+    settingsFields?: ToolSettingField[];
+  };
   catalog?: ToolDefinitionInput[];
   allowVisualPreview?: boolean;
   boundSkills?: SkillCatalogEntry[];
@@ -325,49 +322,7 @@ const enabledMethodsCount = computed(() => {
 });
 
 // 配置 Schema
-const toolSettingsFields = computed(() => {
-  if (props.tool.toolId === "process") return [];
-  const fields = toolCatalog.get(props.tool.toolId)?.settingsFields ?? [];
-  return props.tool.toolId === MEDIA_AGENT_TOOL_ID
-    ? fields.filter((field) => field.name === MEDIA_AGENT_IMAGE_RETURN_SETTING)
-    : fields;
-});
-const optionSettingsToolId = computed(() =>
-  props.expanded && toolSettingsFields.value.some((field) => field.options)
-    ? props.tool.toolId
-    : undefined
-);
-const inheritedSettings = ref<ToolArguments>();
-const inheritedSettingsError = ref(false);
-watch(
-  optionSettingsToolId,
-  async (toolId, _, onCleanup) => {
-    inheritedSettings.value = undefined;
-    inheritedSettingsError.value = false;
-    if (!toolId) return;
-    let active = true;
-    onCleanup(() => {
-      active = false;
-    });
-    try {
-      const { settings } = await backendToolsClient.getToolSettings(toolId);
-      if (active) inheritedSettings.value = settings;
-    } catch {
-      if (active) inheritedSettingsError.value = true;
-    }
-  },
-  { immediate: true }
-);
-const toolSettingsSchema = computed(() => {
-  try {
-    return (
-      toolPresentationRegistry.get(props.tool.toolId)?.settingsSchema || []
-    );
-  } catch (e) {
-    return [];
-  }
-});
-
+const settings = computed(() => roleToolSettings(props.tool));
 const toolSettings = computed(() => {
   return editForm.toolCallConfig?.toolSettings?.[props.tool.toolId] || {};
 });
@@ -709,11 +664,7 @@ const pasteToolSettings = async () => {
                 @update:model-value="setDisplayMode($event)"
               />
             </label>
-            <template
-              v-if="
-                toolSettingsSchema.length > 0 || toolSettingsFields.length > 0
-              "
-            >
+            <template v-if="settings">
               <el-tooltip content="复制配置" placement="top" :show-after="500">
                 <el-button
                   link
@@ -818,6 +769,23 @@ const pasteToolSettings = async () => {
           v-if="editingOverrideId === tool.toolId"
           style="margin: 12px 0"
         />
+
+        <details v-if="settings" open class="tool-options">
+          <summary>工具设置</summary>
+          <RoleToolSettingsEditor
+            :tool-id="tool.toolId"
+            :settings="settings"
+            :model-value="toolSettings"
+            @update:model-value="updateToolSettings"
+          />
+        </details>
+        <div v-if="tool.toolId === 'process'" class="process-actions">
+          <ProcessPermissionsButton
+            v-if="savedAgent?.id"
+            :agent-id="savedAgent.id"
+          />
+          <span v-else>保存智能体后可配置审批权限。</span>
+        </div>
 
         <!-- 方法管理列表 -->
         <MethodToggleGroup
@@ -1095,13 +1063,10 @@ const pasteToolSettings = async () => {
 
         <el-divider style="margin: 12px 0" />
 
-        <div class="prompt-preview-section">
-          <div class="preview-header">
-            <span class="preview-label"
-              >工具投递预览 ·
-              {{ previewDefinition.methods.length }} 个方法</span
-            >
-          </div>
+        <details class="prompt-preview-section">
+          <summary>
+            工具投递预览 · {{ previewDefinition.methods.length }} 个方法
+          </summary>
           <p class="delivery-preview-note">预览按当前设置生成，保存后生效。</p>
           <template v-if="deliveryMode === 'text'">
             <pre v-if="toolPromptPreview" class="preview-content">{{
@@ -1145,43 +1110,7 @@ const pasteToolSettings = async () => {
               </p>
             </el-tab-pane>
           </el-tabs>
-        </div>
-        <div v-if="tool.toolId === 'process'" class="process-actions">
-          <ProcessPermissionsButton
-            v-if="savedAgent?.id"
-            :agent-id="savedAgent.id"
-          />
-          <span v-else>保存智能体后可配置审批权限。</span>
-        </div>
-        <!-- 工具配置（如有） -->
-        <template
-          v-if="toolSettingsSchema.length > 0 || toolSettingsFields.length > 0"
-        >
-          <el-divider style="margin: 8px 0" />
-          <el-alert
-            v-if="inheritedSettingsError"
-            title="全局配置读取失败，请重新打开工具详情重试。"
-            type="warning"
-            :closable="false"
-          />
-          <ToolSettingsEditor
-            v-if="toolSettingsFields.length"
-            :fields="toolSettingsFields"
-            :model-value="toolSettings"
-            inherited
-            :inherited-settings="inheritedSettings"
-            :inherited-options-disabled="
-              !!optionSettingsToolId && !inheritedSettings
-            "
-            @update:model-value="updateToolSettings"
-          />
-          <SettingListRenderer
-            v-else
-            :items="toolSettingsSchema"
-            :settings="toolSettings"
-            @update:settings="updateToolSettings"
-          />
-        </template>
+        </details>
       </div>
     </Teleport>
   </div>
@@ -1259,17 +1188,19 @@ const pasteToolSettings = async () => {
   margin-bottom: 4px;
 }
 
-.preview-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+.tool-options,
+.process-actions {
+  margin-bottom: 12px;
 }
-
-.preview-label {
-  font-size: 12px;
+.tool-options summary,
+.prompt-preview-section summary {
+  cursor: pointer;
   font-weight: 500;
-  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  padding: 5px 0;
+}
+.prompt-preview-section summary {
+  color: var(--text-color-secondary);
 }
 
 .delivery-preview-note {

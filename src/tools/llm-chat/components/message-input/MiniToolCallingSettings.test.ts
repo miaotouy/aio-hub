@@ -143,27 +143,10 @@ it("navigates from the toolbar and setting searches to the matching editor locat
   });
   try {
     const gear = panel.get('button[aria-label="工具高级设置"]');
-    for (const label of ["工具详情", "投递与编排", "审批与限制"]) {
-      expect(panel.text()).not.toContain(label);
-      await gear.trigger("click");
-      await vi.waitFor(() =>
-        expect(gear.attributes("aria-expanded")).toBe("true")
-      );
-      const menu = document.getElementById(gear.attributes("aria-controls")!)!;
-      const item = Array.from(
-        menu.querySelectorAll<HTMLElement>('[role="menuitem"]')
-      ).find((entry) => entry.textContent?.trim() === label);
-      item!.click();
-      await vi.waitFor(() =>
-        expect(gear.attributes("aria-expanded")).toBe("false")
-      );
-    }
+    await gear.trigger("click");
     expect(panel.emitted("open-advanced")).toEqual([
       [{ sectionId: "abilities.tools" }],
-      [{ sectionId: "abilities.delivery" }],
-      [{ sectionId: "abilities.execution" }],
     ]);
-
     const search = panel.get(".tool-search input");
     for (const [query, sectionId, settingId] of [
       ...["JS编排", "JS 编排", "JS 工具编排", "QuickJS", "orchestrate"].map(
@@ -307,5 +290,158 @@ it("reveals bridge matches temporarily and persists method choices across filter
   } finally {
     panel.unmount();
     localStorage.removeItem("llm-chat:collapsed-tool-sources");
+  }
+});
+
+it("finds role settings by label or hint, toggles only cross-library scope and closes on role change", async () => {
+  const { currentAgentId } = useLlmChatUiState();
+  const key = "agent-assets";
+  state.agent = reactive({
+    id: "agent",
+    name: "咕咕",
+    toolCallConfig: { toolSettings: { [key]: { other: 3 } }, enabled: false },
+  });
+  state.otherAgent = reactive({ id: "other", name: "另一个角色" });
+  state.tools = [
+    {
+      toolId: key,
+      toolName: "资产库",
+      settingsFields: [
+        {
+          name: "allLibraries",
+          type: "boolean",
+          label: "允许管理其他素材库",
+          description: "包括公共图库",
+        },
+      ],
+      methods: [],
+    },
+    { toolId: "empty", toolName: "无配置", methods: [] },
+  ];
+  state.persist.mockClear();
+  const panel = mount(MiniToolCallingSettings, {
+    attachTo: document.body,
+    global: { plugins: [ElementPlus] },
+  });
+  try {
+    expect(panel.find('[aria-label="无配置设置"]').exists()).toBe(false);
+    const input = panel.get(".tool-search input");
+    for (const word of ["公共图库", "其他素材库"]) {
+      await input.setValue(word);
+      expect(panel.findAll(".tool-main")).toHaveLength(1);
+    }
+    await panel.get('[aria-label="资产库设置"]').trigger("click");
+    const toggle = () =>
+      document.querySelector<HTMLInputElement>(
+        '[data-tool-setting="allLibraries"] input'
+      );
+    await vi.waitFor(() => expect(toggle()?.checked).toBe(false));
+    expect(state.persist).not.toHaveBeenCalled();
+    toggle()!.closest<HTMLElement>(".el-switch")!.click();
+    await nextTick();
+    expect(state.persist).toHaveBeenCalledExactlyOnceWith(state.agent);
+    expect(state.agent.toolCallConfig).toEqual({
+      enabled: false,
+      toolSettings: { [key]: { other: 3, allLibraries: true } },
+    });
+    expect(toggle()?.checked).toBe(true);
+    currentAgentId.value = "other";
+    await nextTick();
+    expect(toggle()).toBeNull();
+    expect(state.otherAgent.toolCallConfig).toBeUndefined();
+  } finally {
+    panel.unmount();
+    currentAgentId.value = "agent";
+    state.otherAgent = null;
+  }
+});
+
+it("keeps complex settings local until Save and discards edits on Cancel", async () => {
+  state.agent = reactive({
+    id: "agent",
+    name: "试用",
+    toolCallConfig: { toolSettings: { fixture: { note: "old", keep: 1 } } },
+  });
+  state.tools = [
+    {
+      toolId: "fixture",
+      toolName: "表单",
+      methods: [],
+      settingsFields: [{ name: "note", type: "string", label: "备注" }],
+    },
+  ];
+  state.persist.mockClear();
+  const panel = mount(MiniToolCallingSettings, {
+    attachTo: document.body,
+    global: { plugins: [ElementPlus] },
+  });
+  try {
+    for (const action of ["取消", "保存"]) {
+      await panel.get('[aria-label="表单设置"]').trigger("click");
+      const dialog = document.querySelector<HTMLElement>(
+        '[role=dialog][aria-label^="表单设置"]'
+      )!;
+      const input = dialog.querySelector("input")!;
+      expect(input.value).toBe("old");
+      input.value = "new";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+      expect(state.persist).not.toHaveBeenCalled();
+      expect(state.agent.toolCallConfig.toolSettings.fixture.note).toBe("old");
+      Array.from(dialog.querySelectorAll("button"))
+        .find((b) => b.textContent?.trim() === action)!
+        .click();
+      await nextTick();
+    }
+    expect(state.persist).toHaveBeenCalledExactlyOnceWith(state.agent);
+    expect(state.agent.toolCallConfig.toolSettings.fixture).toEqual({
+      note: "new",
+      keep: 1,
+    });
+  } finally {
+    panel.unmount();
+  }
+});
+
+it("keeps the media selector in the popover and never exposes model bindings", async () => {
+  state.agent = reactive({ id: "agent", name: "试用鸮" });
+  state.tools = [
+    {
+      toolId: MEDIA_AGENT_TOOL_ID,
+      toolName: "媒体生成",
+      methods: [],
+      settingsFields: [
+        { name: "image", type: "json", label: "模型绑定" },
+        { name: "autoReturnImages", type: "boolean", label: "自动发图" },
+      ],
+    },
+  ];
+  state.persist.mockClear();
+  const panel = mount(MiniToolCallingSettings, {
+    attachTo: document.body,
+    global: { plugins: [ElementPlus] },
+  });
+  try {
+    await panel.get('[aria-label="媒体生成设置"]').trigger("click");
+    const bubble = () => document.querySelector<HTMLElement>(".quick-content");
+    await vi.waitFor(() =>
+      expect(bubble()?.innerText ?? bubble()?.textContent).toContain("自动发图")
+    );
+    expect(bubble()?.textContent).not.toContain("模型绑定");
+    bubble()!.querySelector<HTMLElement>(".el-select__wrapper")!.click();
+    const off = () =>
+      Array.from(
+        bubble()!.querySelectorAll<HTMLElement>(".el-select-dropdown__item")
+      ).find((el) => el.textContent?.trim() === "关闭");
+    await vi.waitFor(() => expect(off()).toBeTruthy());
+    off()!.click();
+    await flushPromises();
+    expect(
+      state.agent.toolCallConfig.toolSettings[MEDIA_AGENT_TOOL_ID]
+    ).toEqual({ autoReturnImages: false });
+    expect(bubble()).toBeTruthy();
+    expect(state.persist).toHaveBeenCalledOnce();
+  } finally {
+    panel.unmount();
   }
 });

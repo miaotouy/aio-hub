@@ -25,15 +25,11 @@ import {
   supportsMethodDelivery,
 } from "@/tools/tool-calling/components/methodDeliveryPreference";
 import { computed, ref } from "vue";
-import { useLocalStorage } from "@vueuse/core";
+import { useLocalStorage, useWindowSize } from "@vueuse/core";
 import { toolCatalog } from "@/services/tool-catalog";
-import {
-  ElDropdown,
-  ElDropdownItem,
-  ElDropdownMenu,
-  ElInput,
-  ElSwitch,
-} from "element-plus";
+import { ElInput, ElSwitch } from "element-plus";
+import QuickToolSettings from "./QuickToolSettings.vue";
+import { roleToolSettings } from "@/tools/tool-calling/components/roleToolSettings";
 import {
   Cpu,
   Power,
@@ -84,6 +80,10 @@ const config = computed(
 const showHelpDialog = ref(false);
 const searchQuery = ref("");
 const onlyEnabled = ref(false);
+const { width: viewportWidth, height: viewportHeight } = useWindowSize();
+const compactWindow = computed(
+  () => viewportWidth.value < 380 || viewportHeight.value < 420
+);
 const expandedToolId = ref<string | null>(null);
 const collapsed = useLocalStorage<Record<string, boolean>>(
   "llm-chat:collapsed-tool-sources",
@@ -98,11 +98,6 @@ refreshTools();
 const discoveredTools = computed(() => getDiscoveredMethods());
 const { filteredTools } = useToolSearch(discoveredTools, searchQuery);
 const query = computed(() => searchQuery.value.trim().toLowerCase());
-const editorSections = [
-  { label: "工具详情", sectionId: "abilities.tools" },
-  { label: "投递与编排", sectionId: "abilities.delivery" },
-  { label: "审批与限制", sectionId: "abilities.execution" },
-] satisfies (AgentEditorLocation & { label: string })[];
 const normalizeSettingQuery = (value: string) =>
   value.toLowerCase().replace(/\s+/g, "");
 const shortcuts = [
@@ -182,6 +177,7 @@ const groups = computed(() =>
         )
         .map((t) => ({
           ...t,
+          settings: roleToolSettings(t),
           count: t.methods.filter((m) =>
             isAgentMethodEnabled(config.value, t.toolId, m.name)
           ).length,
@@ -287,33 +283,16 @@ function openAdvanced({ sectionId, settingId }: AgentEditorLocation) {
       </div>
     </InputPanelHeader>
     <InputPanelHeader actions>
-      <el-dropdown
-        trigger="click"
-        placement="bottom-end"
+      <button
+        class="action"
+        type="button"
+        title="工具高级设置"
+        aria-label="工具高级设置"
         :disabled="!currentAgent"
-        @command="openAdvanced"
+        @click="openAdvanced({ sectionId: 'abilities.tools' })"
       >
-        <button
-          class="action"
-          type="button"
-          title="工具高级设置"
-          aria-label="工具高级设置"
-          :disabled="!currentAgent"
-        >
-          <Settings :size="16" />
-        </button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item
-              v-for="section in editorSections"
-              :key="section.sectionId"
-              :command="section"
-            >
-              {{ section.label }}
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
+        <Settings :size="16" />
+      </button>
       <button
         class="action"
         type="button"
@@ -408,6 +387,22 @@ function openAdvanced({ sectionId, settingId }: AgentEditorLocation) {
                 />
               </button>
               <div class="tool-switches">
+                <QuickToolSettings
+                  v-if="tool.settings && currentAgent"
+                  :key="currentAgent.id"
+                  :tool-id="tool.toolId"
+                  :title="tool.toolName + '设置'"
+                  :agent-name="currentAgent.displayName || currentAgent.name"
+                  :settings="tool.settings"
+                  :compact-window="compactWindow"
+                  :model-value="config.toolSettings?.[tool.toolId] ?? {}"
+                  @update:model-value="
+                    (value) =>
+                      update((c) => {
+                        (c.toolSettings ??= {})[tool.toolId] = value;
+                      })
+                  "
+                />
                 <button
                   type="button"
                   class="action icon-toggle--auto"

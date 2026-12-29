@@ -1305,6 +1305,7 @@ defineExpose({
       />
       <ExternalAgentDispatchLink
         v-if="!props.screenshotMode"
+        :result-nodes="sessionDetail?.nodes"
         :receipts="
           toolCalls.map((call) => call.resultMetadata?.externalAgentTask)
         "

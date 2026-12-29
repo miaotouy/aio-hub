@@ -796,3 +796,37 @@ it("keeps local cleanup through older running backups and carries cleared summar
   });
   expect(await target.subAgents.get("clear-restore")).toEqual(before);
 });
+
+it("persists all external task terminal states once in their source chat", async () => {
+  const owner = await repository("external-terminal-status");
+  const states = ["completed", "failed", "cancelled"] as const;
+  for (const status of states) {
+    const sessionId = `source-${status}`;
+    await owner.save({
+      operationId: crypto.randomUUID(),
+      expectedRevision: null,
+      session: session(sessionId),
+    });
+    const input = {
+      sessionId,
+      taskId: status,
+      dispatchNodeId: "root",
+      executor: "DSH",
+      text: "Result text in another language",
+      status,
+    };
+    expect(await owner.subAgents.deliverExternal(input)).toBe(true);
+    expect(await owner.subAgents.deliverExternal(input)).toBe(true);
+  }
+  await owner.close();
+  const reopened = new SessionRepository(roots.get(owner)!);
+  owners.push(reopened);
+  for (const status of states) {
+    const snapshot = await reopened.get(`source-${status}`);
+    const nodes = Object.values(snapshot!.detail.nodes).filter(
+      (node) => node.metadata?.origin?.taskId === status
+    );
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].metadata?.externalTaskStatus).toBe(status);
+  }
+});

@@ -27,7 +27,7 @@ Tauri、Electron 共用 Bun 中的 `SubAgentRuntime`。后台工具目录登记 
 
 ### 外部 Agent
 
-同一个 `sub-agent` 工具可派发到已获授权的外部会话。`ExternalAgentRuntime` 持有派工回执，按关联会话、任务和原生轮次核对结果。Codex 会话由原生执行者持有。Claude Code 和 Antigravity 的受管会话由后台调度，停止与续聊按各自适配器的能力执行。`generationId` 仍专指 AIO 生成。
+同一个 `sub-agent` 工具可派发到已获授权的外部会话。`ExternalAgentRuntime` 持有派工回执，按关联会话、任务和原生轮次核对结果。Codex 会话由原生执行者持有。Claude Code、Antigravity 和 DSH 的受管会话由后台调度，停止与续聊按各自适配器的能力执行。`generationId` 仍专指 AIO 生成。
 
 共享 Codex 会话的「中断后发送」等待目标原生轮次确认中断，再使用现有队列派发草稿。相同发送操作重试时复用已保存的回执。
 

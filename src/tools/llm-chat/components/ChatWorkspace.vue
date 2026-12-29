@@ -29,7 +29,11 @@ const containerRef = ref<HTMLElement>();
 const paneRef = ref<InstanceType<typeof ChatSidePane>>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
 defineExpose({
-  scrollToMessage: (id: string) => chatAreaRef.value?.scrollToMessage(id),
+  scrollToMessage: (
+    id: string,
+    externalTaskId?: string,
+    isCurrent?: () => boolean
+  ) => chatAreaRef.value?.scrollToMessage(id, externalTaskId, isCurrent),
 });
 const { width, height } = useElementSize(containerRef);
 const canSplit = computed(() => canSplitPane(width.value));

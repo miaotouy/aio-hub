@@ -65,6 +65,7 @@ import MessageProcessRows from "./MessageProcessRows.vue";
 import MessageGroupBackgrounds from "./MessageGroupBackgrounds.vue";
 import { useMessagePresentation } from "../../composables/ui/useMessagePresentation";
 import { foldMessageNavigation } from "../../utils/messagePresentation";
+import { focusExternalTaskLink } from "../../utils/externalTaskLocator";
 import type { Asset } from "@/types/asset-management";
 import type { MessageProcessSlot } from "../../utils/messageProcesses";
 import type {
@@ -468,18 +469,32 @@ function updateCompressionCrossings(referenceY: number, atBottom: boolean) {
 }
 
 // 滚动到指定消息
-const scrollToMessageId = async (id: string) => {
+const scrollToMessageId = async (
+  id: string,
+  externalTaskId?: string,
+  isCurrent?: () => boolean
+) => {
   const sessionId = viewSessionId.value;
+  const isCurrentTarget = () =>
+    sessionId === viewSessionId.value && (isCurrent?.() ?? true);
+  if (!isCurrentTarget()) return;
   // Search and external message links can address a source hidden by either level.
   for (let level = 0; level < 2; level++) {
     const row = presentation.value.rows.get(id);
     const slot = row && presentation.value.slots[row.index];
-    if (!slot || slot.kind === "message" || slot.kind === "records" || slot.expanded) break;
+    if (
+      !slot ||
+      slot.kind === "message" ||
+      slot.kind === "records" ||
+      slot.expanded
+    )
+      break;
     processChoices.set(slot.id, true);
     await nextTick();
-    if (sessionId !== viewSessionId.value) return;
+    if (!isCurrentTarget()) return;
   }
   if (getMessageSlot(id)) {
+    if (!isCurrentTarget()) return;
     navigateToMessage({ id, offset: MESSAGE_NAVIGATION_OFFSET });
     const step = getMessageSlot(id)?.querySelector<HTMLElement>(
       `.process-step-shell[data-message-id="${CSS.escape(id)}"]`
@@ -492,6 +507,13 @@ const scrollToMessageId = async (id: string) => {
         24;
     }
     readingArea.refresh();
+    if (externalTaskId) {
+      await focusExternalTaskLink({
+        resolveRoot: () => getMessageSlot(id),
+        taskId: externalTaskId,
+        isCurrent: isCurrentTarget,
+      });
+    }
   }
 };
 

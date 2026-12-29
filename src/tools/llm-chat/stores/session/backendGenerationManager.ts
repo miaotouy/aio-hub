@@ -20,6 +20,7 @@ import { sessionViews } from "../../composables/storage/sessionViews";
 import { BranchNavigator } from "../../utils/BranchNavigator";
 import {
   projectRuntimeMetadata,
+  sessionReadBase,
   projectRuntimeStream,
 } from "../../composables/storage/runtimeSessionView";
 import {
@@ -115,7 +116,10 @@ export function createBackendGenerationManager(state: {
         continue;
       }
       const task = (async () => {
-        const snapshot = await backendSessionsClient.get(index.id);
+        const baseHash = sessionReadBase(detail);
+        const snapshot = baseHash
+          ? await backendSessionsClient.readChanges(index.id, baseHash)
+          : await backendSessionsClient.get(index.id);
         signal?.throwIfAborted();
         if (!snapshot || snapshot.index.repositoryRevision! < (minimum ?? 0))
           return null;

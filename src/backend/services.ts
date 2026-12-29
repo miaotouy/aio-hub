@@ -126,6 +126,7 @@ import { ChatToolCycleRuntime } from "./chat/tool-cycle-runtime";
 import { createToolTaskWaiter } from "../shared/runtime/tool-client";
 import { ChatGenerationSessionRuntime } from "./chat/generation-session-runtime";
 import { SessionRepository } from "./chat/repository";
+import { SessionChangesEncoder } from "./chat/session-changes";
 import {
   SESSION_REPOSITORY_METHODS,
   type SessionRepositoryRpc,
@@ -293,6 +294,7 @@ export class BackendServices {
   readonly vcpAdminPanel = new VcpAdminPanel();
   readonly vcpTools: BackendVcpTools;
   readonly sessions: SessionRepository;
+  private readonly sessionChanges = new SessionChangesEncoder();
   readonly chatSessions: ChatGenerationSessionRuntime;
   readonly chatTools: ChatToolCycleRuntime;
   readonly visualPreviews: VisualPreviews;
@@ -1849,13 +1851,19 @@ export class BackendServices {
         return this.sessions.clearQuarantine();
       assertArguments(payload);
       switch (method as keyof SessionRepositoryRpc) {
-        case "sessions.mutateTree":
-          return this.afterSessionCommit(
-            this.sessions.mutateTree(
-              payload as unknown as SessionRepositoryRpc["sessions.mutateTree"]["params"]
-            ),
-            payload.id as string
+        case "sessions.mutateTree": {
+          // A transport hint must never participate in durable operation identity.
+          const { baseHash, ...command } =
+            payload as unknown as SessionRepositoryRpc["sessions.mutateTree"]["params"];
+          const result = await this.afterSessionCommit(
+            this.sessions.mutateTree(command),
+            command.id
           );
+          const update = this.sessionChanges.encode(result.snapshot, baseHash);
+          return update && "baseHash" in update
+            ? { receipt: result.receipt, snapshot: null, changes: update }
+            : result;
+        }
         case "sessions.importRepository":
           return this.repositoryArchives.import({
             operationId: payload.operationId as string,
@@ -1906,7 +1914,10 @@ export class BackendServices {
           );
           return null;
         case "sessions.get":
-          return this.sessions.get(payload.id as string);
+          return this.sessionChanges.encode(
+            await this.sessions.get(payload.id as string),
+            typeof payload.baseHash === "string" ? payload.baseHash : undefined
+          );
         case "sessions.observeHead":
           return this.sessions.observeHead(payload.id as string);
         case "sessions.workspaceFile":

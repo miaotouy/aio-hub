@@ -4,6 +4,8 @@
 import { toRaw } from "vue";
 import { isEqual } from "lodash-es";
 import {
+  sessionReadBase,
+  rememberReadBase,
   runtimeDraft,
   applyRuntimeDetail,
   copySessionData,
@@ -16,9 +18,11 @@ import type {
 } from "@/shared/chat/session";
 import type {
   SessionCatalog,
+  SessionChanges,
   SessionDocument,
   SessionSnapshot,
 } from "@/shared/runtime/sessions";
+import { expandSessionChanges } from "@/shared/runtime/sessions";
 import { stableJson } from "@/shared/runtime/json";
 import { calculateHash } from "@/utils/hash";
 import type { JsonValue } from "@/shared/runtime/tools";
@@ -225,9 +229,12 @@ async function mutateTree(
     await flushPending(index.id);
     if (alreadyAccepted()) return;
     let serialized = await contentKey(snapshot);
-    const currentKey = () => contentKey(runtimeDraft(index, detail));
-    const current = await currentKey();
-    if (current !== serialized) {
+    const matchesDraft = (current: SessionDocument) =>
+      isEqual(snapshot, { ...current, updatedAt: snapshot.updatedAt });
+    const latest = runtimeDraft(index, detail);
+    const rebasing = !matchesDraft(latest);
+    if (rebasing) {
+      const current = await contentKey(latest);
       const ownProjection = treeProjections.get(toRaw(detail));
       const revision = contentBaseline(index, detail);
       const localEdit = ["edit", "branch", "branchFromEdit"].includes(
@@ -242,14 +249,14 @@ async function mutateTree(
         draftChanged();
       // Consecutive queued Undo/edits may follow this draft's own accepted
       // command, while unrelated reads and streaming edits retain their baseline.
-      snapshot = runtimeDraft(index, detail);
+      snapshot = latest;
       serialized = current;
     }
     let expectedRevision = contentBaseline(index, detail);
-    if (
+    const checkpointNeeded =
       expectedRevision === null ||
-      baselines.get(index.id + ":" + expectedRevision) !== serialized
-    ) {
+      baselines.get(index.id + ":" + expectedRevision) !== serialized;
+    if (checkpointNeeded) {
       const checkpoint = {
         operationId: crypto.randomUUID(),
         expectedRevision,
@@ -263,12 +270,19 @@ async function mutateTree(
       });
       expectedRevision = contentBaseline(index, detail);
     }
-    if ((await currentKey()) !== serialized) draftChanged();
+    // Only a rebase or a checkpoint yielded since the comparison above.
+    if (
+      (rebasing || checkpointNeeded) &&
+      !matchesDraft(runtimeDraft(index, detail))
+    )
+      draftChanged();
+    const baseHash = checkpointNeeded ? undefined : sessionReadBase(detail);
     const command = {
       operationId: crypto.randomUUID(),
       id: index.id,
       expectedRevision: expectedRevision!,
       mutation: intent,
+      ...(baseHash ? { baseHash } : {}),
     };
     await submit(
       index.id,
@@ -276,12 +290,15 @@ async function mutateTree(
         const result = await client.mutateTree(command);
         // The write is already durable. A later checkpoint can overtake the
         // receipt; adopt the latest projection without executing the edit twice.
-        const next = result.snapshot ?? (await client.get(index.id));
+        const next =
+          result.changes && result.changes.baseHash === baseHash
+            ? expandSessionChanges(snapshot, result.changes)
+            : (result.snapshot ?? (await client.get(index.id)));
         if (!next || next.index.repositoryRevision! < result.receipt.revision)
           throw Object.assign(new Error("操作已保存，等待同步最新会话"), {
             code: "SESSION_REVISION_CONFLICT",
           });
-        if ((await currentKey()) !== serialized) draftChanged();
+        if (!matchesDraft(runtimeDraft(index, detail))) draftChanged();
         sessionViews.remember(detail);
         const revision = next.index.repositoryRevision!;
         // Retain each object's identity for callers holding the current draft.
@@ -310,6 +327,7 @@ async function mutateTree(
             delete (detail as unknown as Record<string, unknown>)[field];
         Object.assign(detail, next.detail);
         Object.assign(index, next.index);
+        rememberReadBase(detail, next.contentHash);
         sessionViews.remember(detail);
         const acceptedKey = await contentKey(
           runtimeDraft(next.index, next.detail)
@@ -365,20 +383,32 @@ async function loadSession(id: string, reload = false) {
     await contentKey(runtimeDraft(value.index, value.detail))
   );
   sessionViews.restore(value.detail);
+  rememberReadBase(value.detail, value.contentHash);
   return { index: value.index, detail: value.detail };
 }
 
+export type SessionProjection =
+  | (Pick<SessionSnapshot, "index" | "detail"> & { contentHash?: string })
+  | SessionChanges;
 /** Adopt accepted backend content only while this draft still matches its own baseline. */
 async function applyRuntimeSession(
   index: ChatSessionIndex,
   detail: ChatSessionDetail,
-  incoming: Pick<SessionSnapshot, "index" | "detail">,
+  incoming: SessionProjection,
   signal?: AbortSignal
 ): Promise<boolean> {
   return enqueue(index.id, async () => {
     signal?.throwIfAborted();
     // Resolve this window's uncertain command first; an observation never abandons it.
     await flushPending(index.id);
+    if (
+      "baseHash" in incoming &&
+      incoming.baseHash !== sessionReadBase(detail)
+    ) {
+      const latest = await client.get(index.id);
+      if (!latest) return false;
+      incoming = latest;
+    }
     return adoptSnapshot(index, detail, incoming, signal);
   });
 }
@@ -386,7 +416,7 @@ async function applyRuntimeSession(
 async function adoptSnapshot(
   index: ChatSessionIndex,
   detail: ChatSessionDetail,
-  incoming: Pick<SessionSnapshot, "index" | "detail">,
+  incoming: SessionProjection,
   signal?: AbortSignal
 ): Promise<boolean> {
   const revision = contentBaseline(index, detail);
@@ -401,6 +431,7 @@ async function adoptSnapshot(
   const before = runtimeDraft(index, detail);
   const original = await contentKey(before);
   if (baselines.get(index.id + ":" + revision) !== original) return false;
+  if ("baseHash" in incoming) incoming = expandSessionChanges(before, incoming);
   // Hashing yields: a user edit made while waiting must remain in this draft.
   const accepted = await contentKey(
     runtimeDraft(incoming.index, incoming.detail)
@@ -411,6 +442,7 @@ async function adoptSnapshot(
   applyRuntimeDetail(detail, copySessionData(incoming.detail), true, true);
   sessionViews.remember(detail);
   Object.assign(index, clone(incoming.index));
+  rememberReadBase(detail, incoming.contentHash);
   lastRead.set(index.id, nextRevision);
   rememberBaseline(index.id, nextRevision, accepted);
   return true;

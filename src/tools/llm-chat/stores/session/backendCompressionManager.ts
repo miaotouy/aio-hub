@@ -5,6 +5,7 @@ import { backendChatCompressionClient } from "@/services/backend-chat-compressio
 import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useChatStorageSeparated } from "../../composables/storage/useChatStorageSeparated";
+import { sessionReadBase } from "../../composables/storage/runtimeSessionView";
 import { isSessionVolatile } from "../../composables/session/useSessionManager";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -26,7 +27,7 @@ interface State {
 }
 interface Ports {
   client?: typeof backendChatCompressionClient;
-  sessions?: Pick<typeof backendSessionsClient, "get">;
+  sessions?: Pick<typeof backendSessionsClient, "get" | "readChanges">;
   storage?: Pick<
     ReturnType<typeof useChatStorageSeparated>,
     "flushSession" | "applyRuntimeSession"
@@ -102,7 +103,10 @@ export function createBackendCompressionManager(
         if (await detached) ports.refreshStats?.();
         return true;
       }
-      const snapshot = await sessions.get(task.sessionId);
+      const baseHash = sessionReadBase(detail);
+      const snapshot = baseHash
+        ? await sessions.readChanges(task.sessionId, baseHash)
+        : await sessions.get(task.sessionId);
       lifetime.signal.throwIfAborted();
       if (
         state.sessionDetailMap.value.get(task.sessionId) !== detail ||

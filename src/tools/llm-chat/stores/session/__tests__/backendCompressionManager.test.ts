@@ -4,6 +4,7 @@ import { textMessageParts } from "../../../../../shared/chat/content";
 import { afterEach, expect, it, vi } from "vitest";
 import { computed, ref, toRaw, watchSyncEffect } from "vue";
 import { createBackendCompressionManager } from "../backendCompressionManager";
+import type { SessionProjection } from "../../../composables/storage/useChatStorageSeparated";
 import type {
   ChatCompressionCommand,
   ChatCompressionSnapshot,
@@ -172,15 +173,16 @@ function fixture() {
       async (
         i: ChatSessionIndex,
         d: ChatSessionDetail,
-        snapshot: { index: ChatSessionIndex; detail: ChatSessionDetail }
+        snapshot: SessionProjection
       ) => {
+        if ("baseHash" in snapshot) throw Error("Expected initial snapshot");
         Object.assign(i, snapshot.index);
         Object.assign(d, snapshot.detail);
         return true;
       }
     ),
   };
-  const sessions = { get: vi.fn(async () => incoming) },
+  const sessions = { get: vi.fn(async () => incoming), readChanges: vi.fn() },
     conflict = vi.fn(),
     refreshStats = vi.fn();
   const manager = createBackendCompressionManager(state, {

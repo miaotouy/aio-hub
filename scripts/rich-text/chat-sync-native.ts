@@ -38,6 +38,7 @@ async function installChatProbe(trackSessionId: string | null) {
     { useLlmChatStore },
     { getMessageText },
     { backendSessionsClient },
+    { backgroundJsRuntimeBridge },
     { useDetachedManager },
   ] = await Promise.all([
     import("/src/" + "tools/llm-chat/stores/llmChatStore.ts") as Promise<{
@@ -53,6 +54,15 @@ async function installChatProbe(trackSessionId: string | null) {
         ): Promise<{ detail: { nodes: Record<string, ChatNode> } } | null>;
       };
     }>,
+    import("/src/" + "services/background-js-runtime-bridge.ts") as Promise<{
+      backgroundJsRuntimeBridge: {
+        call(
+          method: string,
+          payload: unknown,
+          timeoutMs?: number
+        ): Promise<unknown>;
+      };
+    }>,
     import("/src/" + "composables/useDetachedManager.ts") as Promise<{
       useDetachedManager(): {
         isDetached(id: string): boolean;
@@ -66,17 +76,30 @@ async function installChatProbe(trackSessionId: string | null) {
   const store = useLlmChatStore(app.config.globalProperties.$pinia);
   const previous = store.currentSessionId;
   const get = backendSessionsClient.get;
+  const call = backgroundJsRuntimeBridge.call;
   const fullReads = { count: 0, responseBytes: 0 };
+  const changes = { count: 0, responseBytes: 0 };
   if (trackSessionId) {
-    backendSessionsClient.get = async (sessionId) => {
-      const snapshot = await get(sessionId);
-      if (sessionId === trackSessionId && snapshot) {
-        fullReads.count++;
-        fullReads.responseBytes += new TextEncoder().encode(
-          JSON.stringify(snapshot)
-        ).byteLength;
-      }
-      return snapshot;
+    // Read the actual wire result, including full fallbacks on a delta request.
+    backgroundJsRuntimeBridge.call = async function (
+      method,
+      payload,
+      timeoutMs
+    ) {
+      const result = await call.call(this, method, payload, timeoutMs);
+      if (
+        method !== "sessions.get" ||
+        (payload as { id: string }).id !== trackSessionId ||
+        !result ||
+        typeof result !== "object"
+      )
+        return result;
+      const reads = "baseHash" in result ? changes : fullReads;
+      reads.count++;
+      reads.responseBytes += new TextEncoder().encode(
+        JSON.stringify(result)
+      ).byteLength;
+      return result;
     };
   }
   window.__NATIVE_CHAT_SYNC__ = {
@@ -94,6 +117,7 @@ async function installChatProbe(trackSessionId: string | null) {
         error: node?.metadata?.error,
         generating: !!node && store.generatingNodes.has(node.id),
         fullReads: { ...fullReads },
+        changes: { ...changes },
       };
     },
     async saved(sessionId: string, nodeId: string) {
@@ -119,7 +143,7 @@ async function installChatProbe(trackSessionId: string | null) {
         if (previous && store.sessionIndexMap.has(previous))
           await store.switchSession(previous);
       } finally {
-        if (trackSessionId) backendSessionsClient.get = get;
+        if (trackSessionId) backgroundJsRuntimeBridge.call = call;
         delete window.__NATIVE_CHAT_SYNC__;
       }
     },
@@ -139,6 +163,7 @@ declare global {
         error?: string;
         generating: boolean;
         fullReads: { count: number; responseBytes: number };
+        changes: { count: number; responseBytes: number };
       };
       saved(
         sessionId: string,
@@ -375,7 +400,8 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
     next("detached-reopen-while-generating");
     await close();
     detached = await open(sessionId);
-    record(await waitForAnswer(detached, target, 2));
+    const reopened = await waitForAnswer(detached, target, 2);
+    record(reopened);
 
     next("detached-continues-after-reopen");
     model.push();
@@ -384,6 +410,11 @@ export async function runChatSyncNative(connection: DevConnection, main: Page) {
     next("detached-matches-saved-answer");
     model.finish();
     const final = await waitForAnswer(detached, target, 3, true);
+    assert.deepEqual(final.fullReads, reopened.fullReads);
+    assert(
+      final.changes.count > reopened.changes.count,
+      "Missing committed session update"
+    );
     const saved = await main.evaluate(
       ({ sessionId, id }) => window.__NATIVE_CHAT_SYNC__!.saved(sessionId, id),
       target

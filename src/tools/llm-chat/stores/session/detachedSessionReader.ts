@@ -9,7 +9,10 @@ import type { backendSessionsClient } from "@/services/backend-sessions-client";
 import type { createBackendGenerationManager } from "./backendGenerationManager";
 import type { SessionMaps } from "./sessionAccessManager";
 import type { ChatSelection } from "../../types/sync";
-import { applyRuntimeDetail } from "../../composables/storage/runtimeSessionView";
+import {
+  applyRuntimeDetail,
+  applyDetachedChanges,
+} from "../../composables/storage/runtimeSessionView";
 import { BranchNavigator } from "../../utils/BranchNavigator";
 
 type Saved = Extract<ChatSelection, { kind: "saved" }>;
@@ -18,7 +21,10 @@ type Generations = ReturnType<typeof createBackendGenerationManager>;
 /** A component owns one selection. Only the upstream window can change it. */
 export function createDetachedSessionReader(
   state: SessionMaps & { newSessionDraft: Ref<ChatSessionDraft | null> },
-  sessions: Pick<typeof backendSessionsClient, "get" | "observeHead">,
+  sessions: Pick<
+    typeof backendSessionsClient,
+    "get" | "readChanges" | "observeHead"
+  >,
   openView: Generations["openDetachedView"],
   requestSelection: () => void,
   report: (error: unknown) => void
@@ -30,6 +36,7 @@ export function createDetachedSessionReader(
     let selection = initial;
     let closed = false;
     let attached = false;
+    let baseHash: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pending: Promise<void> | undefined;
     let checking: Promise<void> | undefined;
@@ -52,30 +59,38 @@ export function createDetachedSessionReader(
       BranchNavigator.updateSelectionMemory(detail, leaf);
     }
     async function load() {
-      const snapshot = await sessions.get(id);
+      const current = details.get(id);
+      const update =
+        current && baseHash
+          ? await sessions.readChanges(id, baseHash)
+          : await sessions.get(id);
       if (closed) return;
-      if (!snapshot) {
+      if (!update) {
         clear();
         state.sessionIndexMap.value.delete(id);
         requestSelection();
         return;
       }
       const index = state.sessionIndexMap.value.get(id);
-      if (!index) state.sessionIndexMap.value.set(id, snapshot.index);
+      if (!index) state.sessionIndexMap.value.set(id, update.index);
       else if (
         (index.repositoryRevision ?? 0) <=
-        (snapshot.index.repositoryRevision ?? 0)
+        (update.index.repositoryRevision ?? 0)
       )
-        Object.assign(index, snapshot.index);
-      const current = details.get(id);
+        Object.assign(index, update.index);
+      if ("baseHash" in update) {
+        applyDetachedChanges(current!, update);
+      } else if (current) {
+        applyRuntimeDetail(current, update.detail);
+      } else {
+        locate(update.detail);
+        details.set(id, update.detail);
+      }
       if (current) {
-        applyRuntimeDetail(current, snapshot.detail);
         view.replay(current);
         locate(current);
-      } else {
-        locate(snapshot.detail);
-        details.set(id, snapshot.detail);
       }
+      baseHash = update.contentHash;
     }
     async function refresh(minimum: number): Promise<ChatSessionDetail | null> {
       while (!closed) {

@@ -7,12 +7,53 @@ import type {
   SessionRequestSnapshotFile,
 } from "../chat/types/requestSnapshot";
 import type { ChatSessionIndex, ChatSessionDetail } from "../chat/session";
+import type { HistoryEntry } from "../chat/types/history";
 import type { FavoriteFolder } from "../chat/types/persistence";
 export type SessionDocument = ChatSessionIndex & ChatSessionDetail;
 export interface SessionSnapshot {
   index: ChatSessionIndex;
   detail: ChatSessionDetail;
   contentHash: string;
+}
+/** Only the wire representation uses references to an earlier committed tree. */
+export interface SessionChanges {
+  baseHash: string;
+  contentHash: string;
+  index: ChatSessionIndex;
+  detail: Omit<ChatSessionDetail, "nodes" | "history">;
+  changed: ChatSessionDetail["nodes"];
+  removed: string[];
+  history: (
+    | { reuse: number }
+    | {
+        tree: "before" | "after";
+        entry: Omit<HistoryEntry, "snapshot" | "deltas">;
+      }
+    | { entry: HistoryEntry }
+  )[];
+}
+/** The caller supplies an owned, unprojected copy, never the live Vue tree. */
+export function expandSessionChanges(
+  before: Pick<ChatSessionDetail, "nodes" | "history">,
+  update: SessionChanges
+): SessionSnapshot {
+  const nodes = { ...before.nodes, ...update.changed };
+  for (const id of update.removed) delete nodes[id];
+  const history = update.history.map((item): HistoryEntry => {
+    if ("reuse" in item) return before.history[item.reuse];
+    if (!("tree" in item)) return item.entry;
+    // Undo snapshots must stay independent of subsequent live edits.
+    return {
+      ...item.entry,
+      isSnapshot: true,
+      snapshot: structuredClone(item.tree === "before" ? before.nodes : nodes),
+    };
+  });
+  return {
+    index: update.index,
+    contentHash: update.contentHash,
+    detail: { ...update.detail, nodes, history },
+  };
 }
 export interface SessionObservationHead {
   revision: number;
@@ -54,10 +95,14 @@ export interface SessionTreeReceipt extends SessionWriteReceipt {
 export interface SessionTreeResult {
   receipt: SessionTreeReceipt;
   snapshot: SessionSnapshot | null;
+  changes?: SessionChanges;
 }
 export interface SessionRepositoryRpc {
   "sessions.mutateTree": {
-    params: SessionCommand & { mutation: SessionTreeMutation };
+    params: SessionCommand & {
+      mutation: SessionTreeMutation;
+      baseHash?: string;
+    };
     result: SessionTreeResult;
   };
   "sessions.readSnapshotHistory": {
@@ -90,7 +135,10 @@ export interface SessionRepositoryRpc {
     result: null;
   };
   "sessions.list": { params: null; result: SessionCatalog };
-  "sessions.get": { params: { id: string }; result: SessionSnapshot | null };
+  "sessions.get": {
+    params: { id: string; baseHash?: string };
+    result: SessionSnapshot | SessionChanges | null;
+  };
   "sessions.observeHead": {
     params: { id: string };
     result: SessionObservationHead | null;
@@ -198,7 +246,14 @@ export function createSessionRepositoryClient(
     clearSnapshots: (id: string, operationId: string = crypto.randomUUID()) =>
       transport.call("sessions.clearSnapshots", { id, operationId }),
     list: () => transport.call("sessions.list", null),
-    get: (id: string) => transport.call("sessions.get", { id }),
+    get: async (id: string) => {
+      const value = await transport.call("sessions.get", { id });
+      if (value && "baseHash" in value)
+        throw new Error("会话首次加载缺少完整内容");
+      return value;
+    },
+    readChanges: (id: string, baseHash: string) =>
+      transport.call("sessions.get", { id, baseHash }),
     observeHead: (id: string) => transport.call("sessions.observeHead", { id }),
     importSession: (command: SessionWriteCommand) =>
       transport.call("sessions.importSession", command),

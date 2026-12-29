@@ -202,9 +202,32 @@ it("ignores a late first opening and restores the live sibling when a short repl
     status: "complete",
     content: textMessageParts("旧分支"),
   };
-  const after = structuredClone(before);
-  after.detail.repositoryRevision = after.index.repositoryRevision = 2;
-  after.detail.nodes.b.content = textMessageParts("已落库的短回复");
+  const readChanges = vi.fn(async () => ({
+    baseHash: before.contentHash,
+    contentHash: "short",
+    index: { ...before.index, repositoryRevision: 2 },
+    detail: {
+      id: "child",
+      updatedAt: "2026-12-29",
+      rootNodeId: "root",
+      activeLeafId: "b",
+      repositoryRevision: 2,
+      historyIndex: 0,
+    },
+    changed: { b: { ...nodes.b, content: textMessageParts("已落库的短回复") } },
+    removed: [],
+    history: [
+      {
+        tree: "after" as const,
+        entry: {
+          isSnapshot: true,
+          actionTag: "INITIAL_STATE" as const,
+          timestamp: 2,
+          context: {},
+        },
+      },
+    ],
+  }));
   let release!: (value: SessionSnapshot) => void;
   const get = vi
     .fn()
@@ -214,8 +237,7 @@ it("ignores a late first opening and restores the live sibling when a short repl
           release = resolve;
         })
     )
-    .mockResolvedValueOnce(before)
-    .mockResolvedValue(after);
+    .mockResolvedValueOnce(before);
   let revision = 1;
   const observeHead = vi.fn(async () => ({
     revision,
@@ -225,7 +247,7 @@ it("ignores a late first opening and restores the live sibling when a short repl
   }));
   const reader = createDetachedSessionReader(
     state,
-    { get, observeHead },
+    { get, readChanges, observeHead },
     manager.openDetachedView,
     vi.fn(),
     (error) => {
@@ -267,9 +289,17 @@ it("ignores a late first opening and restores the live sibling when a short repl
     expect(state.sessionDetailMap.value.get("child")).toBe(detail);
     expect(detail.activeLeafId).toBe("b");
     expect(detail.nodes.a.content).toMatchObject([{ text: "仍在生成" }]);
+    // The new undo anchor belongs to the committed tree, even while A is streaming.
+    expect(detail.history[0]).toMatchObject({
+      snapshot: {
+        a: { content: textMessageParts("a") },
+        b: { content: textMessageParts("已落库的短回复") },
+      },
+    });
     reader.select({ ...selected, activeLeafId: "a", repositoryRevision: 2 });
     expect(detail.activeLeafId).toBe("a");
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(readChanges).toHaveBeenCalledWith("child", "fixture");
   } finally {
     reader.clear();
     manager.stop();

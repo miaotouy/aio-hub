@@ -7,9 +7,33 @@ import type {
   ChatSessionDetail,
   ChatSessionIndex,
 } from "@/shared/chat/session";
-import type { SessionDocument } from "@/shared/runtime/sessions";
+import {
+  expandSessionChanges,
+  type SessionChanges,
+  type SessionDocument,
+} from "@/shared/runtime/sessions";
 import { normalizeSessionContent } from "@/shared/chat/content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
+// A save receipt alone cannot seed a delta: Bun can normalize content on save.
+// Loaded details may be rewrapped by the store, but retain their node map.
+const readBases = new WeakMap<
+  ChatSessionDetail["nodes"],
+  { revision: number; hash: string }
+>();
+export function sessionReadBase(detail: ChatSessionDetail) {
+  const base = readBases.get(toRaw(detail.nodes));
+  return base && base.revision === detail.repositoryRevision
+    ? base.hash
+    : undefined;
+}
+export function rememberReadBase(detail: ChatSessionDetail, hash?: string) {
+  if (hash && detail.repositoryRevision)
+    readBases.set(toRaw(detail.nodes), {
+      revision: detail.repositoryRevision,
+      hash,
+    });
+  else readBases.delete(toRaw(detail.nodes));
+}
 interface Overlay {
   content: MessagePart[];
   shown: MessagePart[];
@@ -113,12 +137,27 @@ export function projectRuntimeStream(
   node.content = shown;
   return true;
 }
+/** A detached reader has no editor. Reuse untouched nodes and history by reference.
+ * Only new undo anchors need a private, projection-free copy of the entire tree. */
+export function applyDetachedChanges(
+  detail: ChatSessionDetail,
+  update: SessionChanges
+) {
+  const raw = toRaw(detail);
+  const before = update.history.some((item) => "tree" in item)
+    ? runtimeDraft(update.index, detail)
+    : raw;
+  const next = expandSessionChanges(before, update);
+  applyRuntimeDetail(detail, next.detail, true, false, update);
+}
+
 /** Preserve draft/node identity and this window's branch; canonical content comes from Bun. */
 export function applyRuntimeDetail(
   detail: ChatSessionDetail,
   incoming: ChatSessionDetail,
   preserveReading = true,
-  followTail = false
+  followTail = false,
+  changes?: SessionChanges
 ): void {
   let leaf = preserveReading ? detail.activeLeafId : incoming.activeLeafId;
   if (
@@ -132,9 +171,9 @@ export function applyRuntimeDetail(
     if (ancestor === leaf) leaf = incoming.activeLeafId;
   }
   const nodes = detail.nodes;
-  for (const id of Object.keys(nodes))
+  for (const id of changes?.removed ?? Object.keys(nodes))
     if (!incoming.nodes[id]) delete nodes[id];
-  for (const [id, next] of Object.entries(incoming.nodes)) {
+  for (const [id, next] of Object.entries(changes?.changed ?? incoming.nodes)) {
     const previous = nodes[id];
     if (!previous) {
       nodes[id] = next;
@@ -171,6 +210,14 @@ export function applyRuntimeDetail(
   const raw = toRaw(fields);
   for (const [key, value] of Object.entries(nextDetail))
     if (!isEqual(toRaw(raw[key]), toRaw(value))) fields[key] = value;
-  overlays.delete(toRaw(detail));
-  metadataOverlays.delete(toRaw(detail));
+  if (changes) {
+    // Untouched streaming siblings retain their original committed values.
+    for (const id of [...changes.removed, ...Object.keys(changes.changed)]) {
+      overlays.get(toRaw(detail))?.delete(id);
+      metadataOverlays.get(toRaw(detail))?.delete(id);
+    }
+  } else {
+    overlays.delete(toRaw(detail));
+    metadataOverlays.delete(toRaw(detail));
+  }
 }

@@ -308,6 +308,7 @@ it.each([
     vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
       ...chatStorage.useChatStorageSeparated(),
       async applyRuntimeSession(_index, detail, snapshot) {
+        if ("baseHash" in snapshot) throw Error("Expected initial snapshot");
         applyRuntimeDetail(detail, snapshot.detail);
         return true;
       },
@@ -386,6 +387,7 @@ it.each([false, true])(
     vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
       ...chatStorage.useChatStorageSeparated(),
       async applyRuntimeSession(targetIndex, detail, snapshot) {
+        if ("baseHash" in snapshot) throw Error("Expected initial snapshot");
         Object.assign(targetIndex, snapshot.index);
         applyRuntimeDetail(detail, snapshot.detail);
         return true;
@@ -434,20 +436,31 @@ it("shares the accepted session read with stream observation and catches up to a
       ...structuredClone(toRaw(f.detail)),
       repositoryRevision: revision,
     },
-    contentHash: "saved",
+    contentHash: "revision-" + revision,
   });
   const get = vi
     .spyOn(backendSessionsClient, "get")
-    .mockResolvedValueOnce(snapshot(3))
-    .mockResolvedValueOnce(snapshot(4));
-  vi.spyOn(chatStorage, "useChatStorageSeparated").mockReturnValue({
-    ...chatStorage.useChatStorageSeparated(),
-    async applyRuntimeSession(targetIndex, detail, saved) {
-      Object.assign(targetIndex, saved.index);
-      applyRuntimeDetail(detail, saved.detail);
-      return true;
-    },
-  });
+    .mockResolvedValueOnce(snapshot(2));
+  const loaded = (await chatStorage
+    .useChatStorageSeparated()
+    .loadSession(index.id))!;
+  const changes = vi
+    .spyOn(backendSessionsClient, "readChanges")
+    .mockImplementation(async (_, baseHash) => {
+      const next = snapshot(baseHash === "revision-2" ? 3 : 4);
+      const { nodes, history, ...detail } = next.detail;
+      return {
+        baseHash,
+        contentHash: next.contentHash,
+        index: next.index,
+        detail,
+        changed: {
+          user: { ...nodes.user, content: textMessageParts(next.contentHash) },
+        },
+        history: [],
+        removed: [],
+      };
+    });
   const observer = createBackendGenerationManager({
     ...f.state,
     generatingNodes: ref(new Set<string>()),
@@ -456,11 +469,18 @@ it("shares the accepted session read with stream observation and catches up to a
   try {
     await Promise.all(
       [3, 3, 4].map((revision) =>
-        observer.syncSession(index, f.detail, revision)
+        observer.syncSession(index, loaded.detail, revision)
       )
     );
-    expect(get).toHaveBeenCalledTimes(2);
-    expect(f.detail.repositoryRevision).toBe(4);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(changes.mock.calls.map(([, hash]) => hash)).toEqual([
+      "revision-2",
+      "revision-3",
+    ]);
+    expect(loaded.detail.repositoryRevision).toBe(4);
+    expect(loaded.detail.nodes.user.content).toEqual(
+      textMessageParts("revision-4")
+    );
   } finally {
     observer.stop();
     vi.restoreAllMocks();

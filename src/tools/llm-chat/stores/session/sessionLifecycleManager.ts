@@ -948,20 +948,6 @@ export function createSessionLifecycleManager(
       }
     }
 
-    const detail = loadedId ? state.sessionDetailMap.value.get(loadedId) : null;
-    if (
-      detail &&
-      !managers.runtime.isSessionGenerating(detail.id) &&
-      (detail.history === undefined ||
-        detail.historyIndex === undefined ||
-        detail.history.length === 0)
-    ) {
-      await managers.history.clearHistory(detail.id);
-      logger.info("为加载的当前会话初始化了历史堆栈", {
-        sessionId: detail.id,
-      });
-    }
-
     await restoreNewSessionDraft(
       new Set(indexItems.map((session) => session.id))
     );
@@ -1070,18 +1056,7 @@ export function createSessionLifecycleManager(
         const index = state.sessionIndexMap.value.get(sessionId);
         if (!index || !detail)
           throw new Error("会话已删除或暂时无法读取，请刷新后重试");
-        if (
-          detail &&
-          !index.subAgent &&
-          !managers.runtime.isSessionGenerating(detail.id) &&
-          (detail.history === undefined ||
-            detail.historyIndex === undefined ||
-            detail.history.length === 0)
-        ) {
-          await managers.history.clearHistory(sessionId);
-          logger.info("为会话初始化了历史堆栈", { sessionId });
-        }
-
+        // recordTreeHistory anchors an empty stack on the first actual edit.
         if (
           detail &&
           !index.subAgent &&

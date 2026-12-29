@@ -6,6 +6,7 @@ import type { GenerationJournalPorts } from "../chat/generation-journal";
 import type { ChatMessageNode } from "../../shared/chat/types/message";
 import type { SessionWriteReceipt } from "../../shared/runtime/sessions";
 import type { SessionDocument } from "../../shared/runtime/sessions";
+import type { ExternalAgentTerminalStatus } from "../../shared/runtime/external-agents";
 import type { ChatGenerationSnapshot } from "../../shared/runtime/chat-generation";
 import type {
   SubAgentHistoryQuery,
@@ -572,6 +573,7 @@ export class SubAgentJournal {
     sessionId: string;
     dispatchNodeId: string;
     executor: string;
+    status: ExternalAgentTerminalStatus;
     text: string;
   }) {
     return this.ports.track(async () => {
@@ -609,6 +611,7 @@ export class SubAgentJournal {
                 actorDisplayName: input.executor,
                 taskId: input.taskId,
               },
+              externalTaskStatus: input.status,
             },
           },
         });

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { needsMediaCheck } from "../../../../shared/media-formats";
+import { needsAnimationCheck } from "../../../../shared/animated-image";
 import { effectiveChatHistory } from "../../../../shared/chat/effective-history";
 import {
   getMessageText,
@@ -28,8 +29,6 @@ import {
   isAgentImageDelivery,
   mediaReferences,
   mediaReferenceList,
-  replayMediaAttachment,
-  toolMediaReferences,
 } from "../../image-references";
 import { isDeepSeekReasoningArtifact } from "../../../../llm-apis/adapters/deepseek/reasoning-artifacts";
 import { formatFencedText } from "../../../../shared/chat/fenced-text";
@@ -71,11 +70,27 @@ export function createSessionLoader({
   async function refreshMedia(attachments: PipelineAttachment[]) {
     if (!getAssetById) return;
     for (const attachment of attachments) {
+      if (attachment.source.kind !== "asset-library") continue;
       if (
-        attachment.source.kind !== "asset-library" ||
-        !needsMediaCheck(attachment.mimeType, attachment.name)
-      )
+        needsAnimationCheck(attachment.mimeType, attachment.metadata?.animated)
+      ) {
+        // Old messages retain their original asset snapshots. Only enrich this request.
+        const current = await getAssetById(attachment.id).catch((error) => {
+          if (error?.name === "AbortError") throw error;
+          logger.warn("读取动图标记失败，沿用原附件信息", {
+            assetId: attachment.id,
+            error,
+          });
+          return null;
+        });
+        if (
+          current?.path === attachment.source.path &&
+          current.metadata?.animated
+        )
+          attachment.metadata = { ...attachment.metadata, animated: true };
         continue;
+      }
+      if (!needsMediaCheck(attachment.mimeType, attachment.name)) continue;
       const current = await getAssetById(attachment.id);
       if (
         current?.path === attachment.source.path &&
@@ -231,11 +246,12 @@ export function createSessionLoader({
             .slice(1)
             .every((message) => message?.role === "tool")
         ) {
-          const attachments = (resultNode.localMedia ?? [])
-            .filter(replayMediaAttachment)
-            .map(fromLocalMedia);
+          const media = (resultNode.localMedia ?? []).map(fromLocalMedia);
+          const attachments = media.filter(
+            (item) => item.agentImageResult !== "receipt"
+          );
           await refreshMedia(attachments);
-          const refs = toolMediaReferences(resultNode);
+          const refs = mediaReferences(media);
           // One slot keeps depth injection, role merging and truncation outside the group.
           messages.push({
             role: "tool",

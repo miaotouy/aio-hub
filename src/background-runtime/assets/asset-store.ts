@@ -133,6 +133,7 @@ export async function hashFile(filename: string): Promise<string> {
 }
 export function metadata(entry: CatalogEntry): AssetMetadata {
   const {
+    animated,
     width,
     height,
     duration,
@@ -144,6 +145,7 @@ export function metadata(entry: CatalogEntry): AssetMetadata {
   } = entry;
   return Object.fromEntries(
     Object.entries({
+      animated,
       width,
       height,
       duration,

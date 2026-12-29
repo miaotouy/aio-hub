@@ -61,7 +61,8 @@ import {
   text,
   typeDirectories,
 } from "./asset-store";
-import { assetTypeFor, detectAssetMime } from "./asset-mime";
+import { assetTypeFor, detectAnimation, detectAssetMime } from "./asset-mime";
+import { needsAnimationCheck } from "../../shared/animated-image";
 import { needsMediaCheck } from "../../shared/media-formats";
 import type { Asset, AssetType, CatalogEntry } from "./asset-store";
 import {
@@ -452,11 +453,16 @@ export class AssetManager {
   // 旧索引可能把纯音轨放在 videos/，也可能把有画面的 Ogg 放在 audio/。
   // 只在实际使用时检查，保留 ID 和路径，后续目录写入会带上纠正后的类型。
   private async checkMedia(entry: CatalogEntry) {
-    if (
-      this.checkedMedia.has(entry) ||
-      !needsMediaCheck(entry.mimeType, entry.name)
-    )
+    if (this.checkedMedia.has(entry)) return;
+    if (needsAnimationCheck(entry.mimeType, entry.animated)) {
+      const full = await assetPath(this.store.root, entry.path);
+      entry.animated = await detectAnimation(full, entry.mimeType).catch(
+        () => undefined
+      );
+      this.checkedMedia.add(entry);
       return;
+    }
+    if (!needsMediaCheck(entry.mimeType, entry.name)) return;
     const full = await assetPath(this.store.root, entry.path);
     if (!(await exists(full))) return;
     const mime = await detectAssetMime(
@@ -748,6 +754,12 @@ export class AssetManager {
           options.generateThumbnail !== false
         )
       );
+      const animated =
+        backupRaw || !needsAnimationCheck(mimeType)
+          ? undefined
+          : await detectAnimation(destination, mimeType, sourceBytes).catch(
+              () => undefined
+            );
       const asset: Asset = {
         id,
         name,
@@ -760,6 +772,7 @@ export class AssetManager {
         origins: [newOrigin],
         metadata: {
           ...inspected.metadata,
+          ...(animated === undefined ? {} : { animated }),
           ...(sha256 ? { sha256 } : {}),
           ...(converted && originalHash
             ? { originalSha256: originalHash }

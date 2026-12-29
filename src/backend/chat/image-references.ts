@@ -4,8 +4,6 @@ import { generateAssetPlaceholder } from "../../shared/chat/asset-placeholders";
 import type { ToolMediaScope } from "../tools/types";
 import type { LocalMediaReference } from "../../types/local-media";
 import type { ProcessableMessage } from "../../shared/chat/context";
-import type { ChatMessageNode } from "../../shared/chat/types/message";
-import { fromLocalMedia } from "../../shared/chat/pipeline-attachment";
 import type { PipelineAttachment } from "../../shared/chat/pipeline-attachment";
 
 export function isJsonAttachment(file: {
@@ -33,6 +31,9 @@ export function mediaReferences(attachments: readonly PipelineAttachment[]) {
             name: attachment.name,
             position: index + 1,
             ...(attachment.type === "image" ? { image: true } : {}),
+            ...(attachment.type === "image" && attachment.metadata?.animated
+              ? { animated: true }
+              : {}),
             receipt: attachment.agentImageResult === "receipt",
           },
         ]
@@ -40,18 +41,13 @@ export function mediaReferences(attachments: readonly PipelineAttachment[]) {
   );
 }
 
-/** Native tool messages replay their wire payload; authorization comes from the saved local assets. */
-export function toolMediaReferences(node: ChatMessageNode) {
-  return mediaReferences((node.localMedia ?? []).map(fromLocalMedia));
-}
-
 export function mediaReferenceList(
   refs: ProcessableMessage["_mediaReferences"]
 ) {
   if (!refs?.length) return "";
   const lines = refs.map(
-    ({ id, name, position }) =>
-      `附件 ${position} · ${name.replace(/[\r\n]/g, " ")} · asset_id: ${id}`
+    ({ id, name, position, animated }) =>
+      `附件 ${position} · ${name.replace(/[\r\n]/g, " ")}${animated ? " · 动图" : ""} · asset_id: ${id}`
   );
   // A real ID here would be consumed by attachment transcription later in the pipeline.
   if (refs.some((ref) => ref.image))
@@ -59,11 +55,6 @@ export function mediaReferenceList(
       `回复中可用 <img src="${generateAssetPlaceholder("图片ID")}"> 引用图片，图片ID 填对应的 asset_id。`
     );
   return "\n\n" + lines.join("\n");
-}
-
-export function replayMediaAttachment(media: LocalMediaReference) {
-  // Local file reads use the same attachment pipeline as assets and VCP media.
-  return media.agentImageResult !== "receipt";
 }
 
 export function isAgentImageDelivery(image: {

@@ -19,7 +19,7 @@ import { filePath } from "./filesystem";
 import {
   animatedImageMime,
   type AnimatedImageMime,
-} from "../src/platform/animated-image";
+} from "../src/shared/animated-image";
 const MAX_BYTES = 256 * 1024 * 1024;
 const MAX_PIXELS = 64 * 1024 * 1024;
 export interface ClipboardPng {

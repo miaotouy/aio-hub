@@ -41,6 +41,7 @@ import { useVideoViewer } from "@/composables/useVideoViewer";
 import { useAudioViewer } from "@/composables/useAudioViewer";
 import { useTranscriptionViewer } from "@/composables/useTranscriptionViewer";
 import { needsMediaCheck } from "@/shared/media-formats";
+import { needsAnimationCheck } from "@/shared/animated-image";
 import { assetManagerEngine } from "@/composables/useAssetManager";
 import { useTranscriptionManager } from "../composables/features/useTranscriptionManager";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
@@ -194,7 +195,14 @@ const internalAsset = useAttachmentAsset(
     (props.showTranscription && isTranscribable.value) ||
     (!props.asset.inlineData &&
       (!props.asset.importStatus || props.asset.importStatus === "complete") &&
-      needsMediaCheck(props.asset.mimeType, props.asset.name))
+      (needsMediaCheck(props.asset.mimeType, props.asset.name) ||
+        needsAnimationCheck(
+          props.asset.mimeType,
+          props.asset.metadata?.animated
+        )))
+);
+const animated = computed(
+  () => props.asset.metadata?.animated ?? internalAsset.value.metadata?.animated
 );
 const previewAsset = computed(() => {
   const current = internalAsset.value;
@@ -765,7 +773,7 @@ watch(assetUrl, (url, _, onCleanup) => {
             <img
               v-if="isImage && assetUrl"
               :src="assetUrl"
-              :alt="asset.name"
+              :alt="animated ? asset.name + '（动图）' : asset.name"
               class="preview-image"
               :class="{ clickable: isImage }"
             />
@@ -786,6 +794,12 @@ watch(assetUrl, (url, _, onCleanup) => {
           >
             <Loader2 class="import-spinner" />
           </div>
+
+          <span
+            v-if="animated && assetUrl && !loadError"
+            class="animation-badge"
+            >动图</span
+          >
 
           <!-- Token 信息标签（方形布局专用） -->
           <div
@@ -1465,6 +1479,19 @@ watch(assetUrl, (url, _, onCleanup) => {
   border-top-color: #fff;
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
+}
+
+.animation-badge {
+  position: absolute;
+  left: 3px;
+  bottom: 4px;
+  padding: 2px 3px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--el-color-white);
+  background: color-mix(in srgb, var(--el-color-black) 68%, transparent);
+  pointer-events: none;
 }
 
 /* Token 标签（方形布局专用） */

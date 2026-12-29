@@ -13,11 +13,17 @@
 // limitations under the License.
 
 import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import path from "node:path";
 import { lookup } from "mime-types";
 import { read as readCompound, find as findCompound } from "cfb";
 import { fileTypeFromFile } from "file-type";
 import { mediaMimeHint } from "../../shared/media-formats";
+import {
+  animatedImageMime,
+  createGifFrameProbe,
+  needsAnimationCheck,
+} from "../../shared/animated-image";
 import { resolveMediaMime } from "./media-tracks";
 import type { AssetType } from "./asset-store";
 const textExtensions = new Set([
@@ -103,6 +109,29 @@ const textExtensions = new Set([
   "thrift",
 ]);
 const office = new Set(["docx", "xlsx", "pptx", "odt", "ott", "fodt"]);
+
+/** MIME comes from file-type, which distinguishes APNG by its acTL chunk. */
+export async function detectAnimation(
+  filename: string,
+  mime: string,
+  source?: Uint8Array
+): Promise<boolean | undefined> {
+  if (!needsAnimationCheck(mime)) return;
+  if (mime === "image/apng") return true;
+  if (source) return !!animatedImageMime(source);
+  const gif = createGifFrameProbe();
+  const stream = createReadStream(
+    filename,
+    mime === "image/webp" ? { end: 29 } : {}
+  );
+  for await (const chunk of stream) {
+    if (mime === "image/webp") return !!animatedImageMime(chunk);
+    const animated = gif(chunk);
+    if (animated !== undefined) return animated;
+  }
+  return false;
+}
+
 export async function detectAssetMime(
   filename: string,
   name = filename,

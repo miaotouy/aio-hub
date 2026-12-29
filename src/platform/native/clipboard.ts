@@ -15,7 +15,7 @@
 import * as tauri from "@tauri-apps/plugin-clipboard-manager";
 import * as electron from "../electron/image-clipboard";
 import { getElectronBridge, request } from "../electron/client";
-import { animatedImageMime } from "../animated-image";
+import { animatedImageMime } from "../../shared/animated-image";
 import { invoke } from "./core";
 import { readFile } from "./fs";
 import { platform } from "./os";

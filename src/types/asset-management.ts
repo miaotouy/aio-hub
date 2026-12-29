@@ -97,6 +97,8 @@ export interface AssetImportTiming {
 
 /** 资产元数据。 */
 export interface AssetMetadata {
+  /** 原图是否为动图，旧资产在首次读取时识别。 */
+  animated?: boolean;
   /** 图片宽度（像素） */
   width?: number;
   /** 图片高度（像素） */

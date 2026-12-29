@@ -85,6 +85,7 @@ graph TD
       - `RichTextRenderer` 从 `streamSource` 切回静态 `content` 时，先释放流订阅与完成通知、停止平滑控制器，再用完整快照替换缓冲区。快照已包含排队尾字符；完成通知和快照的先后顺序均保持最终正文单份，渲染器与已有交互节点继续复用。
       - `StreamProcessor` (V1): 基于 `markdown-it`，利用边界检测实现块级增量更新。位于 `core/StreamProcessor.ts`。
       - `StreamProcessorV2` (V2): 结合自研的 `CustomParser`，支持更复杂的 HTML 嵌套和自定义标签，是当前的核心。位于 `core/StreamProcessorV2.ts`。
+      - V1 和 V2 在流结束和静态快照接管时，通过 `core/finalBlockAlignment.ts` 按源码和出现顺序匹配顶层代码块、HTML 块与 Mermaid 图表。前文拆段或合段导致位置变化时，沿用匹配块的节点 ID，让 Vue 在原位置增删周围的内容，保留正在运行的预览。相同内容出现多次时依次匹配，每个实例只用一次。位置稳定时沿用原有增量更新。
       - `CustomParser`: V2 解析器核心，负责将完整文本块转换为 AST。位于 `core/CustomParser.ts`。
       - `Tokenizer`: V2 解析器的词法分析器，采用 **Sticky RegExp** 优化匹配性能，并支持 **Raw Mode** 以处理特殊 HTML 标签。位于 `parser/Tokenizer.ts`。
         - Markdown 代码围栏按 LF 行边界一次搜索完整闭合行，保留缩进、较长闭合标记和源码尾部换行语义。VCP 块先定位结束标记，再把转义围栏与恢复起点的候选搜索限定到它之前；搜索窗口保留跨边界标记的完整长度，先出现的 ESCAPE 值仍整段跳过。两项优化均在单次分词内完成。
@@ -273,10 +274,10 @@ V2 版本引入了自研的模块化解析器，以克服 `markdown-it` 的局�
 - **消息级 `content-visibility: auto`**: 长消息列表的主要跳过渲染逻辑目前位于 `llm-chat/components/message/MessageList.vue`，对整条消息应用 `content-visibility: auto` 并保持最后一条消息可见，以稳定底部滚动。renderer 内部的块级 `content-visibility` 曾经试验过，但当前 CSS 被注释关闭，避免单条消息内部高度估算导致滚动跳动。
 - **节点进入动画**: 新增节点支持淡入（fade-in-up）动画效果。
   - **立即显示策略**: 在 `AstNodeRenderer.tsx` 中定义了 `NO_ANIMATION_NODE_TYPES` 集合。对于思考块、代码块、Mermaid、VCP 工具、HTML 块和图片，动画会被自动禁用。这是因为这些节点通常具有动态填充内容或复杂的初始化逻辑，立即显示能提供更好的实时反馈。
-- **Mermaid 流式排版**: pending 正文按 300ms 窗口提交最新值，仅末尾未完成行变化时跳过排版；等待期间保留最后成功 SVG。稳定态、手动切换、截图和已激活图表的主题变化立即提交，卸载取消排队任务。离屏静态图表恢复继续保留高度，接近视口时使用当前主题重建。
+- **Mermaid 流式排版**: pending 正文按 300ms 窗口提交最新值，仅末尾未完成行变化时跳过排版，等待期间保留最后成功 SVG。转入稳定态时，若已显示的图表源码与主题仍然匹配，沿用原 SVG 并测量最终高度。新增图表内容、手动切换、截图和已激活图表的主题变化立即提交，卸载取消排队任务。离屏静态图表恢复继续保留高度，接近视口时使用当前主题重建。
 - **图片列表提取节流**: `RichTextRenderer` 通过 WeakMap 子树索引提取 AST 图片链接（`utils/astImageIndex.ts`），未变分支按不可变节点引用复用；保留图片顺序、重复项与十万节点访问上限，部分遍历结果跳过缓存写入。流式阶段使用 1000ms 节流更新 `imageList`，卸载清理索引。该列表通过上下文共享给所有 `ImageNode`，使其能支持全局图片预览（Viewer）的幻灯片切换。
 - **代码块延迟初始化 (Lazy Code Block Init)**: 代码块展示固定使用 CodeMirror，并通过 `IntersectionObserver` 延迟初始化，仅在代码块进入视口时才创建编辑器实例。在编辑器初始化前渲染轻量级 **PreCodeNode** 预览组件（`components/nodes/code-block/PreCodeNode.vue`）。通过 `debugPreFallback` 调试开关可强制保持预览状态。
-- **HTML 流式预览刷新**: `HtmlInteractiveViewer` 首轮立即尝试更新，持续输入按一秒间隔刷新，并在输入暂停后提交窗口内的最新值。稳定性判断保留原规则；`immediate` 同步提交并取消排队刷新，组件卸载清除定时器与待处理内容。源码确有变化时继续导航 iframe。
+- **HTML 流式预览刷新**: `HtmlInteractiveViewer` 首轮立即尝试更新，持续输入按一秒间隔刷新，并在输入暂停后提交窗口内的最新值。`immediate` 同步提交并取消排队刷新，组件卸载清除定时器与待处理内容。若围栏闭合仅消耗完整 HTML 或 SVG 末尾的一个换行，保留 iframe 内的文档、动画与表单状态。源码确有变化时继续导航 iframe。
 - **HTML 预览冻结**: `RichTextRenderer` 通过 `shouldFreeze` prop 将冻结策略传给 HTML 预览节点；消息深度阈值由调用方（如 `MessageContent.vue`）根据聊天设置计算。弹窗打开时会冻结内嵌预览，避免同一 HTML 同时运行两份。
 - **流式平滑化 (Stream Smoothing)**: `core/StreamController.ts` 通过内部缓冲区平滑 Token 的发射节奏，避免因网络包大小不一导致的视觉卡顿。支持自动加速（当积压过多时）和紧急冲刷（超过 1000 字符阈值时立即显示）。包含 VCP 结构标记的 chunk 会绕过平滑直接同步输出。通过 `smoothingEnabled` 控制。
 - **内存管理 (Memory Management)**: 引擎实现了全套组件卸载清理机制。`useMarkdownAst` 提供 `dispose` 方法主动释放 AST 和节点索引；`StreamProcessorV2` 在销毁时停止异步解析；各节点组件（ImageNode、HtmlInteractiveViewer、MermaidNode、CodeBlockNode 等）在卸载时取消进行中的异步请求、移除事件监听和释放 blob URL，有效防止长会话切换时的内存泄漏。

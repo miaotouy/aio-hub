@@ -77,7 +77,7 @@ export interface ChatPreviewHarness {
     completed: boolean;
     error?: string;
   };
-  edit(): void;
+  captureDocument(editForm: boolean): void;
   freeze(enabled: boolean): void;
   ticks(): number;
   cleanup(): Promise<void>;
@@ -156,7 +156,7 @@ export async function setupChatPreview(input: {
   let pending: Promise<void> | undefined,
     completed = false,
     error: string | undefined;
-  let editedDocument: Document | null = null;
+  let liveDocument: Document | null = null;
   let ticks = 0;
   const onMessage = (e: MessageEvent) => {
     if (e.data?.type === "preview-fixture-tick") ticks++;
@@ -191,7 +191,7 @@ export async function setupChatPreview(input: {
       const sessionId = await store.createSession(agentId, `预览复核 ${id}`);
       sessions.push(sessionId);
       await store.switchSession(sessionId);
-      editedDocument = null;
+      liveDocument = null;
       completed = false;
       error = undefined;
       pending = store
@@ -225,7 +225,7 @@ export async function setupChatPreview(input: {
         sourceChars: node?.content.length ?? 0,
         renderedSource: String(viewer?.props.content ?? ""),
         hasFrame: !!f,
-        sameDocument: !!doc && doc === editedDocument,
+        sameDocument: !!doc && doc === liveDocument,
         note: doc?.querySelector<HTMLInputElement>("#note")?.value,
         count: doc?.querySelector("#count")?.textContent,
         gap: list ? list.scrollHeight - list.clientHeight - list.scrollTop : 0,
@@ -240,11 +240,12 @@ export async function setupChatPreview(input: {
         error: error ?? node?.metadata?.error,
       };
     },
-    edit() {
-      editedDocument = frame()!.contentDocument;
-      editedDocument!.querySelector<HTMLInputElement>("#note")!.value =
+    captureDocument(editForm) {
+      liveDocument = frame()!.contentDocument;
+      if (!editForm) return;
+      liveDocument!.querySelector<HTMLInputElement>("#note")!.value =
         "保留的输入 🌿";
-      (editedDocument!.querySelector("#increment") as HTMLElement).click();
+      (liveDocument!.querySelector("#increment") as HTMLElement).click();
     },
     freeze(enabled) {
       preferences.enableHtmlFreezer = enabled;

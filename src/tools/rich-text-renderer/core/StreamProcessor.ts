@@ -26,6 +26,7 @@ import MarkdownIt from "markdown-it";
 import texmath from "markdown-it-texmath";
 import katex from "katex";
 import { enableMessageFileLinks } from "../utils/messageResources";
+import { alignFinalBlocks } from "./finalBlockAlignment";
 import { isFuzzyMatchCloseTag } from "../parser/utils/text-utils";
 import type {
   AstNode,
@@ -294,15 +295,21 @@ export class StreamProcessor {
       this.forceStopThinking(finalAst);
 
       const currentAst = [...this.stableAst, ...this.pendingAst];
-      this.preserveExistingIds(finalAst, currentAst);
-
-      const patches = this.diffAst(currentAst, finalAst);
-
-      if (patches.length > 0) {
-        this.onPatch(patches);
-      } else if (currentAst.length === 0 && finalAst.length > 0) {
-        // 首次解析，直接替换根
+      const aligned = alignFinalBlocks(currentAst, finalAst);
+      if (aligned) {
+        aligned.forEach((previous, i) => {
+          const node = finalAst[i];
+          if (!previous || previous.type !== node.type) return;
+          node.id = previous.id;
+          if (node.children && previous.children) {
+            this.preserveExistingIds(node.children, previous.children);
+          }
+        });
         this.onPatch([{ op: "replace-root", newRoot: finalAst }]);
+      } else {
+        this.preserveExistingIds(finalAst, currentAst);
+        const patches = this.diffAst(currentAst, finalAst);
+        if (patches.length > 0) this.onPatch(patches);
       }
 
       // 标记所有为稳定

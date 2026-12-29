@@ -324,6 +324,14 @@ it("coalesces pending updates and commits closure without a queued older diagram
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(wrapper.get("svg text").text()).toContain("Latest");
+    const liveSvg = wrapper.get(".mermaid-svg > svg").element;
+    await setInput({
+      content: "graph TD\nA-->Latest",
+      "data-node-status": "stable",
+    });
+    await flushPromises();
+    expect(wrapper.get(".mermaid-svg > svg").element).toBe(liveSvg);
+    await setInput({ "data-node-status": "pending" });
     await setInput({ content: "graph TD\nA-->Final\nFinal-->Done" });
     await setInput({ "data-node-status": "stable" });
     await flushPromises();

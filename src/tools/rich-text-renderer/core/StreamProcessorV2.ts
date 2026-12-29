@@ -32,6 +32,7 @@ import type {
   LlmThinkRule,
 } from "../../../shared/rich-text/types";
 import { CustomParser } from "./CustomParser";
+import { alignFinalBlocks } from "./finalBlockAlignment";
 import { isFuzzyMatchCloseTag } from "../parser/utils/text-utils";
 import {
   readCodeFenceOpening,
@@ -741,7 +742,7 @@ export class StreamProcessorV2 {
 
       // 计算 diff 以保持节点 ID 复用（对编辑场景友好）
       const currentFullAst = [...this.stableAst, ...this.pendingAst];
-      const patches = this.diffAst(currentFullAst, finalAst, true);
+      const patches = this.diffFinalAst(currentFullAst, finalAst);
 
       // 更新内部状态
       this.stableAst = finalAst;
@@ -953,7 +954,7 @@ export class StreamProcessorV2 {
       this.forceStopThinking(finalAst);
 
       // 计算 diff
-      const patches = this.diffAst(currentFullAst, finalAst, true);
+      const patches = this.diffFinalAst(currentFullAst, finalAst);
 
       // 更新状态
       this.stableAst = finalAst;
@@ -1034,6 +1035,14 @@ export class StreamProcessorV2 {
     return node.children
       .map((child) => this.getNodeTextContent(child))
       .join("");
+  }
+
+  private diffFinalAst(previous: AstNode[], next: AstNode[]): Patch[] {
+    const aligned = alignFinalBlocks(previous, next);
+    if (!aligned) return this.diffAst(previous, next, true);
+    // Publish shifted keys together so no intermediate patch duplicates an ID.
+    this.syncChildrenIds(aligned, next);
+    return [{ op: "replace-root", newRoot: next }];
   }
 
   /**
@@ -1207,7 +1216,7 @@ export class StreamProcessorV2 {
    * 为整棵替换子树保留可复用的后代 ID，并补齐新增后代的 ID
    */
   private syncChildrenIds(
-    oldChildren: AstNode[],
+    oldChildren: (AstNode | undefined)[],
     newChildren: AstNode[]
   ): void {
     for (let i = 0; i < newChildren.length; i++) {

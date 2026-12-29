@@ -140,10 +140,13 @@ it("clears scheduled work on unmount and starts a new viewer with current conten
   expect(preview()).toContain("<p>new viewer</p>");
 });
 
-it.each(["\n", "\r\n"])(
-  "preserves an already-rendered complete document when closing only removes its fence newline (%j)",
-  async (newline) => {
-    const html = page("form");
+it.each([
+  [page("form"), "\n"],
+  [page("form"), "\r\n"],
+  ['<svg><circle><animate attributeName="r" dur="5s" /></circle></svg>', "\n"],
+])(
+  "preserves an already-rendered document when closing only removes its fence newline (%s, %j)",
+  async (html, newline) => {
     const viewer = start(html + newline);
     const original = preview();
     await viewer.setProps({ content: html, immediate: true });

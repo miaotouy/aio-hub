@@ -209,7 +209,10 @@ import { useRendererLayoutTask } from "../../composables/useRendererLayoutState"
 import { renderMermaid } from "../../utils/mermaidRuntime";
 import BaseDialog from "@/components/common/BaseDialog.vue";
 import MermaidInteractiveViewer from "../MermaidInteractiveViewer.vue";
-import { RICH_TEXT_CONTEXT_KEY, type RichTextContext } from "../../../../shared/rich-text/types";
+import {
+  RICH_TEXT_CONTEXT_KEY,
+  type RichTextContext,
+} from "../../../../shared/rich-text/types";
 
 const errorHandler = createModuleErrorHandler("MermaidNode");
 
@@ -455,6 +458,7 @@ const currentScale = viewState.ref("currentScale", 1.0);
 
 let rendererReady = false;
 let renderCleanup: (() => void) | null = null;
+let displayedDiagram: { content: string; dark: boolean } | undefined;
 
 // 复制代码
 const copyCode = async () => {
@@ -558,6 +562,21 @@ const renderDiagramWithContent = async (
   if (isUnmounted || !rendererReady || !mermaidRef.value)
     return { success: false };
 
+  const dark = isDark.value;
+  // Closure often publishes exactly the last complete lines already on screen.
+  // Keep the live SVG, but still record its final layout for viewport recovery.
+  if (
+    nodeStatus.value === "stable" &&
+    displayedDiagram &&
+    (displayedDiagram.content === content ||
+      displayedDiagram.content === content + "\n") &&
+    displayedDiagram.dark === dark &&
+    mermaidRef.value.firstElementChild
+  ) {
+    rememberHeight();
+    return { success: true };
+  }
+
   const currentRenderId = lastRenderId.value;
   const isCurrent = () =>
     !isUnmounted && currentRenderId === lastRenderId.value;
@@ -565,7 +584,7 @@ const renderDiagramWithContent = async (
   try {
     const result = await renderMermaid({
       content,
-      dark: isDark.value,
+      dark,
       isCurrent,
     });
     if (!result || !isCurrent()) return { success: false };
@@ -580,6 +599,7 @@ const renderDiagramWithContent = async (
     // 清空容器并插入新 SVG
     if (mermaidRef.value) {
       mermaidRef.value.innerHTML = svg;
+      displayedDiagram = { content, dark };
 
       // 应用当前缩放
       await nextTick();

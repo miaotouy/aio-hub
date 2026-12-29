@@ -998,6 +998,57 @@ it.each([true, false])(
   }
 );
 
+it.each([RendererVersion.V2_CUSTOM_PARSER, RendererVersion.V1_MARKDOWN_IT])(
+  "keeps repeated running previews in order when the final snapshot merges preceding paragraphs (%s)",
+  async (version) => {
+    let push!: (chunk: string) => void;
+    const block = "~~~html\n<html><body><canvas></canvas></body></html>\n~~~\n";
+    wrapper = mount(RichTextRenderer, {
+      props: {
+        version,
+        isStreaming: true,
+        streamSource: {
+          subscribe(callback: (chunk: string) => void) {
+            push = callback;
+            return () => {};
+          },
+        },
+        smoothingEnabled: false,
+        throttleEnabled: false,
+        defaultRenderHtml: true,
+      },
+    });
+    push("one\n\ntwo\n\n" + block + "\n" + block);
+    await settle();
+    const previews = () => wrapper.findAll("iframe");
+    const original = previews().map((preview) => preview.element);
+    expect(original).toHaveLength(2);
+    await wrapper.setProps({
+      streamSource: undefined,
+      isStreaming: false,
+      content: "one two\n\n" + block + "\n" + block + "\nfinished",
+    });
+    await settle();
+    expect(wrapper.text()).toContain("finished");
+    expect(previews()).toHaveLength(2);
+    previews().forEach((preview, i) =>
+      expect(preview.element).toBe(original[i])
+    );
+  }
+);
+
+it("keeps an animated HTML element when final layout inserts another div above it", async () => {
+  const html = '<div><span id="animation">playing</span></div>';
+  const state = host(html, { isStreaming: true });
+  await settle();
+  const original = state.renderer().get("#animation").element;
+  state.text.value = "<div>Title</div>\n\n" + html;
+  state.streaming.value = false;
+  await settle();
+  expect(state.renderer().text()).toContain("Title");
+  expect(state.renderer().get("#animation").element).toBe(original);
+});
+
 // The saved snapshot owns the text after a stream ends, including queued graphemes.
 it.each(["completion-first", "snapshot-first", "snapshot-already-provided"])(
   "hands smoothed streaming text back to its final snapshot (%s)",

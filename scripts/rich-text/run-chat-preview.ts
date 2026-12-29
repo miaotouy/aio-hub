@@ -163,7 +163,8 @@ try {
   await page.evaluate(() =>
     window.__AIO_DEV_CONTROL__!.navigate("/llm-chat", 20000)
   );
-  await page.waitForSelector(".message-list", { timeout: 30000 });
+  // Fresh instances show the setup guide until the fixture creates its agent.
+  await page.waitForSelector(".chat-area", { timeout: 30000 });
   defaults = await page.evaluate(setupChatPreview, {
     baseUrl: `http://127.0.0.1:${server.port}`,
     profileId: `preview-local-${Date.now()}`,
@@ -186,10 +187,9 @@ try {
       await page.waitForFunction(
         (expected) =>
           window.__CHAT_PREVIEW__!.sample().renderedSource === expected &&
-          (expected.trimStart().startsWith("<svg") ||
-            document
-              .querySelector<HTMLIFrameElement>(".message-list iframe")
-              ?.srcdoc.endsWith(expected.slice(-150)) === true),
+          document
+            .querySelector<HTMLIFrameElement>(".message-list iframe")
+            ?.srcdoc.includes(expected.slice(-150)) === true,
         expectedHtml,
         { timeout: 30000 }
       );
@@ -207,8 +207,22 @@ try {
             ?.contentDocument?.querySelector<HTMLButtonElement>("#increment")
             ?.onclick
       );
-      await page.evaluate(() => window.__CHAT_PREVIEW__!.edit());
+    } else if (item.id === "canvas") {
+      await page.waitForFunction(() => window.__CHAT_PREVIEW__!.ticks() > 0);
+    } else if (item.id === "svg") {
+      // A partial SVG can already be visible during the preview refresh interval.
+      await page.waitForFunction(() =>
+        document
+          .querySelector<HTMLIFrameElement>(".message-list iframe")
+          ?.contentDocument?.querySelector("svg text")
+          ?.textContent?.includes("FINAL_SVG")
+      );
     }
+    if (expectedHtml)
+      await page.evaluate(
+        (edit) => window.__CHAT_PREVIEW__!.captureDocument(edit),
+        item.id.startsWith("form")
+      );
     const before = await page.evaluate(() => window.__CHAT_PREVIEW__!.sample());
     if (item.stop) await page.getByTestId("chat-stop-generation").click();
     else endings.get(item.id)!();
@@ -232,8 +246,8 @@ try {
       : item.id === "mermaid"
         ? after.mermaid > 0
         : item.id === "svg"
-          ? after.svg
-          : after.hasFrame;
+          ? after.svg && after.sameDocument
+          : after.hasFrame && after.sameDocument;
     record(
       item.id,
       success && (!after.error || (item.stop && after.error === "已取消")),

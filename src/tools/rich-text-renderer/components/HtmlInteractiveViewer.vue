@@ -780,10 +780,12 @@ watch(
       // (including form/canvas state) when that is the only completion change.
       const closesWithFenceNewline =
         wasImmediate === false &&
-        /^\s*(?:<!doctype\s+html[^>]*>\s*)?<html(?:\s|>)/i.test(newContent) &&
-        /<\/html>[ \t]*$/i.test(newContent) &&
         (renderContent.value === newContent + "\n" ||
-          renderContent.value === newContent + "\r\n");
+          renderContent.value === newContent + "\r\n") &&
+        ((/^\s*(?:<!doctype\s+html[^>]*>\s*)?<html(?:\s|>)/i.test(newContent) &&
+          /<\/html>[ \t]*$/i.test(newContent)) ||
+          (/^\s*(?:<\?xml\s[^>]*>\s*)?<svg(?:\s|>)/i.test(newContent) &&
+            /<\/svg>[ \t]*$/i.test(newContent)));
       if (!closesWithFenceNewline) renderContent.value = newContent;
     } else {
       scheduleContentUpdate(newContent);

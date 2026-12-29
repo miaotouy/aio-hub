@@ -747,6 +747,9 @@ Section WebView2
   ${EndIf}
 SectionEnd
 
+!insertmacro AIOHUB_PROCESS_FUNCTIONS ""
+!insertmacro AIOHUB_PROCESS_FUNCTIONS "un."
+
 ; Both current and previous user data must remain outside the template tree.
 !macro AIOHUB_CHECK_SKILL_TEMPLATE_DATA_LOCATION DATA_PATH
   ${If} "${DATA_PATH}" != ""
@@ -800,7 +803,7 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  Call CloseInstalledApp
   ClearErrors
   CreateDirectory "$AppDataDir"
   IfErrors data_directory_create_failed
@@ -961,7 +964,7 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  Call un.CloseInstalledApp
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

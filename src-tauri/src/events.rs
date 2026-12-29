@@ -20,6 +20,39 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{DragDropEvent, Emitter, Manager, PhysicalPosition, WindowEvent};
 
+/// NSIS targets this process after checking its image path and owner. WM_CLOSE
+/// can minimize to the tray, so request the same shutdown as the tray's Quit.
+#[cfg(windows)]
+pub(crate) fn listen_for_installer_exit(app: tauri::AppHandle) {
+    use windows::{
+        core::HSTRING,
+        Win32::{
+            Foundation::{CloseHandle, WAIT_OBJECT_0},
+            System::Threading::{CreateEventW, WaitForSingleObject, INFINITE},
+        },
+    };
+
+    let name = HSTRING::from(format!(r"Local\AioHub.Exit.{}", std::process::id()));
+    let result = std::thread::Builder::new()
+        .name("installer-exit".into())
+        .spawn(move || unsafe {
+            let event = match CreateEventW(None, false, false, &name) {
+                Ok(event) => event,
+                Err(error) => {
+                    log::warn!("无法创建安装器退出事件: {error}");
+                    return;
+                }
+            };
+            while WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0 {
+                app.exit(0);
+            }
+            let _ = CloseHandle(event);
+        });
+    if let Err(error) = result {
+        log::warn!("无法监听安装器退出请求: {error}");
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDropPayload {

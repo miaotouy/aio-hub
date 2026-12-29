@@ -86,6 +86,7 @@
         "languages": ["English", "SimpChinese"],
         "displayLanguageSelector": true,
         "template": "nsis/installer.nsi",
+        "installerHooks": "nsis/running-app.nsh",
         "installerIcon": "icons/installer.ico",
         "uninstallerIcon": "icons/installer.ico",
         "sidebarImage": "nsis/sidebar.bmp",

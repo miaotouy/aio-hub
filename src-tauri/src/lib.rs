@@ -323,6 +323,8 @@ pub fn run_with_context(context: tauri::Context<tauri::Wry>) {
                 }
             };
             app.manage(data_lock);
+            #[cfg(windows)]
+            events::listen_for_installer_exit(app.handle().clone());
 
             // 在 Windows 上注册 Deep Link 协议关联
             #[cfg(windows)]

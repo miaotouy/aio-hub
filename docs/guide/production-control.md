@@ -123,6 +123,42 @@ bun run control -- click --snapshot <snapshotId> --ref a2 --pid 12345
 
 `press` 发送页面键盘事件，支持 Enter、Escape、方向键、Home、End 和空格。需要系统原生输入的操作可使用项目已有的原生输入通道。
 
+## 跨实例接力与重启后继续
+
+目标端需包含接力功能并已开启本机调试接管。首次从旧版本升级时先正常安装；旧版无法提供接力位置。每个数据目录分别准备接力用户档案。下列命令要指定目标 PID 或数据目录。先在目标窗口打开已选好智能体的空闲线性主会话，确认当前分支。
+
+```powershell
+$targetPid = 12345
+bun run control -- wake-profile --pid $targetPid --ref relay-test --text '开发版接力'
+$target = bun run control -- wake-target --pid $targetPid | ConvertFrom-Json
+if (!$target.ok) { throw '请先检查目标会话' }
+$argsForWake = $target.result
+$argsForWake | Add-Member profileId relay-test
+$argsForWake | Add-Member eventId ([guid]::NewGuid().ToString())
+$wake = @{ op='wake'; args=$argsForWake; text='请接着上一轮，简述待验收项。' } | ConvertTo-Json -Compress
+$wake | bun run control -- wake --pid $targetPid --stdin
+# 用受理回执的 result.id 查询，受理后模型仍可能在运行或等待审批
+bun run control -- wake-status --pid $targetPid --ref <生成ID>
+```
+
+- `wake-profile` 只新建或复用同名启用档案，ID 为 `relay-` 后接 1–64 个英数字、下划线或短横线。不会改动全局用户、角色绑定和输入框。删除或停用后新接力请求会失败。自动消息显示接力标识，按该轮档案生成，正文关闭输入宏解析；原工具审批仍生效。
+- `wake-target` 返回 sessionId、anchor、revision 和 agentId。只有开场白的新会话会先保存。投递时可已切换到其他页面。忙碌、子会话、分支已续写或会话版本变化时停止，核对后再决定是否重新接力。
+- 每次事件用唯一 eventId。超时或回执丢失时按原样重放整份请求，复用原生成回执；相同 ID 配不同内容会冲突。状态查询返回模型、署名 ID、父节点和生成状态，不输出正文。
+
+### 单次重启交接（开发仓库）
+
+准备上例中的 `$wake`，但先别投递。在**旧进程之外**的独立终端或另一实例里运行，版本号填预期的新版 `state.version`：
+
+```powershell
+$plan = Join-Path $env:TEMP ("aio-wake-" + $argsForWake.eventId + ".json")
+$wake | Set-Content -Encoding utf8 $plan
+bun run control:resume -- $targetPid 0.8.0-alpha.5 $plan
+```
+
+出现 `waitingForExit` 后再从另一终端重启 dev 或正常退出旧版，避免只关窗到托盘。3 分钟内等待退出，随后等 2 分钟查找同宿主、同数据目录、新 PID 的就绪实例。版本须完全匹配；只投一次，打印受理回执后结束。等待中可用 Ctrl+C 取消。交接文件由调用者保存，含任务明文，完成后自行清理。
+
+Windows 本机换版需另行确认本次安装和接续，先保存工作并核对备份。可在上述启动命令末尾追加 `--install <NSIS包绝对路径> <已核对的SHA256>`（只适用 Tauri）。由外部进程等待退出、复核摘要，再运行 `/P /UPDATE /R`。启动安装前独占创建同路径的 `.install-started` 标记；安装结果不明时核对现场，勿重复启动。精确版本号仍可能对应同一 HEAD 的不同工作树，故安装包须单独核对。换版脚本不会强退进程、代点系统提示或自动回滚。
+
 ## 当前聊天消息长图
 
 在目标窗口打开线性聊天，待生成结束后执行（替换 PID）：

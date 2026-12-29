@@ -1196,7 +1196,8 @@ export class BackendServices {
   createAgentMacroScope(
     reference: ToolAgentReference,
     signal?: AbortSignal,
-    themeVariables?: Record<string, string>
+    themeVariables?: Record<string, string>,
+    relayProfileId?: string
   ) {
     return this.macroOwner.run(async () => {
       const lifetime = new AbortController();
@@ -1208,9 +1209,16 @@ export class BackendServices {
       combined.throwIfAborted();
       await this.ready;
       const discovery = await this.discovery.createScope(reference, combined);
-      const userProfile = await this.userProfiles.resolve(
-        discovery.agent.userProfileId
-      );
+      const userProfile = relayProfileId
+        ? await this.userProfiles.get(relayProfileId)
+        : await this.userProfiles.resolve(discovery.agent.userProfileId);
+      if (relayProfileId && (!userProfile || userProfile.enabled === false)) {
+        lifetime.abort();
+        throw new ToolRuntimeError(
+          "RELAY_PROFILE_UNAVAILABLE",
+          "接力用户档案已删除或停用"
+        );
+      }
       combined.throwIfAborted();
       const logger = createModuleLogger("backend/chat/macros");
       const scope = createBackendMacroScope({

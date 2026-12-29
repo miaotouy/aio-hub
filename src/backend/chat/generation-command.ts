@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 import type { ChatGenerationCommand } from "../../shared/runtime/chat-generation";
+import { relayId } from "../../shared/runtime/relay";
 import { normalizeKnowledgeReference } from "../../shared/knowledge/reference";
 import { normalizeVirtualAttachments } from "../../shared/chat/virtual-attachments";
 import { assertArguments } from "../tools/types";
@@ -21,6 +22,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
           "retryToolReply",
           "nativeReparseRequestIds",
           "input",
+          "relayProfileId",
           "queueMode",
           "branchQueue",
           "composer",
@@ -46,6 +48,17 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
   )
     fail("INVALID_CHAT_GENERATION", "子智能体派发深度无效");
   identity(input.sessionId);
+  if (input.relayProfileId !== undefined) {
+    identity(input.relayProfileId);
+    if (
+      input.mode !== "send" ||
+      !relayId(input.relayProfileId) ||
+      input.branchQueue ||
+      input.queueMode !== "chained" ||
+      input.input?.enableMacroParsing !== false
+    )
+      fail("INVALID_CHAT_INPUT", "请使用独立接力档案与明确的发送位置");
+  }
   if (
     input.thinkingOverride !== undefined &&
     !isThinkingOverride(input.thinkingOverride)

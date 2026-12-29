@@ -130,7 +130,16 @@ export class ChatGenerationRuntime {
             "CHAT_GENERATION_BUSY",
             "当前消息仍在生成，请等待完成或停止后重试"
           );
+        if (
+          command.relayProfileId &&
+          (session.subAgent ||
+            target.childrenIds.length ||
+            ["queued", "waiting", "generating"].includes(target.status) ||
+            (await this.backend.chatSessions.list(session.id, true)).length)
+        )
+          fail("RELAY_TARGET_CHANGED", "接力需要空闲主会话的末条消息");
         pipeline = await this.pipelines.createScope({
+          relayProfileId: command.relayProfileId,
           sessionId: session.id,
           agent: command.agent,
           themeVariables,

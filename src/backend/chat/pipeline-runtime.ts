@@ -53,6 +53,7 @@ export interface ChatPipelineScopeOptions {
   sessionId?: string;
   themeVariables?: Record<string, string>;
   agent: ToolAgentReference;
+  relayProfileId?: string;
   profileId?: string;
   statistics?: boolean;
   attachmentLimits?: Map<string, string>;
@@ -115,7 +116,8 @@ export class ChatPipelineRuntime {
           this.backend.createAgentMacroScope(
             options.agent,
             signal,
-            options.themeVariables
+            options.themeVariables,
+            options.relayProfileId
           )
         );
         const [{ settings, pipeline }, saved, vcp] = await Promise.all([

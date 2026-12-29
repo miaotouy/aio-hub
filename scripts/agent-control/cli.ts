@@ -108,7 +108,7 @@ Tauri debug 与 Electron dev 始终开启接管；安装版在设置 → 高级�
 安装版：沿用「复制 AI 接管说明」中的运行时与 CLI 绝对路径，后接操作和参数。
 开发者仓库：bun run control -- <操作> [参数]
 
-aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action>
+aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action|wake-target|wake-profile|wake|wake-status>
   --pid <进程号>             多实例时选择目标，默认仅在唯一实例时连接
   --window <窗口标签>        默认 main；windows 查看可用窗口
   focus                     将目标窗口切到前台并核对焦点
@@ -125,6 +125,10 @@ aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|
   --delta-y <像素> --delta-x <像素>  scroll
   --path /llm-chat           navigate
   --tool <id> --method <名称> --args '<JSON对象>'  action
+  wake-target                当前空闲聊天的会话、分支、版本与角色
+  wake-profile --ref relay-id --text 显示名   创建独立接力用户（不切换）
+  wake --stdin               {op:"wake",args:{sessionId,anchor,agentId,revision,profileId,eventId},text}
+  wake-status --ref 生成ID    查看接力状态和消息署名
   messages [--limit 50] [--offset 0]  从末尾列出当前分支用户/助手消息 ID 与角色
   message-shot --out <新文件.png> [--message last|assistant|user|ID] [--through ID]
                              消息长图，默认最后一条；--width 720 --scale 2
@@ -161,6 +165,10 @@ export async function main(argv: string[]) {
     "diagnostics",
     "mark",
     "export",
+    "wake-target",
+    "wake-profile",
+    "wake",
+    "wake-status",
     "messages",
     "message-shot",
     "actions",
@@ -208,6 +216,8 @@ export async function main(argv: string[]) {
       throw new CliError(`缺少参数：${key}`);
     flags.set(key, value);
   }
+  if (op.startsWith("wake") && !flags.has("--pid") && !flags.has("--data-dir"))
+    throw new CliError("请用 --pid 或 --data-dir 明确指定接力实例。");
   let instances: ControlManifest[];
   if (flags.has("--data-dir")) {
     const manifest = JSON.parse(

@@ -1,6 +1,9 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { nextTick, shallowRef, watch, type Ref } from "vue";
-import { registerChatView } from "@/services/agent-control/message-shot";
+import {
+  registerChatView,
+  type WakeTargetGetter,
+} from "@/services/agent-control/message-shot";
 import { redactText, sensitiveSelector } from "@/services/agent-control/redact";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { captureMessagesAndStitch } from "../../utils/screenshotCapture";
@@ -12,7 +15,8 @@ import type ScreenshotRenderer from "./ScreenshotRenderer.vue";
 
 export function useControlShot(
   session: () => string | undefined,
-  rows: Ref<ChatMessageNode[]>
+  rows: Ref<ChatMessageNode[]>,
+  target: WakeTargetGetter
 ) {
   const chatRoot = shallowRef<HTMLElement>();
   const controlRenderer = shallowRef<InstanceType<typeof ScreenshotRenderer>>();
@@ -26,6 +30,7 @@ export function useControlShot(
     cleanup(
       registerChatView(root, {
         session,
+        target,
         rows: () => rows.value,
         async render(ids, width, scale) {
           const messages = rows.value.filter((m) => ids.includes(m.id));

@@ -52,6 +52,7 @@ import EditAgentDialog from "@/tools/agent-manager/components/management/EditAge
 import ChatSettingsDialog from "./settings/ChatSettingsDialog.vue";
 import FlowTreeGraph from "./conversation-tree-graph/flow/FlowTreeGraph.vue";
 import ChatSearchPanel from "./search/ChatSearchPanel.vue";
+import { useChatStorageSeparated } from "../composables/storage/useChatStorageSeparated";
 import { useControlShot } from "./screenshot/useControlShot";
 import ScreenshotRenderer from "./screenshot/ScreenshotRenderer.vue";
 import ShareScreenshotDialog from "./screenshot/ShareScreenshotDialog.vue";
@@ -147,7 +148,7 @@ const GuideReader = defineAsyncComponent(
 const agents = useAgentStore();
 const { ensureChatEntryReady } = useChatEntryPreparation();
 const bus = useWindowSyncBus();
-const { viewMode } = useLlmChatUiState();
+const { viewMode, currentAgentId } = useLlmChatUiState();
 const llmChatStore = useLlmChatStore();
 const { loadSettings, settings } = useChatSettings();
 
@@ -168,7 +169,19 @@ const {
     llmChatStore.currentSessionDetail?.id === llmChatStore.currentSession?.id
       ? llmChatStore.currentSession?.id
       : undefined,
-  finalMessages
+  finalMessages,
+  async () => {
+    const index = llmChatStore.currentSession;
+    const detail = llmChatStore.currentSessionDetail;
+    if (!index || !detail || index.subAgent) return {};
+    const agentId = currentAgentId.value;
+    const anchor = detail.activeLeafId;
+    // New conversations with only a greeting do not yet have a repository revision.
+    if (!index.repositoryRevision)
+      await useChatStorageSeparated().persistSession(index, detail);
+    if (anchor !== detail.activeLeafId || agentId !== currentAgentId.value) return {};
+    return { anchor, agentId, revision: index.repositoryRevision };
+  }
 );
 const finalIsSending = toRef(props, "isSending");
 const screenshotDefaultFileName = computed(() => {

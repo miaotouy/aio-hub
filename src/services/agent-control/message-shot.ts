@@ -3,9 +3,15 @@ import type { ControlCommand } from "./protocol";
 import { sensitiveSelector } from "./redact";
 
 type Row = { id: string; role: string };
+export type WakeTargetGetter = () => Promise<{
+  anchor?: string;
+  agentId?: string | null;
+  revision?: number;
+}>;
 interface View {
   session: () => string | undefined;
   rows: () => Row[];
+  target?: WakeTargetGetter;
   render: (
     ids: string[],
     width: number,
@@ -31,6 +37,15 @@ function current() {
   );
   if (matches.length !== 1) fail("CHAT_REQUIRED");
   return matches[0][1];
+}
+export async function currentWakeTarget() {
+  const view = current();
+  const sessionId = view.session();
+  const target = await view.target?.();
+  if (current() !== view || sessionId !== view.session()) fail("CHAT_REQUIRED");
+  if (!target?.anchor || !target.agentId || !target.revision)
+    fail("CHAT_REQUIRED");
+  return { sessionId, ...target };
 }
 export function selectRows(rows: Row[], c: ControlCommand) {
   const index = (s: string) =>

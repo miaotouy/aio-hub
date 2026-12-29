@@ -25,6 +25,8 @@ export interface ChatGenerationCommand {
   nativeReparseRequestIds?: string[];
   /** Required for send; other modes use the saved target. */
   input?: ChatMessageInput;
+  /** Local relay sender for this turn only; never changes the Agent or global profile. */
+  relayProfileId?: string;
   /** Send queue policy; omitted uses the saved chat preference. */
   queueMode?: "combined" | "chained";
   /** Composer sends wait outside the conversation tree. */

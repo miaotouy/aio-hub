@@ -46,11 +46,18 @@ async function execute(
   const appInit = useAppInitStore();
   if (c.op === "state")
     return {
+      version: await (await import("@/platform/native/app")).getVersion(),
       ready: appInit.isReady,
       route: router.currentRoute.value.path,
       viewport: { width: innerWidth, height: innerHeight },
       recording: recorder.read().running,
     };
+  if (["wake-target", "wake-profile", "wake", "wake-status"].includes(c.op)) {
+    if (!appInit.isReady)
+      throw Object.assign(Error(), { code: "APP_NOT_READY" });
+    const { wakeControl } = await import("./wake");
+    return wakeControl(c, signal, expiresAt);
+  }
   if (["messages", "message-shot", "shot-page"].includes(c.op))
     return messageControl(c, signal, expiresAt);
   if (c.op === "diagnostics") return recorder.read();
@@ -264,6 +271,14 @@ function cSafeMessage(code: string) {
     TARGET_REQUIRED: "需要 ref 与 snapshotId，或唯一 css。",
     COMMAND_TIMEOUT: "指令超时；请先观察当前状态，避免重复执行。",
     APP_NOT_READY: "应用仍在初始化。",
+    CHAT_GENERATION_NOT_FOUND: "未找到这次生成。",
+    INVALID_RELAY: "请核对接力目标、事件、relay- 档案和正文。",
+    RELAY_PROFILE_UNAVAILABLE: "接力档案不可用，请检查名称、启用状态和 ID。",
+    RELAY_TARGET_CHANGED: "接力需要空闲主会话的末条消息，请重新核对。",
+    SESSION_REVISION_CONFLICT: "会话版本已变化，请核对目标分支。",
+    SESSION_OPERATION_CONFLICT: "接力事件已用于另一条请求，请核对原回执。",
+    SESSION_NOT_FOUND: "目标会话不存在。",
+    INVALID_CHAT_GENERATION_TARGET: "接力目标已变化，请核对末条消息。",
     CHAT_REQUIRED: "请打开一个空闲的线性聊天视图，并保持在同一会话。",
     BAD_SELECTION: "请用 messages 核对当前分支的起止消息 ID，最多连续 20 条。",
     SHOT_EXPIRED: "截图已失效，请重新生成。",

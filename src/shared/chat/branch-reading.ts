@@ -11,6 +11,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+import { withMentionTitles } from "./session-mentions";
 import {
   dialogueMessage,
   readingMessageContent,
@@ -260,7 +261,9 @@ export function createBranchReader(ports: BranchReadingPorts) {
       return lines.join("\n");
     }
 
-    let messagePath = getBranchExportPath(detail, nodeId);
+    let messagePath = getBranchExportPath(detail, nodeId).map((node) =>
+      withMentionTitles(node, detail.nodes)
+    );
 
     // 应用导出范围过滤
     if (options.range) {
@@ -657,7 +660,9 @@ export function createBranchReader(ports: BranchReadingPorts) {
       };
     }
 
-    let messagePath = getBranchExportPath(detail, nodeId);
+    let messagePath = getBranchExportPath(detail, nodeId).map((node) =>
+      withMentionTitles(node, detail.nodes)
+    );
 
     // 应用导出范围过滤
     if (options.range) {

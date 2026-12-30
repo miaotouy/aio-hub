@@ -43,6 +43,7 @@ import Avatar from "@/components/common/Avatar.vue";
 import { resolveAgentAvatarPath } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { formatRelativeTime } from "@/utils/time";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
+import { startSessionMentionDrag } from "../message-input/sessionMentionDrag";
 import {
   sessionListTime,
   sessionNavigationTitle,
@@ -77,6 +78,38 @@ const emit = defineEmits<{
 const menuRef = ref<DropdownInstance>();
 const menuReference = shallowRef<{ getBoundingClientRect: () => DOMRect }>();
 const menuVisible = ref(false);
+let stopMentionDrag: (() => void) | undefined;
+let didDrag = false;
+
+function handlePointerDown(event: PointerEvent) {
+  if (
+    event.button !== 0 ||
+    event.pointerType !== "mouse" ||
+    !event.isPrimary ||
+    (event.target as HTMLElement).closest(
+      "button, [role=menuitem], .menu-dropdown"
+    )
+  )
+    return;
+  stopMentionDrag?.();
+  didDrag = false;
+  stopMentionDrag = startSessionMentionDrag(
+    event,
+    props.session.id,
+    title.value,
+    () => {
+      didDrag = true;
+    }
+  );
+}
+
+function handleClick(event: MouseEvent) {
+  if (didDrag && event.detail) {
+    didDrag = false;
+    return;
+  }
+  emit("click", props.session);
+}
 
 const handleMenuVisibleChange = (visible: boolean) => {
   menuVisible.value = visible;
@@ -92,6 +125,7 @@ const handleMenuVisibleChange = (visible: boolean) => {
 };
 
 onBeforeUnmount(() => {
+  stopMentionDrag?.();
   if (activeSessionMenu === menuRef.value) {
     activeSessionMenu = undefined;
   }
@@ -166,7 +200,9 @@ const handleToggleFavorite = () => {
     :aria-description="secondaryActive ? '右栏当前子会话' : undefined"
     role="button"
     tabindex="0"
-    @click="emit('click', session)"
+    @click="handleClick"
+    @pointerdown="handlePointerDown"
+    @dragstart.prevent
     @keydown.enter.self.prevent="emit('click', session)"
     @keydown.space.self.prevent="emit('click', session)"
     @keydown.shift.f10.prevent.stop="handleContextMenu"
@@ -381,6 +417,7 @@ const handleToggleFavorite = () => {
   box-sizing: border-box;
   border-radius: 6px;
   cursor: pointer;
+  user-select: none;
   transition: all 0.2s;
   border: 1px solid transparent;
   backdrop-filter: blur(var(--ui-blur));

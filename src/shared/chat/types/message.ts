@@ -289,6 +289,9 @@ export interface ChatMessageNode {
    * 附加元数据
    */
   metadata?: {
+    sessionMentions?: import("../session-mentions").SessionMentions;
+    /** Accepted inputs sharing one generation, retained for replay. */
+    inputNodeIds?: string[];
     previewArtifacts?: import("../preview-artifacts").PreviewArtifact[];
     previewAssets?: Asset[];
     canvasReviews?: Array<{canvasId:string;draftId:string}>;

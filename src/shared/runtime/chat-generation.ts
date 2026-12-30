@@ -5,6 +5,7 @@ import type { ToolAgentReference } from "./tools";
 import type { VirtualTextAttachment } from "../chat/types/virtual-attachment";
 /** Draft input; asset metadata, identity snapshots and macro expansion come from the backend. */
 export interface ChatMessageInput {
+  sessionMentions?: import("../chat/session-mentions").SessionMentions;
   text: string;
   attachmentIds?: string[];
   virtualAttachments?: VirtualTextAttachment[];

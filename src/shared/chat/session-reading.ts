@@ -16,6 +16,7 @@ import {
   readingMessageContent,
   readingVirtualAttachments,
 } from "./reading-content";
+import { withMentionTitles } from "./session-mentions";
 import { projectReadingSteps } from "./reading-steps";
 import type { ChatSessionIndex, ChatSessionDetail } from "./session";
 import type { ChatMessageNode } from "./types/message";
@@ -108,7 +109,11 @@ export async function renderSessionMarkdownTree(
   for (const node of visible) {
     if (options.bodyOnly) {
       ports.signal?.throwIfAborted();
-      const body = dialogueMessage(node, options, ports.resolveAssets);
+      const body = dialogueMessage(
+        withMentionTitles(node, detail.nodes),
+        options,
+        ports.resolveAssets
+      );
       if (!body) continue;
       bodies.set(node.id, body);
     }
@@ -246,7 +251,11 @@ export async function renderSessionMarkdownTree(
 
     // 添加消息内容（需要适当缩进和换行处理）
     const messageContent =
-      readingMessageContent(node, options, ports.resolveAssets) +
+      readingMessageContent(
+        withMentionTitles(node, source.nodes),
+        options,
+        ports.resolveAssets
+      ) +
       readingVirtualAttachments(node.virtualAttachments, options);
     for (const line of messageContent.split("\n"))
       append(line.trim() ? metaIndent + line : "");

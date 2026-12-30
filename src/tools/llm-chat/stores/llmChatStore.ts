@@ -41,6 +41,9 @@ import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
 import { executeSessionTreeCommand } from "../composables/session/sessionTreeCommands";
 import { useGraphActions } from "../composables/visualization/useGraphActions";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
+import { resolveSessionMentions as resolveWorkspaceSessionMentions } from "../composables/input/resolveSessionMentions";
+import { chatWorkspaceWindowLabel } from "../composables/ui/chatWorkspaceWindowLabel";
+import type { SessionMentions } from "@/shared/chat/session-mentions";
 import { useChatContextStats } from "../composables/features/useChatContextStats";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -779,6 +782,16 @@ export const useLlmChatStore = defineStore("llmChat", () => {
       throw new Error("完整子会话为只读，请在右栏子会话标签中继续对话");
   }
 
+  function resolveSessionMentions(mentions: SessionMentions) {
+    if (isDetachedComponent)
+      return bus.requestAction<{ mentions: SessionMentions }, SessionMentions>(
+        "llm-chat:resolve-session-mentions",
+        { mentions },
+        { target: chatWorkspaceWindowLabel(bus.windowType, bus.windowLabel) }
+      );
+    return resolveWorkspaceSessionMentions(mentions);
+  }
+
   /**
    * 发送消息（历史断点）
    */
@@ -1146,6 +1159,7 @@ export const useLlmChatStore = defineStore("llmChat", () => {
 
     // 发送/生成操作
     sendMessage,
+    resolveSessionMentions,
     regenerateFromNode,
     regenerateLastMessage,
     reparseNodeTools: (

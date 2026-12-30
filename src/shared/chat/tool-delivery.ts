@@ -21,6 +21,8 @@ export interface ChatToolDelivery {
   declarationCount?: number;
   textToolCount?: number;
   hostedVcpCalls?: true;
+  /** Include runtime history methods even with current-session reading switched off. */
+  hasSessionMentions?: true;
 }
 
 export const chatToolDeliveryLabels: Record<ChatToolTransport, string> = {

@@ -32,6 +32,7 @@ export interface OrchestrateParams {
   pathToUserNode: ChatMessageNode[];
   /** First input in a batch of queued messages accepted as one turn. */
   firstInputNodeId?: string;
+  sessionMentions?: import("../../../shared/chat/session-mentions").SessionMentions;
   isContinuation?: boolean;
   /** Agent 配置 */
   agentConfig: {

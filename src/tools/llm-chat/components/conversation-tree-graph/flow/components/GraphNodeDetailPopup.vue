@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { MessageEditSubmission } from "@/tools/llm-chat/utils/messageEditAttempt";
 import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import { useOverlayZIndex } from "@/composables/useDialogZIndex";
 import { computed, ref, watch, nextTick } from "vue";
@@ -95,7 +96,7 @@ const handleEdit = (
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
   nativeArgumentEdits?: NativeArgumentEdit[],
-  operation?: object
+  ...submission: MessageEditSubmission
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     return store.editMessage(
@@ -105,7 +106,7 @@ const handleEdit = (
       props.sessionDetail.id,
       virtualAttachments,
       nativeArgumentEdits,
-      operation
+      ...submission
     );
   }
 };
@@ -115,7 +116,7 @@ const handleSaveToBranch = (
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
   nativeArgumentEdits?: NativeArgumentEdit[],
-  operation?: object
+  ...submission: MessageEditSubmission
 ) => {
   if (!props.readonly && props.message && props.sessionDetail) {
     return store.createBranchFromEdit(
@@ -125,7 +126,7 @@ const handleSaveToBranch = (
       props.sessionDetail.id,
       virtualAttachments ? { virtualAttachments } : undefined,
       nativeArgumentEdits,
-      operation
+      ...submission
     );
   }
 };

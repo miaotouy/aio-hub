@@ -120,6 +120,7 @@ export function validateContextPreview(
       "attachments",
       "virtualAttachments",
       "temporaryModel",
+      "sessionMentions",
       "thinkingOverride",
       "enableMacroParsing",
     ]);

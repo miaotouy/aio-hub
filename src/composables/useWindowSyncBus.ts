@@ -606,12 +606,12 @@ class WindowSyncBus {
   }
   /**
    * 请求操作
-   * 改为广播模式：向所有窗口发送请求，由注册了处理器的窗口响应
+   * 指定目标时由该窗口处理，其余请求广播给已注册处理器的窗口。
    */
   async requestAction<TParams, TResult>(
     action: string,
     params: TParams,
-    options?: { retries?: number; idempotencyKey?: string }
+    options?: { retries?: number; idempotencyKey?: string; target?: string }
   ): Promise<TResult> {
     const requestId = `${this.windowLabel}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
@@ -649,9 +649,8 @@ class WindowSyncBus {
       );
     });
 
-    // 广播到所有窗口，由有处理器的窗口响应
-    // 这样无论服务端在主窗口还是分离的工具窗口都能正确处理
-    await this.sendMessage("action-request", payload);
+    // 已知所属窗口时定向请求，其余请求沿用广播。
+    await this.sendMessage("action-request", payload, options?.target);
 
     return responsePromise;
   }

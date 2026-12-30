@@ -126,10 +126,10 @@ const shortcuts = [
     keywords: ["VCP", "convertRole"],
   },
   {
-    label: "当前分支原文回读",
+    label: "会话历史回读",
     sectionId: "abilities.delivery",
     settingId: "delivery.branchHistory",
-    keywords: ["历史", "聊天记录", "search_sessions", "read_session"],
+    keywords: ["历史", "原文回读", "聊天记录", "search_sessions", "read_session"],
   },
   {
     label: "AI 审批",

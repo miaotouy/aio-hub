@@ -46,6 +46,8 @@ async function act(id: string, action: QueuePanelAction, inputId?: string) {
             [],
           knowledgeReference:
             entry.input?.knowledgeReference ?? entry.user.knowledgeReference,
+          sessionMentions:
+            entry.input?.sessionMentions ?? entry.user.metadata?.sessionMentions,
           temporaryModel: {
             profileId: queued.binding.profileId,
             modelId: queued.binding.modelId,

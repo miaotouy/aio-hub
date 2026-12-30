@@ -256,7 +256,7 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 当前 Agent 的执行权限与审批策略位于“能力与执行 → 执行与权限”，写入 Agent 草稿。全局审批模型由工具调用模块的 `ApprovalSettingsDialog` 独立编辑保存；Agent 编辑器提供快捷入口及已保存模型摘要。模块配置贡献通过 `targetSectionId` 指定分区，VCP 记忆挂在 `memory.recall`，配置继续存于 `moduleConfig["vcp-connector"]`。
 
-「功能联动」按当前角色、模型与已授权方法展示可用入口。工具列表、方法详情与投递页在 [toolPreview.ts](./components/agent-editor/toolPreview.ts) 中先加入聊天运行时方法，再划分首轮和按需目录。联动条目只用于搜索和定位原设置，常规授权、待接入列表和批量操作仍使用原始目录。原文回读保存在角色的 `toolCallConfig.branchHistory`，默认关闭。
+「功能联动」按当前角色、模型与已授权方法展示可用入口。工具列表、方法详情与投递页在 [toolPreview.ts](./components/agent-editor/toolPreview.ts) 中先加入聊天运行时方法，再划分首轮和按需目录。联动条目只用于搜索和定位原设置，常规授权、待接入列表和批量操作仍使用原始目录。「会话历史回读」保存在角色的 `toolCallConfig.branchHistory`，默认关闭。该开关授予当前会话的回读权限，外部会话的回读权限来自本轮提及。
 
 ### 工具与记录展示
 

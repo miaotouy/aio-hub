@@ -91,7 +91,8 @@ export function createNativeToolPlan(
   adapterId: NativeToolPlan["adapterId"],
   definitions: ToolDefinitionInput[],
   config?: ToolCallConfig,
-  searchContext?: SearchContext
+  searchContext?: SearchContext,
+  hasMentions = false
 ): NativeToolPlan {
   const targets = new Map<
     string,
@@ -242,7 +243,8 @@ export function createNativeToolPlan(
       registerBatchTools();
       return routed;
     },
-    declared
+    declared,
+    hasMentions
   );
   return {
     adapterId,

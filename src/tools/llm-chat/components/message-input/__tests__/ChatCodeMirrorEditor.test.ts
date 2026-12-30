@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import { EditorView } from "@codemirror/view";
 import {
   cursorCharRight,
@@ -13,6 +13,8 @@ import {
 } from "@codemirror/commands";
 import { editorFills } from "@/services/agent-control/editor-fill";
 import ChatCodeMirrorEditor from "../ChatCodeMirrorEditor.vue";
+import ChatTextareaEditor from "../ChatTextareaEditor.vue";
+import type { SessionMentions } from "@/shared/chat/session-mentions";
 
 vi.mock("@/composables/useTheme", () => ({
   useTheme: () => ({ isDark: ref(false) }),
@@ -35,7 +37,10 @@ vi.mock("../../../composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({ currentAgentId: ref(null) }),
 }));
 vi.mock("../../../stores/llmChatStore", () => ({
-  useLlmChatStore: () => ({ currentSessionId: "session" }),
+  useLlmChatStore: () => ({
+    currentSessionId: "session",
+    getSessionIndexById: (id: string) => ({ id, name: "营地" }),
+  }),
 }));
 vi.mock("@/utils/logger", () => ({
   createModuleLogger: () => ({ debug: vi.fn() }),
@@ -45,6 +50,45 @@ let wrapper: ReturnType<typeof mount<typeof ChatCodeMirrorEditor>>;
 afterEach(() => wrapper?.unmount());
 
 describe("chat editor text insertion", () => {
+  it.each(["CodeMirror", "textarea"])(
+    "%s inserts a dropped mention after the selection and restores its binding on redo",
+    async (kind) => {
+      const props = { value: "甲乙丙", sessionMentions: {} };
+      const editor =
+        kind === "CodeMirror"
+          ? mount(ChatCodeMirrorEditor, { props })
+          : mount(ChatTextareaEditor, { props });
+      try {
+        editor.vm.setSelectionRange(1, 2);
+        editor.vm.insertSessionMention("camp");
+        await nextTick();
+        const draft = () =>
+          editor.emitted<[string, SessionMentions]>("update-draft")!.at(-1)!;
+        const [text, bindings] = draft();
+        const [key] = Object.keys(bindings);
+        expect(bindings).toEqual({
+          [key]: { sessionId: "camp", label: "营地" },
+        });
+        expect(text).toBe(`甲乙【@营地·${key}】丙`);
+        const caret = text.length - 1;
+        expect(editor.vm.getSelectionRange()).toEqual({
+          start: caret,
+          end: caret,
+        });
+
+        const input = editor.get(
+          kind === "CodeMirror" ? ".cm-content" : "textarea"
+        );
+        await input.trigger("keydown", { key: "z", ctrlKey: true });
+        expect(draft()).toEqual([props.value, {}]);
+        await input.trigger("keydown", { key: "y", ctrlKey: true });
+        expect(draft()).toEqual([text, bindings]);
+      } finally {
+        editor.unmount();
+      }
+    }
+  );
+
   it("fills an empty chat as one edit without submitting or replacing a draft", async () => {
     wrapper = mount(ChatCodeMirrorEditor, {
       props: { value: "", disabled: true },

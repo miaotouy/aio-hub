@@ -2,6 +2,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { beforeEach, expect, it, vi } from "vitest";
 import { reactive, ref } from "vue";
 import { textMessageParts } from "@/shared/chat/content";
+import { mentionMarker } from "@/shared/chat/session-mentions";
 import BranchQueueDock from "./BranchQueueDock.vue";
 
 const mocks = vi.hoisted(() => ({
@@ -89,6 +90,12 @@ const click = async (wrapper: ReturnType<typeof mountDock>, label: string) => {
   await flushPromises();
 };
 it("restores original input and attachments after backend removal succeeds", async () => {
+  const entry = mocks.chat.branchQueue.get("run").pendingBranch.entries[0];
+  const source = { sessionId: "source", label: "来源", leafId: "original-leaf" };
+  const text = "raw {{macro}} " + mentionMarker("queued", source.label);
+  entry.input.text = text;
+  entry.input.sessionMentions = { queued: source };
+  entry.user.content = textMessageParts("expanded " + mentionMarker("queued", source.label));
   const wrapper = mountDock();
   expect(wrapper.findComponent({ name: "AttachmentCard" }).exists()).toBe(true);
   await click(wrapper, "撤回修改");
@@ -100,7 +107,8 @@ it("restores original input and attachments after backend removal succeeds", asy
   expect(mocks.merge).toHaveBeenCalledWith(
     "session",
     expect.objectContaining({
-      text: "raw {{macro}}",
+      text,
+      sessionMentions: { queued: source },
       attachments: [{ id: "image", name: "image.png" }],
       virtualAttachments: [expect.objectContaining({ text: "full text" })],
     })

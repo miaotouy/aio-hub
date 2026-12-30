@@ -4,6 +4,10 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { h } from "vue";
 import SessionItem from "./SessionItem.vue";
+import {
+  sessionMentionDragEvent,
+  type SessionMentionDrag,
+} from "../message-input/sessionMentionDrag";
 import type { ChatSessionIndex } from "../../../../shared/chat/session";
 
 vi.mock("@/tools/agent-manager/stores/agentStore", () => ({
@@ -45,6 +49,76 @@ const render = () => {
   });
   return wrapper;
 };
+
+describe("dragging a session into the composer", () => {
+  const preview = () =>
+    document.querySelector<HTMLElement>(".chat-session-drag-preview");
+  const pointer = (type: string, x: number, target: EventTarget = window) =>
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        pointerType: "mouse",
+        clientX: x,
+        clientY: 50,
+      })
+    );
+
+  function startDrag() {
+    const row = render().element;
+    const composer = document.createElement("div");
+    composer.dataset.sessionMentionDrop = "";
+    document.body.append(composer);
+    const events: SessionMentionDrag[] = [];
+    composer.addEventListener(sessionMentionDragEvent, (event) => {
+      events.push((event as CustomEvent<SessionMentionDrag>).detail);
+    });
+    // jsdom has no layout. Only the area to the right of the row accepts drops.
+    document.elementFromPoint = (x) => (x >= 200 ? composer : row);
+    pointer("pointerdown", 10, row);
+    return events;
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  it("shows the dragged session before reaching the composer, follows movement and drops once", () => {
+    const events = startDrag();
+    pointer("pointermove", 12);
+    expect(preview()).toBeNull();
+    pointer("pointermove", 60);
+    expect(preview()?.textContent).toBe(session.name);
+    const position = () => {
+      const { left, top, transform, translate } = getComputedStyle(preview()!);
+      return [left, top, transform, translate];
+    };
+    const initial = position();
+    pointer("pointermove", 150);
+    expect(position()).not.toEqual(initial);
+    expect(events).toEqual([]);
+    pointer("pointermove", 220);
+    pointer("pointerup", 220);
+    expect(events).toEqual([
+      { phase: "over", sessionId: session.id },
+      { phase: "drop", sessionId: session.id },
+      { phase: "leave", sessionId: session.id },
+    ]);
+    expect(preview()).toBeNull();
+  });
+
+  it("cancels the preview and pending drop on Escape even if released over the composer", () => {
+    const events = startDrag();
+    pointer("pointermove", 220);
+    expect(preview()?.textContent).toBe(session.name);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(preview()).toBeNull();
+    pointer("pointerup", 220);
+    expect(events.map(({ phase }) => phase)).toEqual(["over", "leave"]);
+  });
+});
 
 // Protects menu access and target identity without selecting or closing the session list.
 // Uses rendered controls and emitted actions, so internal component refactors stay valid.

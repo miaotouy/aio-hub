@@ -51,7 +51,7 @@ it("configures orchestration, merged search, and branch history independently", 
       .get('[role="switch"][aria-label="合并搜索"]')
       .trigger("click");
     const historySwitch = wrapper.get(
-      '[role="switch"][aria-label="当前分支原文回读"]'
+      '[role="switch"][aria-label="会话历史回读"]'
     );
     expect(historySwitch.attributes("aria-checked")).toBe("false");
     await historySwitch.trigger("click");

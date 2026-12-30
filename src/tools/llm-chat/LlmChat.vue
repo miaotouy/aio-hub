@@ -57,6 +57,7 @@ import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useChatEntryPreparation } from "./composables/ui/useChatEntryPreparation";
 import type { ModelIdentifier } from "../../shared/chat/llm";
+import type { SessionMentions } from "@/shared/chat/session-mentions";
 import { customMessage } from "@/utils/customMessage";
 import { reportSendFailure } from "./services/composerFeedback";
 import { ElMessageBox } from "element-plus";
@@ -387,6 +388,7 @@ const handleSendMessage = async (payload: {
   thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   knowledgeReference?:
     import("@/shared/knowledge/types").KnowledgeReference | null;
+  sessionMentions?: SessionMentions;
   disableMacroParsing?: boolean;
 }) => {
   if (isPreparingSend.value) return;
@@ -414,6 +416,7 @@ const handleSendMessage = async (payload: {
     temporaryModel: payload.temporaryModel,
     thinkingOverride: payload.thinkingOverride,
     knowledgeReference: payload.knowledgeReference,
+    sessionMentions: payload.sessionMentions,
     disableMacroParsing: payload.disableMacroParsing,
   }).catch(reportSendFailure);
 };

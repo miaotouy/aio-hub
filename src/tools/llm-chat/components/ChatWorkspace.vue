@@ -7,11 +7,13 @@ import { ref, computed, provide, watch } from "vue";
 import { useElementSize } from "@vueuse/core";
 import { invoke } from "@/platform/native/core";
 import { useDetachable } from "@/composables/useDetachable";
+import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useChatSettings } from "../composables/settings/useChatSettings";
 import { useWindowResize } from "@/composables/useWindowResize";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useChatWorkspace } from "../composables/ui/useChatWorkspace";
+import { chatWorkspaceWindowLabel } from "../composables/ui/chatWorkspaceWindowLabel";
 import { canSplitPane, paneWidthLimit } from "../types/workspace";
 import { CHAT_WORKSPACE_CONTEXT } from "../types/workspaceContext";
 import ChatArea from "./ChatArea.vue";
@@ -25,6 +27,7 @@ const logger = createModuleLogger("ChatWorkspace");
 const errorHandler = createModuleErrorHandler("ChatWorkspace");
 const { settings } = useChatSettings();
 const workspace = useChatWorkspace();
+const bus = useWindowSyncBus();
 const containerRef = ref<HTMLElement>();
 const paneRef = ref<InstanceType<typeof ChatSidePane>>();
 const chatAreaRef = ref<InstanceType<typeof ChatArea>>();
@@ -73,12 +76,22 @@ const { startDetaching } = useDetachable();
 const { createResizeHandler } = useWindowResize();
 const handleResizeStart = createResizeHandler("SouthEast");
 
+function getWorkspaceDetachConfig(event?: MouseEvent) {
+  const header = chatAreaRef.value?.headerRef?.headerRef;
+  if (!header) return;
+  const config = header.getDetachableConfig(event);
+  config.metadata = {
+    ...config.metadata,
+    chatWorkspaceWindowLabel: chatWorkspaceWindowLabel(bus.windowType, bus.windowLabel),
+  };
+  return config;
+}
+
 const handleDragStart = (e: MouseEvent) => {
   if (props.isDetached || e.button !== 0) return;
 
-  const headerRef = chatAreaRef.value?.headerRef?.headerRef;
-  if (headerRef) {
-    const config = headerRef.getDetachableConfig(e);
+  const config = getWorkspaceDetachConfig(e);
+  if (config) {
     // 覆盖容器尺寸，因为 ComponentHeader 只知道自己的尺寸，不知道整体容器尺寸
     const rect = containerRef.value?.getBoundingClientRect();
     if (rect) {
@@ -101,9 +114,8 @@ const handleDragStart = (e: MouseEvent) => {
 // 处理从菜单打开悬浮窗
 const handleDetach = async () => {
   const headerRef = chatAreaRef.value?.headerRef?.headerRef;
-  if (!headerRef) return;
-
-  const config = headerRef.getDetachableConfig();
+  const config = getWorkspaceDetachConfig();
+  if (!headerRef || !config) return;
 
   // 应用开发者设置：强制允许原生缩放
   if (settings.value.developer.forceNativeResize) {

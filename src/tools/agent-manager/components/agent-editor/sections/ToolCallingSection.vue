@@ -273,7 +273,7 @@ const features = computed(() => {
   if (config.branchHistory)
     feature(
       SEARCH_HISTORY,
-      "当前分支原文回读",
+      "会话历史回读",
       "投递与编排 · 对话历史",
       "回读设置",
       { sectionId: "abilities.delivery", settingId: "delivery.branchHistory" },

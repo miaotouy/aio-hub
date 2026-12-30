@@ -25,11 +25,14 @@
  */
 import type { ChatMessageNode } from "@/shared/chat/types/message";
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
-import { computed, onUnmounted, getCurrentInstance } from "vue";
+import { computed, getCurrentInstance, nextTick, onUnmounted } from "vue";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { createModuleLogger } from "@/utils/logger";
+import { useChatInputManager } from "../input/useChatInputManager";
+import { reportSendFailure } from "../../services/composerFeedback";
+import { chatWorkspaceWindowLabel } from "./chatWorkspaceWindowLabel";
 
 const logger = createModuleLogger("DetachedChatArea");
 
@@ -42,7 +45,7 @@ export function useDetachedChatArea() {
   logger.info("useDetachedChatArea 已初始化 (简化版)");
 
   // 1. 操作代理
-  const sendMessage = (payload: {
+  const sendMessage = async (payload: {
     sessionId?: string;
     parentId?: string;
     content: string;
@@ -51,18 +54,28 @@ export function useDetachedChatArea() {
     temporaryModel?: import("@/shared/chat/llm").ModelIdentifier | null;
     knowledgeReference?:
       import("@/shared/knowledge/types").KnowledgeReference | null;
+    sessionMentions?: import("@/shared/chat/session-mentions").SessionMentions;
     disableMacroParsing?: boolean;
   }) => {
     const { content, attachments, ...options } = payload;
-    return bus.requestAction("llm-chat:send-message", {
-      content,
-      options: {
-        ...options,
-        attachments,
-        sessionId: payload.sessionId ?? store.currentSessionId,
-        parentId: payload.parentId ?? store.currentSessionDetail?.activeLeafId,
-      },
-    });
+    const sessionId = payload.sessionId ?? store.currentSessionId;
+    const parentId = payload.parentId ?? store.currentSessionDetail?.activeLeafId;
+    const target = Object.keys(payload.sessionMentions ?? {}).length
+      ? chatWorkspaceWindowLabel(bus.windowType, bus.windowLabel)
+      : undefined;
+    try {
+      if (target) {
+        await nextTick();
+        await useChatInputManager().pushState(true, target);
+      }
+      await bus.requestAction(
+        "llm-chat:send-message",
+        { content, options: { ...options, attachments, sessionId, parentId } },
+        target ? { target } : undefined
+      );
+    } catch (error) {
+      reportSendFailure(error);
+    }
   };
 
   const regenerateLastMessage = (

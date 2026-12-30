@@ -25,6 +25,7 @@ import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachme
 import { useLlmChatUiState } from "@/tools/llm-chat/composables/ui/useLlmChatUiState";
 import {
   ref,
+  shallowRef,
   toRef,
   computed,
   onMounted,
@@ -46,8 +47,11 @@ import { isNativeRuntime } from "@/platform/core/env";
 import { hasQqRichClipboard } from "@/platform/native/clipboard";
 import { getCurrentWindow, currentMonitor } from "@/platform/native/window";
 import { useDetachable } from "@/composables/useDetachable";
+import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
+import { chatWorkspaceWindowLabel } from "../../composables/ui/chatWorkspaceWindowLabel";
 import { useWindowResize } from "@/composables/useWindowResize";
 import { useChatFileInteraction } from "@/composables/useFileInteraction";
+import { backendSessionsClient } from "@/services/backend-sessions-client";
 import { useChatInputManager } from "@/tools/llm-chat/composables/input/useChatInputManager";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
@@ -78,6 +82,17 @@ import {
   type ChatMaterial,
 } from "../materials/chatMaterials";
 import type { PlaceholderImage } from "./imagePlaceholderWidgets";
+import {
+  activeSessionMentions,
+  type SessionMentions,
+} from "@/shared/chat/session-mentions";
+import SessionMentionPreview from "./SessionMentionPreview.vue";
+import type { MentionAnchor } from "./sessionMentionEditor";
+import { sessionMentionIcon } from "./sessionMentionWidgets";
+import {
+  sessionMentionDragEvent,
+  type SessionMentionDrag,
+} from "./sessionMentionDrag";
 
 // Composables
 import { useMessageInputResize } from "../../composables/input/useMessageInputResize";
@@ -104,6 +119,7 @@ const isStreamingEnabled = computed(() => {
 });
 
 const inputStore = useMessageInputStore();
+const bus = useWindowSyncBus();
 // 计算当前分支是否正在生成
 const isCurrentBranchGenerating = computed(
   () => !!chatStore.currentBranchGenerationNodeId
@@ -131,21 +147,21 @@ interface Props {
   searchAvailable?: boolean;
 }
 
+interface MessageInputSendPayload {
+  sessionId?: string;
+  parentId?: string;
+  content: string;
+  attachments?: Asset[];
+  virtualAttachments?: VirtualTextAttachment[];
+  temporaryModel?: ModelIdentifier | null;
+  thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
+  knowledgeReference?: KnowledgeReference | null;
+  disableMacroParsing?: boolean;
+  sessionMentions?: SessionMentions;
+}
+
 interface Emits {
-  (
-    e: "send",
-    payload: {
-      sessionId?: string;
-      parentId?: string;
-      content: string;
-      attachments?: Asset[];
-      virtualAttachments?: VirtualTextAttachment[];
-      temporaryModel?: ModelIdentifier | null;
-      thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
-      knowledgeReference?: KnowledgeReference | null;
-      disableMacroParsing?: boolean;
-    }
-  ): void;
+  (e: "send", payload: MessageInputSendPayload): void;
   (e: "abort", nodeId: string): void;
   (
     e: "complete-input",
@@ -265,6 +281,174 @@ let inputUnmounted = false;
 // 使用全局输入管理器
 const inputManager = useChatInputManager();
 const inputText = inputManager.inputText;
+const sessionMentionAvailability = computed(
+  () => chatStore.contextStats?.sessionMentionUnavailable
+);
+const draftMentions = computed(() =>
+  activeSessionMentions(inputText.value, inputManager.sessionMentions.value)
+);
+const mentionPreview = shallowRef<MentionAnchor>();
+const mentionMenu = ref(false);
+const expandWindow = computed(() =>
+  inputStore.anyMenuOpen || !!mentionPreview.value || mentionMenu.value
+);
+const previewMention = computed(() =>
+  mentionPreview.value
+    ? draftMentions.value[mentionPreview.value.key]
+    : undefined
+);
+const invalidPreviews = shallowRef<SessionMentions>({});
+const invalidMentions = computed(() => {
+  const invalid = new Set<string>();
+  for (const [key, mention] of Object.entries(draftMentions.value)) {
+    const source = chatStore.getSessionIndexById(mention.sessionId);
+    const leaf = mention.pinnedLeafId ?? mention.leafId;
+    const knownInvalid = invalidPreviews.value[key];
+    if (
+      !source ||
+      (knownInvalid?.sessionId === mention.sessionId &&
+        (knownInvalid.pinnedLeafId ?? knownInvalid.leafId) === leaf)
+    )
+      invalid.add(key);
+  }
+  return invalid;
+});
+const pinnedSources = computed(() =>
+  Object.entries(draftMentions.value).flatMap(([key, mention]) => {
+    const leaf = mention.pinnedLeafId ?? mention.leafId;
+    if (!leaf) return [];
+    const source = chatStore.getSessionIndexById(mention.sessionId);
+    return [
+      {
+        key,
+        sessionId: mention.sessionId,
+        leaf,
+        revision: source?.repositoryRevision ?? source?.updatedAt,
+      },
+    ];
+  })
+);
+watch(
+  () => JSON.stringify(pinnedSources.value),
+  async (_current, _old, onCleanup) => {
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    const sources = new Map<
+      string,
+      ReturnType<typeof backendSessionsClient.get>
+    >();
+    await Promise.all(
+      pinnedSources.value.map(async ({ key, sessionId, leaf }) => {
+        if (!sources.has(sessionId))
+          sources.set(sessionId, backendSessionsClient.get(sessionId));
+        try {
+          const source = await sources.get(sessionId);
+          if (active) updateMentionInvalid(key, !source?.detail.nodes[leaf]);
+        } catch (error) {
+          if (active) logger.warn("检查引用分支失败", error);
+        }
+      })
+    );
+  },
+  { immediate: true }
+);
+const draggingSession = ref(false);
+let mentionCloseTimer: ReturnType<typeof setTimeout> | undefined;
+function keepMentionPreview() {
+  clearTimeout(mentionCloseTimer);
+}
+function closeMentionPreview(focusEditor = false) {
+  keepMentionPreview();
+  mentionPreview.value = undefined;
+  if (focusEditor) textareaRef.value?.focus();
+}
+function openMentionPreview(target: MentionAnchor) {
+  if (mentionPreview.value?.interactive && !target.interactive) return;
+  keepMentionPreview();
+  if (
+    target.interactive &&
+    mentionPreview.value?.interactive &&
+    mentionPreview.value.anchor === target.anchor
+  ) {
+    closeMentionPreview(true);
+    return;
+  }
+  mentionPreview.value = target;
+}
+function leaveMentionPreview() {
+  if (mentionPreview.value?.interactive) return;
+  keepMentionPreview();
+  mentionCloseTimer = setTimeout(closeMentionPreview, 160);
+}
+function updateMentionInvalid(key: string, invalid: boolean) {
+  const next = { ...invalidPreviews.value };
+  if (invalid && draftMentions.value[key]) next[key] = draftMentions.value[key];
+  else delete next[key];
+  invalidPreviews.value = next;
+}
+function removePreviewMention() {
+  const target = mentionPreview.value;
+  if (!target) return;
+  closeMentionPreview();
+  textareaRef.value?.removeSessionMention(target.key);
+}
+function pinPreviewMention(leafId?: string) {
+  const target = mentionPreview.value;
+  if (target) textareaRef.value?.setSessionMentionBranch(target.key, leafId);
+}
+function handleMentionDrag(event: Event) {
+  const { sessionId, phase } = (event as CustomEvent<SessionMentionDrag>)
+    .detail;
+  if (phase === "leave") {
+    draggingSession.value = false;
+    return;
+  }
+  if (
+    props.disabled ||
+    sessionId === chatStore.currentSessionId ||
+    Object.values(draftMentions.value).some(
+      (mention) => mention.sessionId === sessionId
+    )
+  )
+    return;
+  if (phase === "over") {
+    draggingSession.value = true;
+  } else if (!sessionMentionAvailability.value) {
+    closeMentionPreview();
+    textareaRef.value?.insertSessionMention(sessionId);
+  }
+}
+function handleMentionEscape(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  if (!mentionPreview.value?.interactive) return handleStickerEscape(event);
+  event.preventDefault();
+  event.stopPropagation();
+  closeMentionPreview(true);
+}
+function closeMentionOnOutsideClick(event: PointerEvent) {
+  if (!mentionPreview.value?.interactive) return;
+  if (
+    !(event.target as Element).closest(
+      ".mention-preview, .chat-session-mention-chip"
+    )
+  )
+    closeMentionPreview();
+}
+watch(
+  [
+    inputManager.activeSessionId,
+    () => settings.value.uiPreferences.useNativeTextarea,
+  ],
+  () => {
+    closeMentionPreview();
+    invalidPreviews.value = {};
+  }
+);
+watch(previewMention, (mention) => {
+  if (!mention) closeMentionPreview();
+});
 const { profile: materialProfile } = useMaterialOwners();
 let stickerSelection: { start: number; end: number } | undefined;
 watch(
@@ -648,7 +832,7 @@ watch(inputManager.focusRequest, () => {
  * @param expanding 是否强制展开高度（用于菜单显示）
  */
 const updateDetachedWindowSize = async (
-  expanding: boolean = inputStore.anyMenuOpen
+  expanding: boolean = expandWindow.value
 ) => {
   if (!props.isDetached || inputUnmounted || containerHeight.value <= 0) return;
   if (isUpdatingSize.value) {
@@ -710,10 +894,16 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(measureFrame);
   inputManager.cancelInlineImageImports();
   panel.close();
+  keepMentionPreview();
+  containerRef.value?.removeEventListener(
+    sessionMentionDragEvent,
+    handleMentionDrag
+  );
+  window.removeEventListener("pointerdown", closeMentionOnOutsideClick, true);
 });
 // 监听菜单状态变化
 watch(
-  () => inputStore.anyMenuOpen,
+  expandWindow,
   (val) => {
     updateDetachedWindowSize(val);
   }
@@ -756,10 +946,16 @@ watch(textareaRef, (editor) => inputManager.registerEditor(editor), {
 
 onMounted(async () => {
   inputStore.isDetached = props.isDetached ?? false;
+  containerRef.value?.addEventListener(
+    sessionMentionDragEvent,
+    handleMentionDrag
+  );
+  window.addEventListener("pointerdown", closeMentionOnOutsideClick, true);
 
   // 注册回调到 Store
   inputStore.registerTextareaRef(textareaRef);
-  inputStore.registerSendCallback((payload: any) => {
+  inputStore.registerSendCallback((payload?: MessageInputSendPayload) => {
+    if (!payload) return;
     isExpanded.value = false;
     emit("send", payload);
   });
@@ -799,6 +995,13 @@ const getDetachConfig = (e?: MouseEvent) => {
   if (!headerRef.value) return null;
 
   const config = headerRef.value.getDetachableConfig(e);
+  config.metadata = {
+    ...config.metadata,
+    chatWorkspaceWindowLabel: chatWorkspaceWindowLabel(
+      bus.windowType,
+      bus.windowLabel
+    ),
+  };
 
   // 应用开发者设置：强制允许原生缩放
   if (settings.value.developer.forceNativeResize) {
@@ -894,7 +1097,7 @@ const handleDragStart = (e: MouseEvent) => {
       { 'detached-mode': isDetached, 'dragging-over': isDraggingOver },
     ]"
     @mousedown="handleBackgroundDrag"
-    @keydown.esc.capture="handleStickerEscape"
+    @keydown.esc.capture="handleMentionEscape"
     @paste.capture="handleQqImagePaste"
   >
     <div v-if="isDraggingOver" class="file-drop-hint" role="status">
@@ -902,6 +1105,21 @@ const handleDragStart = (e: MouseEvent) => {
         isPathOnlyDrop ? "松开插入路径" : "松开添加附件 · 按住 Alt 仅插入路径"
       }}
     </div>
+    <div v-else-if="draggingSession" class="file-drop-hint" role="status">
+      {{ sessionMentionAvailability || "松开引用会话" }}
+    </div>
+    <SessionMentionPreview
+      v-if="mentionPreview && previewMention"
+      :target="mentionPreview"
+      :mention="previewMention"
+      :disabled="disabled"
+      @enter="keepMentionPreview"
+      @leave="leaveMentionPreview"
+      @close="closeMentionPreview(true)"
+      @pin="pinPreviewMention"
+      @remove="removePreviewMention"
+      @invalid="updateMentionInvalid"
+    />
     <!-- 分离模式下的壁纸层 -->
     <ChatWallpaper
       v-if="isDetached && settings.uiPreferences.showWallpaperInDetachedMode"
@@ -999,7 +1217,52 @@ const handleDragStart = (e: MouseEvent) => {
           <button type="button" @click="retryDraftSave">重试保存</button>
         </div>
       </div>
-      <div class="input-wrapper chat-input-layout">
+      <div
+        v-if="
+          settings.uiPreferences.useNativeTextarea &&
+          Object.keys(draftMentions).length
+        "
+        class="native-mention-chips"
+      >
+        <button
+          v-for="(mention, key) in draftMentions"
+          :key="key"
+          class="chat-session-mention-chip"
+          type="button"
+          :data-invalid="invalidMentions.has(String(key)) || undefined"
+          aria-haspopup="dialog"
+          @pointerenter="
+            openMentionPreview({
+              key: String(key),
+              anchor: $event.currentTarget as HTMLElement,
+              interactive: false,
+            })
+          "
+          @pointerleave="leaveMentionPreview"
+          @click="
+            openMentionPreview({
+              key: String(key),
+              anchor: $event.currentTarget as HTMLElement,
+              interactive: true,
+            })
+          "
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="sessionMentionIcon" />
+          </svg>
+          <span>{{ mention.label }}</span>
+        </button>
+      </div>
+      <div class="input-wrapper chat-input-layout" data-session-mention-drop>
         <component
           :is="
             settings.uiPreferences.useNativeTextarea
@@ -1009,6 +1272,10 @@ const handleDragStart = (e: MouseEvent) => {
           class="chat-input-editor"
           ref="textareaRef"
           v-model:value="inputText"
+          :session-mentions="draftMentions"
+          :session-mention-scope="inputManager.activeSessionId.value"
+          :session-mention-availability="sessionMentionAvailability"
+          :invalid-session-mentions="invalidMentions"
           v-bind="
             settings.uiPreferences.useNativeTextarea
               ? {}
@@ -1023,6 +1290,10 @@ const handleDragStart = (e: MouseEvent) => {
           @click="activePanel?.id === 'stickers' && dismissStickers()"
           @submit="inputStore.handleSend()"
           @paste="inputStore.handlePaste"
+          @update-draft="inputManager.setDraftTextWithSessionMentions"
+          @mention-menu="mentionMenu = $event"
+          @preview-mention="openMentionPreview"
+          @leave-mention="leaveMentionPreview"
         />
         <!-- 悬浮窗手柄：非悬浮模式用于触发分离，悬浮模式用于拖动窗口 -->
         <ComponentHeader
@@ -1123,6 +1394,50 @@ const handleDragStart = (e: MouseEvent) => {
   color: var(--primary-color);
   backdrop-filter: blur(var(--ui-blur));
   pointer-events: none;
+}
+
+.native-mention-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 14px 0;
+}
+
+:global(.chat-session-mention-chip) {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: baseline;
+  gap: 4px;
+  max-width: min(30ch, 100%);
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary-color) 12%, transparent);
+  color: var(--primary-color);
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+:global(.chat-session-mention-chip:hover),
+:global(.chat-session-mention-chip:focus-visible) {
+  border-color: currentColor;
+}
+
+:global(.chat-session-mention-chip[data-invalid]) {
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+}
+
+:global(.chat-session-mention-chip svg) {
+  flex: none;
+}
+
+:global(.chat-session-mention-chip span) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 分离模式下组件完全一致，只是添加更强的阴影 */

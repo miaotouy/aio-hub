@@ -95,6 +95,15 @@ import type {
 } from "../../../../shared/chat/session";
 import type { Asset } from "@/types/asset-management";
 import { ElMessageBox } from "element-plus";
+import {
+  activeSessionMentions,
+  mentionRanges,
+  messageMentionBindings,
+  type SessionMentions,
+} from "@/shared/chat/session-mentions";
+import { isUserIntentNode } from "@/shared/chat/user-intent";
+import SessionMentionPreview from "../message-input/SessionMentionPreview.vue";
+import type { MentionAnchor } from "../message-input/sessionMentionEditor";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleLogger } from "@/utils/logger";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
@@ -189,9 +198,9 @@ interface Props {
 }
 
 interface Emits {
-  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[]): void;
+  (e: "save-edit", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[], sessionMentions?: SessionMentions): void;
   (e: "cancel-edit"): void;
-  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[]): void;
+  (e: "save-to-branch", newContent: MessagePart[], attachments?: Asset[], virtualAttachments?: VirtualTextAttachment[], nativeArgumentEdits?: NativeArgumentEdit[], sessionMentions?: SessionMentions): void;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -532,6 +541,34 @@ const editingContent = computed({
     if (part) part.text = text;
   },
 });
+const editMentions = shallowRef<SessionMentions>({});
+const editPreview = shallowRef<MentionAnchor>();
+const partMentions = computed(() => {
+  if (!props.isEditing || !isUserIntentNode(props.message) ||
+      props.message.id.startsWith("preset-") ||
+      !draftParts.value.some(part => part.id === editingPartId.value && part.type === "text"))
+    return;
+  return activeSessionMentions(editingContent.value, editMentions.value);
+});
+function updateEditDraft(text: string, bindings: SessionMentions) {
+  if (props.savingEdit) return;
+  editingContent.value = text;
+  editMentions.value = activeSessionMentions(
+    getMessageText({content:draftParts.value}),
+    {...editMentions.value, ...bindings}
+  );
+}
+function previewEditMention(anchor: MentionAnchor) {
+  if (anchor.interactive) editPreview.value = anchor;
+}
+function changeEditMention(remove: boolean, leafId?: string) {
+  const target = editPreview.value;
+  if (!target) return;
+  editPreview.value = undefined;
+  if (remove) editorRef.value?.removeSessionMention(target.key);
+  else editorRef.value?.setSessionMentionBranch(target.key, leafId);
+}
+watch(editingPartId, () => { editPreview.value = undefined; });
 function removeEditingPart() {
   draftParts.value = draftParts.value.filter(
     (part) => part.id !== editingPartId.value
@@ -611,6 +648,41 @@ const originalRendererKey = ref(0);
 watch([() => props.message.id, streamingSource], ([id, source], [oldId]) => {
   if (id !== oldId || source) originalRendererKey.value++;
 });
+
+const renderedMentions = computed(() =>
+  messageMentionBindings(props.message, props.sessionDetail?.nodes)
+);
+function renderMentions(text: string) {
+  if (!text.includes("【@")) return text;
+  const bindings = renderedMentions.value;
+  if (!bindings) return text;
+  for (const {from, to, label, key} of mentionRanges(text, bindings).reverse()) {
+    const title = label.replace(/[\\[\]<>*_~\x60&$]/gu, (char) => "\\" + char);
+    text = text.slice(0, from) + "[@"+title+"](#chat-mention-"+key+")" + text.slice(to);
+  }
+  return text;
+}
+
+async function openSessionMention(event: MouseEvent) {
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#chat-mention-"]');
+  if (!link) return;
+  const key = link.getAttribute("href")!.slice("#chat-mention-".length);
+  const binding = renderedMentions.value?.[key];
+  if (!binding?.leafId) return;
+  event.preventDefault();
+  event.stopPropagation();
+  try {
+    const detail = await llmChatStore.ensureSessionDetailLoaded(binding.sessionId);
+    if (!detail?.nodes[binding.leafId]) {
+      customMessage.warning("引用的会话或分支已失效");
+      return;
+    }
+    await llmChatStore.switchSession(binding.sessionId);
+    llmChatStore.switchBranch(binding.leafId, binding.sessionId);
+  } catch (error) {
+    customMessage.error(error instanceof Error ? error.message : "打开引用的会话失败");
+  }
+}
 
 const originalRendererContent = computed(() =>
   streamingSource.value ? "" : displayedContent.value || ""
@@ -758,6 +830,8 @@ function prepareEditSave() {
 const initEditMode = () => {
   if (isSessionReadOnly.value) return;
   removedTextIds.value.clear();
+  editMentions.value = props.message.metadata?.sessionMentions ?? {};
+  editPreview.value = undefined;
   draftParts.value = props.message.content.map((part) => ({ ...part }));
   draftCalls.value = nativeHistoryRequests(props.message).map((call, index) => {
     const raw = resolveNativeHistoryCall(call, props.message, props.sessionDetail?.nodes).arguments;
@@ -798,7 +872,8 @@ const saveEdit = () => {
     draftParts.value.map((part) => ({ ...part })),
     attachmentManager.attachments.value,
     removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined,
-    ...(argumentEdits.value.length ? [argumentEdits.value] as const : [])
+    argumentEdits.value.length ? argumentEdits.value : undefined,
+    activeSessionMentions(getMessageText({ content: draftParts.value }), editMentions.value)
   );
 };
 
@@ -820,7 +895,8 @@ const saveToBranch = () => {
     draftParts.value.map((part) => ({ ...part })),
     attachmentManager.attachments.value,
     removedTextIds.value.size ? cloneVirtualAttachments(visibleTextAttachments.value) : undefined,
-    ...(argumentEdits.value.length ? [argumentEdits.value] as const : [])
+    argumentEdits.value.length ? argumentEdits.value : undefined,
+    activeSessionMentions(getMessageText({ content: draftParts.value }), editMentions.value)
   );
 };
 
@@ -1746,6 +1822,11 @@ reportMessageCharacterCount(() => props.message, charCount);
         v-else-if="!settings.uiPreferences.useNativeTextarea"
         ref="editorRef"
         :value="editingContent"
+        :session-mentions="partMentions"
+        :session-mention-scope="editingPartId"
+        :session-mention-availability="llmChatStore.contextStats?.sessionMentionUnavailable"
+        @update-draft="updateEditDraft"
+        @preview-mention="previewEditMention"
         :disabled="!!savingEdit"
         placeholder="编辑消息内容、拖入或粘贴文件..."
         height="auto"
@@ -1763,6 +1844,11 @@ reportMessageCharacterCount(() => props.message, charCount);
         v-else
         ref="editorRef"
         :value="editingContent"
+        :session-mentions="partMentions"
+        :session-mention-scope="editingPartId"
+        :session-mention-availability="llmChatStore.contextStats?.sessionMentionUnavailable"
+        @update-draft="updateEditDraft"
+        @preview-mention="previewEditMention"
         :disabled="!!savingEdit"
         placeholder="编辑消息内容、拖入或粘贴文件..."
         height="auto"
@@ -1775,6 +1861,26 @@ reportMessageCharacterCount(() => props.message, charCount);
             if (e.key === 'Escape') cancelEdit();
           }
         "
+      />
+
+      <div v-if="settings.uiPreferences.useNativeTextarea && partMentions && Object.keys(partMentions).length">
+        <button
+          v-for="(mention, key) in partMentions"
+          :key="key"
+          type="button"
+          class="chat-session-mention-chip"
+          :disabled="!!savingEdit"
+          @click="previewEditMention({key:String(key), anchor:$event.currentTarget as HTMLElement, interactive:true})"
+        >@{{ mention.label }}</button>
+      </div>
+      <SessionMentionPreview
+        v-if="editPreview && partMentions?.[editPreview.key]"
+        :target="editPreview"
+        :mention="partMentions[editPreview.key]"
+        :disabled="!!savingEdit"
+        @close="editPreview = undefined"
+        @pin="changeEditMention(false, $event)"
+        @remove="changeEditMention(true)"
       />
 
       <!-- 操作按钮 -->
@@ -1820,7 +1926,7 @@ reportMessageCharacterCount(() => props.message, charCount);
     <!-- 内容显示区域 (Grid Layout) -->
     <div v-else class="content-display-grid chat-message-text">
       <!-- 原文区域 -->
-      <div v-if="showOriginal" class="original-column chat-message-original">
+      <div v-if="showOriginal" class="original-column chat-message-original" @click.capture="openSessionMention">
         <div
           class="translation-header"
           v-if="displayMode === 'both' && showTranslation"
@@ -1928,7 +2034,7 @@ reportMessageCharacterCount(() => props.message, charCount);
             :key="`${originalRendererKey}:${part.id}:${regionKeys.get(part.id) ?? 0}`"
             v-bind="rendererSettingsProps"
             :disclosure-scope="part.id"
-            :content="singleText ? originalRendererContent : part.text"
+            :content="renderMentions(singleText ? originalRendererContent : part.text)"
             :stream-source="
               streamingSource ??
               (tailStream?.id === part.id ? tailStream.source : undefined)

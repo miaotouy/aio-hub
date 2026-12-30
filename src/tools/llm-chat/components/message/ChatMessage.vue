@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
+import type { SessionMentions } from "@/shared/chat/session-mentions";
 import MessageBackdrop from "./MessageBackdrop.vue";
 import { getMessageText } from "../../../../shared/chat/content";
 
@@ -191,7 +192,8 @@ const submitEdit = async (
   newContent: ChatMessageNode["content"],
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
-  nativeArgumentEdits?: NativeArgumentEdit[]
+  nativeArgumentEdits?: NativeArgumentEdit[],
+  mentions?: SessionMentions
 ) => {
   if (savingEdit.value || isSessionReadOnly.value || !isEditing.value) return;
   const save = mode === "edit" ? props.onEdit : props.onSaveToBranch;
@@ -204,13 +206,34 @@ const submitEdit = async (
       virtualAttachments,
       nativeArgumentEdits,
     ] as const;
+    let sessionMentions: SessionMentions | undefined =
+      props.message.metadata?.sessionMentions && mentions ? {} : undefined;
+    if (mentions && Object.keys(mentions).length) {
+      try {
+        const resolved = await chatStore.resolveSessionMentions(mentions);
+        sessionMentions = Object.fromEntries(
+          Object.entries(resolved).map(
+            ([key, { sessionId, label, pinnedLeafId }]) => [
+              key,
+              { sessionId, label, leafId: pinnedLeafId },
+            ]
+          )
+        );
+      } catch (error) {
+        customMessage.error(
+          error instanceof Error ? error.message : "引用分支已失效"
+        );
+        return;
+      }
+    }
     const operation = editAttempt(
       mode,
       props.sessionDetail?.id,
       props.message.id,
-      ...input
+      ...input,
+      sessionMentions
     );
-    const job = save(...input, operation);
+    const job = save(...input, operation, sessionMentions);
     if (!job) return;
     await job;
     isEditing.value = false;

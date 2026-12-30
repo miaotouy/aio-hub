@@ -6,12 +6,17 @@ import { stableJson } from "@/shared/runtime/json";
 import type { JsonValue } from "@/shared/runtime/tools";
 import type { Asset } from "@/types/asset-management";
 
+export type MessageEditSubmission = [
+  operation?: object,
+  sessionMentions?: import("@/shared/chat/session-mentions").SessionMentions,
+];
+
 export type MessageEditHandler<T = ChatMessageNode["content"]> = (
   content: T,
   attachments?: Asset[],
   virtualAttachments?: ChatMessageNode["virtualAttachments"],
   nativeArgumentEdits?: NativeArgumentEdit[],
-  operation?: object
+  ...submission: MessageEditSubmission
 ) => Promise<void> | undefined;
 
 /** Each open editor owns its submissions. Reuse the token for an unchanged retry. */

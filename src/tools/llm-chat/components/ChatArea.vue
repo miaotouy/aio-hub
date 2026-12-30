@@ -69,6 +69,7 @@ import { isEqual } from "lodash-es";
 import { initAgentAssetCache } from "../utils/agentAssetUtils";
 import { useTaskReceiptMessages } from "../composables/ui/useTaskReceiptMessages";
 import { provideChatAreaContext } from "../composables/useChatAreaContext";
+import type { SessionMentions } from "@/shared/chat/session-mentions";
 
 const QuickActionManagerDialog = defineAsyncComponent(
   () => import("./quick-action/QuickActionManagerDialog.vue")
@@ -95,6 +96,7 @@ interface Emits {
       virtualAttachments?: VirtualTextAttachment[];
       temporaryModel?: any; // 保持与 LlmChat.vue 一致
       knowledgeReference?: KnowledgeReference | null;
+      sessionMentions?: SessionMentions;
       disableMacroParsing?: boolean;
     }
   ): void;
@@ -319,6 +321,7 @@ const handleSendMessage = (payload: {
   virtualAttachments?: VirtualTextAttachment[];
   temporaryModel?: any;
   knowledgeReference?: KnowledgeReference | null;
+  sessionMentions?: SessionMentions;
   disableMacroParsing?: boolean;
 }) => emit("send", payload);
 const handleCompleteInput = (

@@ -103,6 +103,7 @@ export interface ChatGenerationSeed {
   assistantNodeId: string;
   deferredAssistant?: boolean;
   userNodeId?: string;
+  submittedInput?: ChatGenerationCommand["input"];
   preparationNodeIds?: string[];
   queueMode?: "combined" | "chained";
   queueKey?: string;
@@ -584,6 +585,7 @@ export class ChatGenerationJournal {
               )
             : undefined;
         if (grouped) {
+          (user!.metadata ??= {}).inputNodeIds = [...grouped.inputNodeIds!, user!.id];
           const previousTail =
             document.nodes[grouped.assistantNodeId].parentId!;
           deleteTreeNode(document, assistant.id);
@@ -700,9 +702,10 @@ export class ChatGenerationJournal {
         const previous = queued[queued.length - 1];
         const stage =
           !!command.branchQueue && !!user && (!!blockedBy.length || !!previous);
+        const submitted = frozen.submittedInput ?? command.input;
         const entry = user && {
-          preview: command.input!.text.slice(0, 512),
-          input: structuredClone(command.input!),
+          preview: submitted!.text.slice(0, 512),
+          input: structuredClone(submitted!),
           user,
           tools: preparation.map((id) => document.nodes[id]),
         };
@@ -955,7 +958,10 @@ export class ChatGenerationJournal {
           executionNodes.addNodeToSession(document, node);
           parent = node.id;
         };
+        const batch: string[] = [];
         for (const entry of pending.entries) {
+          batch.push(entry.user.id);
+          if (batch.length > 1) (entry.user.metadata ??= {}).inputNodeIds = [...batch];
           insert(entry.user);
           for (const tool of entry.tools) insert(tool);
         }

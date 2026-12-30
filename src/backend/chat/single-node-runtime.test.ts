@@ -668,7 +668,7 @@ async function saveHistoryAccess(branchHistory: boolean) {
 }
 
 it.each(["native", "text"] as const)(
-  "quotes pre-checkpoint messages on the generation branch and respects revocation during %s follow-up",
+  "finds pre-checkpoint and sibling messages and respects revocation during %s follow-up",
   async (formatMode) => {
     await prepareCompactionFixture(formatMode);
     await saveHistoryAccess(true);
@@ -762,7 +762,7 @@ it.each(["native", "text"] as const)(
         prompt.matchAll(/^(\w+):「始」\(\w+, 必填\)/gmu),
         ([, key]) => key
       );
-      expect(required).toEqual(["query", "nodeId"]);
+      expect(required).toEqual(["query"]);
     }
     expect(first).not.toContain("Saved history");
     const replies = Object.values(owner.session.nodes).filter(
@@ -772,7 +772,7 @@ it.each(["native", "text"] as const)(
       replies.map((node) => node.metadata?.toolCalls?.[0]?.status)
     ).toEqual(["success", "success", "error"]);
     expect(getMessageText(replies[0])).toContain("Saved history");
-    expect(getMessageText(replies[0])).not.toContain("different branch");
+    expect(getMessageText(replies[0])).toContain("different branch");
     expect(getMessageText(replies[1])).toContain("Saved history");
     expect(getMessageText(replies[1])).not.toContain("Next question");
     expect(getMessageText(replies[2])).not.toContain("Saved history");
@@ -6522,6 +6522,38 @@ it.each([
     const history = await backend.sessions.readSnapshots("session");
     expect(history?.attempts[0]?.toolDelivery).toEqual(preview?.toolDelivery);
     expect(history?.attempts[0]?.presetConditionSkips).toEqual(preview?.presetConditionSkips);
+
+    if (channel === "empty") {
+      const source = session();
+      source.id = "camp-vcp";
+      await backend.sessions.save({
+        operationId: crypto.randomUUID(),
+        expectedRevision: null,
+        session: source,
+      });
+      const input = {
+        text: "参考【@营地·k7m2】",
+        sessionMentions: {
+          k7m2: { sessionId: source.id, label: "营地", pinnedLeafId: "user" },
+        },
+      };
+      const withSource = await runtime.chatContexts!.preview({
+        requestId: crypto.randomUUID(),
+        sessionId: "session",
+        targetNodeId: "user",
+        agent: { id: "agent" },
+        pendingInput: input,
+      });
+      expect(withSource?.toolDelivery?.transport).toBe("vcp_mixed");
+      const send = await generationCommand({ mode: "send", input });
+      await completed((await generations.submit(send)).id);
+      const next = requests[1].body;
+      if (next?.kind !== "json") throw new Error("Expected a JSON chat request");
+      const tools = (next.value as Record<string, unknown>).tools;
+      expect(tools).toEqual(withSource?.nativeToolDeclarations);
+      expect(JSON.stringify(tools)).toContain("read_session");
+      expect(JSON.stringify(tools)).toContain("search_sessions");
+    }
   }
 );
 
@@ -8305,6 +8337,251 @@ it("keeps an explicit move of a queued follow-up instead of reconnecting it to t
     held.release.resolve();
   }
 });
+
+function requestHistoryReads(
+  ...calls: { sessionId: string; nodeId?: string }[]
+) {
+  let round = 0;
+  frames = async function* () {
+    if (++round % 2) {
+      const tool_calls = calls.map((args, index) => ({
+        index,
+        id: "read" + round + "-" + index,
+        type: "function",
+        function: { name: "read_session", arguments: JSON.stringify(args) },
+      }));
+      yield frame("lookup", { tool_calls }, "tool_calls");
+    } else yield frame("done", { content: "done" }, "stop");
+    yield "data: [DONE]\n\n";
+  };
+}
+
+it("keeps both queued mention endpoints on replay with history disabled", async () => {
+  await prepareCompactionFixture("native");
+  await saveHistoryAccess(false);
+  const source = session();
+  source.id = "camp";
+  source.nodes.user.content = textMessageParts("Gate opens at 08:15");
+  const other = executionNodes.createNode({
+    role: "assistant",
+    parentId: "user",
+    content: "Later revision 09:00",
+  });
+  executionNodes.addNodeToSession(source, other);
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: source,
+  });
+  const held = heldFrames();
+  try {
+    const parent = await generations.submit(await generationCommand());
+    await held.entered.promise;
+    await waitForPartialCheckpoint(parent.assistantNodeId);
+    const first = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        queueMode: "combined",
+        targetNodeId: parent.assistantNodeId,
+        input: { text: "Compare the gate times" },
+      })
+    );
+    const second = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        queueMode: "combined",
+        targetNodeId: first.userNodeId!,
+        input: {
+          text: "See 【@camp·k7m2】",
+          sessionMentions: {
+            k7m2: { sessionId: "camp", label: "camp", pinnedLeafId: "user" },
+          },
+        },
+      })
+    );
+    expect(second.id).toBe(first.id);
+    const third = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        queueMode: "combined",
+        targetNodeId: second.userNodeId!,
+        input: {
+          text: "Compare with 【@camp·p3w8】",
+          sessionMentions: {
+            p3w8: { sessionId: "camp", label: "camp", pinnedLeafId: other.id },
+          },
+        },
+      })
+    );
+    expect(third.id).toBe(first.id);
+    requestHistoryReads(
+      { sessionId: "k7m2" },
+      { sessionId: "p3w8" },
+      { sessionId: "current", nodeId: "user" },
+      { sessionId: "camp", nodeId: "user" }
+    );
+    held.release.resolve();
+    await completed(first.id);
+    expect(JSON.stringify(requests[1].body)).toContain("read_session");
+    expect(JSON.stringify(requests[1].body)).not.toContain("08:15");
+    const expected = [
+      { sessionId: "k7m2", messages: [{ text: "Gate opens at 08:15" }] },
+      {
+        sessionId: "p3w8",
+        messages: [
+          { text: "Gate opens at 08:15" },
+          { text: "Later revision 09:00" },
+        ],
+      },
+      { error: expect.any(String) },
+      { error: expect.any(String) },
+    ];
+    expect(historyResults(2)).toMatchObject(expected);
+    const replay = await generations.submit(
+      await generationCommand({
+        mode: "reply",
+        targetNodeId: third.userNodeId!,
+      })
+    );
+    await completed(replay.id);
+    expect(historyResults(4)).toMatchObject(expected);
+    const next = await generations.submit(
+      await generationCommand({
+        mode: "send",
+        targetNodeId: replay.assistantNodeId,
+        input: { text: "【@camp·k7m2】" },
+      })
+    );
+    await completed(next.id);
+    const body = requests[5].body;
+    if (body?.kind !== "json") throw new Error("Expected request");
+    expect(JSON.stringify(Object(body.value).tools ?? [])).not.toContain(
+      "read_session"
+    );
+  } finally {
+    held.release.resolve();
+  }
+});
+
+it("rejects a pasted mention from a past turn while current history stays readable", async () => {
+  await prepareCompactionFixture("native");
+  await saveHistoryAccess(true);
+  const source = session();
+  source.id = "camp";
+  source.nodes.user.content = textMessageParts("Camp booking");
+  await runtime.backend!.sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: source,
+  });
+  requestHistoryReads(
+    { sessionId: "k7m2" },
+    { sessionId: "current", nodeId: "user" }
+  );
+  const text = "See 【@camp·k7m2】";
+  const first = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      input: {
+        text,
+        sessionMentions: {
+          k7m2: { sessionId: source.id, label: "camp", pinnedLeafId: "user" },
+        },
+      },
+    })
+  );
+  await completed(first.id);
+  expect(historyResults(1)[0]).toMatchObject({
+    sessionId: "k7m2",
+    messages: [{ text: "Camp booking" }],
+  });
+
+  const next = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      targetNodeId: first.assistantNodeId,
+      input: { text },
+    })
+  );
+  await completed(next.id);
+  // Earlier tool receipts are still in the prompt. Check only the new calls.
+  const [stale, current] = historyResults(3).slice(-2);
+  expect(current).toMatchObject({
+    sessionId: "current",
+    messages: expect.arrayContaining([
+      expect.objectContaining({ text: "Saved history" }),
+    ]),
+  });
+  expect(stale).toMatchObject({ status: "error", error: expect.any(String) });
+  expect(JSON.parse(stale.error)).toMatchObject({
+    sessionId: "k7m2",
+    error: expect.any(String),
+  });
+});
+
+it("filters a mentioned assistant's private reasoning using the source agent's saved rules", async () => {
+  await prepareCompactionFixture("native");
+  await saveHistoryAccess(false);
+  const { agents, sessions } = runtime.backend!;
+  const author = "camp-author";
+  await agents.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    agent: {
+      ...(await agents.get("agent"))!,
+      id: author,
+      llmThinkRules: [
+        {
+          id: "notes",
+          kind: "xml_tag",
+          tagName: "campnote",
+          displayName: "Notes",
+        },
+      ],
+    },
+  });
+  const source = session();
+  source.id = "camp";
+  const answer = executionNodes.createNode({
+    role: "assistant",
+    parentId: "user",
+    metadata: { agentId: author },
+    content: "<campnote>Private draft</campnote>Gate opens at 08:15",
+  });
+  executionNodes.addNodeToSession(source, answer);
+  await sessions.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: null,
+    session: source,
+  });
+  requestHistoryReads({ sessionId: "k7m2" });
+  const receipt = await generations.submit(
+    await generationCommand({
+      mode: "send",
+      input: {
+        text: "See 【@camp·k7m2】",
+        sessionMentions: {
+          k7m2: {
+            sessionId: source.id,
+            label: "camp",
+            pinnedLeafId: answer.id,
+          },
+        },
+      },
+    })
+  );
+  await completed(receipt.id);
+  expect(historyResults(1)).toMatchObject([
+    {
+      sessionId: "k7m2",
+      messages: [
+        { nodeId: "user" },
+        { nodeId: answer.id, text: "Gate opens at 08:15" },
+      ],
+    },
+  ]);
+});
+
 it("excludes every combined input when searching from the queued reply", async () => {
   await prepareCompactionFixture("native");
   await saveHistoryAccess(true);

@@ -531,7 +531,8 @@ export function createInjectionAssembler({
       if (context.toolDelivery?.transport === "local_text") {
         macroContext.chatRuntimeTools = chatRuntimeTools(
           toolCallConfig,
-          agentConfig.parameters?.contextCompression?.enabled === true
+          agentConfig.parameters?.contextCompression?.enabled === true,
+          context.toolDelivery.hasSessionMentions
         );
       }
       macroContext.assetList = {};

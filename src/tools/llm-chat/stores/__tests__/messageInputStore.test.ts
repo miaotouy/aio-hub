@@ -3,8 +3,12 @@ import { createPinia, setActivePinia } from "pinia";
 import { computed, ref } from "vue";
 import type { Asset } from "@/types/asset-management";
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
+import { mentionMarker, type SessionMentions } from "@/shared/chat/session-mentions";
 
 const convertPathsMock = vi.hoisted(() => vi.fn());
+const requestAction = vi.hoisted(() => vi.fn());
+const pushState = vi.hoisted(() => vi.fn());
+const sessionMentions = ref<SessionMentions>({});
 
 vi.mock("../../composables/input/useChatInputManager", () => ({
   useChatInputManager: () => {
@@ -26,6 +30,8 @@ vi.mock("../../composables/input/useChatInputManager", () => ({
       temporaryThinking: ref(null),
       continuationModel: ref(null),
       knowledgeReference: ref(null),
+      sessionMentions,
+      pushState,
       draftClipboard: ref(null),
       getDraftSnapshot: () => ({
         virtualAttachments: virtualAttachments.value,
@@ -52,6 +58,10 @@ vi.mock("../../composables/features/useContextCompressor", () => ({
 vi.mock("../llmChatStore", () => ({
   useLlmChatStore: () => ({
     currentSessionId: "session",
+    currentSessionDetail: {
+      activeLeafId: "leaf",
+      nodes: { leaf: { id: "leaf", childrenIds: [], parentId: null } },
+    },
     isSessionCompressing: () => true,
   }),
 }));
@@ -71,7 +81,11 @@ vi.mock("../../composables/ui/useLlmChatUiState", () => ({
   useLlmChatUiState: () => ({}),
 }));
 vi.mock("@/composables/useWindowSyncBus", () => ({
-  useWindowSyncBus: () => ({}),
+  useWindowSyncBus: () => ({
+    windowType: "detached-component",
+    windowLabel: "detached-input",
+    requestAction,
+  }),
 }));
 vi.mock("../userProfileStore", () => ({ useUserProfileStore: () => ({}) }));
 vi.mock("../../macro-engine", () => ({
@@ -110,6 +124,7 @@ describe("message input", () => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
     convertPathsMock.mockReset();
+    sessionMentions.value = {};
   });
 
   it("bounds failure previews while retaining complete paths and reasons for copying", async () => {
@@ -156,6 +171,40 @@ describe("message input", () => {
       })
     );
     expect(customMessage.warning).not.toHaveBeenCalled();
+  });
+
+  it("sends bound mentions to the owning workspace and keeps the draft on rejection", async () => {
+    const config = JSON.stringify({
+      metadata: { chatWorkspaceWindowLabel: "other-chat-workspace" },
+    });
+    window.history.replaceState(null, "", "/?config=" + encodeURIComponent(config));
+    try {
+      const store = useMessageInputStore();
+      store.isDetached = true;
+      store.inputText = mentionMarker("source", "来源");
+      const binding = { sessionId: "source-id", label: "来源" };
+      sessionMentions.value = { source: binding, orphan: binding };
+      requestAction.mockRejectedValueOnce(
+        Object.assign(new Error("引用来源已失效"), { code: "SESSION_MENTION_UNAVAILABLE" })
+      );
+      await store.handleSend();
+      expect(pushState).toHaveBeenCalledWith(true, "other-chat-workspace");
+      expect(requestAction).toHaveBeenCalledWith(
+        "llm-chat:send-message",
+        expect.objectContaining({
+          content: store.inputText,
+          options: expect.objectContaining({
+            parentId: "leaf",
+            sessionMentions: { source: binding },
+          }),
+        }),
+        { target: "other-chat-workspace" }
+      );
+      expect(customMessage.warning).toHaveBeenCalledWith("引用来源已失效");
+      expect(store.inputText).toBe(mentionMarker("source", "来源"));
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("extracts inline images before long text conversion", async () => {

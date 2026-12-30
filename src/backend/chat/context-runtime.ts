@@ -1,6 +1,8 @@
 import { canDeliverPreviews, canvasBranchOwner } from "../visual-previews";
 import { budgetMessageText } from "./pipeline/processors/token-limiter";
 import { inputBreakdown } from "./context-utils/input-breakdown";
+import { activeSessionMentions } from "../../shared/chat/session-mentions";
+import { expandMentionText, turnInputIds, turnMentions, unavailableMentions } from "./session-mentions";
 import { sessionIndex } from "./document";
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
@@ -243,17 +245,37 @@ export class ChatContextRuntime {
           canDeliverPreviews(scope, modelId),
         canvasBranchOwner(session.detail, target.id)
       );
-      const toolPlan = resolveChatToolPlan({
-        profile,
-        profiles: scope.profiles,
-        modelId,
-        config: executionAgent.toolCallConfig,
-        compression: executionAgent.parameters?.contextCompression,
-        vcpWsUrl: scope.vcpWsUrl,
-        registration: this.backend.vcpRuntime.distributedRegistration,
-        discover: macros.getToolDefinitions,
-        searchContext: macros.searchContext,
-      });
+      const mentions = pending
+        ? activeSessionMentions(pending.text ?? "", pending.sessionMentions)
+        : statistics
+          ? {}
+          : turnMentions(
+              session.detail,
+              turnInputIds(session.detail, target.id)
+            );
+      const hasMentions = Object.keys(mentions).length > 0;
+      const planFor = (hasMentions: boolean) =>
+        resolveChatToolPlan({
+          hasMentions,
+          profile,
+          profiles: scope.profiles,
+          modelId,
+          config: executionAgent.toolCallConfig,
+          compression: executionAgent.parameters?.contextCompression,
+          vcpWsUrl: scope.vcpWsUrl,
+          registration: this.backend.vcpRuntime.distributedRegistration,
+          discover: macros.getToolDefinitions,
+          searchContext: macros.searchContext,
+        });
+      const toolPlan = planFor(hasMentions);
+      // VCP auto can choose a different transport when the first local method appears.
+      const mentionPlan =
+        statistics &&
+        !hasMentions &&
+        toolPlan.isVcpTextChannel &&
+        executionAgent.toolCallConfig?.formatMode === "auto"
+          ? planFor(true)
+          : toolPlan;
       const path: ChatMessageNode[] = [];
       for (
         let node: ChatMessageNode | undefined = target;
@@ -311,17 +333,19 @@ export class ChatContextRuntime {
         const text =
           input && pending.enableMacroParsing !== false
             ? await run(() =>
-                macros.processText(input, {
-                  index: session.index,
-                  detail: session.detail,
-                  input,
-                  timestamp: Date.now(),
-                  modelId,
-                  modelName: model.name,
-                  profileId,
-                  profileName: profile.name,
-                  suppressTools: suppressedToolMacros(toolPlan.delivery),
-                })
+                expandMentionText(input, mentions, (masked) =>
+                  macros.processText(masked, {
+                    index: session.index,
+                    detail: session.detail,
+                    input: masked,
+                    timestamp: Date.now(),
+                    modelId,
+                    modelName: model.name,
+                    profileId,
+                    profileName: profile.name,
+                    suppressTools: suppressedToolMacros(toolPlan.delivery),
+                  })
+                )
               )
             : input;
         context.sharedData.set("pendingInput", {
@@ -419,6 +443,8 @@ export class ChatContextRuntime {
           : preview.finalMessages,
         statistics: {
           ...preview.statistics,
+          ...(statistics && !["local_text","local_native","vcp_mixed"].includes(mentionPlan.delivery.transport) &&
+            {sessionMentionUnavailable:mentionPlan.delivery.conflict ?? unavailableMentions}),
           isEstimated:
             preview.statistics.isEstimated ||
             !!attachmentLimits?.size ||

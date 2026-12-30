@@ -191,6 +191,7 @@ export interface LlmContextData {
  * 待发送的输入内容（用于上下文预览）
  */
 export interface PendingInputData {
+  sessionMentions?: import("./session-mentions").SessionMentions;
   thinkingOverride?: import("./llm").ThinkingOverride | null;
   /** 输入文本 */
   text?: string;
@@ -353,6 +354,7 @@ export interface ContextPreviewData {
   }>;
   /** 统计信息 */
   statistics: {
+    sessionMentionUnavailable?: string;
     totalCharCount: number;
     presetMessagesCharCount: number;
     chatHistoryCharCount: number;

@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, nextTick, ref } from "vue";
 import type { Asset } from "@/types/asset-management";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
+import { activeSessionMentions, mentionMarker } from "@/shared/chat/session-mentions";
 
 const draftDisk = vi.hoisted(() => ({
   value: null as unknown,
@@ -800,6 +801,64 @@ describe("useChatInputManager session drafts", () => {
     manager.clear("session-a");
     expect(manager.knowledgeReference.value).toBeNull();
     expect(manager.getDraftSnapshot("session-a").knowledgeReference).toBeNull();
+  });
+
+  it("restores queued mentions without redirecting a colliding draft marker", async () => {
+    const manager = useChatInputManager();
+    const text = mentionMarker("same", "新对话");
+    const current = { sessionId: "current-source", label: "新对话" };
+    const restored = { sessionId: "other-source", label: "新对话", leafId: "old-leaf" };
+    manager.setActiveSessionId("mentions");
+    manager.setDraftTextWithSessionMentions(text, { same: current });
+    manager.mergeDraft("mentions", { text, sessionMentions: { same: restored } });
+    const merged = manager.getDraftSnapshot("mentions");
+    expect(merged.text).toMatch(/^【@新对话·same】\n\n【@新对话·[a-z0-9]+】$/);
+    expect(activeSessionMentions(merged.text, merged.sessionMentions)).toEqual(
+      expect.objectContaining({ same: current })
+    );
+    expect(Object.values(merged.sessionMentions ?? {})).toEqual([
+      current,
+      { sessionId: restored.sessionId, label: restored.label, pinnedLeafId: restored.leafId },
+    ]);
+
+    manager.cutDraft();
+    manager.setActiveSessionId("mentions-destination");
+    manager.pasteDraft();
+    await manager.flushDrafts();
+    expect(draftDisk.value).toMatchObject({
+      drafts: {
+        "mentions-destination": {
+          text: merged.text,
+          sessionMentions: merged.sessionMentions,
+        },
+      },
+    });
+  });
+
+  it("keeps a changed branch choice when the original send is accepted", () => {
+    const manager = useChatInputManager();
+    const text = mentionMarker("source", "讨论");
+    const source = { sessionId: "session-source", label: "讨论" };
+    manager.setActiveSessionId("mentions-send");
+    manager.setDraftTextWithSessionMentions(text, { source });
+    const submitted = manager.getDraftSnapshot("mentions-send");
+    manager.setDraftTextWithSessionMentions(text, {
+      source: { ...source, pinnedLeafId: "new-choice" },
+    });
+    manager.clearSubmittedDraft("mentions-send", submitted);
+    expect(manager.getDraftSnapshot("mentions-send")).toMatchObject({
+      text,
+      sessionMentions: { source: { ...source, pinnedLeafId: "new-choice" } },
+    });
+    manager.setDraftTextWithSessionMentions(text, {
+      source: { ...source, pinnedLeafId: "new-choice", leafId: undefined },
+    });
+    const sent = JSON.parse(JSON.stringify(manager.getDraftSnapshot("mentions-send")));
+    manager.clearSubmittedDraft("mentions-send", sent);
+    expect(manager.inputText.value).toBe("");
+    manager.setDraftTextWithSessionMentions(text, { source });
+    manager.setContent("讨论·source");
+    expect(manager.getDraftSnapshot("mentions-send").sessionMentions).toBeUndefined();
   });
   // 保护跨工具前置/追加材料的顺序，连同正文和草稿持久化一起验证。
   it("preserves prepended and appended text material order after restoring a draft", async () => {

@@ -46,7 +46,9 @@ import { vscodeLight, vscodeDark } from "@uiw/codemirror-theme-vscode";
 import {
   autocompletion,
   acceptCompletion,
+  closeCompletion,
   completionStatus,
+  selectedCompletion,
   CompletionContext,
   CompletionResult,
   Completion,
@@ -83,6 +85,21 @@ import {
   type PlaceholderImage,
 } from "./imagePlaceholderWidgets";
 import { presentSlashCommand } from "./slashCommandPresentation";
+import {
+  mentionRanges,
+  type SessionMentions,
+} from "@/shared/chat/session-mentions";
+import {
+  sameMentionBindings,
+  sessionMentionQuery,
+  useSessionMentionEditor,
+  type MentionAnchor,
+  type MentionEditorProps,
+} from "./sessionMentionEditor";
+import {
+  createMentionIcon,
+  sessionMentionWidgets,
+} from "./sessionMentionWidgets";
 
 const externalChange = StateEffect.define<{
   undo: () => void;
@@ -92,7 +109,7 @@ const externalChange = StateEffect.define<{
 
 const logger = createModuleLogger("ChatCodeMirrorEditor");
 
-interface Props {
+interface Props extends MentionEditorProps {
   value: string;
   placeholder?: string;
   disabled?: boolean;
@@ -118,12 +135,17 @@ const emit = defineEmits<{
   (e: "submit"): void;
   (e: "keydown", event: KeyboardEvent): void;
   (e: "paste", event: ClipboardEvent): void;
+  (e: "mention-menu", visible: boolean): void;
+  (e: "update-draft", text: string, mentions: SessionMentions): void;
+  (e: "preview-mention", anchor: MentionAnchor): void;
+  (e: "leave-mention"): void;
 }>();
 
 const editorContainer = ref<HTMLElement>();
 const view = shallowRef<EditorView>();
 let isDestroyed = false;
 const inputManager = useChatInputManager();
+const mentions = useSessionMentionEditor();
 
 // 标记是否正在执行从外部 props 到内部 doc 的同步
 // 用于防止“回音”效应：外部修改 -> watch 触发 -> dispatch -> updateListener 触发 -> emit -> 覆盖外部修改
@@ -140,6 +162,12 @@ const editability = (disabled: boolean) => [
 const themeConf = new Compartment();
 const imageWidgets = imagePlaceholderWidgets(
   props.placeholderImages ?? new Map()
+);
+const mentionWidgets = sessionMentionWidgets(
+  () => props.sessionMentions ?? {},
+  () => props.invalidSessionMentions,
+  (anchor) => emit("preview-mention", anchor),
+  () => emit("leave-mention")
 );
 const placeholderConf = new Compartment();
 const { isDark } = useTheme();
@@ -320,6 +348,77 @@ function getSlashPresentation(completion: Completion) {
     : undefined;
 }
 
+function mentionBindings(editor: EditorView) {
+  return editor.state.field(mentionWidgets.field).bindings;
+}
+
+function insertSessionMention(
+  editor: EditorView,
+  sessionId: string,
+  from = editor.state.selection.main.to,
+  to = from
+) {
+  if (
+    props.disabled ||
+    props.sessionMentionAvailability ||
+    isComposing ||
+    editor.composing
+  )
+    return;
+  const result = mentions.insert(
+    editor.state.doc.toString(),
+    mentionBindings(editor),
+    sessionId
+  );
+  if (!result) return;
+  editor.dispatch({
+    changes: { from, to, insert: result.marker },
+    effects: mentionWidgets.setBindings.of(result.bindings),
+    selection: { anchor: from + result.marker.length },
+    annotations: isolateHistory.of("full"),
+    scrollIntoView: true,
+  });
+  editor.focus();
+}
+
+function mentionCompletionSource(
+  context: CompletionContext
+): CompletionResult | null {
+  if (!props.sessionMentions || props.disabled || isComposing || context.view?.composing)
+    return null;
+  const text = context.state.doc.toString();
+  const trigger = sessionMentionQuery(text, context.pos);
+  if (!trigger) return null;
+  const reason = props.sessionMentionAvailability;
+  if (reason)
+    return {
+      from: trigger.from,
+      filter: false,
+      options: [
+        {
+          label: "提及会话",
+          detail: reason,
+          type: "session-mention",
+          apply: () => {},
+        },
+      ],
+    };
+  const options: Completion[] = mentions
+    .candidates(
+      text,
+      context.state.field(mentionWidgets.field).bindings,
+      trigger.query
+    )
+    .map(({ id, title, detail }) => ({
+      label: title,
+      detail,
+      type: "session-mention",
+      apply: (editor, _option, from, to) =>
+        insertSessionMention(editor, id, from, to),
+    }));
+  return options.length ? { from: trigger.from, options, filter: false } : null;
+}
+
 // 基础样式扩展
 const baseTheme = EditorView.theme({
   "&": {
@@ -386,12 +485,12 @@ const baseTheme = EditorView.theme({
   },
 });
 
-const syncDocFromProps = (newVal: string) => {
+const syncDocFromProps = (newVal: string, bindings = props.sessionMentions) => {
   if (!view.value) return;
   if (isComposing) return; // composition 期间绝不回写
 
   const currentDoc = view.value.state.doc.toString();
-  if (newVal === currentDoc) return;
+  if (newVal === currentDoc && bindings === undefined) return;
 
   logger.debug("外部值变化，执行 dispatch 同步", {
     newValLength: newVal.length,
@@ -400,7 +499,14 @@ const syncDocFromProps = (newVal: string) => {
   isSyncingFromProps = true;
   try {
     view.value.dispatch({
-      changes: { from: 0, to: currentDoc.length, insert: newVal },
+      changes:
+        newVal === currentDoc
+          ? undefined
+          : { from: 0, to: currentDoc.length, insert: newVal },
+      effects:
+        bindings === undefined
+          ? undefined
+          : mentionWidgets.setBindings.of(bindings),
     });
     lastEmittedValue = newVal;
   } finally {
@@ -412,17 +518,16 @@ const syncDocFromProps = (newVal: string) => {
   }
 };
 
-onMounted(() => {
-  isDestroyed = false;
-  if (!editorContainer.value) return;
-
-  // 确保宏引擎已初始化
-  const registry = MacroRegistry.getInstance();
-  if (registry.getAllMacros().length === 0) {
-    initializeMacroEngine();
+function emitDraft(editor: EditorView, text: string) {
+  if (props.sessionMentions !== undefined) {
+    emit("update-draft", text, mentionBindings(editor));
+  } else {
+    emit("update:value", text);
   }
+}
 
-  const state = EditorState.create({
+function buildState() {
+  return EditorState.create({
     doc: props.value,
     extensions: [
       EditorState.phrases.of(zhCnPhrases),
@@ -440,8 +545,15 @@ onMounted(() => {
             run: (editView) => {
               if (isComposing || editView.composing) return false;
               if (completionStatus(editView.state)) {
-                acceptCompletion(editView);
-                return true;
+                if (
+                  props.sessionMentionAvailability &&
+                  selectedCompletion(editView.state)?.type === "session-mention"
+                )
+                  closeCompletion(editView);
+                else {
+                  acceptCompletion(editView);
+                  return true;
+                }
               }
               if (props.sendKey === "enter") {
                 emit("submit");
@@ -471,13 +583,24 @@ onMounted(() => {
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
       markdown(),
       imageWidgets.extensions,
+      mentionWidgets.extensions,
       autocompletion({
-        override: [macroCompletionSource, slashCommandCompletionSource],
+        override: [
+          macroCompletionSource,
+          slashCommandCompletionSource,
+          mentionCompletionSource,
+        ],
         icons: false,
         addToOptions: [
           {
             position: 20,
             render(completion) {
+              if (completion.type === "session-mention") {
+                const icon = document.createElement("span");
+                icon.className = "cm-slash-command-icon";
+                icon.append(createMentionIcon());
+                return icon;
+              }
               const entry = getSlashPresentation(completion);
               if (!entry) return null;
               const icon = document.createElement("span");
@@ -508,6 +631,11 @@ onMounted(() => {
       baseTheme,
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
+        if (props.isDetached) {
+          const visible = selectedCompletion(update.state)?.type === "session-mention";
+          if (visible !== (selectedCompletion(update.startState)?.type === "session-mention"))
+            emit("mention-menu", visible);
+        }
         for (const transaction of update.transactions) {
           for (const effect of transaction.effects) {
             if (effect.is(externalChange)) {
@@ -517,7 +645,12 @@ onMounted(() => {
           }
         }
         // 监听文档变化
-        if (update.docChanged) {
+        const mentionChanged = update.transactions.some((transaction) =>
+          transaction.effects.some((effect) =>
+            effect.is(mentionWidgets.setBindings)
+          )
+        );
+        if (update.docChanged || mentionChanged) {
           if (isSyncingFromProps || isComposing) {
             logger.debug(
               "正在从 props 同步或 IME 组合中，忽略本次 docChanged emit"
@@ -530,7 +663,7 @@ onMounted(() => {
             docLength: newDoc.length,
             hasUploading: newDoc.includes("uploading:"),
           });
-          emit("update:value", newDoc);
+          emitDraft(update.view, newDoc);
         }
 
         // 监听光标/选择变化，同步到全局 manager
@@ -568,7 +701,7 @@ onMounted(() => {
             // 补 emit：如果最终文档和上次 emit 的不同，同步出去
             if (currentDoc !== lastEmittedValue) {
               lastEmittedValue = currentDoc;
-              emit("update:value", currentDoc);
+              emitDraft(view.value, currentDoc);
             }
 
             // 如果 composition 期间有 pending 的外部值，且用户没改动，补应用
@@ -598,9 +731,16 @@ onMounted(() => {
       }),
     ],
   });
+}
+
+onMounted(() => {
+  isDestroyed = false;
+  if (!editorContainer.value) return;
+  if (MacroRegistry.getInstance().getAllMacros().length === 0)
+    initializeMacroEngine();
 
   const editor = new EditorView({
-    state,
+    state: buildState(),
     parent: editorContainer.value,
   });
   view.value = editor;
@@ -628,6 +768,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (props.isDetached) emit("mention-menu", false);
   isDestroyed = true;
   if (view.value) editorFills.delete(view.value.contentDOM);
   view.value?.destroy();
@@ -636,11 +777,29 @@ onBeforeUnmount(() => {
 
 // 监听外部值变化
 watch(
-  () => props.value,
-  (newVal) => {
+  () =>
+    [props.value, props.sessionMentions, props.sessionMentionScope] as const,
+  ([newVal, bindings, scope], [_oldVal, oldBindings, oldScope]) => {
     if (!view.value || isDestroyed) return;
-    // 如果这个值就是我们自己 emit 出去的，不必回写
-    if (newVal === lastEmittedValue) return;
+    if (scope !== oldScope) {
+      isComposing = false;
+      pendingPropsValueDuringComposition = null;
+      lastEmittedValue = newVal;
+      view.value.setState(buildState());
+      view.value.dispatch({
+        effects: imageWidgets.setImages.of(
+          props.placeholderImages ?? new Map()
+        ),
+      });
+      return;
+    }
+    if (newVal === lastEmittedValue && bindings === oldBindings) return;
+    if (
+      newVal === view.value.state.doc.toString() &&
+      bindings !== undefined &&
+      sameMentionBindings(bindings, mentionBindings(view.value))
+    )
+      return;
 
     if (isComposing) {
       pendingPropsValueDuringComposition = newVal;
@@ -650,9 +809,13 @@ watch(
       return;
     }
 
-    syncDocFromProps(newVal);
-  },
-  { flush: "sync" }
+    syncDocFromProps(newVal, bindings);
+  }
+);
+watch(
+  () => props.invalidSessionMentions,
+  (invalid) =>
+    view.value?.dispatch({ effects: mentionWidgets.setInvalid.of(invalid) })
 );
 
 // 监听禁用状态
@@ -698,6 +861,36 @@ watch(
 
 // 暴露方法给父组件
 defineExpose({
+  insertSessionMention: (sessionId: string) => {
+    if (view.value) insertSessionMention(view.value, sessionId);
+  },
+  removeSessionMention: (key: string) => {
+    const editor = view.value;
+    if (!editor || props.disabled) return;
+    const changes = mentionRanges(
+      editor.state.doc.toString(),
+      mentionBindings(editor)
+    )
+      .filter((range) => range.key === key)
+      .map(({ from, to }) => ({ from, to, insert: "" }));
+    if (!changes.length) return;
+    editor.dispatch({ changes, annotations: isolateHistory.of("full") });
+    editor.focus();
+  },
+  setSessionMentionBranch: (key: string, leafId?: string) => {
+    const editor = view.value;
+    if (!editor || props.disabled) return;
+    const bindings = mentionBindings(editor);
+    const current = bindings[key];
+    if (!current) return;
+    editor.dispatch({
+      effects: mentionWidgets.setBindings.of({
+        ...bindings,
+        [key]: { ...current, pinnedLeafId: leafId, leafId: undefined },
+      }),
+      annotations: isolateHistory.of("full"),
+    });
+  },
   getSlashCommandContext: () =>
     view.value && buildSlashCommandContext(view.value),
   recordExternalChange: (undo: () => void, redo: () => void) => {
@@ -750,7 +943,7 @@ defineExpose({
 
     // 立即同步到外部，防止竞态
     const newDoc = view.value.state.doc.toString();
-    emit("update:value", newDoc);
+    emitDraft(view.value, newDoc);
   },
   /**
    * 静默替换文本：只做文本替换，不移动光标位置。
@@ -803,7 +996,7 @@ defineExpose({
 
     // 立即同步到外部，防止竞态
     const newDoc = view.value.state.doc.toString();
-    emit("update:value", newDoc);
+    emitDraft(view.value, newDoc);
   },
   getValue: () => {
     return view.value?.state.doc.toString() || "";

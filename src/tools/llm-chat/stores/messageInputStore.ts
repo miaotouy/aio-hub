@@ -21,8 +21,12 @@ import {
   MAX_TEXT_ATTACHMENT_BYTES,
 } from "../../../shared/chat/virtual-attachments";
 import { defineStore } from "pinia";
-import { ref, computed, h } from "vue";
-import { captureComposer } from "../services/composerFeedback";
+import { ref, computed, h, nextTick } from "vue";
+import {
+  captureComposer,
+  reportSendFailure,
+} from "../services/composerFeedback";
+import { activeSessionMentions } from "@/shared/chat/session-mentions";
 import { useChatInputManager } from "../composables/input/useChatInputManager";
 import { useChatInputTokenPreview } from "../composables/input/useChatInputTokenPreview";
 import { useLlmProfiles } from "@/composables/useLlmProfiles";
@@ -32,6 +36,7 @@ import { useLlmChatStore } from "./llmChatStore";
 import { customMessage } from "@/utils/customMessage";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
 import { useChatEntryPreparation } from "../composables/ui/useChatEntryPreparation";
+import { chatWorkspaceWindowLabel } from "../composables/ui/chatWorkspaceWindowLabel";
 import { useModelSelectDialog } from "@/composables/useModelSelectDialog";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useLlmChatUiState } from "../composables/ui/useLlmChatUiState";
@@ -338,6 +343,10 @@ export const useMessageInputStore = defineStore(
       // 先修复占位符，让发送正文与随后捕获的草稿使用相同的资产 ID。
       inputManager.scanAndFixPlaceholders();
       const content = inputText.value.trim();
+      const sessionMentions = activeSessionMentions(
+        content,
+        inputManager.sessionMentions.value
+      );
       const hasAttachmentsVal = hasAttachments.value;
 
       // 如果没有内容且没有附件，则不发送
@@ -400,6 +409,7 @@ export const useMessageInputStore = defineStore(
         temporaryModel: temporaryModelVal,
         thinkingOverride: inputManager.temporaryThinking.value ?? undefined,
         knowledgeReference: validatedKnowledgeReference,
+        sessionMentions,
         disableMacroParsing,
         sessionId,
         parentId,
@@ -407,20 +417,34 @@ export const useMessageInputStore = defineStore(
       };
 
       if (isDetached.value) {
-        bus.requestAction("llm-chat:send-message", {
-          content: payload.content,
-          options: {
-            attachments: payload.attachments,
-            virtualAttachments: payload.virtualAttachments,
-            temporaryModel: payload.temporaryModel,
-            thinkingOverride: payload.thinkingOverride,
-            knowledgeReference: payload.knowledgeReference,
-            disableMacroParsing: payload.disableMacroParsing,
-            sessionId: payload.sessionId ?? sessionId,
-            parentId: payload.parentId ?? parentId,
-            composer: payload.composer,
-          },
-        });
+        try {
+          const target = Object.keys(payload.sessionMentions ?? {}).length
+            ? chatWorkspaceWindowLabel(bus.windowType, bus.windowLabel)
+            : undefined;
+          await nextTick();
+          await inputManager.pushState(true, target);
+          await bus.requestAction(
+            "llm-chat:send-message",
+            {
+              content: payload.content,
+              options: {
+                attachments: payload.attachments,
+                virtualAttachments: payload.virtualAttachments,
+                temporaryModel: payload.temporaryModel,
+                thinkingOverride: payload.thinkingOverride,
+                knowledgeReference: payload.knowledgeReference,
+                sessionMentions: payload.sessionMentions,
+                disableMacroParsing: payload.disableMacroParsing,
+                sessionId: payload.sessionId ?? sessionId,
+                parentId: payload.parentId ?? parentId,
+                composer: payload.composer,
+              },
+            },
+            target ? { target } : undefined
+          );
+        } catch (error) {
+          reportSendFailure(error);
+        }
         // 主窗口在用户消息保存后同步清理已提交的草稿。
       } else {
         _sendCallback?.(payload);
@@ -537,7 +561,7 @@ export const useMessageInputStore = defineStore(
     };
 
     // 处理分析当前上下文
-    const handleAnalyzeContextWithInput = () => {
+    const handleAnalyzeContextWithInput = async () => {
       const detail = chatStore.currentSessionDetail;
 
       const pendingInput: PendingInputData = {
@@ -550,6 +574,20 @@ export const useMessageInputStore = defineStore(
         thinkingOverride: inputManager.temporaryThinking.value,
         enableMacroParsing: settings.value.enableMacroParsing,
       };
+      const mentions = activeSessionMentions(
+        inputText.value,
+        inputManager.sessionMentions.value
+      );
+      if (Object.keys(mentions).length) {
+        try {
+          pendingInput.sessionMentions =
+            await chatStore.resolveSessionMentions(mentions);
+        } catch (error) {
+          reportSendFailure(error);
+          return;
+        }
+        if (detail?.id !== chatStore.currentSessionDetail?.id) return;
+      }
 
       chatStore.contextAnalyzerNodeId = detail?.activeLeafId ?? null;
       chatStore.contextAnalyzerPendingInput = pendingInput;

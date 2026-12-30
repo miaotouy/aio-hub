@@ -27,7 +27,6 @@ import {
   type EffectScope,
 } from "vue";
 import { executeSessionTreeCommand } from "../session/sessionTreeCommands";
-import { reportSendFailure } from "../../services/composerFeedback";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useWorldbookStore } from "@/tools/st-worldbook-manager/stores/worldbookStore";
@@ -216,6 +215,8 @@ export function useLlmChatSync() {
         return workspace.accept(params).then(() => {
           workspaceEngine?.manualPush(true);
         });
+      case "resolve-session-mentions":
+        return store.resolveSessionMentions(params.mentions);
       case "send-message": {
         const options = params.options ?? {
           attachments: params.attachments,
@@ -225,10 +226,12 @@ export function useLlmChatSync() {
           disableMacroParsing: params.disableMacroParsing,
           agentId: params.agentId,
           sessionId: params.sessionId,
+          sessionMentions: params.sessionMentions,
         };
-        return store
-          .sendMessage(params.content, options)
-          .catch(reportSendFailure);
+        return store.sendMessage(params.content, {
+          ...options,
+          returnOnAcceptance: true,
+        });
       }
       case "regenerate-from-node":
         return store.regenerateFromNode(params.nodeId || params.messageId, {

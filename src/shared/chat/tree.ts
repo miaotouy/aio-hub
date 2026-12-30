@@ -14,6 +14,7 @@ export type SessionTreeMutation =
       attachments?: Asset[];
       virtualAttachments?: ChatMessageNode["virtualAttachments"];
       nativeArgumentEdits?: NativeArgumentEdit[];
+      sessionMentions?: import("./session-mentions").SessionMentions;
     }
   | { kind: "update"; nodeId: string; updates: Partial<ChatMessageNode> }
   | { kind: "delete" | "toggle"; nodeId: string }
@@ -32,6 +33,7 @@ export type SessionTreeMutation =
       attachments?: Asset[];
       nodeData?: Partial<ChatMessageNode>;
       nativeArgumentEdits?: NativeArgumentEdit[];
+      sessionMentions?: import("./session-mentions").SessionMentions;
     }
   | { kind: "graft" | "move"; nodeId: string; parentId: string }
   | { kind: "translation"; nodeId: string; translation: unknown }

@@ -1,5 +1,6 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { activeSessionMentions, assignMentionKeys } from "./session-mentions";
 import { bindMessageAssets } from "../agents/asset-bindings";
 import type { ChatAgent } from "../agents/types";
 import type { ChatSessionDetail } from "./session";
@@ -16,6 +17,7 @@ import {
   resetTreeHistory,
 } from "./history";
 import {
+  getMessageText,
   canonicalizeMessageRole,
   clearNodeTokenCache,
   isMessageParts,
@@ -475,6 +477,22 @@ export function applyTreeMutation(
     (mutation.kind === "update" &&
       ("content" in mutation.updates || "metadata" in mutation.updates))
   ) {
+    const edited = session.nodes[targetNodeId];
+    if (mutation.kind !== "update" && mutation.sessionMentions && edited.role === "user") {
+      const active = activeSessionMentions(getMessageText(edited), mutation.sessionMentions);
+      const resolved = assignMentionKeys(active, Object.values(before));
+      for (const part of edited.content)
+        if (part.type === "text") part.text = resolved.rewrite(part.text);
+      (edited.metadata ??= {}).sessionMentions = resolved.bindings;
+    }
+    if (edited.metadata?.sessionMentions) {
+      const kept = activeSessionMentions(
+        getMessageText(edited),
+        edited.metadata.sessionMentions
+      );
+      if (Object.keys(kept).length) edited.metadata.sessionMentions = kept;
+      else delete edited.metadata.sessionMentions;
+    }
     bindMessageAssets(
       session.nodes[targetNodeId],
       assetAgent,

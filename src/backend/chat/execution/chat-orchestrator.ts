@@ -78,6 +78,8 @@ export interface ChatOrchestrationPorts {
   resetReplyOutput?(nodeId: string): void;
   publishReplyOutput?(nodeId: string): Promise<void>;
   claimToolHandoff?(): Promise<boolean>;
+  readHistorySession?(id: string): Promise<ChatSessionDetail | undefined>;
+  readHistoryTags?(agentId: string): Promise<string[]>;
   readToolConfig?(): Promise<ToolCallConfig | undefined>;
   observeHistory?(observer?: (session: ChatSessionDetail) => void): void;
   isSilent?(): boolean;
@@ -330,6 +332,78 @@ export async function runChatOrchestration(
     (ports.readToolConfig
       ? await ports.readToolConfig()
       : executionAgent.toolCallConfig) ?? DEFAULT_TOOL_CALL_CONFIG;
+
+  const tags = new Map<string, readonly string[]>();
+  async function readHistory(
+    request: ParsedToolRequest,
+    history: ChatSessionDetail
+  ) {
+    const current = await readToolConfig();
+    const key = (request.nativeArgs ?? request.args).sessionId;
+    const external = key !== undefined && key !== "current";
+    const error = (message: string) => ({
+      requestId: request.requestId,
+      toolName: request.toolName,
+      status: "error" as const,
+      result: JSON.stringify({ sessionId: key ?? "current", error: message }),
+      durationMs: 0,
+    });
+    if (!current.enabled || request.validation?.isValid === false)
+      return error(request.validation?.reason ?? "当前角色已关闭工具调用");
+    let path: ChatMessageNode[];
+    if (external) {
+      const entry =
+        typeof key === "string" &&
+        Object.hasOwn(params.sessionMentions ?? {}, key)
+          ? params.sessionMentions?.[key]
+          : undefined;
+      if (!entry?.leafId || entry.sessionId === session.id)
+        return error("若要继续查阅，请用户再次提及该会话");
+      const source = await ports.readHistorySession?.(entry.sessionId);
+      if (!source || !Object.hasOwn(source.nodes, entry.leafId))
+        return error("该引用来源已失效");
+      path = ports.getNodePath(source, entry.leafId);
+      if (path[0]?.id !== source.rootNodeId) return error("该引用来源已失效");
+      path = path.slice(1);
+    } else {
+      if (!historyBoundary || current.branchHistory !== true)
+        return error("当前角色已关闭会话历史回读");
+      path = ports.getNodePath(history, currentAssistantNode.id);
+      const end = path.findIndex((node) => node.id === historyBoundary);
+      if (
+        end < 0 ||
+        path[0]?.id !== history.rootNodeId ||
+        history.rootNodeId !== session.rootNodeId
+      )
+        return error("当前会话的消息路径已变化，请重新选择");
+      path = path.slice(1, end);
+    }
+    const nodes = external ? path : Object.values(history.nodes);
+    const authors = new Set(
+      nodes.flatMap((node) =>
+        node.role === "assistant" && node.metadata?.agentId
+          ? [node.metadata.agentId]
+          : []
+      )
+    );
+    for (const id of authors) {
+      if (!tags.has(id))
+        tags.set(id, (await ports.readHistoryTags?.(id)) ?? []);
+    }
+    const ownTags =
+      executionAgent.llmThinkRules?.map((rule) => rule.tagName) ?? [];
+    return branchHistoryResult(request, path, [], {
+      ...(external
+        ? { sessionId: key as string }
+        : { nodes: history.nodes, firstInputNodeId: historyBoundary }),
+      tagsForNode: (node) =>
+        node.metadata?.agentId
+          ? (tags.get(node.metadata.agentId) ?? [])
+          : external
+            ? []
+            : ownTags,
+    });
+  }
 
   // 速率限制状态
   let lastRequestStartTime = 0;
@@ -964,34 +1038,7 @@ export async function runChatOrchestration(
         const controlResults: ToolCallCycleResult["executionResults"] = [];
         for (const request of controlRequests) {
           if (isHistoryRequest(request)) {
-            const current = await readToolConfig();
-            const path =
-              historyBoundary &&
-              current.enabled &&
-              current.branchHistory === true
-                ? ports.getNodePath(history, currentAssistantNode.id)
-                : [];
-            const end = path.findIndex((node) => node.id === historyBoundary);
-            controlResults.push(
-              end < 0 ||
-                path[0]?.id !== history.rootNodeId ||
-                history.rootNodeId !== session.rootNodeId ||
-                request.validation?.isValid === false
-                ? {
-                    requestId: request.requestId,
-                    toolName: request.toolName,
-                    status: "error",
-                    result:
-                      request.validation?.reason ??
-                      "当前分支原文不可用，请检查角色授权与消息路径。",
-                    durationMs: 0,
-                  }
-                : branchHistoryResult(
-                    request,
-                    path.slice(1, end),
-                    executionAgent.llmThinkRules?.map((rule) => rule.tagName)
-                  )
-            );
+            controlResults.push(await readHistory(request, history));
           } else if (nativePlan && isNativeBatch(request)) {
             controlResults.push(
               await runNativeBatch(

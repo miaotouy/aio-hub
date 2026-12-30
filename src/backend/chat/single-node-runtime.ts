@@ -904,6 +904,8 @@ export class ChatSingleNodeRuntime {
             readToolConfig: async () =>
               (await this.backend.agents.get(binding.agentId))?.toolCallConfig,
             observeHistory: owner.observeHistory,
+            readHistorySession: async (id) => (await this.backend.sessions.get(id))?.detail,
+            readHistoryTags: async (id) => (await this.backend.agents.get(id))?.llmThinkRules?.map((rule) => rule.tagName) ?? [],
             isSilent: () => owner.snapshot.isSilent === true,
             ...tools,
             compactContext: (throughNodeId, summary, callerSignal) =>

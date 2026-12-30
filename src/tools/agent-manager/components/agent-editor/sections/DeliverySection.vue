@@ -152,14 +152,16 @@ const orchestrationPreview = computed(() => {
     <section>
       <h3>对话历史</h3>
       <div class="option" data-setting-id="delivery.branchHistory">
-        <strong>当前分支原文回读</strong>
+        <strong>会话历史回读</strong>
         <el-switch
           :model-value="config.branchHistory === true"
-          aria-label="当前分支原文回读"
+          aria-label="会话历史回读"
           @update:model-value="config.branchHistory = $event === true"
         />
       </div>
-      <p>AIO 本地文本和原生工具可搜索、读取当前分支中已启用的历史消息原文。</p>
+      <p>
+        允许模型查阅当前会话各分支的历史发言。提及其他会话时，模型可在本轮查阅所选分支。
+      </p>
     </section>
     <section>
       <header>

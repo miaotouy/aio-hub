@@ -14,6 +14,12 @@
 
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import {
+  activeSessionMentions,
+  mentionMarker,
+  newMentionKey,
+  type SessionMentions,
+} from "@/shared/chat/session-mentions";
+import {
   cloneVirtualAttachments,
   normalizeVirtualAttachments,
 } from "../../../../shared/chat/virtual-attachments";
@@ -84,6 +90,22 @@ const LEGACY_STORAGE_KEY = "llm-chat-input-draft";
 const STORAGE_KEY = "llm-chat-input-drafts";
 const FALLBACK_DRAFT_SESSION_ID = "__legacy_active__";
 
+function cloneSessionMentions(
+  text: string,
+  mentions?: SessionMentions
+): SessionMentions {
+  return Object.fromEntries(
+    Object.entries(activeSessionMentions(text, mentions)).map(
+      ([key, { sessionId, label, pinnedLeafId, leafId }]) => [key, {
+        sessionId,
+        label,
+        ...(pinnedLeafId && { pinnedLeafId }),
+        ...(leafId && { leafId }),
+      }]
+    )
+  );
+}
+
 /** 完整文件名优先，随后尝试已知后缀与同一行说明文字之间的边界。 */
 function* pathConversionCandidates(rawPath: string): Generator<string> {
   yield rawPath;
@@ -112,6 +134,7 @@ export interface ChatInputDraft {
   text: string;
   attachments: Asset[];
   knowledgeReference?: KnowledgeReference | null;
+  sessionMentions?: SessionMentions;
   temporaryModel?: ModelIdentifier | null;
   temporaryThinking?: ThinkingOverride | null;
   continuationModel?: ModelIdentifier | null;
@@ -160,6 +183,7 @@ class ChatInputManager {
   public continuationModel: Ref<ModelIdentifier | null> = ref(null);
   // 当前会话草稿的显式 Knowledge 引用
   public knowledgeReference: Ref<KnowledgeReference | null> = ref(null);
+  public sessionMentions: Ref<SessionMentions> = ref({});
   // 全局草稿剪贴板
   public draftClipboard: Ref<ChatInputDraft | null> = ref(null);
   // 当前输入区绑定的会话；UI 仍消费上面的 ref，但 ref 内容来自该会话草稿
@@ -356,9 +380,12 @@ class ChatInputManager {
       timestamp: Date.now(),
     };
 
-    // 监听输入框文本变化，同步到 syncState（用于跨窗口同步）
-    watch(this.inputText, (newText) => {
+    // 正文与会话提及通过同一个快照同步。
+    watch([this.inputText, this.sessionMentions], ([newText]) => {
       if (!this.isApplyingSyncState && !this.isSwitchingDraft) {
+        const mentions = this.currentSessionMentions();
+        if (!deepEqual(mentions, this.sessionMentions.value))
+          this.sessionMentions.value = mentions;
         this.reconcileInlineImages();
         this.markLocalChange();
         this.saveCurrentDraftSnapshot();
@@ -366,6 +393,7 @@ class ChatInputManager {
           ...this.syncState.value,
           sessionId: this.activeSessionId.value,
           text: newText,
+          sessionMentions: mentions,
           draftClipboard: this.draftClipboard.value,
           timestamp: Date.now(),
         };
@@ -406,7 +434,7 @@ class ChatInputManager {
         }
       }
       this.debouncedSaveToStorage();
-    });
+    }, { deep: true });
 
     // 监听附件变化，同步到 syncState 和 localStorage，并处理 ID 替换
     watch(
@@ -560,6 +588,10 @@ class ChatInputManager {
             knowledgeReference: normalizeKnowledgeReference(
               newState.knowledgeReference
             ),
+            sessionMentions: cloneSessionMentions(
+              newState.text || "",
+              newState.sessionMentions
+            ),
             timestamp: newState.timestamp || Date.now(),
           });
           this.debouncedSaveToStorage();
@@ -571,6 +603,10 @@ class ChatInputManager {
         if (
           !this.isApplyingSyncState &&
           newState.text === this.inputText.value &&
+          deepEqual(
+            newState.sessionMentions ?? {},
+            this.currentSessionMentions()
+          ) &&
           deepEqual(
             newState.virtualAttachments ?? [],
             this.virtualAttachments.value
@@ -603,6 +639,11 @@ class ChatInputManager {
             });
           }
         }
+        if (newState.text === this.inputText.value)
+          this.sessionMentions.value = cloneSessionMentions(
+            newState.text,
+            newState.sessionMentions
+          );
 
         this.virtualAttachments.value = normalizeVirtualAttachments(
           newState.virtualAttachments
@@ -812,6 +853,10 @@ class ChatInputManager {
   }
 
   private cloneDraft(draft: ChatInputDraft): ChatInputDraft {
+    const sessionMentions = cloneSessionMentions(
+      draft.text || "",
+      draft.sessionMentions
+    );
     return {
       text: draft.text || "",
       attachments: [...(draft.attachments || [])],
@@ -822,6 +867,7 @@ class ChatInputManager {
         : null,
       continuationModel: draft.continuationModel || null,
       knowledgeReference: normalizeKnowledgeReference(draft.knowledgeReference),
+      ...(Object.keys(sessionMentions).length > 0 ? { sessionMentions } : {}),
       timestamp: draft.timestamp || Date.now(),
     };
   }
@@ -854,6 +900,7 @@ class ChatInputManager {
 
   private saveCurrentDraftSnapshot(): void {
     const key = this.getActiveDraftKey();
+    const sessionMentions = this.currentSessionMentions();
     this.draftMap.set(key, {
       text: this.inputText.value,
       attachments: [...this.attachmentManager.attachments.value],
@@ -866,8 +913,24 @@ class ChatInputManager {
       knowledgeReference: normalizeKnowledgeReference(
         this.knowledgeReference.value
       ),
+      ...(Object.keys(sessionMentions).length > 0 ? { sessionMentions } : {}),
       timestamp: Date.now(),
     });
+  }
+
+  private currentSessionMentions(): SessionMentions {
+    return cloneSessionMentions(
+      this.inputText.value,
+      this.sessionMentions.value
+    );
+  }
+
+  public setDraftTextWithSessionMentions(
+    text: string,
+    mentions: SessionMentions
+  ): void {
+    this.inputText.value = text;
+    this.sessionMentions.value = cloneSessionMentions(text, mentions);
   }
 
   private updateDraft(
@@ -898,6 +961,10 @@ class ChatInputManager {
     this.isApplyingSyncState = true;
     try {
       this.inputText.value = draft.text || "";
+      this.sessionMentions.value = cloneSessionMentions(
+        this.inputText.value,
+        draft.sessionMentions
+      );
       this.virtualAttachments.value = cloneVirtualAttachments(
         draft.virtualAttachments
       );
@@ -922,10 +989,10 @@ class ChatInputManager {
         temporaryThinking: this.temporaryThinking.value,
         continuationModel: this.continuationModel.value,
         knowledgeReference: this.knowledgeReference.value,
+        sessionMentions: this.currentSessionMentions(),
         draftClipboard: this.draftClipboard.value,
         timestamp: draft.timestamp || Date.now(),
       };
-      this.lastSyncedValue = JSON.parse(JSON.stringify(this.syncState.value));
     } finally {
       nextTick(() => {
         this.isApplyingSyncState = false;
@@ -1000,7 +1067,35 @@ class ChatInputManager {
     this.saveCurrentDraftSnapshot();
     this.updateDraft(sessionId, (draft) => {
       const empty = this.isEmptyDraft(draft);
-      draft.text = [draft.text, restored.text].filter(Boolean).join("\n\n");
+      let restoredText = restored.text ?? "";
+      const restoredMentions = activeSessionMentions(
+        restoredText,
+        restored.sessionMentions
+      );
+      const mentions = { ...draft.sessionMentions };
+      const used = { ...restoredMentions, ...mentions };
+      for (const [key, binding] of Object.entries(restoredMentions)) {
+        const marker = mentionMarker(key, binding.label);
+        const pinnedLeafId = binding.pinnedLeafId ?? binding.leafId;
+        const nextBinding = {
+          sessionId: binding.sessionId,
+          label: binding.label,
+          ...(pinnedLeafId ? { pinnedLeafId } : {}),
+        };
+        if (deepEqual(mentions[key], nextBinding)) continue;
+        const nextKey =
+          Object.hasOwn(mentions, key) || draft.text.includes(marker)
+            ? newMentionKey(used)
+            : key;
+        if (nextKey !== key) {
+          restoredText = restoredText
+            .split(marker)
+            .join(mentionMarker(nextKey, binding.label));
+        }
+        used[nextKey] = mentions[nextKey] = nextBinding;
+      }
+      draft.text = [draft.text, restoredText].filter(Boolean).join("\n\n");
+      draft.sessionMentions = mentions;
       const ids = new Set(draft.attachments.map((asset) => asset.id));
       draft.attachments.push(
         ...(restored.attachments ?? []).filter((asset) => !ids.has(asset.id))
@@ -1160,6 +1255,10 @@ class ChatInputManager {
       knowledgeReference: normalizeKnowledgeReference(
         incomingState.knowledgeReference
       ),
+      sessionMentions: cloneSessionMentions(
+        incomingState.text || "",
+        incomingState.sessionMentions
+      ),
       timestamp: incomingState.timestamp || Date.now(),
     };
 
@@ -1241,7 +1340,7 @@ class ChatInputManager {
     isFullSync = false,
     targetWindowLabel?: string,
     silent = false
-  ): void {
+  ): Promise<void> | undefined {
     if (this.isApplyingSyncState) return;
 
     this.saveCurrentDraftSnapshot();
@@ -1256,8 +1355,9 @@ class ChatInputManager {
     const shouldForceFullSync =
       isFullSync || !shouldUseDelta([], newValue, 0.5);
 
+    let pushed: Promise<void>;
     if (shouldForceFullSync) {
-      this.bus.syncState(
+      pushed = this.bus.syncState(
         CHAT_STATE_KEYS.INPUT_STATE,
         newValue,
         newVersion,
@@ -1275,7 +1375,7 @@ class ChatInputManager {
         if (!silent) logger.debug("输入状态无变化，跳过同步");
         return;
       }
-      this.bus.syncState(
+      pushed = this.bus.syncState(
         CHAT_STATE_KEYS.INPUT_STATE,
         patches,
         newVersion,
@@ -1298,6 +1398,7 @@ class ChatInputManager {
     } catch (e) {
       logger.error("快照状态失败", e);
     }
+    return pushed;
   }
 
   /**
@@ -1433,7 +1534,9 @@ class ChatInputManager {
         }
         // Binding selected by the live session store takes precedence over saved UI state.
         if (!this.draftClipboard.value)
-          this.draftClipboard.value = stored.draftClipboard ?? null;
+          this.draftClipboard.value = stored.draftClipboard
+            ? this.cloneDraft(stored.draftClipboard)
+            : null;
         const legacy = this.draftMap.get(FALLBACK_DRAFT_SESSION_ID);
         if (
           currentKey !== FALLBACK_DRAFT_SESSION_ID &&
@@ -1603,7 +1706,8 @@ class ChatInputManager {
         submitted.attachments.map((asset) => asset.id)
       ) ||
       !deepEqual(current.virtualAttachments, submitted.virtualAttachments) ||
-      !deepEqual(current.knowledgeReference, submitted.knowledgeReference)
+      !deepEqual(current.knowledgeReference, submitted.knowledgeReference) ||
+      !deepEqual(current.sessionMentions ?? {}, submitted.sessionMentions ?? {})
     )
       return;
     this.clear(sessionId);
@@ -1703,6 +1807,7 @@ class ChatInputManager {
         draft.attachments = [];
         draft.virtualAttachments = [];
         draft.knowledgeReference = null;
+        draft.sessionMentions = {};
       });
       logger.info("清空非当前会话输入草稿和附件", { sessionId: targetKey });
       return;
@@ -1715,6 +1820,7 @@ class ChatInputManager {
     this.virtualAttachments.value = [];
     this.attachmentManager.clearAttachments();
     this.knowledgeReference.value = null;
+    this.sessionMentions.value = {};
     this.saveCurrentDraftSnapshot();
     // 清空 ID 变更历史，避免内存泄漏
     this.idUpdateLog.clear();
@@ -2556,6 +2662,7 @@ class ChatInputManager {
       draft.knowledgeReference = normalizeKnowledgeReference(
         clipboard.knowledgeReference
       );
+      draft.sessionMentions = clipboard.sessionMentions;
     });
 
     this.draftClipboard.value = null;
@@ -2607,6 +2714,9 @@ export function useChatInputManager() {
     continuationModel: manager.continuationModel,
     /** 当前草稿中的显式 Knowledge 引用 */
     knowledgeReference: manager.knowledgeReference,
+    sessionMentions: manager.sessionMentions,
+    setDraftTextWithSessionMentions:
+      manager.setDraftTextWithSessionMentions.bind(manager),
     /** 当前绑定的会话 */
     activeSessionId: manager.activeSessionId,
     /** 切换输入区绑定会话 */

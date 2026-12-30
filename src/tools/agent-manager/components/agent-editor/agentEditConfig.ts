@@ -228,9 +228,9 @@ export const agentEditSections: AgentEditSection[] = [
       },
       {
         id: "delivery.branchHistory",
-        label: "当前分支原文回读",
+        label: "会话历史回读",
         keywords:
-          "branchHistory search_sessions read_session 会话 历史 聊天记录 原文 回读",
+          "branchHistory search_sessions read_session 会话 历史 聊天记录 原文回读",
       },
       {
         id: "delivery.convertRole",

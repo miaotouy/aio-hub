@@ -41,7 +41,9 @@ export function resolveChatToolPlan({
   discover,
   searchContext,
   compression,
+  hasMentions = false,
 }: {
+  hasMentions?: boolean;
   profile: LlmProfile;
   profiles: LlmProfile[];
   modelId: string;
@@ -93,9 +95,16 @@ export function resolveChatToolPlan({
     config?.enabled && isVcpTextChannel && mode === "auto"
       ? discover()
       : undefined;
+  const runtimeTools = chatRuntimeTools(
+    config,
+    compression?.enabled === true,
+    hasMentions
+  );
   if (
     !config?.enabled ||
-    (definitions && !definitions.some((tool) => tool.methods.length))
+    (definitions &&
+      !runtimeTools.length &&
+      !definitions.some((tool) => tool.methods.length))
   ) {
     if (handling.callConsumer !== "upstream") return plan("disabled");
     const result = plan("upstream_managed");
@@ -139,7 +148,8 @@ export function resolveChatToolPlan({
     );
     if (transport === "local_text") {
       result.branchHistory = config.branchHistory === true;
-      for (const tool of chatRuntimeTools(config, !!result.compaction))
+      if (hasMentions) result.delivery.hasSessionMentions = true;
+      for (const tool of runtimeTools)
         result.delivery.textToolCount! += tool.methods.length;
     }
     return result;
@@ -213,9 +223,10 @@ export function resolveChatToolPlan({
   const methods = definitions ?? discover();
   const native = createNativeToolPlan(
     adapterId,
-    [...methods, ...chatRuntimeTools(config, compaction)],
+    [...methods, ...runtimeTools],
     config,
-    searchContext
+    searchContext,
+    hasMentions
   );
   if (isVcpTextChannel && !native.declarations.length)
     return blocked(
@@ -229,6 +240,7 @@ export function resolveChatToolPlan({
       reason: `${reason}；当前协议支持调用与续轮，模型已启用工具调用`,
       adapterId,
       declarationCount: native.declarations.length,
+      ...(hasMentions && { hasSessionMentions: true }),
     },
     native,
     compaction,

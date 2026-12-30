@@ -11,6 +11,7 @@ import type { SessionDocument } from "../../shared/runtime/sessions";
 import type { ChatMessageInput } from "../../shared/runtime/chat-generation";
 import type { ChatPipelineScope } from "./pipeline-runtime";
 import { executionNodes } from "./execution-nodes";
+import { expandMentionText } from "./session-mentions";
 import { fail } from "./document";
 /** Preparation mutates an isolated draft. The journal publishes it with the task receipt atomically. */
 export async function prepareMessageInput(
@@ -49,17 +50,17 @@ export async function prepareMessageInput(
   const content =
     input.enableMacroParsing === false
       ? input.text
-      : await pipeline.macros.processText(input.text, {
+      : await expandMentionText(input.text, input.sessionMentions, (masked) => pipeline.macros.processText(masked, {
           index: session,
           detail: session,
-          input: input.text,
+          input: masked,
           timestamp: Date.now(),
           modelId: model.id,
           modelName: model.name,
           profileId: pipeline.profile.id,
           profileName: pipeline.profile.name,
           suppressTools,
-        });
+        }));
   pipeline.signal.throwIfAborted();
   const profile = origin?.kind === "agent" ? undefined : pipeline.userProfile;
   const user = executionNodes.createNode({
@@ -68,6 +69,7 @@ export async function prepareMessageInput(
     parentId,
     metadata: {
       ...(origin ? { origin } : {}),
+      ...(input.sessionMentions && Object.keys(input.sessionMentions).length ? {sessionMentions:input.sessionMentions} : {}),
       ...(profile
         ? {
             userProfileId: profile.id,

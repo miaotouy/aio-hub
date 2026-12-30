@@ -130,6 +130,7 @@ export function generationCommand(value: unknown): ChatGenerationCommand {
             "virtualAttachments",
             "enableMacroParsing",
             "knowledgeReference",
+            "sessionMentions",
           ].includes(key)
       ) ||
       typeof draft.text !== "string" ||

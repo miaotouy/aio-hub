@@ -10,6 +10,7 @@ import {
   Tokenizer,
   type TokenSourceRange,
 } from "../../tools/rich-text-renderer/parser/Tokenizer";
+import { displayMentionText } from "./session-mentions";
 import { processContent } from "./message-steps";
 import { transformContent } from "../content-transform";
 import { htmlElementEnd } from "../content-transform/source";
@@ -38,7 +39,7 @@ export function dialogueMessage(
   let body =
     node.role === "assistant"
       ? processContent(node).body
-      : getMessageText(node);
+      : displayMentionText(getMessageText(node), meta?.sessionMentions);
   if (node.attachments?.length && body.includes("【file::")) {
     const ids = new Set(node.attachments.map((asset) => asset.id));
     body = body.replace(/【file::([^】]+)】/g, (marker, id) =>
@@ -70,7 +71,10 @@ export function readingMessageContent(
   options: SessionReadingOptions,
   resolveAssets?: SessionReadingPorts["resolveAssets"]
 ): string {
-  const content = formatReadingContent(message, options);
+  const content = displayMentionText(
+    formatReadingContent(message, options),
+    message.metadata?.sessionMentions
+  );
   const body = resolveAssets?.(content, message.metadata, message.role) ?? content;
   const calls = message.metadata?.toolCallsRequested;
   // Text protocol requests already appear in the body. Native requests live in metadata.

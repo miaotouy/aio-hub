@@ -374,3 +374,146 @@ it("rejects out-of-scope and invalid arguments in both protocols", () => {
     expect(typeof JSON.parse(result.result).error).toBe("string");
   }
 });
+
+it("searches saved branches once, leaves out the current input subtree, and reads along the selected path", () => {
+  const shared = node("shared", "原话共有", {
+    timestamp: "2026-01-01T01:00:00Z",
+  });
+  const main = node("main", "原话主线", {
+    parentId: shared.id,
+    timestamp: "2026-01-01T04:00:00Z",
+  });
+  const side = node("side", "原话旁支", {
+    parentId: shared.id,
+    timestamp: "2026-01-01T02:00:00Z",
+    updatedAt: "2026-01-01T05:00:00Z",
+  });
+  const left = node("left", "左侧后续", { parentId: side.id });
+  const right = node("right", "右侧后续", { parentId: side.id });
+  const input = node("input", "原话第一条合并输入", { parentId: main.id });
+  const nextInput = node("next-input", "原话第二条合并输入", {
+    parentId: input.id,
+  });
+  const running = node("running", "原话本轮生成", {
+    parentId: nextInput.id,
+    role: "assistant",
+  });
+  const newSibling = node("new-sibling", "原话本轮的另一条回复", {
+    parentId: input.id,
+    role: "assistant",
+  });
+  const path = [shared, main];
+  const nodes = Object.fromEntries(
+    [
+      shared,
+      main,
+      side,
+      left,
+      right,
+      input,
+      nextInput,
+      running,
+      newSibling,
+    ].map((entry) => [entry.id, entry])
+  );
+  const options = { nodes, firstInputNodeId: input.id };
+  const call = (name: string, args: ParsedToolRequest["nativeArgs"]) =>
+    branchHistoryResult(request(name, args), path, [], options);
+
+  expect(
+    JSON.parse(call("search_sessions", { query: "原话" }).result).matches
+  ).toMatchObject([
+    { nodeId: side.id, onCurrentPath: false },
+    { nodeId: main.id, onCurrentPath: true },
+    { nodeId: shared.id, onCurrentPath: true },
+  ]);
+  expect(
+    JSON.parse(call("read_session", { nodeId: shared.id }).result).messages
+  ).toMatchObject([{ nodeId: shared.id }, { nodeId: main.id }]);
+  expect(
+    JSON.parse(call("read_session", { nodeId: side.id }).result)
+  ).toMatchObject({
+    messages: [{ nodeId: shared.id }, { nodeId: side.id }],
+    nextBranches: [{ nodeId: left.id }, { nodeId: right.id }],
+  });
+  expect(call("read_session", { nodeId: running.id }).status).toBe("error");
+});
+
+it("reads a mentioned branch from its last visible message and pages back without exposing private content", () => {
+  const tool = node("tool", "工具密文", { role: "tool" });
+  const files = node("files", "", {
+    virtualAttachments: [
+      { id: "note", kind: "text", title: "附件密文", text: "附件原文" },
+    ],
+  });
+  const first = node("first", "第一条");
+  const second = node("second", "<private>思考密文</private>第二条", {
+    role: "assistant",
+  });
+  const third = node("third", "第三条");
+  const final = node("final", "<thought>思考密文</thought>第四条", {
+    role: "assistant",
+    virtualAttachments: files.virtualAttachments,
+  });
+  const path = [first, tool, second, third, final, files];
+  const options = {
+    sessionId: "k7m2",
+    tagsForNode: (entry: ChatMessageNode) =>
+      entry.id === second.id ? ["private"] : ["thought"],
+  };
+  const call = (name: string, args = {}, sourcePath = path) =>
+    branchHistoryResult(request(name, args), sourcePath, [], options);
+  const tail = call("read_session", { sessionId: "k7m2" });
+  expect(tail.status).toBe("success");
+  expect(JSON.parse(tail.result)).toMatchObject({
+    sessionId: "k7m2",
+    nodeId: final.id,
+    firstNodeId: second.id,
+    totalReadable: 4,
+    hasEarlier: true,
+    skipped: { toolInteractions: 1, attachmentOnly: 1 },
+    messages: [
+      { nodeId: second.id, text: "第二条" },
+      { nodeId: third.id, text: "第三条" },
+      { nodeId: final.id, text: "第四条", attachmentCount: 1 },
+    ],
+  });
+  expect(tail.result).not.toMatch(/密文|附件原文/u);
+  for (const nodeId of ["", "last"])
+    expect(call("read_session", {sessionId:"k7m2",nodeId}).result).toBe(tail.result);
+  const earlier = call("read_session", {
+    sessionId: "k7m2",
+    nodeId: second.id,
+    before: 3,
+    after: 0,
+  });
+  expect(JSON.parse(earlier.result)).toMatchObject({
+    firstNodeId: first.id,
+    hasEarlier: false,
+    messages: [{ nodeId: first.id }, { nodeId: second.id }],
+  });
+  expect(
+    JSON.parse(
+      call("search_sessions", { sessionId: "k7m2", query: "密文" }).result
+    ).matches
+  ).toEqual([]);
+  expect(
+    JSON.parse(
+      call("read_session", { sessionId: "k7m2" }, [tool, files]).result
+    )
+  ).toMatchObject({
+    messages: [],
+    totalReadable: 0,
+    firstNodeId: null,
+    hasEarlier: false,
+  });
+  expect(
+    call("read_session", { sessionId: "other", nodeId: first.id }).status
+  ).toBe("error");
+  expect(call("read_session", { sessionId: "k7m2", offset: 2 }).status).toBe(
+    "error"
+  );
+  expect(
+    call("read_session", { sessionId: "k7m2", nodeId: "sibling" }).status
+  ).toBe("error");
+});

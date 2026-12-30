@@ -56,7 +56,8 @@ export function useGraphActions(
     sessionId?: string | null,
     virtualAttachments?: ChatMessageNode["virtualAttachments"],
     nativeArgumentEdits?: NativeArgumentEdit[],
-    operation?: object
+    operation?: object,
+    sessionMentions?: import("@/shared/chat/session-mentions").SessionMentions
   ): Promise<void> {
     if (nodeId.startsWith("preset-")) {
       if (
@@ -79,6 +80,7 @@ export function useGraphActions(
         ...(attachments === undefined ? {} : { attachments }),
         ...(virtualAttachments === undefined ? {} : { virtualAttachments }),
         ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
+        ...(sessionMentions && { sessionMentions }),
       },
       sessionId,
       operation
@@ -158,7 +160,8 @@ export function useGraphActions(
       sessionId?: string | null,
       nodeData?: Partial<ChatMessageNode>,
       nativeArgumentEdits?: NativeArgumentEdit[],
-      operation?: object
+      operation?: object,
+      sessionMentions?: import("@/shared/chat/session-mentions").SessionMentions
     ) =>
       execute(
         nodeId,
@@ -169,6 +172,7 @@ export function useGraphActions(
           ...(attachments === undefined ? {} : { attachments }),
           ...(nodeData === undefined ? {} : { nodeData }),
           ...(nativeArgumentEdits === undefined ? {} : { nativeArgumentEdits }),
+          ...(sessionMentions && { sessionMentions }),
         },
         sessionId,
         operation

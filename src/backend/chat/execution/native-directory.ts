@@ -119,7 +119,8 @@ function scoreQuery(
 export function createDirectoryLoader(
   deferred: Map<string, ToolDefinitionInput[]>,
   register: (tool: ToolDefinitionInput) => Map<string, string>,
-  declared: DeclaredDirectoryMethod[] = []
+  declared: DeclaredDirectoryMethod[] = [],
+  hasMentions = false
 ): LoadGroup {
   const catalog = Array.from(deferred, ([group, tools]) =>
     tools.flatMap((tool) =>
@@ -147,7 +148,7 @@ export function createDirectoryLoader(
         if (!current.enabled) return false;
         if (!authorization && toolId === "chat-runtime") {
           if (isBranchHistoryMethod(method.name))
-            return current.branchHistory === true;
+            return hasMentions || current.branchHistory === true;
           return (
             method.name !== ORCHESTRATE || current.nativeOrchestration === true
           );

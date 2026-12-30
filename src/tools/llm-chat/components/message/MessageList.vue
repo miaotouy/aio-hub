@@ -15,6 +15,7 @@
 -->
 
 <script setup lang="ts">
+import type { MessageEditSubmission } from "@/tools/llm-chat/utils/messageEditAttempt";
 import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import {
   ref,
@@ -872,7 +873,7 @@ function createMessageActions(msg: ChatMessageNode) {
       attachments?: Asset[],
       virtualAttachments?: ChatMessageNode["virtualAttachments"],
       nativeArgumentEdits?: NativeArgumentEdit[],
-      operation?: object
+      ...submission: MessageEditSubmission
     ) =>
       guardedStore.editMessage(
         msg.id,
@@ -881,14 +882,14 @@ function createMessageActions(msg: ChatMessageNode) {
         scopedSessionId.value,
         virtualAttachments,
         nativeArgumentEdits,
-        operation
+        ...submission
       ),
     "save-to-branch": (
       content: string | ChatMessageNode["content"],
       attachments?: Asset[],
       virtualAttachments?: ChatMessageNode["virtualAttachments"],
       nativeArgumentEdits?: NativeArgumentEdit[],
-      operation?: object
+      ...submission: MessageEditSubmission
     ) =>
       changeBranch(msg, () =>
         guardedStore.createBranchFromEdit(
@@ -898,7 +899,7 @@ function createMessageActions(msg: ChatMessageNode) {
           scopedSessionId.value,
           virtualAttachments ? { virtualAttachments } : undefined,
           nativeArgumentEdits,
-          operation
+          ...submission
         )
       ),
     abort: () => guardedStore.abortNodeGeneration(msg.id),

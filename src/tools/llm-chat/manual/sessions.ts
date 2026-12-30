@@ -41,6 +41,19 @@ export const sessionSidebar = group(
       }
     ),
     action(
+      "session.mention",
+      "在消息里提及其他会话",
+      "输入 @ 和会话标题，按方向键和回车选中。也可以从同一窗口的会话列表拖入输入框。悬停查看末尾几句，点击标签可指定分支。",
+      "模型可以在本轮查阅所选分支。发送或排队时固定阅读位置。发出后点击标题可打开来源，下一轮需要继续查阅时再次提及。",
+      {
+        condition: "请使用支持 AIO 本地工具的智能体和模型。想手动挑选几条消息时，可在来源会话里使用「导出分支 → 复制内容」。",
+        sources: [
+          `${chat}/components/message-input/MessageInput.vue`,
+          `${chat}/components/message-input/SessionMentionPreview.vue`,
+        ],
+      }
+    ),
+    action(
       "session.open",
       "打开会话和子会话",
       "在列表点击会话。查看子会话时，点主会话左侧的箭头展开，也可从子会话的「更多操作」选择「打开完整会话」。",

@@ -5,7 +5,9 @@ import { beforeEach, it, expect, vi } from "vitest";
 import { ref, toRaw } from "vue";
 import { backendChatGenerationClient } from "@/services/backend-chat-generation-client";
 import { backendSessionsClient } from "@/services/backend-sessions-client";
+import { mentionMarker } from "@/shared/chat/session-mentions";
 import * as chatStorage from "../../../composables/storage/useChatStorageSeparated";
+import { sessionViews } from "../../../composables/storage/sessionViews";
 import { applyRuntimeDetail } from "../../../composables/storage/runtimeSessionView";
 import { createBackendGenerationManager } from "../backendGenerationManager";
 import {
@@ -154,6 +156,57 @@ beforeEach(() => {
     timestamp: 1,
   });
 });
+
+it("submits the workspace reading leaf and clears the matching unpinned draft", async () => {
+  const f = fixture();
+  const detail = structuredClone(toRaw(f.detail));
+  detail.id = "mention-source";
+  detail.nodes.alternate = f.node("alternate", "root", "user");
+  sessionViews.remember({ ...detail, activeLeafId: "alternate" });
+  const lookup = vi.spyOn(backendSessionsClient, "get").mockResolvedValue({
+    index: { ...f.state.sessionIndexMap.value.get("session")!, id: detail.id },
+    detail,
+    contentHash: "source",
+  });
+  try {
+    const text = mentionMarker("source", "引用来源");
+    const sessionMentions = { source: { sessionId: detail.id, label: "引用来源" } };
+    const snapshot = { text, attachments: [], sessionMentions, timestamp: 1 };
+    draft.getDraftSnapshot.mockReturnValue(snapshot);
+    await f.manager.sendMessage(text, { sessionMentions });
+
+    expect(f.client.submit.mock.calls[0][0].input?.sessionMentions).toEqual({
+      source: { ...sessionMentions.source, pinnedLeafId: "alternate" },
+    });
+    expect(draft.clearSubmittedDraft).toHaveBeenCalledWith("session", snapshot);
+    expect(lookup).toHaveBeenCalledWith(detail.id);
+  } finally {
+    lookup.mockRestore();
+    sessionViews.remove(detail.id);
+  }
+});
+
+it("keeps the draft when its explicit source branch disappears", async () => {
+  const f = fixture();
+  const detail = { ...f.detail, id: "missing-leaf-source" };
+  const lookup = vi.spyOn(backendSessionsClient, "get").mockResolvedValue({
+    index: { ...f.state.sessionIndexMap.value.get("session")!, id: detail.id },
+    detail,
+    contentHash: "source",
+  });
+  try {
+    const text = mentionMarker("source", "引用来源");
+    await expect(f.manager.sendMessage(text, {
+      sessionMentions: {
+        source: { sessionId: detail.id, label: "引用来源", pinnedLeafId: "deleted" },
+      },
+    })).rejects.toMatchObject({ code: "SESSION_MENTION_UNAVAILABLE" });
+    expect(f.client.submit).not.toHaveBeenCalled();
+    expect(draft.clearSubmittedDraft).not.toHaveBeenCalled();
+  } finally {
+    lookup.mockRestore();
+  }
+});
 it("clears the captured draft on acceptance even while session sync is pending and waits for backend observation", async () => {
   const f = fixture(),
     accepted = deferred<ChatGenerationReceipt>(),
@@ -186,6 +239,19 @@ it("clears the captured draft on acceptance even while session sync is pending a
   finished.resolve(completed);
   await sending;
   expect(f.detail.activeLeafId).toBe("answer");
+});
+it("acknowledges a detached send while the owner keeps watching the reply", async () => {
+  const f = fixture();
+  const finished = deferred<ChatGenerationSnapshot>();
+  f.observer.watch.mockReturnValue(finished.promise);
+  try {
+    await f.manager.sendMessage("question", { returnOnAcceptance: true });
+    expect(f.client.submit).toHaveBeenCalledOnce();
+    expect(draft.clearSubmittedDraft).toHaveBeenCalledOnce();
+    expect(f.observer.watch).toHaveBeenCalledWith(f.receipt.id);
+  } finally {
+    finished.resolve(completed);
+  }
 });
 it("follows accepted input while request preparation has no assistant node", async () => {
   const f = fixture();

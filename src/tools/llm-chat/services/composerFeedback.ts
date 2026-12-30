@@ -32,7 +32,8 @@ export function reportSendFailure(error: unknown) {
     customMessage.warning("原会话已删除，请选择其他会话");
   } else if (
     code === "SESSION_BRANCH_CHANGED" ||
-    code === "SESSION_NODE_NOT_FOUND"
+    code === "SESSION_NODE_NOT_FOUND" ||
+    code === "SESSION_MENTION_UNAVAILABLE"
   ) {
     customMessage.warning(
       error instanceof Error ? error.message : "请确认发送位置后再发"

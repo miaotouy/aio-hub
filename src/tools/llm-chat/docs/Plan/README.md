@@ -1,6 +1,6 @@
 # LLM Chat 计划索引
 
-> 更新：2026-12-27。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
+> 更新：2026-12-30。现行实现见[模块架构](../../ARCHITECTURE.md)；跨模块优先级见[桌面端计划总览](../../../../../docs/Plan/README.md)，真实宿主与设备验收统一见[设备待验证清单](../../../../../docs/Plan/device-validation-pending.md)。
 
 ## 待实施与待补验证
 
@@ -40,6 +40,7 @@
 
 ## 相关专项与候选
 
+- **[会话提及与拖放](./session-mentions-investigation.md)**：桌面首版已实现。会话历史回读覆盖当前会话各分支，外部来源按本轮提及直接读取，发送或入队时固定分支。手动转发沿用「导出分支 → 复制内容」。
 - **工作区与后台生成**：左侧会话／智能体导航、右侧功能标签、整体分离及后台生成均已落地。见[模块架构](../../ARCHITECTURE.md)与[工作区结构](../../../../../docs/architecture/llm-chat-ui-structure.md)。历史升级、进程中止、多会话按需加载和多窗竞争的补充验收沿用[桌面端计划总览](../../../../../docs/Plan/README.md)。
 - **子会话交互**：状态与剩余项统一见[子会话计划](../../../sub-agent/docs/Plan/subagent-interaction-redesign-2026-11-19.md)。
 - **工具投递**：[原生工具调用闭环](../../../../../docs/Plan/native-tool-calling-adapter-and-orchestration-plan.md)记录四种协议的真实渠道复验。

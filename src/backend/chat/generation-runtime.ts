@@ -28,6 +28,7 @@ import { cleanMetadataForClone } from "../../shared/chat/treeMutations";
 import { resolveChatToolPlan, type ChatToolPlan } from "./execution/tool-plan";
 import { suppressedToolMacros } from "../../shared/chat/tool-delivery";
 import { executionNodes } from "./execution-nodes";
+import { freezeMentions, turnInputIds, turnMentions, unavailableMentions } from "./session-mentions";
 import { prepareMessageInput } from "./message-input";
 import {
   prepareKnowledgeReference,
@@ -191,20 +192,25 @@ export class ChatGenerationRuntime {
           };
           pipeline.macros.setVisualPreview(true);
         }
-        const { getToolDefinitions } = pipeline.macros;
-        toolPlan = resolveChatToolPlan({
-          profile,
-          profiles: pipeline.profiles,
-          modelId,
-          config: pipeline.agent.toolCallConfig,
-          compression: pipeline.agent.parameters?.contextCompression,
-          vcpWsUrl: pipeline.vcpWsUrl,
-          registration: this.backend.vcpRuntime.distributedRegistration,
-          discover: () => getToolDefinitions({}, command.mode === "reparse"),
-          searchContext: pipeline.macros.searchContext,
-        });
-        if (toolPlan.delivery.conflict)
-          fail("CHAT_TOOL_DELIVERY_CONFLICT", toolPlan.delivery.conflict);
+        const submitted = command.input?.sessionMentions
+          ? await freezeMentions(
+              command.input,
+              session,
+              this.backend.sessions,
+              (await this.backend.chatSessions.list(session.id, true)).flatMap(
+                (run) =>
+                  run.pendingBranch?.entries.map((entry) => entry.user) ?? []
+              )
+            )
+          : command.input;
+        const mentions = submitted
+          ? submitted.sessionMentions
+          : turnMentions(session, turnInputIds(session, target.id));
+        toolPlan = this.plan(
+          pipeline,
+          command,
+          !!mentions && Object.keys(mentions).length > 0
+        );
         if (command.mode === "reparse") {
           const ids = command.nativeReparseRequestIds;
           if (target.metadata?.toolCallFormat === "native") {
@@ -273,7 +279,7 @@ export class ChatGenerationRuntime {
             ? await prepareMessageInput(
                 session,
                 target.id,
-                command.input!,
+                submitted!,
                 pipeline,
                 combined?.inputNodeIds?.[combined.inputNodeIds.length - 1],
                 suppressedToolMacros(toolPlan.delivery),
@@ -370,6 +376,7 @@ export class ChatGenerationRuntime {
           autoStartQueued:
             pipeline.settings.uiPreferences.autoTriggerGenerationAfterQueue,
           ...(user ? { userNodeId: user.id, queueMode, queueKey } : {}),
+          ...(submitted?.sessionMentions && { submittedInput: submitted }),
           binding: {
             agentId: pipeline.agent.id,
             agentRevision: pipeline.agent.repositoryRevision!,
@@ -481,6 +488,30 @@ export class ChatGenerationRuntime {
       void job.running.catch((error) => logger.error("生成收尾失败", error));
     }
   }
+  private plan(
+    pipeline: ChatPipelineScope,
+    command: ChatGenerationCommand,
+    hasMentions: boolean
+  ) {
+    const plan = resolveChatToolPlan({
+      profile: pipeline.profile,
+      profiles: pipeline.profiles,
+      modelId: pipeline.agent.modelId,
+      config: pipeline.agent.toolCallConfig,
+      compression: pipeline.agent.parameters?.contextCompression,
+      vcpWsUrl: pipeline.vcpWsUrl,
+      registration: this.backend.vcpRuntime.distributedRegistration,
+      discover: () =>
+        pipeline.macros.getToolDefinitions({}, command.mode === "reparse"),
+      searchContext: pipeline.macros.searchContext,
+      hasMentions,
+    });
+    if (plan.delivery.conflict)
+      fail("CHAT_TOOL_DELIVERY_CONFLICT", plan.delivery.conflict);
+    if (hasMentions && !plan.delivery.hasSessionMentions)
+      fail("CHAT_TOOL_DELIVERY_CONFLICT", unavailableMentions);
+    return plan;
+  }
   private async execute({ owner, pipeline, command, toolPlan, display, nativeReparse }: Job) {
     try {
       await owner.start();
@@ -507,6 +538,23 @@ export class ChatGenerationRuntime {
         const index = path.map((node) => node.role).lastIndexOf("user");
         if (index >= 0) path = path.slice(0, index + 1);
       }
+      const inputIds =
+        owner.snapshot.inputNodeIds ??
+        turnInputIds(owner.session, command.targetNodeId);
+      const sessionMentions = turnMentions(owner.session, inputIds);
+      // The first queued input may have been withdrawn, or a later one may add tools.
+      if (
+        owner.snapshot.queueMode === "combined" &&
+        command.mode === "send" &&
+        (!!toolPlan.delivery.hasSessionMentions !==
+          !!Object.keys(sessionMentions).length ||
+          inputIds.length > 1)
+      )
+        toolPlan = this.plan(
+          pipeline,
+          command,
+          Object.keys(sessionMentions).length > 0
+        );
       const branchOwner = canvasBranchOwner(owner.session, assistant.id);
       pipeline.macros.setVisualPreview(!!display, branchOwner);
       owner.defer(
@@ -522,7 +570,8 @@ export class ChatGenerationRuntime {
         session: owner.session,
         assistantNode: assistant,
         pathToUserNode: path,
-        firstInputNodeId: owner.snapshot.inputNodeIds?.[0],
+        firstInputNodeId: inputIds[0],
+        sessionMentions,
         toolReplySource: replySource,
         isContinuation: command.mode === "continue",
         isReparse: command.mode === "reparse",

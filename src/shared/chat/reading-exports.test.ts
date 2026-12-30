@@ -123,6 +123,24 @@ const roleDetail: ChatSessionDetail = {
   },
 };
 
+it("shows mention titles in dialogue exports and preserves the endpoint in a raw backup", async () => {
+  const session = structuredClone(roleDetail);
+  const marker = "【@营地·k7m2】";
+  const mentions = { k7m2: { sessionId: "camp", leafId: "leaf", label: "营地" } };
+  session.nodes["message-0"].metadata = { sessionMentions: mentions };
+  session.nodes["message-0"].content = textMessageParts("请读" + marker);
+  session.nodes["message-2"].content = textMessageParts("根据" + marker);
+  const reader = branchReader();
+  const dialogue = await reader.exportBranchAsMarkdown(
+    index, session, "message-2", false, [], { bodyOnly: true, readingFormat: "text" }
+  );
+  expect(dialogue).toContain("请读@营地");
+  expect(dialogue).toContain("根据@营地");
+  const raw = JSON.parse(reader.exportBranchAsRaw(index, session, "message-2"));
+  expect(raw.detail.nodes["message-0"].metadata.sessionMentions).toEqual(mentions);
+  expect(raw.detail.nodes["message-2"].content[0].text).toBe("根据" + marker);
+});
+
 it("仅导出助手时仍保留空正文中的原生调用和参数，工具结果按角色筛选", async () => {
   const session = structuredClone(roleDetail);
   const node = session.nodes["message-2"];

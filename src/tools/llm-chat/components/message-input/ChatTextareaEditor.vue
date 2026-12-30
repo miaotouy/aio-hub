@@ -38,10 +38,22 @@ import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useLlmChatStore } from "../../stores/llmChatStore";
 import { createModuleLogger } from "@/utils/logger";
 import SlashCommandRow from "./SlashCommandRow.vue";
+import {
+  activeSessionMentions,
+  mentionRanges,
+  type SessionMentions,
+} from "@/shared/chat/session-mentions";
+import {
+  sameMentionBindings,
+  sessionMentionQuery,
+  useSessionMentionEditor,
+  type MentionEditorProps,
+} from "./sessionMentionEditor";
+import { sessionMentionIcon } from "./sessionMentionWidgets";
 
 const logger = createModuleLogger("ChatTextareaEditor");
 
-interface Props {
+interface Props extends MentionEditorProps {
   value: string;
   placeholder?: string;
   disabled?: boolean;
@@ -66,10 +78,15 @@ const emit = defineEmits<{
   (e: "submit"): void;
   (e: "keydown", event: KeyboardEvent): void;
   (e: "paste", event: ClipboardEvent): void;
+  (e: "mention-menu", visible: boolean): void;
+  (e: "update-draft", text: string, mentions: SessionMentions): void;
 }>();
 
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 const localValue = ref(props.value);
+let localMentions = activeSessionMentions(props.value, props.sessionMentions);
+let syncingFromProps = false;
+const mentions = useSessionMentionEditor();
 const shadowValue = computed(() => {
   if (localValue.value === "" || localValue.value.endsWith("\n")) {
     return `${localValue.value} `;
@@ -81,6 +98,7 @@ const shadowValue = computed(() => {
 // ===== 撤销/重做栈 =====
 interface HistoryEntry {
   value: string;
+  mentions: SessionMentions;
   cursorStart: number;
   cursorEnd: number;
   undoExternal?: () => void;
@@ -106,6 +124,10 @@ function pushToUndoStack(entry: HistoryEntry) {
   if (
     undoStack.length > 0 &&
     undoStack[undoStack.length - 1].value === entry.value &&
+    sameMentionBindings(
+      undoStack[undoStack.length - 1].mentions,
+      entry.mentions
+    ) &&
     !entry.undoExternal
   )
     return;
@@ -117,10 +139,21 @@ function pushToUndoStack(entry: HistoryEntry) {
   redoStack.length = 0;
 }
 
-function commitCurrentState() {
+function commitCurrentState(saveSelection = false) {
   const { start, end } = getCursorPos();
+  const previous = undoStack[undoStack.length - 1];
+  if (
+    saveSelection &&
+    previous?.value === localValue.value &&
+    sameMentionBindings(previous.mentions, localMentions)
+  ) {
+    previous.cursorStart = start;
+    previous.cursorEnd = end;
+    return;
+  }
   pushToUndoStack({
     value: localValue.value,
+    mentions: localMentions,
     cursorStart: start,
     cursorEnd: end,
   });
@@ -150,6 +183,7 @@ function initHistory() {
   const { start, end } = getCursorPos();
   undoStack.push({
     value: localValue.value,
+    mentions: localMentions,
     cursorStart: start,
     cursorEnd: end,
   });
@@ -165,7 +199,7 @@ function handleUndo() {
   current.undoExternal?.();
 
   const previous = undoStack[undoStack.length - 1];
-  localValue.value = previous.value;
+  applyDraft(previous.value, previous.mentions);
 
   nextTick(() => {
     const el = textareaEl.value;
@@ -185,7 +219,7 @@ function handleRedo() {
   undoStack.push(next);
   next.redoExternal?.();
 
-  localValue.value = next.value;
+  applyDraft(next.value, next.mentions);
 
   nextTick(() => {
     const el = textareaEl.value;
@@ -200,26 +234,55 @@ function handleRedo() {
 
 // 从外部同步
 watch(
-  () => props.value,
-  (newVal) => {
-    if (newVal !== localValue.value) {
+  () =>
+    [props.value, props.sessionMentions, props.sessionMentionScope] as const,
+  ([newVal, bindings, scope], [_oldVal, _oldBindings, oldScope]) => {
+    const active = activeSessionMentions(newVal, bindings);
+    if (
+      scope !== oldScope ||
+      newVal !== localValue.value ||
+      !sameMentionBindings(active, localMentions)
+    ) {
       flushDebouncedCommit();
+      syncingFromProps = true;
+      localMentions = active;
       localValue.value = newVal;
+      syncingFromProps = false;
+      if (scope !== oldScope) {
+        initHistory();
+        hideCompletion();
+        return;
+      }
       // 外部同步也入栈，保持与 CodeMirror 行为一致（发送清空后可 undo 回来）
-      nextTick(() => {
-        const { start, end } = getCursorPos();
-        pushToUndoStack({ value: newVal, cursorStart: start, cursorEnd: end });
-      });
+      commitCurrentState();
     }
   }
 );
 
 // 向外 emit
-watch(localValue, (newVal) => {
-  if (newVal !== props.value) {
-    emit("update:value", newVal);
+function emitDraft() {
+  if (props.sessionMentions !== undefined) {
+    emit("update-draft", localValue.value, localMentions);
+  } else if (localValue.value !== props.value) {
+    emit("update:value", localValue.value);
   }
-});
+}
+
+watch(
+  localValue,
+  (newVal) => {
+    if (syncingFromProps) return;
+    localMentions = activeSessionMentions(newVal, localMentions);
+    emitDraft();
+  },
+  { flush: "sync" }
+);
+
+function applyDraft(text: string, bindings: SessionMentions) {
+  localMentions = bindings;
+  if (text === localValue.value) emitDraft();
+  else localValue.value = text;
+}
 
 // ===== 斜杠命令浮层 =====
 
@@ -241,6 +304,13 @@ const slashState = ref<SlashState>({
 
 const slashListId = useId();
 const slashList = ref<HTMLElement>();
+const mentionState = ref<{
+  from: number;
+  to: number;
+  items: ReturnType<typeof mentions.candidates>;
+  activeIndex: number;
+  reason?: string;
+}>();
 const bounds = useElementBounding(textareaEl);
 const { height: viewportHeight } = useWindowSize();
 const slashPopoverStyle = computed(() => {
@@ -255,8 +325,73 @@ const slashPopoverStyle = computed(() => {
     maxHeight: `${Math.max(0, Math.min(280, (openAbove ? above : below) - 8))}px`,
   };
 });
+watch(() => !!mentionState.value, (visible) => {
+  if (props.isDetached) emit("mention-menu", visible);
+});
 let slashRequest = 0;
 let slashPending = false;
+
+function hideCompletion() {
+  mentionState.value = undefined;
+  hideSlashPopover();
+}
+
+function detectCompletion() {
+  const el = textareaEl.value;
+  if (!el || props.disabled || el.selectionStart !== el.selectionEnd)
+    return hideCompletion();
+  const query = props.sessionMentions &&
+    sessionMentionQuery(localValue.value, el.selectionStart);
+  if (!query) {
+    mentionState.value = undefined;
+    return detectSlashTrigger();
+  }
+  hideSlashPopover();
+  const reason = props.sessionMentionAvailability;
+  const items = reason
+    ? []
+    : mentions.candidates(localValue.value, localMentions, query.query);
+  mentionState.value =
+    items.length || reason
+      ? { ...query, items, reason, activeIndex: 0 }
+      : undefined;
+}
+
+function insertSessionMention(
+  sessionId: string,
+  from = getCursorPos().end,
+  to = from
+) {
+  if (props.disabled || props.sessionMentionAvailability) return;
+  const result = mentions.insert(localValue.value, localMentions, sessionId);
+  if (!result) return;
+  hideCompletion();
+  flushDebouncedCommit();
+  commitCurrentState(true);
+  const position = from + result.marker.length;
+  applyDraft(
+    localValue.value.slice(0, from) +
+      result.marker +
+      localValue.value.slice(to),
+    result.bindings
+  );
+  pushToUndoStack({
+    value: localValue.value,
+    mentions: localMentions,
+    cursorStart: position,
+    cursorEnd: position,
+  });
+  void nextTick(() => {
+    textareaEl.value?.focus();
+    textareaEl.value?.setSelectionRange(position, position);
+  });
+}
+
+function selectMention(index: number) {
+  const state = mentionState.value;
+  const item = state?.items[index];
+  if (item && state) insertSessionMention(item.id, state.from, state.to);
+}
 
 // 触发检测：/ 必须位于行首或空白之后
 function detectSlashTrigger() {
@@ -382,13 +517,14 @@ function selectSlashCommand(index: number) {
 const handleInput = (event: Event) => {
   // 用户输入防抖入栈，通过 watch 同步到外部
   scheduleCommit();
-  if (!(event as InputEvent).isComposing) detectSlashTrigger();
+  if (!(event as InputEvent).isComposing) detectCompletion();
 };
 
 function handleKeyup(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229) return;
   if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-    if (slashPending || slashState.value.visible) detectSlashTrigger();
+    if (slashPending || slashState.value.visible || mentionState.value)
+      detectCompletion();
   }
 }
 
@@ -398,6 +534,35 @@ const handleKeydown = (e: KeyboardEvent) => {
 
   if (e.isComposing || e.keyCode === 229) return;
 
+  const mention = mentionState.value;
+  if (mention && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    const count = mention.items.length;
+    if (
+      e.key === "Escape" ||
+      (count && ["ArrowDown", "ArrowUp", "Enter", "Tab"].includes(e.key))
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") hideCompletion();
+      else if (e.key === "Enter" || e.key === "Tab")
+        selectMention(mention.activeIndex);
+      else {
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        mention.activeIndex = (mention.activeIndex + step + count) % count;
+        void nextTick(() =>
+          slashList.value
+            ?.querySelector('[aria-selected="true"]')
+            ?.scrollIntoView({ block: "nearest" })
+        );
+      }
+      return;
+    }
+  }
+
+  handleEditingKey(e);
+};
+
+function handleEditingKey(e: KeyboardEvent) {
   // 斜杠命令浮层打开时优先处理导航键
   if (slashPending || slashState.value.visible) {
     if (e.key === "ArrowDown") {
@@ -429,6 +594,7 @@ const handleKeydown = (e: KeyboardEvent) => {
   // 拦截撤销/重做快捷键，使用自定义栈替代浏览器原生行为
   if ((e.ctrlKey || e.metaKey) && e.key === "z" && !e.shiftKey) {
     e.preventDefault();
+    hideCompletion();
     handleUndo();
     return;
   }
@@ -437,6 +603,7 @@ const handleKeydown = (e: KeyboardEvent) => {
     ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === "Z")
   ) {
     e.preventDefault();
+    hideCompletion();
     handleRedo();
     return;
   }
@@ -452,7 +619,7 @@ const handleKeydown = (e: KeyboardEvent) => {
       emit("submit");
     }
   }
-};
+}
 
 const handlePaste = (e: ClipboardEvent) => {
   // 粘贴前先刷出待提交状态，确保粘贴前快照已入栈
@@ -465,6 +632,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (props.isDetached) emit("mention-menu", false);
   if (debounceTimer) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
@@ -473,6 +641,43 @@ onBeforeUnmount(() => {
 
 // 暴露接口与 ChatCodeMirrorEditor 对齐
 defineExpose({
+  insertSessionMention,
+  removeSessionMention: (key: string) => {
+    if (props.disabled) return;
+    const ranges = mentionRanges(localValue.value, localMentions).filter(
+      (range) => range.key === key
+    );
+    if (!ranges.length) return;
+    flushDebouncedCommit();
+    commitCurrentState();
+    let text = localValue.value;
+    for (const { from, to } of ranges.reverse()) {
+      text = text.slice(0, from) + text.slice(to);
+    }
+    localValue.value = text;
+    const position = ranges[ranges.length - 1].from;
+    pushToUndoStack({
+      value: text,
+      mentions: localMentions,
+      cursorStart: position,
+      cursorEnd: position,
+    });
+    void nextTick(() => {
+      textareaEl.value?.focus();
+      textareaEl.value?.setSelectionRange(position, position);
+    });
+  },
+  setSessionMentionBranch: (key: string, leafId?: string) => {
+    const current = localMentions[key];
+    if (!current || props.disabled) return;
+    flushDebouncedCommit();
+    commitCurrentState();
+    applyDraft(localValue.value, {
+      ...localMentions,
+      [key]: { ...current, pinnedLeafId: leafId, leafId: undefined },
+    });
+    commitCurrentState();
+  },
   getSlashCommandContext: () =>
     textareaEl.value ? buildChatInputContext() : undefined,
   recordExternalChange: (undo: () => void, redo: () => void) => {
@@ -481,6 +686,7 @@ defineExpose({
     const { start, end } = getCursorPos();
     pushToUndoStack({
       value: localValue.value,
+      mentions: localMentions,
       cursorStart: start,
       cursorEnd: end,
       undoExternal: undo,
@@ -514,6 +720,7 @@ defineExpose({
     // 程序化变更立即入栈
     pushToUndoStack({
       value: localValue.value,
+      mentions: localMentions,
       cursorStart: newPos,
       cursorEnd: newPos,
     });
@@ -552,6 +759,7 @@ defineExpose({
           const end = start + replaced.length;
           entry.value =
             entry.value.slice(0, start) + text + entry.value.slice(end);
+          entry.mentions = activeSessionMentions(entry.value, entry.mentions);
           entry.cursorStart = mapCursor(entry.cursorStart, start, end);
           entry.cursorEnd = mapCursor(entry.cursorEnd, start, end);
           start = entry.value.indexOf(replaced, start + text.length);
@@ -568,6 +776,7 @@ defineExpose({
       const { start, end } = getCursorPos();
       pushToUndoStack({
         value: localValue.value,
+        mentions: localMentions,
         cursorStart: start,
         cursorEnd: end,
       });
@@ -598,24 +807,67 @@ defineExpose({
       :class="{ disabled }"
       :placeholder="placeholder"
       :disabled="disabled"
-      :aria-controls="slashState.visible ? slashListId : undefined"
+      :aria-controls="
+        slashState.visible || mentionState ? slashListId : undefined
+      "
       :aria-activedescendant="
-        slashState.visible
-          ? `${slashListId}-${slashState.activeIndex}`
-          : undefined
+        mentionState?.items.length
+          ? `${slashListId}-${mentionState.activeIndex}`
+          : slashState.visible
+            ? `${slashListId}-${slashState.activeIndex}`
+            : undefined
       "
       @input="handleInput"
       @keydown="handleKeydown"
       @keyup="handleKeyup"
       @paste="handlePaste"
-      @click="detectSlashTrigger"
-      @blur="hideSlashPopover"
-      @compositionstart="hideSlashPopover"
+      @click="detectCompletion"
+      @blur="hideCompletion"
+      @compositionstart="hideCompletion"
     ></textarea>
 
     <Teleport to="body">
       <div
-        v-if="slashState.visible"
+        v-if="mentionState"
+        :id="slashListId"
+        ref="slashList"
+        class="slash-popover"
+        :role="mentionState.reason ? 'status' : 'listbox'"
+        aria-label="提及会话"
+        :style="slashPopoverStyle"
+        @mousedown.prevent
+      >
+        <div v-if="mentionState.reason" class="mention-availability">
+          {{ mentionState.reason }}
+        </div>
+        <div
+          v-for="(item, index) in mentionState.items"
+          :id="`${slashListId}-${index}`"
+          :key="item.id"
+          class="mention-option"
+          role="option"
+          :aria-selected="index === mentionState.activeIndex"
+          @click="selectMention(index)"
+          @mouseenter="mentionState.activeIndex = index"
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path :d="sessionMentionIcon" />
+          </svg>
+          <span class="mention-option-title">{{ item.title }}</span>
+          <span class="mention-option-detail">{{ item.detail }}</span>
+        </div>
+      </div>
+      <div
+        v-else-if="slashState.visible"
         :id="slashListId"
         ref="slashList"
         class="slash-popover"
@@ -712,5 +964,39 @@ defineExpose({
   box-shadow: var(--el-box-shadow-light);
   backdrop-filter: blur(var(--ui-blur));
   padding: 4px;
+}
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text-color);
+}
+.mention-option[aria-selected="true"] {
+  background: var(--hover-bg);
+  color: var(--primary-color);
+}
+.mention-option svg {
+  flex: none;
+}
+.mention-option-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-option-detail,
+.mention-availability {
+  color: var(--text-color-secondary);
+  font-size: 12px;
+}
+.mention-option-detail {
+  flex: none;
+  margin-inline-start: auto;
+}
+.mention-availability {
+  padding: 6px 8px;
 }
 </style>

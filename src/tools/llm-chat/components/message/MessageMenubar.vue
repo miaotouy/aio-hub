@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
+import { displayMentionText, messageMentionBindings } from "@/shared/chat/session-mentions";
 import { getMessageText } from "../../../../shared/chat/content";
 import { writeClipboardText } from "@/platform";
 
@@ -188,7 +189,10 @@ const hasVariables = computed(() => !!sessionVariableSnapshot.value);
 // 复制消息
 const copyMessage = async (format?: "markdown" | "text") => {
   copied.value = false;
-  const text = getMessageText(props.message);
+  const text = displayMentionText(
+    getMessageText(props.message),
+    messageMentionBindings(props.message, scopedSessionDetail.value?.nodes)
+  );
   if (!text) {
     customMessage.info("这条消息没有可复制的正文");
     return;

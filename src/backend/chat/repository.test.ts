@@ -665,6 +665,47 @@ describe("accepted tree commands", () => {
     operationId,
     mutation,
   });
+  it("keeps the original mention endpoint when an edit selects another branch and releases removed sources", async () => {
+    const owner = repository();
+    const source = populated();
+    source.id = "camp";
+    await save(owner, source);
+    await save(owner, populated());
+    const marker = "【@营地·k7m2】";
+    const first = { sessionId: source.id, label: "营地", leafId: "a" };
+    const edited = await owner.mutateTree(
+      command(1, {
+        kind: "edit",
+        nodeId: "child",
+        content: marker,
+        sessionMentions: { k7m2: first },
+      })
+    );
+    const second = { ...first, leafId: "b" };
+    const fork = await owner.mutateTree(
+      command(edited.receipt.revision, {
+        kind: "branchFromEdit",
+        nodeId: "child",
+        content: marker,
+        sessionMentions: { k7m2: second },
+      })
+    );
+    const nodes = fork.snapshot!.detail.nodes;
+    expect(nodes.child.metadata?.sessionMentions).toEqual({ k7m2: first });
+    const id = fork.receipt.targetNodeId!;
+    const [key] = Object.keys(nodes[id].metadata!.sessionMentions!);
+    expect(key).not.toBe("k7m2");
+    expect(getMessageText(nodes[id])).toBe("【@营地·" + key + "】");
+    expect(nodes[id].metadata?.sessionMentions).toEqual({ [key]: second });
+    const removed = await owner.mutateTree(
+      command(fork.receipt.revision, {
+        kind: "edit",
+        nodeId: id,
+        content: "直接回答",
+      })
+    );
+    expect(removed.snapshot!.detail.nodes[id].metadata?.sessionMentions).toBeUndefined();
+  });
   it("applies a delayed body edit to the latest tree and keeps independent sidebar changes through undo", async () => {
     const owner = repository();
     await save(owner, populated());

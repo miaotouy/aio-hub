@@ -12,6 +12,7 @@ import type {
 import type { Asset } from "@/types/asset-management";
 import type { VirtualTextAttachment } from "../../../../shared/chat/types/virtual-attachment";
 import type { KnowledgeReference } from "@/shared/knowledge/types";
+import { activeSessionMentions, type SessionMentions } from "@/shared/chat/session-mentions";
 import type { ModelIdentifier } from "../../../../shared/chat/llm";
 import type { ChatGenerationCommand } from "@/shared/runtime/chat-generation";
 import type { createSessionAccessManager } from "./sessionAccessManager";
@@ -22,6 +23,7 @@ import { createGenerationSubmissionStorage } from "../../composables/storage/gen
 import { sessionViews } from "../../composables/storage/sessionViews";
 import { BranchNavigator } from "../../utils/BranchNavigator";
 import { useChatInputManager } from "../../composables/input/useChatInputManager";
+import { resolveSessionMentions } from "../../composables/input/resolveSessionMentions";
 import { useLlmChatUiState } from "../../composables/ui/useLlmChatUiState";
 import { useWindowSyncBus } from "@/composables/useWindowSyncBus";
 import { deepEqual } from "@/utils/sync-helpers";
@@ -35,11 +37,14 @@ import {
   cancelChatInputCompletion,
 } from "../../services/inputCompletion";
 export interface SendMessageOptions {
+  /** Detached composers acknowledge acceptance while the owner watches the reply. */
+  returnOnAcceptance?: boolean;
   attachments?: Asset[];
   virtualAttachments?: VirtualTextAttachment[];
   temporaryModel?: ModelIdentifier | null;
   thinkingOverride?: import("@/shared/chat/llm").ThinkingOverride;
   knowledgeReference?: KnowledgeReference | null;
+  sessionMentions?: SessionMentions;
   parentId?: string;
   composer?: ChatGenerationCommand["composer"];
   disableMacroParsing?: boolean;
@@ -149,8 +154,9 @@ export function createSessionGenerationManager(
     prepare: () => Promise<
       Omit<ChatGenerationCommand, "operationId" | "expectedSessionRevision">
     >,
-    captureDraft = false,
-    originalLeaf?: string
+    capturedMentions?: SessionMentions,
+    originalLeaf?: string,
+    returnOnAcceptance = false
   ) {
     const receipt = await outbox.submit(
       sessionId,
@@ -168,7 +174,7 @@ export function createSessionGenerationManager(
         await storage.persistSession(index, detail);
         if (!index.repositoryRevision) throw new Error("请先保存当前会话");
         const matches =
-          captureDraft &&
+          capturedMentions !== undefined &&
           draft.text.trim() === command.input!.text.trim() &&
           deepEqual(
             draft.attachments.map((asset) => asset.id),
@@ -181,7 +187,8 @@ export function createSessionGenerationManager(
           deepEqual(
             draft.knowledgeReference ?? null,
             command.input!.knowledgeReference ?? null
-          );
+          ) &&
+          deepEqual(draft.sessionMentions ?? {}, capturedMentions);
         return {
           intent: intentKey(intent),
           readingLeaf,
@@ -194,6 +201,7 @@ export function createSessionGenerationManager(
         };
       }
     );
+    if (returnOnAcceptance) return;
     const run = (await client.read(receipt.id)).snapshot;
     if (!run.awaitingStart && !run.pendingBranch)
       await managers.observer.watch(receipt.id);
@@ -235,6 +243,7 @@ export function createSessionGenerationManager(
         const composer =
           options?.composer ?? captureComposer(detail, targetNodeId);
         const selectedAgent = agent(options?.agentId);
+        const mentions = activeSessionMentions(content, options?.sessionMentions);
         const sendInput = {
           text: content,
           attachmentIds: options?.attachments?.map((asset) => asset.id),
@@ -247,6 +256,9 @@ export function createSessionGenerationManager(
             sessionId,
             { mode: "send", input: sendInput, agent: selectedAgent, options },
             async () => {
+              const sessionMentions = Object.keys(mentions).length
+                ? await resolveSessionMentions(mentions)
+                : undefined;
               return {
                 sessionId,
                 mode: "send",
@@ -254,14 +266,15 @@ export function createSessionGenerationManager(
                 branchQueue: true,
                 composer: await composer,
                 agent: selectedAgent,
-                input: sendInput,
+                input: { ...sendInput, sessionMentions },
                 modelOverride: options?.temporaryModel ?? undefined,
                 thinkingOverride: options?.thinkingOverride,
                 delegationDepth: options?.delegationDepth,
               };
             },
-            true,
-            readingLeaf
+            mentions,
+            readingLeaf,
+            options?.returnOnAcceptance
           );
         } catch (error) {
           const code = (error as { code?: string })?.code;

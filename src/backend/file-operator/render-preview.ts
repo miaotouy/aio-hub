@@ -1,7 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
-import { relativeApplicationPath } from "../../background-runtime/host/application-files";
-import path from "node:path";
 import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import type {
   PreviewArtifact,
@@ -20,7 +18,9 @@ import {
 import {
   type createFileAccess,
   decodeWorkspaceReference,
-  targetPath,
+  decodeWorkspaceText,
+  workspaceFilename,
+  workspacePath,
 } from "./file-access";
 import type { AssetMediaPorts } from "./inspect-media";
 import type { FileOperationLanes } from "./lanes";
@@ -50,30 +50,6 @@ export interface RenderPreviewPorts {
   ): void | Promise<void>;
 }
 
-function workspacePath(value: unknown): string {
-  try {
-    return relativeApplicationPath(value);
-  } catch {
-    throw new ToolRuntimeError(
-      "INVALID_FILE_PATH",
-      "请使用当前会话工作区相对路径，子目录用 / 分隔"
-    );
-  }
-}
-
-function readSource(bytes: Buffer) {
-  try {
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (source.trim() && !source.includes("\0")) return source;
-  } catch {
-    /* Show the same actionable diagnostic for binary and malformed text. */
-  }
-  throw new ToolRuntimeError(
-    "INVALID_FILE",
-    "请写入非空的 UTF-8 Markdown、HTML 或 SVG 后再预览"
-  );
-}
-
 function autoMode(file: string, source: string): PreviewArtifactMode {
   if (/\.svg$/i.test(file)) return "svg";
   return /^\s*<!doctype\s+html\s*>/i.test(source) ? "interactive" : "message";
@@ -90,7 +66,7 @@ export function createRenderPreviewMethod(
       name: "render_preview",
       displayName: "预览聊天作品",
       description:
-        "预览工作区里已保存的 Markdown、HTML 或 SVG 作品并附截图。角色图片可用素材 ref。展示时将本次 embed 独占一行；修改后重新预览。",
+        "预览工作区里已保存的 Markdown、HTML 或 SVG 作品并附截图。self 和 aio-asset:/组/名称 指当前发言角色。预览其他角色的开场白时，用 aio-asset://目标短码/组/名称，需有该组读取权限。展示时将本次 embed 独占一行；修改后重新预览。",
       agentCallable: true,
       requiresVisualPreview: true,
       executionMode: "sync",
@@ -178,32 +154,18 @@ export function createRenderPreviewMethod(
         "预览宽度请填写 1 至 4096 的整数"
       );
     const directory = await getToolWorkDirectory(root, chatSessionId);
-    async function read(relative: string) {
-      const filename = targetPath(
-        path.join(directory, workspacePath(relative))
+    const read = (relative: string) =>
+      files.readWorkspaceBytes(
+        workspaceFilename(directory, relative),
+        context,
+        "render_preview"
       );
-      const access = await files.authorize(
-        "render_preview",
-        [filename],
-        context
-      );
-      try {
-        return (await files.readBytes(filename, access, signal)).bytes;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT")
-          throw new ToolRuntimeError(
-            "FILE_NOT_FOUND",
-            "找不到预览文件，请检查当前会话工作区中的相对路径"
-          );
-        throw error;
-      }
-    }
     // Reserve the workspace only while collecting the source and its dependent reads.
     const { snapshot, warnings } = await lanes.run(
       [directory],
       signal,
       async () => {
-        const source = readSource(await read(file));
+        const source = decodeWorkspaceText(await read(file));
         return snapshotPreviewImages(
           {
             path: file,

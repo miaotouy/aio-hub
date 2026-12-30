@@ -87,6 +87,15 @@ async function edit(changes: Partial<ChatAgent>) {
     operationId: crypto.randomUUID(),
   });
 }
+async function enableAllLibraries() {
+  const saved = (await owner.agents.get(target.id))!;
+  await edit({
+    toolCallConfig: {
+      ...saved.toolCallConfig!,
+      toolSettings: { "agent-assets": { allLibraries: true } },
+    },
+  });
+}
 function race(changes: Partial<ChatAgent>) {
   const restore = AgentPrivateAssets.prototype.restoreBytes;
   return vi
@@ -165,13 +174,7 @@ it("restores one of two items after receipt eviction and a restart", async () =>
   expect((await owner.agents.get(target.id))!.assets).toEqual(assets);
 }, 30000);
 it("collects two winter outfits into the speaking role and user, then restores the original library", async () => {
-  const saved = (await owner.agents.get(target.id))!;
-  await edit({
-    toolCallConfig: {
-      ...saved.toolCallConfig!,
-      toolSettings: { "agent-assets": { allLibraries: true } },
-    },
-  });
+  await enableAllLibraries();
   const { createDefaultUserProfileConfig } =
     await import("../../shared/user-profiles/types");
   await owner.userProfiles.save({
@@ -446,9 +449,9 @@ it("files chat attachments in default or an existing group regardless of legacy 
     status: "completed",
     result: { status: "created", ref: "agent-asset://self/default/附件" },
   });
-  expect(readImage.mock.calls[0]?.[0]).toBe("foreign");
   const agent = (await owner.agents.get(target.id))!;
   expect(agent.assets?.[0].collectionSource).toBe("chat");
+  expect(await fs.readFile(privateFile(agent.assets![0].path))).toEqual(pixel);
   expect(
     await run("collect_asset", {
       ...request,
@@ -533,12 +536,13 @@ it("reuses one private copy across a simultaneous edit and checks duplicate cont
     )
   ).toEqual(pixel);
   readImage.mockClear();
-  trash.mockClear();
   expect(
-    await run("query_assets", { name: "雨夜", description: "下雨" })
-  ).toMatchObject({
-    result: { items: [{ ref }] },
-  });
+    await run("query_assets", {
+      library: shortId!,
+      name: "雨夜",
+      description: "晴天",
+    })
+  ).toMatchObject({ result: { items: [], total: 0 } });
   expect(
     await run("query_assets", {
       group: "self/handmade",
@@ -593,9 +597,8 @@ it("queries a selected short code using only the current grants and returns usab
     },
   });
   const ref = `agent-asset://${shortId}/portrait/开心`;
-  expect(
-    await run("query_assets", { library: shortId, limit: 1 })
-  ).toMatchObject({
+  const page = await run("query_assets", { library: shortId, limit: 1 });
+  expect(page).toMatchObject({
     result: {
       library,
       groups: ["portrait"],
@@ -612,9 +615,13 @@ it("queries a selected short code using only the current grants and returns usab
   ).toMatchObject({
     result: { total: 1, items: [{ ref }] },
   });
-  expect(resolveOwnedAssetRef(ref, viewer, [savedSource])?.owner.id).toBe(
-    source.id
-  );
+  const { items } = page.result as { items: { ref: string }[] };
+  expect(
+    resolveOwnedAssetRef(items[0].ref, viewer, [savedSource])
+  ).toMatchObject({
+    owner: { id: source.id },
+    asset: { entryId: savedSource.assets![0].entryId },
+  });
   expect(
     await run("query_assets", { library: shortId, group: "handmade" })
   ).toMatchObject({
@@ -662,6 +669,10 @@ it("rechecks the chosen group after a concurrent deletion instead of silently fi
   });
   expect(task.result).toBeUndefined();
   expect((await owner.agents.get(target.id))!.assets ?? []).toHaveLength(0);
+  expect(trash).toHaveBeenCalledTimes(1);
+  await expect(fs.stat(trash.mock.calls[0][0])).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("retains the private copy for manual recovery if the selected group disappears", async () => {
@@ -719,10 +730,14 @@ it("lets the user file an old attachment and recognizes the bytes of legacy entr
   expect(
     (await owner.agents.get(target.id))!.assets?.[0].collectionSource
   ).toBe("generated");
-  expect(await run("query_assets", { limit: 1 })).toMatchObject({
+  const page = await run("query_assets", { limit: 1 });
+  expect(page).toMatchObject({
     result: { total: 2, next_offset: 1, items: [{ name: "旧图" }] },
   });
-  expect(await run("query_assets", { limit: 1, offset: 1 })).toMatchObject({
+  const { next_offset } = page.result as { next_offset: number };
+  expect(
+    await run("query_assets", { limit: 1, offset: next_offset })
+  ).toMatchObject({
     result: { total: 2, next_offset: null, items: [{ name: "新图" }] },
   });
 });
@@ -970,7 +985,13 @@ it("keeps relative preset attachments in sync and asks before removing them, lea
   const attachments = async () =>
     (await owner.agents.get(target.id))!.presetMessages![0].presetAttachments;
   expect(await attachments()).toEqual([{ assetId: name }, fixed]);
-  await run("delete_assets", { ref }, { onApproval: async () => "deny" });
+  const deny = vi.fn(async () => "deny" as const);
+  const denied = await run("delete_assets", { ref }, { onApproval: deny });
+  expect(deny).toHaveBeenCalledOnce();
+  expect(denied.status).toBe("failed");
+  expect((await owner.agents.get(target.id))!.assets).toMatchObject([
+    { entryId: asset.entryId, id: name },
+  ]);
   expect(await attachments()).toEqual([{ assetId: name }, fixed]);
   expect(trash).not.toHaveBeenCalled();
   expect(
@@ -1150,13 +1171,7 @@ it("checks each collection source, deduplicates within one batch and discards co
 });
 
 it("rolls back public-library files on a later conflict and commits metadata in one library revision", async () => {
-  const saved = (await owner.agents.get(target.id))!;
-  await edit({
-    toolCallConfig: {
-      ...saved.toolCallConfig!,
-      toolSettings: { "agent-assets": { allLibraries: true } },
-    },
-  });
+  await enableAllLibraries();
   const query = await run("query_assets", {});
   const library = (query.result as { public_library: { shortId: string } })
     .public_library.shortId;
@@ -1183,9 +1198,12 @@ it("rolls back public-library files on a later conflict and commits metadata in 
     },
   });
   const before = (await owner.imageLibraries.get(PUBLIC_LIBRARY))!;
+  const [firstSaved, secondSaved] = (
+    batch.result as { items: { ref: string }[] }
+  ).items;
   const items: ToolArguments[] = [
-    { ref: prefix + "冬装/甲", description: "厚" },
-    { ref: prefix + "冬装/乙", group: "default" },
+    { ref: firstSaved.ref, description: "厚" },
+    { ref: secondSaved.ref, group: "default" },
   ];
   expect(
     await run("update_asset", {

@@ -16,6 +16,7 @@ import {
   createFileAccess,
   createFileReader,
 } from "../file-operator/file-access";
+import type { FileOperationLanes } from "../file-operator/lanes";
 import type { ContextFilePolicy } from "../../background-runtime/host/context-file-policy";
 import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import { MAX_SEARCH_FILE_BYTES } from "../../shared/file-operator/security-defaults";
@@ -298,11 +299,12 @@ function cardSections(card: Awaited<ReturnType<typeof readCard>>) {
 
 export function createCharacterCardFiles(
   root: string,
-  load: () => Promise<ContextFilePolicy>
+  load: () => Promise<ContextFilePolicy>,
+  lanes?: FileOperationLanes
 ) {
   const { authorize } = createFileAccess(root, load);
   return {
-    ...createFileReader(root, load),
+    ...createFileReader(root, load, lanes),
     async unpack(
       card: Awaited<ReturnType<typeof readCard>>,
       context: ToolCallContext

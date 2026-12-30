@@ -270,7 +270,13 @@ Bun 首次使用仓储时扫描当前 `agent-manager/agents`、旧 `llm-chat/age
 
 后台 [agent-manager 工具](../../backend/agents/agent-tool.ts) 向模型开放 `list_agents`、`get_agent`、`list_models`、`list_tools`、`create_agent`、`update_agent` 和 `add_asset`。工具沿用已保存调用角色的绑定与审批策略。创建默认沿用调用角色的模型，显式选择按可用渠道目录校验；系统提示词与开场白提供字符串便捷入口，其余配置通过 `config` 递归合并对象、整体替换数组。更新携带当前保存版本，继续使用权威仓储的原子提交与窗口失效通知。
 
-修改 `toolCallConfig` 需要独立本地确认，创建时显式配置工具权限同样适用。`add_asset` 接受本地原始文件路径或当前聊天可访问的图片资产 ID，复制为角色私有文件后追加素材配置，可同时设为头像。文件读取复用现有路径权限；聊天图片沿用当前轮附件范围。可选参数 `sheet` 指定行列、从 1 开始的格号、底色与容差。拼图在独立进程处理，与手动切图共用像素边界和边缘连通去底，选中格按指定顺序一次写入角色配置。素材通过 `AgentPrivateAssets.restoreBytes` 发布，后续保存冲突时返回保留文件与素材引用，供重新读取后合并。工具返回 `agent-asset://` 引用，便于直接写入开场白和预设消息。完整入口与示例见[角色自举基础实现](./docs/Plan/agent-self-authoring-foundation.md)。
+`get_agent`、`update_agent` 和 `add_asset` 的 `agent_id` 接受角色完整 `id` 和素材列表里的 `shortId`。工具通过角色索引精确匹配，随后按完整 ID 读写。若同一个值对应两个角色，可用 `list_agents` 核对两者并换用目标角色的另一个标识。
+
+`create_agent` 和 `update_agent` 可用 `greeting` 直接传开场白，或用 `greeting_file` 复制当前会话工作区里的 UTF-8 正文。两者共用同一条默认开场白。工作区原稿可通过 JS 编排生成，模型在脚本外调用 `render_preview` 的 `message` 模式看图。读稿与文件工具共用 `FileOperationLanes`，同一路径上已排队的写入完成后再读。后续编辑和删除原稿都与已保存的角色独立。聊天端在创建会话时展开宏并按普通消息渲染。
+
+修改 `toolCallConfig` 需要独立本地确认，创建时显式配置工具权限同样适用。`add_asset` 接受本地原始文件路径或当前聊天可访问的图片资产 ID，复制为角色私有文件后追加素材配置，可同时设为头像。文件读取复用现有路径权限；聊天图片沿用当前轮附件范围。可选参数 `sheet` 指定行列、从 1 开始的格号、底色与容差。拼图在独立进程处理，与手动切图共用像素边界和边缘连通去底，选中格按指定顺序一次写入角色配置。素材通过 `AgentPrivateAssets.restoreBytes` 发布，后续保存冲突时返回保留文件与素材引用，供重新读取后合并。
+
+`add_asset` 给自己存图时沿用 `agent-asset://self/组/名称`，给其他角色存图时，`asset_url` 和切图的 `asset_urls` 使用 `aio-asset://目标短码/组/名称`。预览按发言角色的读取权限访问目标库，开场时目标角色按自己的短码读取同一素材。完整入口与示例见[角色自举基础实现](./docs/Plan/agent-self-authoring-foundation.md)。
 
 大厅的批量导入、导出、复制及底层私有资源任务仍标记为 `agentCallable: false`，页面按各自任务契约调用。寻找可受派角色、派活或续聊使用 [sub-agent 工具](../../backend/sub-agents/tool.ts)。
 

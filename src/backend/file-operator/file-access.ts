@@ -12,7 +12,10 @@ import {
   getToolWorkDirectory,
   sessionWorkspaces,
 } from "../../background-runtime/host/tool-work-directory";
-import { absoluteFilePath } from "../../background-runtime/host/application-files";
+import {
+  absoluteFilePath,
+  relativeApplicationPath,
+} from "../../background-runtime/host/application-files";
 import {
   ContextFilePolicyReader,
   type ContextFilePolicy,
@@ -35,6 +38,31 @@ export function decodeWorkspaceReference(value: string): string {
   } catch {
     return fail("INVALID_FILE_PATH", "工作区引用的路径编码无效");
   }
+}
+
+export function workspacePath(value: unknown): string {
+  try {
+    return relativeApplicationPath(value);
+  } catch {
+    return fail(
+      "INVALID_FILE_PATH",
+      "请使用当前会话工作区相对路径，子目录用 / 分隔"
+    );
+  }
+}
+
+export function workspaceFilename(directory: string, relative: string) {
+  return targetPath(path.join(directory, workspacePath(relative)));
+}
+
+export function decodeWorkspaceText(bytes: Uint8Array) {
+  try {
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (source.trim() && !source.includes("\0")) return source;
+  } catch {
+    /* Show the same actionable diagnostic for binary and malformed text. */
+  }
+  return fail("INVALID_FILE", "请提供非空的 UTF-8 文本文件");
 }
 
 export function targetPath(value: unknown) {
@@ -129,9 +157,7 @@ export function createFileAccess(
         !paths.includes(filename) &&
         withinPath(filename, current);
       if (
-        (method === "render_preview" ||
-          workspacePaths.has(filename) ||
-          workspaceDerived) &&
+        (workspacePaths.has(filename) || workspaceDerived) &&
         (!current || !withinPath(target, current))
       )
         fail("INVALID_FILE_PATH", "请使用当前会话工作区内的文件");
@@ -298,7 +324,28 @@ export function createFileAccess(
     }
   }
 
-  return { resolvePath, checkPaths, authorize, readBytes };
+  async function readWorkspaceBytes(
+    filename: string,
+    context: ToolCallContext,
+    method: "read_file" | "render_preview"
+  ) {
+    const access = await authorize(
+      method,
+      [filename],
+      context,
+      "read",
+      new Set([filename])
+    );
+    try {
+      return (await readBytes(filename, access, context.signal)).bytes;
+    } catch (error) {
+      if (missing(error))
+        fail("FILE_NOT_FOUND", "找不到文件，请检查当前会话工作区中的相对路径");
+      throw error;
+    }
+  }
+
+  return { resolvePath, checkPaths, authorize, readBytes, readWorkspaceBytes };
 }
 export interface FileByteReader {
   readFileBytes(
@@ -309,16 +356,35 @@ export interface FileByteReader {
 /** Shared authorization and bounded bytes, without tools or conversion resources. */
 export function createFileReader(
   root: string,
-  loadPolicy?: () => Promise<ContextFilePolicy>
-): FileByteReader {
-  const { authorize, readBytes } = createFileAccess(
+  loadPolicy?: () => Promise<ContextFilePolicy>,
+  lanes = new FileOperationLanes()
+) {
+  const { authorize, readBytes, readWorkspaceBytes } = createFileAccess(
     root,
     loadPolicy ??
       (() => new ContextFilePolicyReader(root, async () => []).load())
   );
-  const lanes = new FileOperationLanes();
   return {
-    readFileBytes(filename, context) {
+    async readWorkspaceText(value: string, context: ToolCallContext) {
+      if (!context.chatSessionId)
+        fail(
+          "REFERENCE_CHAT_REQUIRED",
+          "请在原稿所在的聊天会话中读取工作区文件"
+        );
+      const directory = await getToolWorkDirectory(root, context.chatSessionId);
+      const target = workspaceFilename(
+        directory,
+        decodeWorkspaceReference(value)
+      );
+      const bytes = await lanes.run(
+        [target],
+        context.signal,
+        () => readWorkspaceBytes(target, context, "read_file"),
+        "read"
+      );
+      return decodeWorkspaceText(bytes);
+    },
+    readFileBytes(filename: string, context: ToolCallContext) {
       const target = targetPath(filename);
       return lanes.run(
         [target],

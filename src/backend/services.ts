@@ -167,6 +167,7 @@ import {
 } from "../shared/file-operator/settings";
 import { createFileOperatorTool } from "./file-operator/runtime";
 import { createFileReader } from "./file-operator/file-access";
+import { FileOperationLanes } from "./file-operator/lanes";
 import { FileReplacementJournals } from "./file-operator/transfer-journal";
 import {
   FileTransferRuntime,
@@ -772,7 +773,9 @@ export class BackendServices {
         generation: (id) => sessions.generations.get(id),
         chatSettings: assetMedia?.chatSettings,
       });
+      const fileLanes = new FileOperationLanes();
       const fileTool = createFileOperatorTool(root, {
+        lanes: fileLanes,
         agentImages: images.readPreview,
         ...(visualPreviews.available && {
           renderPreview: {
@@ -940,9 +943,7 @@ export class BackendServices {
           agents,
           assets: privateAssets,
           registry,
-          files: createCharacterCardFiles(root, async () =>
-            loadPolicy ? loadPolicy() : (await this.fileSettings.read()).config
-          ),
+          files: createCharacterCardFiles(root, workspacePolicy, fileLanes),
           profiles: async (signal) => {
             signal.throwIfAborted();
             if (!mediaAgent) return readExportProfiles();

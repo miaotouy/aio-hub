@@ -10,7 +10,11 @@ import {
   type AgentAsset,
 } from "../../shared/agents/types";
 import { textMessageParts } from "../../shared/chat/content";
-import { buildAgentAssetRef } from "../../shared/agents/asset-refs";
+import {
+  buildAgentAssetRef,
+  buildLibraryAssetRef,
+} from "../../shared/agents/asset-refs";
+import { isAgentShortId } from "../../shared/agents/exchange-format";
 import {
   appendAgentAssets,
   copyAgentAssets,
@@ -108,7 +112,7 @@ const field = (
 const identity = field(
   "agent_id",
   "string",
-  "list_agents 或 create_agent 返回的角色 ID",
+  "角色完整 id 或素材列表中的角色短 ID（shortId）。可用 list_agents 查询两者",
   true
 );
 const revision = field(
@@ -131,7 +135,12 @@ const promptFields = [
   field(
     "greeting",
     "string",
-    "默认开场白，支持 Markdown 和 agent-asset:// 引用；空字符串清除默认开场白"
+    '默认开场白，按聊天正文原样保存，可混排 Markdown、HTML、CSS 和聊天组件。插图用素材清单或回执里的地址，例如 <img src="aio-asset:/default/林间" alt="林间"> 或 ![林间](aio-asset:/default/林间)。单写 [素材地址] 只显示文字。空字符串清除默认开场白。'
+  ),
+  field(
+    "greeting_file",
+    "string",
+    '与 greeting 二选一。把当前会话工作区的 UTF-8 原稿复制为默认开场白，填 scene/opening.md 或 workspace:scene/opening.md。可用 write 或 JS 编排写稿，在脚本外直接调用 render_preview({path:"scene/opening.md",mode:"message"}) 看图，定稿后传同一路径。只复制正文。为其他角色配图时，使用带目标短码的素材地址，预览需有对应素材库的读取权限。'
   ),
 ];
 
@@ -139,12 +148,21 @@ const promptFields = [
 export function createAgentManagementTool(ports: Ports): ToolService {
   const { agents } = ports;
   async function get(args: ToolArguments) {
-    const id = text(args.agent_id, "agent_id");
+    const ref = text(args.agent_id, "agent_id");
+    let id = ref;
+    if (isAgentShortId(ref)) {
+      const matches = (await agents.listAssetIdentities()).filter(
+        (role) => role.id === ref || role.shortId === ref
+      );
+      if (matches.length > 1)
+        invalid("该 ID 对应多个角色，请用 list_agents 核对后改用另一列 ID");
+      id = matches[0]?.id ?? ref;
+    }
     const agent = await agents.get(id);
     if (!agent)
       throw new ToolRuntimeError(
         "AGENT_NOT_FOUND",
-        "角色已删除或不存在，请重新查询角色列表"
+        "未找到角色，请用 list_agents 核对角色 id 或 shortId"
       );
     return agent;
   }
@@ -160,11 +178,12 @@ export function createAgentManagementTool(ports: Ports): ToolService {
       );
     return agent;
   }
-  function compose(
+  async function compose(
     source: Partial<ChatAgent>,
     patch: ToolArguments,
-    args: ToolArguments
-  ): ChatAgent {
+    args: ToolArguments,
+    context: ToolCallContext
+  ): Promise<ChatAgent> {
     const agent = sanitizeImportedAgent(
       merge(json(source) as ToolArguments, patch)
     );
@@ -185,16 +204,25 @@ export function createAgentManagementTool(ports: Ports): ToolService {
           content: textMessageParts(args.system_prompt),
         });
     }
-    if (args.greeting !== undefined) {
-      if (typeof args.greeting !== "string") invalid("greeting 需要字符串");
+    if (args.greeting !== undefined && args.greeting_file !== undefined)
+      invalid("greeting 和 greeting_file 请选择一项");
+    const greeting =
+      args.greeting_file === undefined
+        ? args.greeting
+        : await ports.files.readWorkspaceText(
+            text(args.greeting_file, "greeting_file"),
+            context
+          );
+    if (greeting !== undefined) {
+      if (typeof greeting !== "string") invalid("greeting 需要字符串");
       agent.greetings = (agent.greetings ?? []).filter(
-        (greeting) => greeting.id !== "agent-greeting"
+        (entry) => entry.id !== "agent-greeting"
       );
-      if (args.greeting) {
+      if (greeting) {
         agent.greetings.unshift({
           id: "agent-greeting",
           role: "assistant",
-          content: args.greeting,
+          content: greeting,
         });
         agent.defaultGreetingId = "agent-greeting";
       } else if (agent.defaultGreetingId === "agent-greeting")
@@ -296,7 +324,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
         "list_agents",
         "查询角色",
         "返回角色摘要和保存版本；完整配置用 get_agent 查询。",
-        [field("query", "string", "按名称、显示名、短 ID 或描述筛选")],
+        [field("query", "string", "按名称、显示名、完整 ID、短 ID 或描述筛选")],
         async (args) => {
           const query =
             typeof args.query === "string"
@@ -309,6 +337,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
                 (agent) =>
                   !query ||
                   [
+                    agent.id,
                     agent.name,
                     agent.displayName,
                     agent.shortId,
@@ -419,7 +448,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
           const caller = context.agent
             ? await agents.get(context.agent.id)
             : null;
-          const agent = compose(
+          const agent = await compose(
             {
               id: `agent-${randomUUID()}`,
               name: text(args.name, "name"),
@@ -429,7 +458,8 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               modelId: caller?.modelId ?? "",
             },
             patch,
-            args
+            args,
+            context
           );
           await binding(agent, context);
           await confirmToolConfig(agent, patch, context);
@@ -444,7 +474,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
         async (args, context) => {
           const previous = await current(args);
           const patch = config(args.config);
-          const agent = compose(previous, patch, args);
+          const agent = await compose(previous, patch, args, context);
           if (
             agent.profileId !== previous.profileId ||
             agent.modelId !== previous.modelId ||
@@ -461,7 +491,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
       method(
         "add_asset",
         "保存角色素材",
-        "将 source_path 本地文件或 asset_id 当前聊天图片复制进角色私有目录，并保存角色配置。as_avatar=true 同时设为头像。返回可在开场白和消息中使用的 asset_url。",
+        "将 source_path 本地文件或 asset_id 当前聊天图片复制进角色私有目录，并保存角色配置。as_avatar=true 同时设为头像。插图用回执的 asset_url，切图用 asset_urls。给其他角色存图时，原稿和预览都保留回执中的目标短码，预览需有该组读取权限。",
         [
           identity,
           revision,
@@ -583,6 +613,10 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             args.as_avatar === true
           );
           const agent = appendAgentAssets(previous, localized);
+          const assetRef = (asset: AgentAsset) =>
+            context.agent && context.agent.id !== agent.id && agent.shortId
+              ? buildLibraryAssetRef(asset, agent, agent.shortId)
+              : buildAgentAssetRef(asset, agent);
           try {
             const saved = await save(
               agent,
@@ -594,13 +628,11 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               ...(sheet
                 ? {
                     assets: json(localized.assets),
-                    asset_urls: localized.assets.map((asset) =>
-                      buildAgentAssetRef(asset, agent)
-                    ),
+                    asset_urls: localized.assets.map(assetRef),
                   }
                 : {
                     asset: json(localized.assets[0]),
-                    asset_url: buildAgentAssetRef(localized.assets[0], agent),
+                    asset_url: assetRef(localized.assets[0]),
                   }),
             };
           } catch (error) {

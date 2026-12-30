@@ -94,14 +94,20 @@ it("reads and previews the authorized owner's bytes for the same handle", async 
   ]);
 });
 
-it.each(["revoke", "move", "replace"] as const)(
+it.each(["revoke", "move", "replace", "remove own image"] as const)(
   "rechecks a %s between reading bytes and sending a request",
   async (change) => {
     const { viewer, record, agents, images, context } = fixture();
-    await images.read(ref, context, "reference_images[1]");
+    const source =
+      change === "remove own image" ? "agent-asset://self/faces/开心" : ref;
+    await images.read(source, context, "reference_images[1]");
     const guard = images.guard(context);
     const profile = { id: "primary" } as LlmProfile;
     await guard(profile, "model");
+    const fallback = { ...profile, id: "fallback" };
+    await guard(fallback, "other");
+    if (change === "remove own image")
+      agents.set(viewer.id, { ...viewer, assets: [] });
     if (change === "revoke")
       agents.set(viewer.id, { ...viewer, assetLibraries: [] });
     if (change === "move")
@@ -114,9 +120,7 @@ it.each(["revoke", "move", "replace"] as const)(
         ...record,
         assets: [{ ...asset, entryId: "replacement" }],
       });
-    await expect(
-      guard({ ...profile, id: "fallback" }, "other")
-    ).rejects.toMatchObject({
+    await expect(guard(fallback, "other")).rejects.toMatchObject({
       code: "AGENT_IMAGE_ACCESS_DENIED",
       message: expect.stringContaining("reference_images[1]"),
     });

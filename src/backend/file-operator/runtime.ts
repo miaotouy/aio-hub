@@ -51,6 +51,7 @@ import {
 import { presentFileOperationResult } from "../../shared/file-operator/agent-result";
 
 export interface FileOperatorPorts {
+  lanes?: FileOperationLanes;
   agentImages?: PreviewAgentImageReader;
   renderPreview?: RenderPreviewPorts;
   replacementJournals?: FileReplacementJournals;
@@ -149,7 +150,7 @@ export function createFileOperatorTool(
     ports.loadPolicy ??
     (() => new ContextFilePolicyReader(root, async () => []).load());
   const drafts = new EditDrafts();
-  const lanes = new FileOperationLanes();
+  const lanes = ports.lanes ?? new FileOperationLanes();
   let replacementJournals =
     ports.replacementJournals ?? new FileReplacementJournals(root);
   let legacyDocuments = new LegacyDocumentText(root);

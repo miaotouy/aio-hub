@@ -5,7 +5,6 @@ import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAgentImageAccess } from "./image-access";
-import type { LlmProfile } from "../../types/llm-profiles";
 import { AgentRepository } from "./repository";
 import { AgentImports } from "./imports";
 import { WorldbooksRepository } from "../worldbooks/repository";
@@ -198,7 +197,204 @@ it("creates a saved usable character with caller model, system preset and greeti
   });
 });
 
-it("merges nested role settings and replaces arrays while rejecting stale updates and unavailable model bindings", async () => {
+it("copies the current workspace draft on create and update, independently of the source file", async () => {
+  const { invoke } = await fixture();
+  const chat = { chatSessionId: "chat" };
+  const directory = await getToolWorkDirectory(root, "chat");
+  const file = path.join(directory, "scene", "开场 白.md");
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const draft = "  **早安** {{user}}\r\n\r\n";
+  await fs.writeFile(file, "\uFEFF" + draft);
+  const { agent, revision } = await invoke(
+    "create_agent",
+    { name: "青绡", greeting_file: "scene/开场 白.md" },
+    chat
+  );
+  expect(agent.greetings).toMatchObject([{ content: draft }]);
+  const final = draft + '<Button type="input" value="走吧">出发</Button>\n';
+  await fs.writeFile(file, final);
+  const updated = await invoke(
+    "update_agent",
+    {
+      agent_id: agent.shortId!,
+      expected_revision: revision,
+      greeting_file: "workspace:scene/开场%20白.md",
+    },
+    chat
+  );
+  await fs.unlink(file);
+  expect(await new AgentRepository(root).get(agent.id)).toMatchObject({
+    defaultGreetingId: "agent-greeting",
+    greetings: [{ id: "agent-greeting", content: final }],
+  });
+  const cleared = await invoke("update_agent", {
+    agent_id: agent.id,
+    expected_revision: updated.revision,
+    greeting: "",
+  });
+  expect(cleared.agent.greetings).toEqual([]);
+  expect(cleared.agent.defaultGreetingId).toBeUndefined();
+});
+
+it("keeps the saved greeting and version when the draft is ambiguous, invalid or outside the session", async () => {
+  const { invoke, agents } = await fixture();
+  const { agent, revision } = await invoke("create_agent", {
+    name: "青绡",
+    greeting: "原稿",
+  });
+  const directory = await getToolWorkDirectory(root, "chat");
+  await fs.mkdir(directory, { recursive: true });
+  const file = path.join(directory, "draft.md");
+  await fs.writeFile(file, "新稿");
+  const update = (patch: ToolArguments, chatSessionId?: string) =>
+    invoke(
+      "update_agent",
+      {
+        agent_id: agent.id,
+        expected_revision: revision,
+        greeting_file: "draft.md",
+        ...patch,
+      },
+      { chatSessionId }
+    );
+  await expect(update({ greeting: "" }, "chat")).rejects.toMatchObject({
+    code: "INVALID_ARGUMENTS",
+  });
+  await expect(update({})).rejects.toMatchObject({
+    code: "REFERENCE_CHAT_REQUIRED",
+  });
+  await expect(update({}, "other")).rejects.toMatchObject({
+    code: "FILE_NOT_FOUND",
+  });
+  await expect(
+    update({ greeting_file: "workspace:%2e%2e/draft.md" }, "chat")
+  ).rejects.toMatchObject({ code: "INVALID_FILE_PATH" });
+  for (const content of ["  \r\n", Buffer.from([0xff, 0x61]), "a\0b"]) {
+    await fs.writeFile(file, content);
+    await expect(update({}, "chat")).rejects.toMatchObject({
+      code: "INVALID_FILE",
+    });
+  }
+  expect(await agents.get(agent.id)).toMatchObject({
+    repositoryRevision: revision,
+    greetings: [{ content: "原稿" }],
+  });
+});
+
+it("uses the short ID from the caller's asset list to read and change its default greeting", async () => {
+  const { owner, agent, client } = await managementFixture();
+  const scope = await owner.createAgentMacroScope({ id: agent.id });
+  const prompt = await scope
+    .processText("{{assets::::full}}")
+    .finally(() => scope.dispose());
+  const shortId = (await owner.agents.get(agent.id))!.shortId!;
+  expect(prompt).toContain(shortId);
+  const ref = prompt.match(/aio-asset:\/\S+/)?.[0];
+  expect(ref).toBe("aio-asset:/default/portrait");
+  const run = async (method: string, args: ToolArguments) => {
+    const task = await client.submitAgent({
+      toolId: AGENT_MANAGEMENT_TOOL_ID,
+      agent: { id: agent.id },
+      operationId: crypto.randomUUID(),
+      method,
+      args,
+    });
+    return client.waitForTask(task.id);
+  };
+  const other = await run("create_agent", { name: agent.name });
+  expect(other.status).toBe("completed");
+  const listed = await run("list_agents", { query: shortId });
+  expect(listed).toMatchObject({
+    status: "completed",
+    result: { agents: [{ id: agent.id, shortId }] },
+  });
+  const read = await run("get_agent", { agent_id: shortId });
+  expect(read).toMatchObject({
+    status: "completed",
+    result: { agent: { id: agent.id, repositoryRevision: 1 } },
+  });
+  const edit = {
+    agent_id: shortId,
+    expected_revision: (
+      read.result as { agent: { repositoryRevision: number } }
+    ).agent.repositoryRevision,
+    greeting: [
+      '<div style="text-align:center">',
+      "新开场",
+      `<img src="${ref}" alt="肖像">`,
+      "</div>",
+      '<Button type="copy" value="引用示例',
+      `[${ref}]`,
+      '">复制示例</Button>',
+    ].join("\n"),
+  };
+  expect(await run("update_agent", edit)).toMatchObject({
+    status: "completed",
+    result: { revision: 2 },
+  });
+  expect(
+    await run("update_agent", { ...edit, greeting: "过期草稿" })
+  ).toMatchObject({
+    error: { code: "AGENT_REVISION_CONFLICT" },
+  });
+  const saved = (await new AgentRepository(root).get(agent.id))!;
+  expect(
+    saved.greetings?.find((g) => g.id === saved.defaultGreetingId)
+  ).toMatchObject({
+    content: edit.greeting,
+  });
+  expect(saved.shortId).toBe(shortId);
+  expect(await run("get_agent", { agent_id: agent.id })).toMatchObject({
+    result: {
+      agent: {
+        id: agent.id,
+        repositoryRevision: 2,
+        greetings: saved.greetings,
+      },
+    },
+  });
+  const sibling = (other.result as { agent: { id: string } }).agent;
+  expect((await owner.agents.get(sibling.id))?.repositoryRevision).toBe(1);
+});
+
+it("keeps an ambiguous short ID from editing another role with that exact id", async () => {
+  const { agents, invoke } = await fixture();
+  const caller = (await agents.get("creator"))!;
+  const id = caller.shortId!;
+  await agents.save({
+    agent: { ...caller, id, name: "同名角色" },
+    expectedRevision: null,
+    operationId: crypto.randomUUID(),
+  });
+  await expect(
+    invoke("update_agent", {
+      agent_id: id,
+      expected_revision: 1,
+      greeting: "写错角色",
+    })
+  ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
+  expect(await invoke("list_agents", { query: id })).toMatchObject({
+    agents: expect.arrayContaining([
+      expect.objectContaining({ id }),
+      expect.objectContaining({ id: caller.id }),
+    ]),
+  });
+  expect((await agents.get(id))?.repositoryRevision).toBe(1);
+  expect((await agents.get(caller.id))?.repositoryRevision).toBe(1);
+  await agents.delete({
+    id: caller.id,
+    expectedRevision: 1,
+    operationId: crypto.randomUUID(),
+  });
+  expect((await invoke("get_agent", { agent_id: id })).agent.id).toBe(id);
+  await expect(
+    invoke("get_agent", { agent_id: caller.id })
+  ).rejects.toMatchObject({
+    code: "AGENT_NOT_FOUND",
+  });
+});
+
+it("merges nested settings, replaces arrays and rejects protected fields and unavailable model bindings", async () => {
   const { invoke, agents } = await fixture();
   const { agent } = await invoke("create_agent", {
     name: "角色",
@@ -252,18 +448,14 @@ it("merges nested role settings and replaces arrays while rejecting stale update
   await expect(
     invoke("update_agent", {
       agent_id: agent.id,
-      expected_revision: 1,
-      config: { name: "陈旧草稿" },
-    })
-  ).rejects.toMatchObject({ code: "AGENT_REVISION_CONFLICT" });
-  await expect(
-    invoke("update_agent", {
-      agent_id: agent.id,
       expected_revision: 2,
       config: { modelId: "missing" },
     })
   ).rejects.toMatchObject({ code: "AGENT_MODEL_UNAVAILABLE" });
-  expect((await agents.get(agent.id))?.name).toBe("角色");
+  expect(await agents.get(agent.id)).toMatchObject({
+    modelId: "other",
+    repositoryRevision: 2,
+  });
   await invoke("update_agent", {
     agent_id: agent.id,
     expected_revision: updated.revision,
@@ -277,10 +469,10 @@ it("merges nested role settings and replaces arrays while rejecting stale update
 });
 
 it("copies a current-chat image into role storage, sets its avatar and keeps its reference after the source goes away", async () => {
-  const { invoke, agents, readImage } = await fixture();
+  const { invoke, agents, assets, readImage } = await fixture();
   const { agent } = await invoke("create_agent", { name: "角色" });
   const args = {
-    agent_id: agent.id,
+    agent_id: agent.shortId!,
     expected_revision: 1,
     asset_id: "image-1",
     handle: "focused",
@@ -298,9 +490,9 @@ it("copies a current-chat image into role storage, sets its avatar and keeps its
     chatSessionId: "chat",
     referenceMediaAssetIds: ["image-1"],
   });
-  readImage.mockResolvedValueOnce({ type: "image", b64: "" });
+  readImage.mockRejectedValue(new Error("原附件已删除"));
   const role = (await agents.get(agent.id))!;
-  expect(saved.asset_url).toBe("agent-asset://self/default/focused");
+  expect(saved.asset_url).toBe(`aio-asset://${role.shortId}/default/focused`);
   expect(role.assets![0]).toMatchObject({
     id: "focused",
     type: "image",
@@ -314,11 +506,91 @@ it("copies a current-chat image into role storage, sets its avatar and keeps its
   ).toEqual(pixel);
   expect(role.icon).toBe(role.assets![0].path);
   expect(role.avatarHistory).toHaveLength(1);
+
+  const ref = saved.asset_url!;
+  const images = createAgentImageAccess((id) => agents.get(id), assets);
+  const context: ToolCallContext = {
+    agent: {
+      id: role.id,
+      revision: saved.revision,
+      knowledgeAccess: role.knowledgeAccess!,
+    },
+    chatSessionId: "chat",
+    chatGenerationId: "turn",
+    taskId: crypto.randomUUID(),
+    signal: new AbortController().signal,
+    settings: {},
+    reportProgress() {},
+    requestApproval: vi.fn(),
+  };
+  const image = await images.read(ref, context, "reference_images[2]");
+  expect(image.b64).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
+});
+
+it("previews the target's add_asset image even when the author has the same handle, and honors revocation", async () => {
+  const { invoke, agents, assets } = await fixture();
+  const { agent: target } = await invoke("create_agent", { name: "小鹿" });
+  const source = path.join(home, "author.png");
+  const other = Buffer.concat([pixel, Buffer.from("author")]);
+  await fs.writeFile(source, other);
+  const common = { handle: "山岚", expected_revision: 1 };
+  const author = await invoke("add_asset", {
+    ...common,
+    agent_id: "creator",
+    source_path: source,
+  });
+  expect(author.asset_url).toBe("agent-asset://self/default/山岚");
+  const saved = await invoke(
+    "add_asset",
+    { ...common, agent_id: target.id, asset_id: "mountain" },
+    { chatSessionId: "chat", referenceMediaAssetIds: ["mountain"] }
+  );
+  const images = createAgentImageAccess((id) => agents.get(id), assets);
+  const viewer = (await agents.get("creator"))!;
+  const context: ToolCallContext = {
+    agent: {
+      id: viewer.id,
+      revision: author.revision,
+      knowledgeAccess: viewer.knowledgeAccess!,
+    },
+    chatSessionId: "chat",
+    taskId: crypto.randomUUID(),
+    signal: new AbortController().signal,
+    settings: {},
+    reportProgress() {},
+    requestApproval: vi.fn(),
+  };
+  const grant = await agents.save({
+    agent: {
+      ...viewer,
+      assetLibraries: [{ agentId: target.id, groupIds: ["default"] }],
+    },
+    expectedRevision: author.revision,
+    operationId: crypto.randomUUID(),
+  });
+  expect((await images.readPreview(author.asset_url!, context)).bytes).toEqual(
+    other
+  );
+  expect(await images.readPreview(saved.asset_url!, context)).toMatchObject({
+    library: { shortId: target.shortId },
+    bytes: pixel,
+  });
+  await agents.save({
+    agent: viewer,
+    expectedRevision: grant.revision,
+    operationId: crypto.randomUUID(),
+  });
+  await expect(
+    images.readPreview(saved.asset_url!, context)
+  ).rejects.toMatchObject({
+    code: "AGENT_IMAGE_ACCESS_DENIED",
+  });
 });
 
 it("imports only selected sheet cells in one revision, without changing the avatar", async () => {
+  const cell = (n: number) => Buffer.concat([pixel, Buffer.alloc(n, n)]);
   const { invoke, agents } = await fixture(async (_bytes, sheet) =>
-    sheet.cells.map(() => pixel)
+    sheet.cells.map(cell)
   );
   const { agent } = await invoke("create_agent", {
     name: "角色",
@@ -341,19 +613,19 @@ it("imports only selected sheet cells in one revision, without changing the avat
   ).rejects.toMatchObject({ code: "INVALID_ARGUMENTS" });
   const result = await invoke("add_asset", args, ctx);
   expect(result.asset_urls).toEqual([
-    "agent-asset://self/emotes/face_9",
-    "agent-asset://self/emotes/face_2",
+    `aio-asset://${agent.shortId}/emotes/face_9`,
+    `aio-asset://${agent.shortId}/emotes/face_2`,
   ]);
   const saved = (await agents.get(agent.id))!;
   expect(saved.repositoryRevision).toBe(2);
   expect(saved.icon).toBe("🌿");
   expect(saved.assets?.map((a) => a.id)).toEqual(["face_9", "face_2"]);
-  for (const item of saved.assets!)
+  for (const [index, item] of saved.assets!.entries())
     expect(
       await fs.readFile(
         path.join(root, "agent-manager/agents", agent.id, item.path)
       )
-    ).toEqual(pixel);
+    ).toEqual(cell(args.sheet.cells[index]));
 });
 
 it("copies a local SVG avatar with file access authorization, preserves image history and leaves the original intact", async () => {
@@ -404,18 +676,17 @@ it("reports the retained asset when a concurrent hall edit prevents its role con
     });
     return result;
   });
-  await expect(
-    invoke(
-      "add_asset",
-      {
-        agent_id: agent.id,
-        expected_revision: 1,
-        asset_id: "image-1",
-        handle: "portrait",
-      },
-      { chatSessionId: "chat", referenceMediaAssetIds: ["image-1"] }
-    )
-  ).rejects.toMatchObject({
+  const failure = await invoke(
+    "add_asset",
+    {
+      agent_id: agent.id,
+      expected_revision: 1,
+      asset_id: "image-1",
+      handle: "portrait",
+    },
+    { chatSessionId: "chat", referenceMediaAssetIds: ["image-1"] }
+  ).catch((error: unknown) => error);
+  expect(failure).toMatchObject({
     code: "AGENT_ASSET_SAVED",
     details: {
       asset: {
@@ -424,19 +695,28 @@ it("reports the retained asset when a concurrent hall edit prevents its role con
       },
     },
   });
+  const { details } = failure as { details: { asset: { path: string } } };
+  expect(
+    await fs.readFile(
+      path.join(root, "agent-manager/agents", agent.id, details.asset.path)
+    )
+  ).toEqual(pixel);
   expect(await agents.get(agent.id)).toMatchObject({
     name: "大厅更新",
     repositoryRevision: 2,
   });
 });
 
-it("registers character management in backend discovery and applies the saved caller's tool permissions", async () => {
-  const owner = new BackendServices({
-    root,
-    readExportProfiles: async () => profiles,
-  });
-  owners.push(owner);
+async function managementFixture() {
   const creator = sanitizeImportedAgent({
+    assets: [
+      {
+        id: "portrait",
+        type: "image",
+        path: "assets/portrait.png",
+        filename: "portrait.png",
+      },
+    ],
     id: "creator",
     name: "Creator",
     profileId: "profile",
@@ -444,21 +724,16 @@ it("registers character management in backend discovery and applies the saved ca
     createdAt: "2026-12-08T00:00:00Z",
   });
   creator.toolCallConfig!.enabled = true;
+  creator.toolCallConfig!.toolSettings = {
+    "agent-assets": { allLibraries: true },
+  };
   creator.toolCallConfig!.toolToggles[AGENT_MANAGEMENT_TOOL_ID] = true;
   creator.toolCallConfig!.autoApproveTools[AGENT_MANAGEMENT_TOOL_ID] = true;
-  await owner.agents.save({
-    agent: creator,
-    expectedRevision: null,
-    operationId: crypto.randomUUID(),
-  });
-  const client = createBackendToolsClient({
-    async call<M extends keyof ToolRuntimeRpc>(
-      method: M,
-      payload: ToolRuntimeRpc[M]["params"]
-    ) {
-      return (await owner.call(method, payload)) as ToolRuntimeRpc[M]["result"];
-    },
-  });
+  return savedCallerFixture(creator);
+}
+
+it("registers character management in backend discovery and applies the saved caller's tool permissions", async () => {
+  const { owner, agent: creator, client } = await managementFixture();
   const directory = (await owner.call("tools.describeAgent", {
     agent: { id: creator.id },
     kind: "definitions",
@@ -710,7 +985,7 @@ it("requires consent before downloading, rejects redirects and imports a direct 
   expect(saved?.regexConfig?.presets ?? []).toEqual([]);
   expect((await books.list()).items).toEqual([]);
 });
-async function guideFixture() {
+async function savedCallerFixture(agent: ChatAgent) {
   const fetchResource = vi.fn(async () => new Response(JSON.stringify(tavern)));
   const owner = new BackendServices({
     root,
@@ -718,14 +993,6 @@ async function guideFixture() {
     fetchResource,
   });
   owners.push(owner);
-  const agent = sanitizeImportedAgent({
-    id: "guide",
-    name: guide.name,
-    toolCallConfig: guide.toolCallConfig,
-    profileId: "profile",
-    modelId: "model",
-    createdAt: new Date().toISOString(),
-  });
   await owner.agents.save({
     agent,
     operationId: crypto.randomUUID(),
@@ -741,6 +1008,18 @@ async function guideFixture() {
     },
   });
   return { owner, agent, client, fetchResource };
+}
+
+function guideFixture() {
+  const agent = sanitizeImportedAgent({
+    id: "guide",
+    name: guide.name,
+    toolCallConfig: guide.toolCallConfig,
+    profileId: "profile",
+    modelId: "model",
+    createdAt: new Date().toISOString(),
+  });
+  return savedCallerFixture(agent);
 }
 it("exposes only card methods to the saved guide and separates download consent from creating the role", async () => {
   const { owner, agent, client, fetchResource } = await guideFixture();
@@ -878,54 +1157,4 @@ it("lets the guide search and read the tail of a large worldbook through the cha
   expect(read.data).toMatchObject({
     content: expect.stringContaining("尾页线索"),
   });
-});
-
-async function privatePortrait() {
-  const { agents, assets, invoke } = await fixture();
-  const { asset_url: ref } = await invoke(
-    "add_asset",
-    {
-      agent_id: "creator",
-      expected_revision: 1,
-      asset_id: "image-1",
-      handle: "portrait",
-    },
-    { chatSessionId: "chat", referenceMediaAssetIds: ["image-1"] }
-  );
-  const images = createAgentImageAccess((id) => agents.get(id), assets);
-  const agent = (await agents.get("creator"))!;
-  const context: ToolCallContext = {
-    agent: {
-      id: agent.id,
-      revision: 2,
-      knowledgeAccess: agent.knowledgeAccess!,
-    },
-    chatSessionId: "chat",
-    chatGenerationId: "turn",
-    taskId: crypto.randomUUID(),
-    signal: new AbortController().signal,
-    settings: {},
-    reportProgress() {},
-    requestApproval: vi.fn(),
-  };
-  return { images, ref: ref!, context, agent, agents };
-}
-
-it("reads the current role's portrait across channels but rejects a replaced entry", async () => {
-  const { images, ref, context, agent, agents } = await privatePortrait();
-  await expect(images.read(ref.replace("/self/", "/other/"), context))
-    .rejects.toMatchObject({ code: "AGENT_IMAGE_ACCESS_DENIED" });
-  const image = await images.read(ref, context, "reference_images[2]");
-  expect(image.b64).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
-  const check = images.guard(context);
-  await check({ id: "paint" } as LlmProfile, "model");
-  await check({ id: "other" } as LlmProfile, "model");
-  await agents.save({
-    operationId: crypto.randomUUID(),
-    expectedRevision: agent.repositoryRevision!,
-    agent: { ...agent, assets: [] },
-  });
-  await expect(check({ id: "paint" } as LlmProfile, "model")).rejects.toThrow(
-    /reference_images\[2\]/
-  );
 });

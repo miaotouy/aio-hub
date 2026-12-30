@@ -173,7 +173,7 @@ function projectActions(tool: ToolDefinitionInput, config?: ToolCallConfig) {
         param.description = "目标分组 ID，未分组用 default";
       if (family.name === "save_asset" && param.name === "items")
         param.description =
-          "同库 1–256 项，整批一次保存，按顺序返回 ref。update 每项传 ref 和要改的 name、group 或 description，换图用单条。collect 每项传 source、name，可选 group、description，图片合计最多 256 MiB。";
+          "同库 1–256 项，整批校验通过后一次保存，按顺序返回结果。update 每项传 ref 和要改的 name、group、description 或换图 source；换图共用一个恢复批次。collect 每项传 source、name，可选 group、description。图片合计最多 256 MiB。";
     }
     const combined: MethodMetadata = {
       name: family.name,

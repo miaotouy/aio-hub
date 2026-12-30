@@ -527,6 +527,31 @@ it("copies a current-chat image into role storage, sets its avatar and keeps its
   expect(image.b64).toBe(`data:image/png;base64,${pixel.toString("base64")}`);
 });
 
+it("adds XML-declared SVGs as images and rejects invalid SVG files in the hall", async () => {
+  const { invoke, agents } = await fixture();
+  const source_path = path.join(home, "moon.svg");
+  const args = {
+    source_path,
+    agent_id: "creator",
+    handle: "night.moon",
+    expected_revision: 1,
+  };
+  await fs.writeFile(source_path, "<svg><path>");
+  await expect(invoke("add_asset", args)).rejects.toThrow(/SVG/);
+  await fs.writeFile(
+    source_path,
+    '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"><circle r="2"/></svg>'
+  );
+  await invoke("add_asset", args);
+  expect((await agents.get("creator"))?.assets).toContainEqual(
+    expect.objectContaining({
+      id: args.handle,
+      type: "image",
+      mimeType: "image/svg+xml",
+    })
+  );
+});
+
 it("previews the target's add_asset image even when the author has the same handle, and honors revocation", async () => {
   const { invoke, agents, assets } = await fixture();
   const { agent: target } = await invoke("create_agent", { name: "小鹿" });

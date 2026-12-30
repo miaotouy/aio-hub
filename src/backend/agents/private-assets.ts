@@ -17,7 +17,10 @@ import {
   withinPath,
 } from "../../background-runtime/host/file-security";
 import type { AssetStoragePorts } from "../../background-runtime/assets/types";
-import { detectAssetMime } from "../../background-runtime/assets/asset-mime";
+import {
+  detectAssetImage,
+  detectAssetMime,
+} from "../../background-runtime/assets/asset-mime";
 import {
   AGENT_ASSET_TOOL,
   AGENT_ASSET_MAX_BYTES,
@@ -240,10 +243,8 @@ export class AgentPrivateAssets {
     if (!info.size || info.size > AGENT_ASSET_MAX_BYTES)
       invalid("图片大小超出限制");
     const bytes = await fs.readFile(file, { signal });
-    const { fileTypeFromBuffer } = await import("file-type");
-    const detected = await fileTypeFromBuffer(bytes);
-    if (bytes.length !== info.size || !detected?.mime.startsWith("image/"))
-      invalid("无法识别图片格式");
+    const detected = await detectAssetImage(bytes);
+    if (bytes.length !== info.size || !detected) invalid("无法识别图片格式");
     return {
       mimeType: detected.mime,
       extension: detected.ext,

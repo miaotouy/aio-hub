@@ -80,7 +80,8 @@ delete_asset_group({ group: "draft" });
 
 每批 1–256 项，统一校验、一次保存。收藏和编辑沿用各自的权限。回执的 `count` 是处理条数，`items` 按输入顺序给出 `ref`。同一库的多批操作按顺序提交。保存时遇到版本冲突，重新查询并核对目标后再提交。
 
-- 编辑时每项传完整 `ref` 和要修改的字段。可同时改描述、改名、移动分组。清空描述传 `description: ""`。一条素材的修改写在同一项里。地址变化时回执附上 `previous_ref`。换图沿用单条 `source`。
+- 编辑时每项传完整 `ref` 和要修改的字段。可同时改描述、改名、移动分组。清空描述传 `description: ""`。一条素材的修改写在同一项里。地址变化时回执附上 `previous_ref`。换图时在同一项中传 `source`，例如 `{"ref":"aio-asset:/default/月","source":"workspace:moon.webp"}`。只换图时保留条目标识、引用、分组、名称和描述。单库 `items` 或 `sourceFile` 先检查全部目标、重复项、图片和总量（256 MiB），再一次发布。预检失败标明出错项，其余跳过。成功项共用一个恢复批次，可整体或按项恢复。
+- 角色私库的工作区收藏、换图和大厅 `add_asset` 支持静态 SVG，按 XML 根元素和内容判定，文件在读取中变化时单独提示。公共和用户图库沿用各自的图片格式限制。收藏名称 `name` 可含中点 `·`。大厅标识 `handle` 可用文字、数字、下划线、连字符和非首位的半角点 `.`。
 - 收藏时每项传 `source`、`name`，可选 `group`、`description`。目标库短码 `library` 放在清单外。图片合计最多 256 MiB。逐项返回 `created` 或 `existing`，同图复用已有地址。
 - 工作区脚本可以把查询页里的 `items` 映射成修改清单，只保留地址和要改的字段。将数组或 `{"items":[...]}` 写成当前会话工作区内的 UTF-8 JSON 文件（最多 4 MiB），用 `sourceFile` 代替 `items`。例如 `save_asset({action: "update", sourceFile: "workspace:资产描述优化.json"})`。
 

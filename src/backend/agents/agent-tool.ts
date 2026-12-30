@@ -3,6 +3,7 @@
 import { sheetRequest, type SheetRequest } from "../../shared/sticker-sheet";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { staticSvg } from "../../background-runtime/assets/asset-mime";
 import { lookup } from "mime-types";
 import {
   createNewAgentToolConfig,
@@ -124,7 +125,7 @@ const revision = field(
 const configField = field(
   "config",
   "object",
-  "ChatAgent 配置。对象按字段递归合并，数组整体替换。支持 name、displayName、description、profileId、modelId、parameters、presetMessages、greetings、toolCallConfig、moduleConfig、extensionConfig、subAgentConfig、assetGroups 等。技能绑定使用 toolCallConfig.skillAccess。先用 get_agent 查看当前结构。"
+  "ChatAgent 配置。对象按字段递归合并，数组整体替换。支持 name、displayName、description、profileId、modelId、parameters、presetMessages、greetings、toolCallConfig、moduleConfig、extensionConfig、subAgentConfig、assetGroups、chatAppearance 等。外观示例 chatAppearance: {activeId:'night',profiles:[{id:'night',name:'夜读',layers:[{id:'moon',name:'月',slot:'input.top',source:'aio-asset:/default/月',variants:{readingHistory:{visible:false}}}],css:'.chat-topbar { opacity: .95 }'}]}。可先将 chatAppearance 写入工作区 JSON，用 render_preview 的 appearance 模式试摆。详见 docs/design/chat-appearance.md。技能绑定使用 toolCallConfig.skillAccess。先用 get_agent 查看当前结构。"
 );
 const promptFields = [
   field(
@@ -501,7 +502,11 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             "本地原始文件的绝对路径，与 asset_id 二选一，沿用文件访问权限"
           ),
           field("asset_id", "string", "当前聊天附件或生成结果中的图片资产 ID"),
-          field("handle", "string", "角色素材标识；省略时自动生成"),
+          field(
+            "handle",
+            "string",
+            "角色素材标识，省略时自动生成。可用文字、数字、下划线、连字符和非开头的半角点 .，中点 · 仅用于收藏名 name"
+          ),
           field("group", "string", "素材分组标识"),
           field("description", "string", "素材描述"),
           field("as_avatar", "boolean", "同时设为角色头像"),
@@ -529,7 +534,7 @@ export function createAgentManagementTool(ports: Ports): ToolService {
               : text(args.handle, "handle");
           if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,127}$/u.test(handle))
             invalid(
-              "handle 可用字母、数字、中文、下划线、连字符或非开头的点，最多 128 字符"
+              "handle 可用字母、数字、中文、下划线、连字符或非开头的半角点 .，最多 128 字符"
             );
           let sheet: SheetRequest | undefined;
           if (args.sheet !== undefined) {
@@ -567,8 +572,13 @@ export function createAgentManagementTool(ports: Ports): ToolService {
             invalid("角色素材需在 256 MiB 以内");
           const { fileTypeFromBuffer } = await import("file-type");
           const detected = await fileTypeFromBuffer(bytes);
-          const mime =
-            detected?.mime || lookup(filename) || "application/octet-stream";
+          const svg =
+            path.extname(filename).toLowerCase() === ".svg" ||
+            detected?.mime === "image/svg+xml";
+          if (svg && !staticSvg(bytes)) invalid("请选择完整的静态 SVG 图片");
+          const mime = svg
+            ? "image/svg+xml"
+            : detected?.mime || lookup(filename) || "application/octet-stream";
           if (args.as_avatar && !mime.startsWith("image/"))
             invalid("头像需要可识别的图片文件");
           const type: AgentAsset["type"] = mime.startsWith("image/")

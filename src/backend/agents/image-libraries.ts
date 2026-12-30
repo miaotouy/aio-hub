@@ -267,18 +267,24 @@ export class ImageLibraries {
     if (!kind?.mime.startsWith("image/")) fail("无法识别图片");
     return { bytes, mimeType: kind.mime, extension: kind.ext };
   }
-  async updateMetadata<T>(
+  async updateEntries<T>(
     id: string,
     expectedRevision: number | undefined,
     actor: string,
-    update: (lib: AssetCatalog) => T
+    update: (
+      lib: AssetCatalog,
+      replace: (entry: AgentAsset, bytes: Buffer) => Promise<void>
+    ) => Promise<T>
   ) {
     return this.withLibrary(
       id,
-      async (lib) => {
+      async (lib, createdFile) => {
         if (expectedRevision !== lib.repositoryRevision)
           fail("图库已变化，请重新查询后操作");
-        return update(lib);
+        return update(lib, async (entry, bytes) => {
+          await this.storeImage(lib, entry, bytes, createdFile);
+          delete entry.thumbnailPath;
+        });
       },
       actor
     );
@@ -329,6 +335,15 @@ export class ImageLibraries {
     );
   }
 
+  async validateImage(bytes: Buffer) {
+    if (bytes.length > AGENT_ASSET_MAX_BYTES) fail("图片超过大小限制");
+    const { fileTypeFromBuffer } = await import("file-type");
+    const kind = await fileTypeFromBuffer(bytes).catch(() => undefined);
+    if (!kind || !imagePattern.test("." + kind.ext))
+      fail("图库支持 PNG、JPEG、WebP、AVIF、BMP 和 GIF 图片");
+    return kind;
+  }
+
   private async storeImage(
     lib: Catalog,
     entry: AgentAsset,
@@ -341,11 +356,7 @@ export class ImageLibraries {
       assets = (lib.assets ??= []),
       group = entry.group || "default";
 
-    if (bytes.length > AGENT_ASSET_MAX_BYTES) fail("图片超过大小限制");
-    const { fileTypeFromBuffer } = await import("file-type");
-    const kind = await fileTypeFromBuffer(bytes);
-    if (!kind || !imagePattern.test("." + kind.ext))
-      fail("请选择支持的图片格式");
+    const kind = await this.validateImage(bytes);
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (command && command.preserveEntry !== true) {
       for (const a of assets) {

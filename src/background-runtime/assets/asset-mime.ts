@@ -17,7 +17,8 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import { lookup } from "mime-types";
 import { read as readCompound, find as findCompound } from "cfb";
-import { fileTypeFromFile } from "file-type";
+import { fileTypeFromBuffer, fileTypeFromFile } from "file-type";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { mediaMimeHint } from "../../shared/media-formats";
 import {
   animatedImageMime,
@@ -109,6 +110,53 @@ const textExtensions = new Set([
   "thrift",
 ]);
 const office = new Set(["docx", "xlsx", "pptx", "odt", "ott", "fodt"]);
+
+type XmlNode = Record<string, unknown> & { ":@"?: Record<string, string> };
+
+export function staticSvg(bytes: Uint8Array) {
+  const source = new TextDecoder().decode(bytes).trim();
+  if (
+    !/^(?:<\?xml\s[^?]*\?>\s*|<!--[\s\S]*?-->\s*)*<svg(?=[\s/>])/.test(
+      source
+    ) ||
+    /<!DOCTYPE\b/i.test(source) ||
+    XMLValidator.validate(source) !== true
+  )
+    return false;
+  const nodes = new XMLParser({
+    preserveOrder: true,
+    ignoreAttributes: false,
+    ignoreDeclaration: true,
+    processEntities: false,
+    removeNSPrefix: true,
+  }).parse(source) as XmlNode[];
+  if (nodes.length !== 1 || !nodes[0].svg) return false;
+  const pending = [nodes[0]];
+  while (pending.length) {
+    const element = pending.pop()!;
+    if (
+      "script" in element ||
+      "foreignObject" in element ||
+      Object.keys(element[":@"] ?? {}).some((key) => /^@_on/i.test(key))
+    )
+      return false;
+    for (const value of Object.values(element))
+      if (Array.isArray(value)) for (const child of value) pending.push(child);
+  }
+  return true;
+}
+
+export async function detectAssetImage(bytes: Uint8Array) {
+  const detected = await fileTypeFromBuffer(bytes).catch(() => undefined);
+  if (detected?.mime.startsWith("image/") && detected.mime !== "image/svg+xml")
+    return detected;
+  if (
+    (!detected ||
+      ["application/xml", "image/svg+xml"].includes(detected.mime)) &&
+    staticSvg(bytes)
+  )
+    return { mime: "image/svg+xml", ext: "svg" };
+}
 
 /** MIME comes from file-type, which distinguishes APNG by its acTL chunk. */
 export async function detectAnimation(

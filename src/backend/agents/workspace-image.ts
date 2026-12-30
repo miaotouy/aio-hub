@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
+import { detectAssetImage } from "../../background-runtime/assets/asset-mime";
 import type { AgentFileSecurity } from "../../background-runtime/host/file-security";
 import { decodeWorkspaceReference } from "../file-operator/file-access";
 import { resolveWorkspaceFile } from "../chat/workspace-file";
@@ -67,13 +68,14 @@ export function workspaceImageReader(
   return async (source: string, context: ToolCallContext) => {
     const file = await resolve(source, context);
     const bytes = await fs.readFile(file.path, { signal: context.signal });
-    const { fileTypeFromBuffer } = await import("file-type");
-    const detected = await fileTypeFromBuffer(bytes).catch(() => undefined);
-    if (!detected?.mime.startsWith("image/") || bytes.length !== file.size)
+    if (bytes.length !== file.size)
       throw new ToolRuntimeError(
-        "INVALID_IMAGE",
-        "请选择工作区中已写完的图片文件"
+        "WORKSPACE_IMAGE_INCOMPLETE",
+        "工作区图片在读取时发生变化，请在写完后重试"
       );
+    const detected = await detectAssetImage(bytes);
+    if (!detected)
+      throw new ToolRuntimeError("INVALID_IMAGE", "无法识别工作区图片格式");
     return { bytes, mimeType: detected.mime, ext: detected.ext };
   };
 }

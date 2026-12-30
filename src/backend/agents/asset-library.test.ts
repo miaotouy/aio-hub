@@ -9,6 +9,7 @@ import {
   resolveOwnedAssetRef,
 } from "../../shared/agents/asset-refs";
 import {
+  type batchReceipt,
   imageLibraryDirectory,
   PUBLIC_LIBRARY,
 } from "../../shared/agents/library";
@@ -26,12 +27,14 @@ const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64"
 );
+const otherPixel = Buffer.concat([pixel, Buffer.from([1])]);
+type ReplacementReceipt = { trash: ReturnType<typeof batchReceipt> };
 const image = (bytes: Buffer) => ({
   type: "image" as const,
   b64: `data:image/png;base64,${bytes.toString("base64")}`,
 });
 const readImage = vi.fn(async (id: string) =>
-  image(id === "other" ? Buffer.concat([pixel, Buffer.from([1])]) : pixel)
+  image(id === "other" ? otherPixel : pixel)
 );
 let root: string, owner: BackendServices;
 const trash = vi.fn((file: string) => fs.unlink(file));
@@ -230,12 +233,11 @@ it("numbers colliding avatar uploads after deduplication while preserving ordina
       false,
       true
     );
-  const other = Buffer.concat([pixel, Buffer.from([1])]);
   expect((await add(pixel)).entry?.id).toBe("avatar.png");
-  await expect(add(other, false)).rejects.toThrow("avatar.png");
-  const second = await add(other);
+  await expect(add(otherPixel, false)).rejects.toThrow("avatar.png");
+  const second = await add(otherPixel);
   expect(second.entry?.id).toBe("avatar (2).png");
-  expect(await add(other)).toMatchObject({
+  expect(await add(otherPixel)).toMatchObject({
     status: "existing",
     ref: second.ref,
   });
@@ -274,12 +276,7 @@ it("keeps a legacy portrait bound through a replacement and restores it without 
     ])
   );
   const entryIds = [original.entryId!];
-  await library.edit(
-    group,
-    { action: "update", entryIds },
-    "我",
-    Buffer.concat([pixel, Buffer.from([1])])
-  );
+  await library.edit(group, { action: "update", entryIds }, "我", otherPixel);
   const [replacement] = (await library.get(group))!.assets!;
   expect(replacement.legacyFilename).toBe("旧立绘.png");
   expect(replacement.path).not.toEqual(original.path);
@@ -772,9 +769,7 @@ it("replaces the bytes behind a ref and its historical binding, then lets the so
     sha256: agent.assets![1].sha256,
   });
   expect(updated.thumbnailPath).toBeUndefined();
-  expect(await fs.readFile(privateFile(updated.path))).toEqual(
-    Buffer.concat([pixel, Buffer.from([1])])
-  );
+  expect(await fs.readFile(privateFile(updated.path))).toEqual(otherPixel);
   const before = (await owner.agents.trashBatches(target.id)).find(
     (b) => b.items[0].kind === "replace"
   )!;
@@ -902,9 +897,7 @@ it("rejects fuzzy or shared targets for the entire batch and recycles only unref
   expect((await owner.agents.get(target.id))!.assets).toEqual([]);
   expect((await owner.agents.get(shared.id))!.assets).toEqual(shared.assets);
   const [batch] = await owner.agents.trashBatches(target.id);
-  expect(await fs.readFile(privateFile(temp.path))).toEqual(
-    Buffer.concat([pixel, Buffer.from([1])])
-  );
+  expect(await fs.readFile(privateFile(temp.path))).toEqual(otherPixel);
   await owner.imageLibraries.process(batch, {}, crypto.randomUUID(), true);
   expect(trash.mock.calls).toEqual([[privateFile(temp.path)]]);
   expect(await fs.readFile(privateFile(avatar.path))).toEqual(pixel);
@@ -1078,13 +1071,12 @@ it("uses original refs for swaps and moves and rejects invalid batches without p
   await run("collect_asset", {
     items: [request, { source: "other", name: "晴天" }],
   });
-  const first = {
-    ref: originalRef,
-    description: "",
-    group: "portrait",
-    name: "晴天",
-  };
+  const first = { ref: originalRef, description: "", group: "portrait" };
   const before = (await owner.agents.get(target.id))!;
+  const directory = await openWorkspaceDirectory(root, "visible");
+  const manifest = JSON.stringify([first]);
+  await fs.writeFile(path.join(directory, "both.json"), manifest);
+  await fs.writeFile(path.join(directory, "..", "outside.json"), manifest);
   for (const args of [
     { items: [first, { ref: other, group: "missing" }] },
     {
@@ -1093,19 +1085,21 @@ it("uses original refs for swaps and moves and rejects invalid batches without p
         { ref: "aio-asset:/handmade/雨夜.v2", description: "重复" },
       ],
     },
-    { items: [first, { ref: other, source: "second" }] },
-    { items: [first, { ref: other, name: "晴天" }] },
+    { items: [first, { ref: other, name: request.name }] },
     { items: [first, { ref: other, description: 12 }] },
     { items: [first], ref: other },
     { items: [first], library: "other" },
     { items: [first], sourceFile: "workspace:both.json" },
-    { items: Array(257).fill(first) },
     { sourceFile: "workspace:../outside.json" },
   ] as ToolArguments[]) {
-    expect(await run("update_asset", args)).toMatchObject({ status: "failed" });
+    const result = await run("update_asset", args);
+    expect(result.status, JSON.stringify(args)).toBe("failed");
   }
   expect(await owner.agents.get(target.id)).toEqual(before);
-  const items = [first, { ref: other, name: request.name }];
+  const items = [
+    { ...first, name: "晴天" },
+    { ref: other, name: request.name },
+  ];
   const moved = "agent-asset://self/portrait/晴天";
   expect(await run("update_asset", { items, library: "self" })).toMatchObject({
     result: {
@@ -1127,12 +1121,142 @@ it("uses original refs for swaps and moves and rejects invalid batches without p
   ]);
 });
 
+it("collects a static workspace SVG and reports unreadable formats separately from files changing during reads", async () => {
+  const dir = await openWorkspaceDirectory(root, "visible");
+  const svg = Buffer.from(
+    '\uFEFF<?xml version="1.0"?>\n<!-- 立绘 --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0 L10 10"/></svg>'
+  );
+  const file = path.join(dir, "moon.svg");
+  await fs.writeFile(file, svg);
+  await fs.writeFile(path.join(dir, "fake.svg"), "<html><svg/></html>");
+  await fs.writeFile(path.join(dir, "broken.svg"), "<svg><path>");
+  expect(
+    await run("collect_asset", {
+      source: "workspace:moon.svg",
+      name: "静夜·月",
+    })
+  ).toMatchObject({
+    result: { status: "created", ref: "agent-asset://self/default/静夜·月" },
+  });
+  const [asset] = (await owner.agents.get(target.id))!.assets!;
+  expect(asset).toMatchObject({ mimeType: "image/svg+xml", size: svg.length });
+  expect(await fs.readFile(privateFile(asset.path))).toEqual(svg);
+  for (const name of ["fake.svg", "broken.svg"])
+    expect(
+      await run("collect_asset", { source: `workspace:${name}`, name })
+    ).toMatchObject({ error: { code: "INVALID_IMAGE" } });
+  const readFile = fs.readFile;
+  vi.spyOn(fs, "readFile").mockImplementation((filename, options) =>
+    filename === file
+      ? Promise.resolve(svg.subarray(0, -6))
+      : readFile(filename, options)
+  );
+  expect(
+    await run("collect_asset", { source: "workspace:moon.svg", name: "读写中" })
+  ).toMatchObject({ error: { code: "WORKSPACE_IMAGE_INCOMPLETE" } });
+});
+
+it("preflights each replacement, swaps original bytes in one revision, and restores the shared batch by item or as a whole", async () => {
+  const secondRef = "agent-asset://self/default/晴天";
+  await run("collect_asset", {
+    items: [request, { source: "other", name: "晴天", description: "暖色" }],
+  });
+  const dir = await openWorkspaceDirectory(root, "visible");
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>'
+  );
+  await fs.writeFile(path.join(dir, "moon.svg"), svg);
+  await fs.writeFile(path.join(dir, "bad.svg"), "<svg><circle>");
+  const before = (await owner.agents.get(target.id))!;
+  const rows = [
+    { ref: originalRef, source: "workspace:moon.svg" },
+    { ref: secondRef, source: originalRef },
+  ];
+  for (const [source, code] of [
+    ["workspace:bad.svg", "INVALID_IMAGE"],
+    ["hidden", "REFERENCE_NOT_IN_CONTEXT"],
+  ]) {
+    expect(
+      await run("update_asset", {
+        items: [rows[0], { ...rows[1], source }],
+      })
+    ).toMatchObject({
+      status: "failed",
+      error: { code },
+      result: {
+        items: [
+          { index: 1, ref: originalRef, status: "skipped" },
+          { index: 2, ref: secondRef, status: "failed", code },
+        ],
+      },
+    });
+  }
+  expect(await owner.agents.get(target.id)).toEqual(before);
+  expect(await owner.agents.trashBatches(target.id)).toEqual([]);
+  await fs.writeFile(
+    path.join(dir, "换图.json"),
+    JSON.stringify({ items: rows })
+  );
+  const updated = await run("update_asset", {
+    sourceFile: "workspace:换图.json",
+  });
+  expect(updated).toMatchObject({
+    result: {
+      count: 2,
+      items: [
+        { ref: originalRef, status: "updated" },
+        { ref: secondRef, status: "updated" },
+      ],
+      trash: { count: 2, items: [{ kind: "replace" }, { kind: "replace" }] },
+    },
+  });
+  const after = (await owner.agents.get(target.id))!;
+  const first = resolveAgentAssetRef(originalRef, after)!;
+  const second = resolveAgentAssetRef(secondRef, after)!;
+  expect(after.repositoryRevision).toBe(before.repositoryRevision! + 1);
+  expect(first).toMatchObject({
+    entryId: before.assets![0].entryId,
+    description: request.description,
+    mimeType: "image/svg+xml",
+  });
+  expect(second).toMatchObject({
+    entryId: before.assets![1].entryId,
+    description: "暖色",
+  });
+  expect(await fs.readFile(privateFile(first.path))).toEqual(svg);
+  expect(await fs.readFile(privateFile(second.path))).toEqual(pixel);
+  const { batch_id, items } = (updated.result as ReplacementReceipt).trash;
+  const rain = items.find((item) => item.name === request.name)!;
+  expect(
+    await run("restore_assets", { batch_id, item_ids: [rain.item_id] })
+  ).toMatchObject({ result: { count: 1, remaining: 1 } });
+  const partial = (await owner.agents.get(target.id))!;
+  const restored = resolveAgentAssetRef(originalRef, partial)!;
+  expect(restored.path).toBe(before.assets![0].path);
+  expect(await fs.readFile(privateFile(restored.path))).toEqual(pixel);
+  expect(resolveAgentAssetRef(secondRef, partial)).toEqual(second);
+  expect(await fs.readFile(privateFile(second.path))).toEqual(pixel);
+  expect(await run("restore_assets", { batch_id })).toMatchObject({
+    result: { count: 1, remaining: 0 },
+  });
+  const complete = (await owner.agents.get(target.id))!;
+  expect(complete.assets).toEqual(before.assets);
+  const originalFiles = complete.assets!.map((a) =>
+    fs.readFile(privateFile(a.path))
+  );
+  expect(await Promise.all(originalFiles)).toEqual([pixel, otherPixel]);
+});
+
 it("checks each collection source, deduplicates within one batch and discards copies on revision conflict", async () => {
   const items = [
     { source: "second", name: "第一张" },
     { source: "other", name: "第二张" },
     { source: "foreign", name: "重复" },
   ];
+  // Repeated collection is valid, so only the batch size can reject this list.
+  expect(
+    await run("collect_asset", { items: Array(257).fill(items[0]) })
+  ).toMatchObject({ error: { code: "INVALID_ARGUMENTS" } });
   expect(
     await run("collect_asset", {
       items: [items[0], { source: "hidden", name: "禁止" }],
@@ -1166,7 +1290,7 @@ it("checks each collection source, deduplicates within one batch and discards co
   expect(after.repositoryRevision).toBe(before.repositoryRevision! + 1);
   expect(after.assets).toHaveLength(2);
   expect(await fs.readFile(privateFile(after.assets![1].path))).toEqual(
-    Buffer.concat([pixel, Buffer.from([1])])
+    otherPixel
   );
 });
 
@@ -1225,6 +1349,51 @@ it("rolls back public-library files on a later conflict and commits metadata in 
     { description: "厚" },
     { group: "default" },
   ]);
+  const dir = await openWorkspaceDirectory(root, "visible");
+  await fs.writeFile(
+    path.join(dir, "moon.svg"),
+    '<svg xmlns="http://www.w3.org/2000/svg"><path/></svg>'
+  );
+  const changes = [
+    { ref: firstSaved.ref, source: "other" },
+    { ref: prefix + "default/乙", source: "second" },
+  ];
+  expect(
+    await run("update_asset", {
+      items: [changes[0], { ...changes[1], source: "workspace:moon.svg" }],
+    })
+  ).toMatchObject({
+    error: { code: "LIBRARY_EDIT_FAILED" },
+    result: { items: [{ status: "skipped" }, { status: "failed" }] },
+  });
+  expect(await owner.imageLibraries.get(PUBLIC_LIBRARY)).toEqual(after);
+  const swap = await run("update_asset", { items: changes });
+  expect(swap).toMatchObject({
+    result: { count: 2, trash: { count: 2 } },
+  });
+  const replaced = (await owner.imageLibraries.get(PUBLIC_LIBRARY))!;
+  expect(replaced.repositoryRevision).toBe(after.repositoryRevision! + 1);
+  expect(replaced.assets!.map((a) => a.sha256)).toEqual(
+    after.assets!.map((a) => a.sha256).reverse()
+  );
+  const readPublic = (asset: { path: string }) =>
+    fs.readFile(
+      path.join(root, imageLibraryDirectory(PUBLIC_LIBRARY), asset.path)
+    );
+  expect(await Promise.all(replaced.assets!.map(readPublic))).toEqual([
+    otherPixel,
+    pixel,
+  ]);
+  const { batch_id } = (swap.result as ReplacementReceipt).trash;
+  expect(await run("restore_assets", { batch_id })).toMatchObject({
+    result: { count: 2, remaining: 0 },
+  });
+  const restored = (await owner.imageLibraries.get(PUBLIC_LIBRARY))!;
+  expect(restored.assets).toEqual(after.assets);
+  expect(await Promise.all(restored.assets!.map(readPublic))).toEqual([
+    pixel,
+    otherPixel,
+  ]);
 });
 
 it("routes native saves to the original method and honors partial grants, overrides and older receipts", async () => {
@@ -1237,25 +1406,14 @@ it("routes native saves to the original method and honors partial grants, overri
     );
   }
   const native = await plan();
-  const collect = await native.bindChild!("save_asset", {
-    action: "collect",
-    source: "second",
-    name: "雨夜",
-  });
-  expect(collect.methodName).toBe("collect_asset");
-  expect(collect.nativeArgs).toEqual({ source: "second", name: "雨夜" });
-  const updated = await native.bindChild!("save_asset", {
-    action: "update",
-    ref: originalRef,
-    source: "other",
-  });
-  expect(updated.methodName).toBe("update_asset");
-  const batches: [string, ToolArguments][] = [
+  const saves: [string, ToolArguments][] = [
+    ["collect", { source: "second", name: "雨夜" }],
+    ["update", { ref: originalRef, source: "other" }],
     ["collect", { items: [{ name: "雨夜", source: "second" }] }],
     ["update", { items: [{ ref: originalRef, description: "雨夜" }] }],
     ["update", { sourceFile: "workspace:整理.json" }],
   ];
-  for (const [action, args] of batches) {
+  for (const [action, args] of saves) {
     const call = await native.bindChild!("save_asset", { action, ...args });
     expect(call.methodName).toBe(action + "_asset");
     expect(call.nativeArgs).toEqual(args);

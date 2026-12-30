@@ -100,6 +100,42 @@ function itemError(index: number, error: unknown): never {
   throw error;
 }
 
+function batchUpdateError(
+  rows: readonly unknown[],
+  index: number,
+  error: unknown,
+  fallback = "修改失败，请检查素材后重试"
+): never {
+  const failure =
+    error instanceof ToolRuntimeError
+      ? error
+      : new ToolRuntimeError("ASSET_EDIT_FAILED", fallback);
+  const items = rows.map((row, i): ToolArguments => {
+    const item: ToolArguments = { index: i + 1, status: "skipped" };
+    if (
+      row &&
+      typeof row === "object" &&
+      "ref" in row &&
+      typeof row.ref === "string"
+    )
+      item.ref = row.ref;
+    if (i === index) {
+      item.status = "failed";
+      item.code = failure.code;
+      item.message = failure.message;
+    }
+    return item;
+  });
+  throw new ToolRuntimeError(
+    failure.code,
+    `第 ${index + 1} 项：${failure.message}`,
+    {
+      items,
+      ...(failure.details === undefined ? {} : { cause: failure.details }),
+    }
+  );
+}
+
 async function batchItems(
   ports: Ports,
   args: ToolArguments,
@@ -125,17 +161,21 @@ async function batchItems(
     invalid('请提供 1 至 256 项的数组，JSON 文件也可以用 { "items": [...] }');
   const fields =
     action === "update"
-      ? ["ref", "name", "description", "group"]
+      ? ["ref", "name", "description", "group", "source"]
       : ["source", "asset_id", "name", "description", "group"];
   return rows.map((row, i) => {
-    if (!row || typeof row !== "object" || Array.isArray(row))
-      invalid(`第 ${i + 1} 项请传入对象`);
-    const extra = Object.keys(row).find((key) => !fields.includes(key));
-    if (extra !== undefined)
-      invalid(`第 ${i + 1} 项含无效字段 ${extra}，请只传 ${fields.join("、")}`);
-    if (action === "update" && (typeof row.ref !== "string" || !row.ref.trim()))
-      invalid(`第 ${i + 1} 项请提供完整 ref`);
-    return row;
+    try {
+      if (!row || typeof row !== "object" || Array.isArray(row))
+        invalid("请传入对象");
+      const extra = Object.keys(row).find((key) => !fields.includes(key));
+      if (extra !== undefined)
+        invalid(`无效字段 ${extra}，请只传 ${fields.join("、")}`);
+      if (action === "update") text(row.ref, "完整 ref");
+      return row;
+    } catch (error) {
+      if (action === "update") batchUpdateError(rows, i, error);
+      itemError(i, error);
+    }
   });
 }
 
@@ -868,8 +908,7 @@ async function replacementImage(
 
 interface LibraryEdit {
   result: ToolArguments;
-  retired?: AgentAsset[];
-  published?: AgentAsset;
+  published?: AgentAsset[];
 }
 
 // Resolve every reference against the original library, then validate final names
@@ -897,6 +936,8 @@ function updateMetadata(
         )
       )
         invalid("请提供要修改的字段");
+      if (row.source !== undefined && current.type !== "image")
+        invalid("仅图片素材支持换图");
       const next = { ...current };
       if (row.name !== undefined) next.id = assetName(row.name);
       if (row.description !== undefined)
@@ -908,7 +949,7 @@ function updateMetadata(
       if (next.id !== current.id) renames.set(current.id, next.id);
       changed.set(current, next);
     } catch (error) {
-      if (batch) itemError(i, error);
+      if (batch) batchUpdateError(rows, i, error);
       throw error;
     }
   }
@@ -917,12 +958,14 @@ function updateMetadata(
   const updated = [...changed.values()];
   for (const [i, next] of updated.entries()) {
     const name = key(next);
-    if (occupied.has(name))
-      throw new ToolRuntimeError(
+    if (occupied.has(name)) {
+      const error = new ToolRuntimeError(
         "ASSET_NAME_CONFLICT",
-        (batch ? `第 ${i + 1} 项：` : "") +
-          `已有同名素材「${next.id}」，请换一个名称`
+        `已有同名素材「${next.id}」，请换一个名称`
       );
+      if (batch) batchUpdateError(rows, i, error);
+      throw error;
+    }
     occupied.add(name);
   }
   syncRelativePresetAssets(agent.presetMessages, renames);
@@ -930,22 +973,115 @@ function updateMetadata(
   return updated;
 }
 
-function updateBatch(
+function updateBatchResult(
   viewer: ChatAgent,
   library: AssetCatalog,
   rows: ToolArguments[],
-  context: ToolCallContext
+  updated: AgentAsset[]
 ) {
-  context.signal.throwIfAborted();
-  const updated = updateMetadata(library, rows, true);
   return {
     status: "updated",
     count: updated.length,
     items: updated.map((asset, i): ToolArguments => {
       const ref = refFor(viewer, library, asset);
-      return ref === rows[i].ref ? { ref } : { previous_ref: rows[i].ref, ref };
+      return {
+        status: "updated",
+        ref,
+        ...(ref === rows[i].ref ? {} : { previous_ref: rows[i].ref }),
+      };
     }),
   };
+}
+
+async function updateBatch(
+  ports: Ports,
+  viewer: ChatAgent,
+  agent: ChatAgent,
+  rows: ToolArguments[],
+  context: ToolCallContext,
+  actor: string
+): Promise<LibraryEdit> {
+  const pictures = isImageLibrary(agent.id);
+  const lookup = ownAssetLookup(agent);
+  const updated = updateMetadata(agent, rows, true, lookup);
+  const replacements: {
+    index: number;
+    image: Awaited<ReturnType<typeof replacementImage>>;
+  }[] = [];
+  let total = 0;
+  for (const [index, row] of rows.entries()) {
+    if (row.source === undefined) continue;
+    context.signal.throwIfAborted();
+    try {
+      const image = await replacementImage(
+        ports,
+        agent,
+        text(row.source, "source"),
+        lookup,
+        context
+      );
+      total += image.bytes.length;
+      if (total > AGENT_ASSET_MAX_BYTES)
+        invalid("每批图片合计最多 256 MiB，请分批换图");
+      if (pictures) await ports.libraries.validateImage(image.bytes);
+      replacements.push({ index, image });
+    } catch (error) {
+      context.signal.throwIfAborted();
+      batchUpdateError(
+        rows,
+        index,
+        error,
+        "无法读取换图来源，请检查图片后重试"
+      );
+    }
+  }
+  if (pictures) {
+    const result = await ports.libraries.updateEntries(
+      agent.id,
+      agent.repositoryRevision,
+      actor,
+      async (library, replace) => {
+        const entries = updateMetadata(library, rows, true);
+        for (const { index, image } of replacements) {
+          context.signal.throwIfAborted();
+          try {
+            await replace(entries[index], image.bytes);
+          } catch (error) {
+            context.signal.throwIfAborted();
+            batchUpdateError(rows, index, error);
+          }
+        }
+        context.signal.throwIfAborted();
+        return updateBatchResult(viewer, library, rows, entries);
+      }
+    );
+    return { result };
+  }
+  let published: AgentAsset[] | undefined;
+  if (replacements.length) {
+    const entries = replacements.map(({ index, image }) => {
+      const entry = { ...updated[index], ...imageFields(image, image.origin) };
+      delete entry.thumbnailPath;
+      return entry;
+    });
+    const copied = await copyAgentAssets(
+      ports.assets,
+      agent.id,
+      entries,
+      Buffer.concat(
+        replacements.map(({ image }) => image.bytes),
+        total
+      ),
+      context
+    );
+    published = copied.assets;
+    for (const [i, { index }] of replacements.entries()) {
+      const next = updated[index];
+      Object.assign(next, published[i], { entryId: next.entryId });
+      delete next.thumbnailPath;
+    }
+  }
+  return { result: updateBatchResult(viewer, agent, rows, updated), published };
 }
 
 async function updateAsset(
@@ -958,7 +1094,6 @@ async function updateAsset(
   const current = lookup(args.ref);
   const [next] = updateMetadata(agent, [args], false, lookup);
   if (args.source !== undefined) {
-    if (current.type !== "image") invalid("仅图片素材支持换图");
     const image = await replacementImage(
       ports,
       agent,
@@ -980,9 +1115,7 @@ async function updateAsset(
   }
   return {
     result: { status: "updated", ref: buildAgentAssetRef(next, agent) },
-    ...(args.source !== undefined
-      ? { retired: [current], published: next }
-      : {}),
+    ...(args.source !== undefined ? { published: [next] } : {}),
   };
 }
 
@@ -1019,7 +1152,6 @@ async function deleteAssets(
   agent.assets = agent.assets!.filter((item) => !selected.has(item));
   return {
     result: { status: "deleted", count: selected.size },
-    retired: [...selected],
   };
 }
 
@@ -1063,7 +1195,7 @@ function batchFields(action: "collect" | "update") {
     field(
       "items",
       action === "update"
-        ? "同库 1–256 项，每项传 ref 和要改的 name、group 或 description。整批一次保存，按顺序返回新 ref。换图用单条。"
+        ? "同库 1–256 项，每项传 ref 和要改的 name、group、description 或换图 source。图片合计最多 256 MiB。整批校验通过后一次保存，按顺序返回结果；换图共用一个恢复批次。"
         : "同库 1–256 项，每项传 source、name，可选 group、description。整批一次保存，按顺序返回状态和 ref。",
       false,
       "array"
@@ -1120,13 +1252,21 @@ export function createAgentAssetTool(ports: Ports): ToolService {
           args.refs ??
           (args.ref !== undefined ? [args.ref] : []);
         if (!Array.isArray(references)) invalid("请选择素材地址");
-        const owners = new Set(
-          references.map(
-            (r) => parseLibraryAssetRef(text(r, "ref"))?.namespace ?? "self"
-          )
-        );
-        if (owners.size > 1) invalid("请按素材库分批提交");
-        const [refLibrary] = owners;
+        const namespaces = references.map((r) => {
+          const code =
+            parseLibraryAssetRef(text(r, "ref"))?.namespace ?? "self";
+          return code === viewer.shortId ? "self" : code;
+        });
+        const [refLibrary] = namespaces;
+        const outside = namespaces.findIndex((code) => code !== refLibrary);
+        if (outside !== -1) {
+          const error = new ToolRuntimeError(
+            "INVALID_ARGUMENTS",
+            "请按素材库分批提交"
+          );
+          if (rows) batchUpdateError(rows, outside, error);
+          throw error;
+        }
         // An explicit library may confirm the target but never redirect a ref.
         if (name === "update_asset" && args.library !== undefined) {
           const canonical = (key: JsonValue) =>
@@ -1146,12 +1286,9 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         const actor = viewer.displayName || viewer.name;
         if (isImageLibrary(agent.id)) {
           if (rows)
-            return ports.libraries.updateMetadata(
-              agent.id,
-              agent.repositoryRevision,
-              actor,
-              (library) => updateBatch(viewer, library, rows, context)
-            );
+            return (
+              await updateBatch(ports, viewer, agent, rows, context, actor)
+            ).result;
           const lookup = ownAssetLookup(agent);
           const entries = references.map(lookup);
           const action: PictureEdit["action"] =
@@ -1217,7 +1354,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
         }
         try {
           change = rows
-            ? { result: updateBatch(viewer, agent, rows, context) }
+            ? await updateBatch(ports, viewer, agent, rows, context, actor)
             : await edit(agent, args, context);
           context.signal.throwIfAborted();
           // 与追加不同，重新按名称执行可能误改同名的新条目。
@@ -1239,7 +1376,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
             );
         } catch (error) {
           if (change?.published)
-            await discardCopies(ports, agent.id, [change.published], context);
+            await discardCopies(ports, agent.id, change.published, context);
           context.signal.throwIfAborted();
           if (
             error instanceof ToolRuntimeError &&
@@ -1434,7 +1571,7 @@ export function createAgentAssetTool(ports: Ports): ToolService {
       editMethod(
         "update_asset",
         "编辑素材",
-        "单条传 ref，换图用 source。多条修改用 items 或 sourceFile 一次提交，按库分批。改名或移动后请使用返回的新 ref。省略的字段保留原值。",
+        "单条传 ref，换图用 source。多条修改或换图用 items 或 sourceFile 一次提交，按库分批。改名或移动后请使用返回的新 ref。省略的字段保留原值。",
         [
           field("ref", "单条编辑时填 query_assets 返回的完整地址"),
           field("library", "可省略，填写时须与 ref 指向同一个库"),

@@ -6,6 +6,7 @@ import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_CANCEL,
   MEDIA_GENERATE,
+  MEDIA_TASK_STATUS,
   isChatMediaMethod,
 } from "../../shared/runtime/media-generation";
 import { SKILL_AGENT_TOOL_ID } from "../../shared/runtime/skills";
@@ -94,11 +95,15 @@ export class BackendVcpTools {
         x.name === command.method ||
         x.protocolConfig?.vcpCommand?.trim() === command.method
     );
+    const wantsAsync =
+      command.args.async === true || command.args.async === "true";
     if (
       !method ||
       (tool.id === MEDIA_AGENT_TOOL_ID &&
         (method.name === MEDIA_CANCEL ||
-          (method.name === MEDIA_GENERATE && command.args.async !== undefined))) ||
+          (method.name === MEDIA_GENERATE &&
+            wantsAsync &&
+            command.args.kind !== "image"))) ||
       method.requiresVisualPreview ||
       !(method.agentCallable || method.distributedExposed)
     )
@@ -113,10 +118,34 @@ export class BackendVcpTools {
         "VCP_AGENT_CONTEXT_REQUIRED",
         `${tool.name}调用需要 AIO 会话授权，请从已授权的角色发起，并确认 VCP 服务端支持回调授权`
       );
+    let allowAsyncMedia = false;
+    const server = transferSourceLabel(command.source.serverId);
     const authorize = async () => {
       const config = await readVcpDistributedConfig(this.root);
       if (requiresAgent) callback!.assertActive();
-      const fullId = `${tool.id}:${method.name}`;
+      const exposed = (name: string) => {
+        const id = `${tool.id}:${name}`;
+        return (
+          !config.disabledToolIds?.includes(id) &&
+          (config.autoRegisterTools !== false ||
+            !!config.exposedToolIds?.includes(id))
+        );
+      };
+      const pair =
+        tool.id === MEDIA_AGENT_TOOL_ID &&
+        /^wss?:\/\//.test(server) &&
+        exposed(MEDIA_GENERATE) &&
+        exposed(MEDIA_TASK_STATUS);
+      if (
+        allowAsyncMedia &&
+        !pair &&
+        (method.name === MEDIA_TASK_STATUS || wantsAsync)
+      )
+        throw new ToolRuntimeError(
+          "VCP_METHOD_NOT_EXPOSED",
+          "节点的异步生图授权已变更"
+        );
+      allowAsyncMedia = pair;
       const current = this.tools.registry.list().find((x) => x.id === tool.id);
       if (!current?.enabled)
         throw new ToolRuntimeError("TOOL_DISABLED", "工具已停用");
@@ -128,13 +157,7 @@ export class BackendVcpTools {
           "METHOD_NOT_ALLOWED",
           "工具方法已停止分布式调用"
         );
-      if (
-        config.disabledToolIds?.includes(fullId) ||
-        !(
-          config.autoRegisterTools !== false ||
-          config.exposedToolIds?.includes(fullId)
-        )
-      )
+      if (!exposed(method.name))
         throw new ToolRuntimeError(
           "VCP_METHOD_NOT_EXPOSED",
           "工具方法尚未暴露或已关闭分布式调用"
@@ -177,8 +200,11 @@ export class BackendVcpTools {
           : {}),
         source: {
           kind: "vcp",
-          server: transferSourceLabel(command.source.serverId),
+          server,
           requestId: command.source.requestId,
+        },
+        get allowAsyncMedia() {
+          return allowAsyncMedia;
         },
         timeoutMs: this.lifetimeMs,
         authorize,

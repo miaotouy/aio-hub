@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
 
+import { hasMediaReceipt } from "../media-generation/task-status";
 import { isAgentId } from "../../shared/agents/identity";
 import {
   MEDIA_AGENT_TOOL_ID,
@@ -109,6 +110,7 @@ export interface DistributedTaskBoundary extends ToolMediaScope {
   identity: JsonValue;
   source: NonNullable<ToolTaskSnapshot["source"]>;
   timeoutMs: number;
+  readonly allowAsyncMedia?: boolean;
   authorize(): Promise<void>;
 }
 interface ActiveTask {
@@ -962,13 +964,13 @@ export class BackendToolRuntime {
     this.running.set(id, active);
     const timer = boundary
       ? setTimeout(
-          () =>
-            controller.abort(
-              new ToolRuntimeError(
-                "DISTRIBUTED_TOOL_TIMEOUT",
-                "分布式调用等待超时，请重试"
-              )
-            ),
+          () => {
+            // After preflight, the node receives a receipt and the media queue owns the job.
+            if (hasMediaReceipt(this.current(id))) return;
+            controller.abort(new ToolRuntimeError(
+              "DISTRIBUTED_TOOL_TIMEOUT", "分布式调用等待超时，请重试"
+            ));
+          },
           boundary.timeoutMs
         )
       : undefined;
@@ -1078,10 +1080,12 @@ export class BackendToolRuntime {
           chatSessionId: this.current(id).owner?.sessionId,
           chatGenerationId: this.current(id).owner?.generationId,
           ...(command.toolId === MEDIA_AGENT_TOOL_ID &&
-            caller === "agent" &&
+            (caller === "agent" || caller === "vcp") &&
             this.current(id).owner &&
             policy && {
+              ...(boundary && { asyncMediaServer: boundary.source.server }),
               allowAsyncMedia:
+                (caller === "agent" || !!boundary?.allowAsyncMedia) &&
                 isAgentMethodEnabled(policy, command.toolId, MEDIA_GENERATE) &&
                 isAgentMethodEnabled(policy, command.toolId, MEDIA_TASK_STATUS),
             }),

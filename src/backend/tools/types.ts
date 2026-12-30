@@ -45,7 +45,8 @@ export interface ToolCallContext extends ToolMediaScope {
   /** Assigned only by the backend owner of a chat generation. */
   readonly chatSessionId?: string;
   readonly chatGenerationId?: string;
-  /** Local chat only, with both generation and retrieval enabled at admission. */
+  /** Both generation and retrieval must be enabled. VCP results stay scoped to their origin. */
+  readonly asyncMediaServer?: string;
   readonly allowAsyncMedia?: boolean;
   readonly settings: Readonly<ToolArguments>;
   /** Agent fallback for methods without their own default; domain timers use their own rules. */

@@ -5,6 +5,7 @@ import {
   MEDIA_AGENT_TOOL_ID,
   MEDIA_CANCEL,
   MEDIA_GENERATE,
+  MEDIA_TASK_STATUS,
 } from "../../shared/runtime/media-generation";
 import type { VcpDistributedConfig } from "../../shared/vcp/settings";
 import type { VcpToolManifest } from "../../shared/vcp/distributed";
@@ -33,8 +34,10 @@ export function createVcpManifests(
           (config.autoRegisterTools ||
             config.exposedToolIds.includes(`${tool.id}:${method.name}`))
       )
-      .map((method) =>
-        tool.id === MEDIA_AGENT_TOOL_ID && method.name === MEDIA_GENERATE
+      .map((method, _, exposed) =>
+        tool.id === MEDIA_AGENT_TOOL_ID &&
+        method.name === MEDIA_GENERATE &&
+        !exposed.some((m) => m.name === MEDIA_TASK_STATUS)
           ? {
               ...method,
               parameters: method.parameters.filter(

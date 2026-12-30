@@ -14,7 +14,7 @@ import { ToolRuntimeError, type ToolCallContext } from "../tools/types";
 
 type MediaTaskAccess = Pick<
   ToolCallContext,
-  "chatSessionId" | "allowAsyncMedia"
+  "chatSessionId" | "allowAsyncMedia" | "asyncMediaServer"
 > & {
   agent?: { id: string };
   settings?: ToolCallContext["settings"];
@@ -24,9 +24,20 @@ function isAsyncMediaTask(task: ToolTaskSnapshot) {
   return (
     task.toolId === MEDIA_AGENT_TOOL_ID &&
     task.method === MEDIA_GENERATE &&
-    task.caller === "agent" &&
+    (task.caller === "agent" || task.caller === "vcp") &&
     !!task.owner &&
     task.requestSummary?.异步 === true
+  );
+}
+
+function mayInspect(task: ToolTaskSnapshot, context: MediaTaskAccess) {
+  if (!isAsyncMediaTask(task)) return true;
+  return (
+    !!context.allowAsyncMedia &&
+    (task.caller === "vcp"
+      ? !!context.asyncMediaServer &&
+        task.source?.server === context.asyncMediaServer
+      : !context.asyncMediaServer)
   );
 }
 
@@ -41,7 +52,7 @@ export function hasMediaReceipt(task: ToolTaskSnapshot) {
   );
 }
 
-/** Project only the local chat waiter's response. The stored task keeps running. */
+/** Project only the chat waiter's response. The stored task keeps running. */
 export function chatMediaReceipt(task: ToolTaskSnapshot): ToolTaskSnapshot {
   if (
     !hasMediaReceipt(task) ||
@@ -80,7 +91,7 @@ async function ownedMediaTask(
     !isMediaGeneration(snapshot.toolId, snapshot.method) ||
     snapshot.owner?.sessionId !== sessionId ||
     snapshot.agent?.id !== agentId ||
-    (isAsyncMediaTask(snapshot) && !context.allowAsyncMedia)
+    !mayInspect(snapshot, context)
   )
     throw new ToolRuntimeError("TASK_NOT_FOUND", "工具任务不存在");
   return snapshot;
@@ -142,7 +153,7 @@ export async function queryMediaTask(
     );
     return {
       tasks: tasks
-        .filter((task) => context.allowAsyncMedia || !isAsyncMediaTask(task))
+        .filter((task) => mayInspect(task, context))
         .map((task) => summary(task)),
     };
   }

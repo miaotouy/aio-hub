@@ -42,6 +42,13 @@ import type {
   WireRequest,
   TransportOptions,
 } from "@aiohub/llm-core";
+import type { FileTransferRpc } from "../../shared/file-operator/transfers";
+import type { ToolRuntimeRpc } from "../../shared/runtime/tools";
+import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import { createFileTransferClient } from "../../shared/file-operator/transfer-client";
+import { VcpNodeProtocol } from "../../shared/vcp/node-protocol";
+import { BackendVcpTools } from "../vcp/tools";
+import { createVcpCallbackClient } from "../vcp/runtime";
 import { queryMediaTask } from "../media-generation/task-status";
 import { deferred, until } from "../tools/__tests__/fixture";
 import { storeVcpToolMedia } from "../vcp/tool-media";
@@ -3468,7 +3475,7 @@ it("uses saved tool changes during an active model/tool/model loop", async () =>
     (await backend.sessions.readSnapshots("session"))?.attempts
   ).toHaveLength(2);
 });
-it("keeps approved async media after the turn, cancels queued work and delivers the asset in a later turn", async () => {
+async function asyncMediaFixture() {
   await runtime.shutdown();
   runtime = createRuntime(true);
   const backend = runtime.backend!;
@@ -3513,6 +3520,136 @@ it("keeps approved async media after the turn, cancels queued work and delivers 
     agent.repositoryRevision = saved.revision;
   };
   await enable(true, false);
+  return { backend, agent, enable };
+}
+it("returns a VCP image receipt before provider completion and rechecks the node on a later turn", async () => {
+  const { backend, agent } = await asyncMediaFixture();
+  const approval = vi.fn(async () => "approve" as const);
+  const release = deferred();
+  const png = Buffer.from(
+    pngFixture(1, 1, () => [0, 0, 0, 255]).buffer
+  ).toString("base64");
+  const provider = vi.fn(async () => {
+    await release.promise;
+    return JSON.stringify({ data: [{ b64_json: png }] });
+  });
+  imageReply = provider;
+  const deadline = 5000;
+  const remote = new BackendVcpTools(root, backend.tools, deadline);
+  type Rpc = FileTransferRpc & ToolRuntimeRpc;
+  const client = {
+    call: <M extends keyof Rpc>(method: M, payload: Rpc[M]["params"]) =>
+      backend.call(method, payload) as Promise<Rpc[M]["result"]>,
+  };
+  const files = createFileTransferClient(
+    client,
+    createBackendToolsClient(client)
+  );
+  const transfer = vi.fn(files.read);
+  async function invoke(
+    toolArgs: Record<string, unknown>,
+    server = "wss://fixture.invalid/ws"
+  ) {
+    const callback = createVcpCallbackClient(
+      backend.tools,
+      remote.submit.bind(remote),
+      {
+        agent: { id: agent.id },
+        owner: {
+          kind: "chatGeneration",
+          sessionId: "session",
+          generationId: crypto.randomUUID(),
+        },
+        signal: new AbortController().signal,
+        assertActive() {},
+      }
+    );
+    const send = vi.fn();
+    const protocol = new VcpNodeProtocol(send, server, {
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+      execute: (command, { signal }) =>
+        callback.execute(command, { signal, onApproval: approval }),
+      approve: async () => true,
+      readFile: (command, observer) =>
+        transfer(command, { ...observer, onApproval: approval }),
+    });
+    await protocol.handleExecuteTool({
+      requestId: crypto.randomUUID(),
+      toolName: MEDIA_AGENT_TOOL_ID,
+      toolArgs,
+    });
+    return send.mock.calls[0][0].data;
+  }
+  let id: string;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const receipt = await invoke({
+      command: "generate",
+      async: "true",
+      kind: "image",
+      prompt: "pixel",
+    });
+    expect(receipt).toMatchObject({
+      status: "success",
+      result: { accepted: true, kind: "image" },
+    });
+    id = receipt.result.task_id;
+    expect(approval).toHaveBeenCalledOnce();
+    // Advance past the node deadline while the provider still holds the image.
+    await vi.advanceTimersByTimeAsync(deadline + 1);
+    expect((await backend.tools.read(id)).snapshot.status).toBe("running");
+    expect(transfer).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    release.resolve();
+  }
+  const { snapshot } = await until(
+    () => backend.tools.read(id),
+    (r) => r.snapshot.status !== "running"
+  );
+  expect(snapshot.status).toBe("completed");
+  const { assets } = snapshot.result as { assets: { localPath: string }[] };
+  const generated = assets[0].localPath;
+  // The stored PNG includes generation metadata added after the provider reply.
+  const savedImage = (await fs.readFile(generated)).toString("base64");
+  const query = { command: "get_task_status", task_id: id };
+  expect(await invoke(query, "wss://other.invalid/ws")).toMatchObject({
+    status: "error",
+  });
+  expect(transfer).not.toHaveBeenCalled();
+  // A valid receipt still requires independent permission to send the image.
+  expect(await invoke(query)).toMatchObject({ status: "error" });
+  expect(transfer).toHaveBeenCalledOnce();
+  expect(transfer.mock.calls[0][0].path).toBe(generated);
+  const policy = await backend.fileSettings.read();
+  await backend.fileSettings.save({
+    operationId: crypto.randomUUID(),
+    expectedRevision: policy.revision,
+    config: {
+      ...policy.config,
+      sandboxMode: "whitelist",
+      allowedDirectories: [path.dirname(generated)],
+    },
+  });
+  transfer.mockClear();
+  const result = await invoke(query);
+  expect(result).toMatchObject({
+    status: "success",
+    result: {
+      status: "completed",
+      content: expect.arrayContaining([
+        expect.objectContaining({
+          type: "image_url",
+          image_url: { url: "data:image/png;base64," + savedImage },
+        }),
+      ]),
+    },
+  });
+  expect(transfer).toHaveBeenCalledOnce();
+  expect(provider).toHaveBeenCalledOnce();
+});
+it("keeps approved async media after the turn, cancels queued work and delivers the asset in a later turn", async () => {
+  const { backend, agent, enable } = await asyncMediaFixture();
   const request = (method: string, fields: string) =>
     `<<<[TOOL_REQUEST]>>>\ntool_name:「始」${MEDIA_AGENT_TOOL_ID}「末」,\ncommand:「始」${method}「末」,\n${fields}\n<<<[END_TOOL_REQUEST]>>>`;
   const generate = request(
@@ -3577,7 +3714,7 @@ it("keeps approved async media after the turn, cancels queued work and delivers 
         }
       );
     await expect(
-      distributed("generate", { kind: "image", prompt: "pixel", async: true })
+      distributed("generate", { kind: "video", prompt: "pixel", async: true })
     ).rejects.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
     await expect(distributed("cancel_task", { task_id: second })).rejects.toMatchObject({
       code: "METHOD_NOT_ALLOWED",

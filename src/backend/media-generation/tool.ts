@@ -365,7 +365,7 @@ const generationFields: ToolParameter[] = [
     type: "boolean",
     required: false,
     description:
-      "默认等待成品。仅本地角色聊天可填 true 先取 task_id，稍后在原会话用 get_task_status 取回成品。结束对话后任务继续。",
+      "默认等待成品。填 true 先取 task_id，稍后在原会话用 get_task_status 取回成品。VCP 回调仅支持异步生图，节点需同时开放生成和查询。",
   },
   {
     name: "prompt",
@@ -553,10 +553,12 @@ function buildMethods(
         return {
           ...info,
           parameters: [
-            ...generationFields
-              .filter(
-                (field) => field.name === "async" && context.allowAsyncMedia
-              ),
+            ...generationFields.filter(
+              (field) =>
+                field.name === "async" &&
+                context.allowAsyncMedia &&
+                (!context.asyncMediaServer || kind === "image")
+            ),
             ...(kind === "image"
               ? imageInputs.map((field) => ({
                   ...field,
@@ -609,10 +611,15 @@ function buildMethods(
       async invoke(args, context) {
         if (args.async !== undefined && typeof args.async !== "boolean")
           throw new ToolRuntimeError("INVALID_ARGUMENTS", "async 需要布尔值");
+        if (args.async && context.asyncMediaServer && args.kind !== "image")
+          throw new ToolRuntimeError(
+            "METHOD_NOT_ALLOWED",
+            "VCP 异步生成仅支持图片"
+          );
         if (args.async && !context.allowAsyncMedia)
           throw new ToolRuntimeError(
             "ASYNC_MEDIA_UNAVAILABLE",
-            "请在本地角色聊天中启用生成媒体和查询生成任务，或省略 async 等待成品"
+            "请同时启用生成媒体和查询生成任务，VCP 节点也需开放这两项，或省略 async 等待成品"
           );
         const { kind, model, profile, parameters, protocol } = choose(args);
         const prompt =

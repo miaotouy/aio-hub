@@ -23,13 +23,14 @@ import type {
   VcpImageResultProjection,
   VerifiedVcpCallback,
 } from "./tools";
-import { isMediaGeneration, isAssetInspection } from "../../shared/runtime/media-generation";
+import { isMediaDelivery, isAssetInspection } from "../../shared/runtime/media-generation";
 import { requiresVcpAgentContext } from "./tools";
 import type {
   VcpNodeMetadata,
   VcpToolApprovalRequest,
 } from "../../shared/vcp/distributed";
-import { createBackendToolsClient } from "../../shared/runtime/tool-client";
+import { chatMediaReceipt } from "../media-generation/task-status";
+import { createBackendToolsClient, createToolTaskWaiter } from "../../shared/runtime/tool-client";
 import { createVcpToolClient } from "../../shared/vcp/tool-client";
 import { createFileTransferClient } from "../../shared/file-operator/transfer-client";
 import { transferSourceLabel } from "../../shared/file-operator/transfers";
@@ -45,6 +46,26 @@ import {
   assertArguments,
   type ToolService,
 } from "../tools/types";
+/** Only verified callbacks observe early receipts. Keep the durable task running. */
+export function createVcpCallbackClient(
+  tools: BackendToolRuntime, submit: NonNullable<VcpRuntimePorts["submitCallback"]>,
+  verified: VerifiedVcpCallback
+) {
+  return createVcpToolClient(
+    { call: (_method, payload) => submit(payload, verified) },
+    {
+      waitForTask: createToolTaskWaiter({
+        read: async (id, cursor) => {
+          const read = await tools.read(id, cursor);
+          return { ...read, snapshot: chatMediaReceipt(read.snapshot) };
+        },
+        resolveApproval: (input) => tools.resolveApproval(input),
+        wait: (task, cursor, signal) => tools.waitForChange(task.id, cursor, signal),
+      }),
+      cancel: (id) => tools.cancel(id),
+    }
+  );
+}
 const logger = createModuleLogger("backend/vcp");
 const endpoints: VcpEndpoint[] = ["observer", "log", "distributed"];
 type Socket = WebSocket & { terminate?(): void };
@@ -693,17 +714,13 @@ export class VcpRuntime {
           )
             return execute.execute(command, { signal });
           const verified = this.resolveAgentCallback(callbackToken, slot);
-          const value = await createVcpToolClient(
-            {
-              call: (_method, payload) =>
-                this.ports.submitCallback!(payload, verified),
-            },
-            tools
+          const value = await createVcpCallbackClient(
+            this.ports.tools, this.ports.submitCallback, verified
           ).execute(command, {
             signal: AbortSignal.any([signal, verified.signal]),
           });
           if (
-            (!isMediaGeneration(toolId, command.method) &&
+            (!isMediaDelivery(toolId, command.method) &&
               !isAssetInspection(toolId, command.method)) ||
             !verified.projectImageResult
           )

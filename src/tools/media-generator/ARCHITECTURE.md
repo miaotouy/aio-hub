@@ -434,7 +434,7 @@ graph TD
 
 图片的 OpenAI Images 与 Responses 协议支持扩展字段，后者写入 `tools` 中的 `image_generation` 对象。普通参数先按模型配置整理，显式 `params` 通过 `providerParams` 独立传递，在适配器组包时覆盖同名字段。批量生成的范围随 `params.n` 返回。OpenAI Images 模型未配置批量能力时只接受 `n: 1`，Responses 每次生成一张。生成数量同时用于导出预检。JSON 保留原始类型，编辑请求的 multipart 参数只接收字符串、数字和布尔值。渠道选定后复核实际协议，遇到不兼容的参数会在发送前提示。
 
-`generate` 默认同轮交付。本地角色聊天可显式传入 `async: true`，审批和预检完成后由聊天工具循环返回原工具任务的 `task_id`，共享后台继续执行。原会话同一角色可用 `get_task_status` 取回附件，生成与查询权限均需有效。`cancel_task` 单独授权，取消已受理的异步生成。VCP 节点沿用同步交付。详见[异步生成](./docs/Plan/agent-media-generation.md#本地聊天先回执稍后取回)。
+`generate` 默认同轮交付。本地角色聊天可显式传入 `async: true`，审批和预检完成后由聊天工具循环返回原工具任务的 `task_id`，共享后台继续执行。原会话同一角色可用 `get_task_status` 取回附件，生成与查询权限均需有效。`cancel_task` 单独授权，取消已受理的异步生成。VCP 节点支持图片异步交付。角色和节点同时开放 `generate`、`get_task_status` 后，传 `kind: "image", async: true` 可先取任务号，再由原会话同一角色经同一节点来源查询。发图仍走文件外传检查，取消入口限本地。详见[异步生成](./docs/Plan/agent-media-generation.md#本地聊天先回执稍后取回)。
 
 `get_task_status` 省略参数时列出当前角色在本会话中最近 20 个生成任务摘要，包含状态、进度、错误或成品资产 ID；传入生成回执的 `task_id` 可查完整成品路径和导出结果。历史 `generate_*` 回执和新任务均可查询。`queue_ms` 记录等待媒体队列槽位的耗时，`execution_ms` 从取得槽位计到资产入库完成。图片回执按可用信息提供 `requested_size` 和 `assets[].actual_size`，实际像素来自资产入库读出的宽高。
 

@@ -21,7 +21,7 @@ import {
 
 const errors = createModuleErrorHandler("ChatMessageResources");
 type MessageOwner = {
-  message: ChatMessageNode;
+  message: ChatMessageNode | ChatMessageNode[];
   sessionDetail: ChatSessionDetail | null;
 };
 export interface MessageFile {
@@ -38,18 +38,22 @@ function findMessageAsset(
   id: string
 ) {
   const visited = new Set<string>();
-  let node: ChatMessageNode | undefined = message;
-  while (node && !visited.has(node.id)) {
-    visited.add(node.id);
-    const attachment =
-      node.attachments?.find((item) => item.id === id) ??
-      node.metadata?.previewAssets?.find((item) => item.id === id);
-    if (attachment) return attachment.path;
-    const media = node.localMedia?.find(
-      (item) => item.id === id && item.assetPath
-    );
-    if (media) return media.assetPath;
-    node = node.parentId ? sessionDetail?.nodes[node.parentId] : undefined;
+  // An export can include several branches. Only the picked rows and their
+  // ancestors can supply attachments, just as in the original replies.
+  for (const origin of Array.isArray(message) ? message : [message]) {
+    let node: ChatMessageNode | undefined = origin;
+    while (node && !visited.has(node.id)) {
+      visited.add(node.id);
+      const attachment =
+        node.attachments?.find((item) => item.id === id) ??
+        node.metadata?.previewAssets?.find((item) => item.id === id);
+      if (attachment) return attachment.path;
+      const media = node.localMedia?.find(
+        (item) => item.id === id && item.assetPath
+      );
+      if (media) return media.assetPath;
+      node = node.parentId ? sessionDetail?.nodes[node.parentId] : undefined;
+    }
   }
 }
 
@@ -141,7 +145,10 @@ export function useMessageResources(props: MessageOwner) {
     request++;
   });
   watch(
-    () => [props.message.id, props.sessionDetail?.id],
+    () => [
+      Array.isArray(props.message) ? props.message : props.message.id,
+      props.sessionDetail?.id,
+    ],
     () => {
       request++;
       preview.value = undefined;

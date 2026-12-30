@@ -71,6 +71,8 @@
     >
       <RichTextRenderer
         v-if="format === 'markdown' && viewMode === 'preview'"
+        :key="sessionDetail?.id"
+        :resources="resources"
         :content="previewMarkdown"
         v-bind="rendererSettingsProps"
         class="markdown-preview"
@@ -83,11 +85,23 @@
         class="code-preview"
       />
     </div>
+    <MessageFileDialog
+      v-if="filePreview"
+      :key="filePreview.path"
+      :file="filePreview"
+      @close="filePreview = undefined"
+    />
+    <CollectAssetDialog
+      v-if="collectingId"
+      :model-value="true"
+      :asset-id="collectingId"
+      @update:model-value="collectingId = ''"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, shallowRef, watch } from "vue";
+import { ref, computed, shallowRef, watch, defineAsyncComponent } from "vue";
 import { ElButton, ElButtonGroup, ElTooltip } from "element-plus";
 import { Copy, Book, Code } from "lucide-vue-next";
 import { useClipboard } from "@vueuse/core";
@@ -109,7 +123,17 @@ import {
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { buildRichTextRendererSettings } from "../../utils/richTextRendererSettings";
 
+import type { ChatSessionDetail } from "@/shared/chat/session";
+import type { ChatMessageNode } from "@/shared/chat/types/message";
+import { useMessageResources } from "../../composables/features/useMessageResources";
+import MessageFileDialog from "../message/MessageFileDialog.vue";
+
+const CollectAssetDialog = defineAsyncComponent(
+  () => import("@/tools/agent-manager/components/CollectAssetDialog.vue")
+);
 interface Props {
+  sessionDetail: ChatSessionDetail | null;
+  messages: ChatMessageNode[];
   content: string;
   loading?: boolean;
   error?: string;
@@ -117,6 +141,18 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const {
+  resources,
+  preview: filePreview,
+  collectingId,
+} = useMessageResources({
+  get message() {
+    return props.messages;
+  },
+  get sessionDetail() {
+    return props.sessionDetail;
+  },
+});
 const agents = useAgentStore();
 const catalogs = useLibraryCatalogCache();
 const imageLibraries = shallowRef(new Map<string, ChatAgent>());
@@ -129,11 +165,15 @@ watch(
   [exportedImageLibraries, catalogs.revision],
   async ([ids], _, onCleanup) => {
     let active = true;
-    onCleanup(() => { active = false; });
+    onCleanup(() => {
+      active = false;
+    });
     const libraries = await Promise.all(ids.map((id) => catalogs.catalog(id)));
     if (active) {
       imageLibraries.value = new Map(
-        libraries.flatMap((library) => library ? [[library.id, library] as const] : [])
+        libraries.flatMap((library) =>
+          library ? [[library.id, library] as const] : []
+        )
       );
     }
   },

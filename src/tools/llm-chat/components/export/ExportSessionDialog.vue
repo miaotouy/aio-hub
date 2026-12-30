@@ -77,6 +77,8 @@
         </div>
 
         <ExportPreviewSection
+          :session-detail="sessionDetail ?? null"
+          :messages="selection.selected.value"
           :content="previewContent"
           :loading="previewLoading"
           :error="previewError"

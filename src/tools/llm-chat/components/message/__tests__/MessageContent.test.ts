@@ -3,7 +3,8 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import ElementPlus from "element-plus";
 import { h, nextTick, reactive, ref, type VNode } from "vue";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { logger } from "@/utils/logger";
 import type { Asset } from "@/types/asset-management";
 import { getMessageText, textMessageParts } from "@/shared/chat/content";
 import type { ChatMessageNode } from "@/shared/chat/types/message";
@@ -20,6 +21,9 @@ import ChatTextareaEditor from "../../message-input/ChatTextareaEditor.vue";
 import AttachmentCard from "../../AttachmentCard.vue";
 
 const isPasting = ref(false);
+vi.mock("@/tools/token-calculator/worker/calculator.proxy", () => ({
+  calculatorProxy: { calculate: vi.fn() },
+}));
 vi.mock("@/composables/useFileInteraction", () => ({
   useChatFileInteraction: () => ({
     isDraggingOver: ref(false),
@@ -143,6 +147,11 @@ vi.mock("../../message-input/ChatTextareaEditor.vue", () => ({
 }));
 
 let wrapper: ReturnType<typeof mount> | undefined;
+beforeAll(() => {
+  const { logToFile } = logger.getLogConfig();
+  logger.setLogToFile(false);
+  return () => logger.setLogToFile(logToFile);
+});
 beforeEach(() => {
   isPasting.value = false;
 });
@@ -373,12 +382,12 @@ function pendingAsset() {
 
 it("blocks saving and branching during paste preparation and upload, then submits the completed asset and current draft", async () => {
   const view = await editMessage();
-  const saves = () => view.findAll(".edit-buttons button").slice(0, 2);
+  const saves = () =>
+    view.findAll<HTMLButtonElement>(".edit-buttons button").slice(0, 2);
+  const disabled = () => saves().map((button) => button.element.disabled);
   isPasting.value = true;
   await nextTick();
-  expect(
-    saves().every((button) => button.attributes("disabled") !== undefined)
-  ).toBe(true);
+  expect(disabled()).toEqual([true, true]);
   view.getComponent(ChatTextareaEditor).vm.$emit("submit");
   expect(view.emitted("save-edit")).toBeUndefined();
 
@@ -386,6 +395,7 @@ it("blocks saving and branching during paste preparation and upload, then submit
   view.getComponent(MessageEditFileArea).props("handleAssets")([asset]);
   isPasting.value = false;
   await nextTick();
+  expect(disabled()).toEqual([true, true]);
   await saves()[1].trigger("click");
   await view
     .get("textarea")
@@ -400,9 +410,7 @@ it("blocks saving and branching during paste preparation and upload, then submit
     importStatus: "complete",
   });
   await nextTick();
-  expect(
-    saves().every((button) => button.attributes("disabled") === undefined)
-  ).toBe(true);
+  expect(disabled()).toEqual([false, false]);
   await saves()[1].trigger("click");
   await view
     .get("textarea")

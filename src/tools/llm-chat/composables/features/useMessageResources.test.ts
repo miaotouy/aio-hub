@@ -36,7 +36,7 @@ vi.mock("@/composables/useAssetManager", () => ({
   },
 }));
 
-it("resolves only the reply's own branch, including a saved generation receipt", async () => {
+it("resolves attachments from the reply or selected export branches and their ancestors", async () => {
   const sessionDetail = {
     id: "session",
     activeLeafId: "other",
@@ -61,6 +61,11 @@ it("resolves only the reply's own branch, including a saved generation receipt",
         parentId: "input",
         attachments: [{ id: "private", path: "images/private.png" }],
       },
+      sibling: {
+        id: "sibling",
+        parentId: "input",
+        attachments: [{ id: "cover", path: "images/cover.png" }],
+      },
     },
   } as unknown as ChatSessionDetail;
   const scope = effectScope();
@@ -68,22 +73,30 @@ it("resolves only the reply's own branch, including a saved generation receipt",
     useMessageResources({ message: sessionDetail.nodes.reply, sessionDetail })
   )!;
   try {
-    expect(await resources.mediaUrl("【file::original】")).toBe(
-      "asset:/library/images/original.png"
-    );
-    expect(await resources.mediaUrl("【file::drawing】")).toBe(
-      "asset:/library/images/drawing.png"
-    );
-    expect(await resources.mediaUrl("【file::card】")).toBe(
-      "asset:/library/images/card.png"
-    );
-    expect(await resources.mediaUrl("【file::map】")).toBe(
-      "asset:/library/images/map.png"
-    );
+    for (const id of ["original", "drawing", "card", "map"])
+      expect(await resources.mediaUrl(`【file::${id}】`)).toBe(
+        `asset:/library/images/${id}.png`
+      );
     await expect(resources.mediaUrl("【file::private】")).rejects.toThrow();
     await resources.open("【file::drawing】");
-    viewer.show.mock.calls[0][2].toolbar.collectImage();
+    viewer.show.mock.lastCall![2].toolbar.collectImage();
     expect(collectingId.value).toBe("drawing");
+
+    const selection = scope.run(() =>
+      useMessageResources({
+        message: [sessionDetail.nodes.sibling, sessionDetail.nodes.reply],
+        sessionDetail,
+      })
+    )!;
+    expect(await selection.resources.mediaUrl("【file::cover】")).toBe(
+      "asset:/library/images/cover.png"
+    );
+    expect(await selection.resources.mediaUrl("【file::map】")).toBe(
+      "asset:/library/images/map.png"
+    );
+    await expect(
+      selection.resources.mediaUrl("【file::private】")
+    ).rejects.toThrow();
   } finally {
     scope.stop();
   }

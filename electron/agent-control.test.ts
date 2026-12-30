@@ -8,13 +8,17 @@ import { discover, main, send } from "../scripts/agent-control/cli";
 import type {
   ControlDelivery,
   ControlManifest,
+  ControlReply,
 } from "../src/services/agent-control/protocol";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-async function fixture(devBuild = false) {
+async function fixture(
+  devBuild = false,
+  handle?: (window: string, request: ControlDelivery) => Promise<ControlReply>
+) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "aiohub-control-test-"));
   cleanups.push(async () => {
     const target = path.resolve(root);
@@ -36,12 +40,12 @@ async function fixture(devBuild = false) {
       deliver: (window, _event, payload) => {
         const request = payload as ControlDelivery;
         delivered.push(request);
-        queueMicrotask(() =>
-          control.reply(window, request.id, {
-            ok: true,
-            result: { op: request.command.op, window },
-          })
-        );
+        queueMicrotask(async () => {
+          const reply = handle
+            ? await handle(window, request)
+            : { ok: true as const, result: { op: request.command.op, window } };
+          control.reply(window, request.id, reply);
+        });
         return true;
       },
     },
@@ -77,6 +81,147 @@ function raw(
   });
 }
 describe("production local control transport", () => {
+  it("writes the selected window's paged PNG and preserves an existing output", async () => {
+    const encoded =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXFEAAAAASUVORK5CYII=";
+    const png = Buffer.from(encoded, "base64");
+    const crop = { x: 10, y: 20, width: 1, height: 1 };
+    const viewport = { width: 800, height: 600 };
+    const handle = vi.fn(
+      async (
+        window: string,
+        { id, command }: ControlDelivery
+      ): Promise<ControlReply> => {
+        if (command.op === "shot-page")
+          return {
+            ok: true,
+            result: {
+              id: command.ref,
+              chunks: [encoded.slice(16)],
+              next: null,
+            },
+          };
+        const data = await fixtureControl.control.captureViewport(
+          window,
+          id,
+          async () => encoded
+        );
+        return {
+          ok: true,
+          result: {
+            id,
+            chunks: [data.slice(0, 16)],
+            next: 16,
+            kind: "element",
+            width: 1,
+            height: 1,
+            viewport,
+            crop,
+            pixelCrop: crop,
+            scale: { x: 1, y: 1 },
+          },
+        };
+      }
+    );
+    const fixtureControl = await fixture(true, handle);
+    const { root, control } = fixtureControl;
+    await control.initialize();
+    control.ready("tool");
+    const output = path.join(root, "element.png");
+    const args = [
+      "screenshot",
+      "--data-dir",
+      root,
+      "--window",
+      "tool",
+      "--out",
+      output,
+      "--selector",
+      ".panel",
+      "--mask",
+      ".sensitive, #private",
+    ];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await main(args);
+      expect(
+        handle.mock.calls.map(([window, request]) => [window, request.command])
+      ).toEqual([
+        [
+          "tool",
+          {
+            op: "screenshot",
+            selector: ".panel",
+            mask: ".sensitive, #private",
+          },
+        ],
+        [
+          "tool",
+          { op: "shot-page", ref: handle.mock.calls[0][1].id, offset: 16 },
+        ],
+      ]);
+      expect(await fs.readFile(output)).toEqual(png);
+      expect(JSON.parse(log.mock.calls[0][0])).toEqual({
+        saved: output,
+        width: 1,
+        height: 1,
+        kind: "element",
+        viewport,
+        crop,
+        pixelCrop: crop,
+        scale: { x: 1, y: 1 },
+        bytes: png.length,
+      });
+      await fs.writeFile(output, "preserve this file");
+      await expect(main(args)).rejects.toThrow("输出已存在");
+      expect(await fs.readFile(output, "utf8")).toBe("preserve this file");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("only lets the ready target window capture once for an active screenshot command", async () => {
+    const received: ControlDelivery[] = [];
+    let finish!: (reply: ControlReply) => void;
+    const { control, manifest } = await fixture(true, (_window, request) => {
+      received.push(request);
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    await control.initialize();
+    control.ready("tool");
+    control.ready("main");
+    const target = await manifest();
+    const capture = vi.fn(async () => "png");
+    await expect(
+      control.captureViewport("tool", "unknown", capture)
+    ).rejects.toThrow();
+    const state = send(target, { op: "state" }, "tool");
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    await expect(
+      control.captureViewport("tool", received[0].id, capture)
+    ).rejects.toThrow();
+    finish({ ok: true, result: null });
+    await state;
+
+    const screenshot = send(target, { op: "screenshot" }, "tool");
+    await vi.waitFor(() => expect(received).toHaveLength(2));
+    const { id } = received[1];
+    await expect(
+      control.captureViewport("main", id, capture)
+    ).rejects.toThrow();
+    await expect(control.captureViewport("tool", id, capture)).resolves.toBe(
+      "png"
+    );
+    await expect(
+      control.captureViewport("tool", id, capture)
+    ).rejects.toThrow();
+    finish({ ok: true, result: null });
+    await screenshot;
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
   it("forwards scoped observation pages and mouse commands from the CLI to the selected window", async () => {
     const { root, control, delivered } = await fixture(true);
     await control.initialize();

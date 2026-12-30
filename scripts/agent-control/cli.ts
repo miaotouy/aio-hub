@@ -108,13 +108,15 @@ Tauri debug 与 Electron dev 始终开启接管；安装版在设置 → 高级�
 安装版：沿用「复制 AI 接管说明」中的运行时与 CLI 绝对路径，后接操作和参数。
 开发者仓库：bun run control -- <操作> [参数]
 
-aiohubctl <instances|windows|focus|observe|inspect|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action|wake-target|wake-profile|wake|wake-status>
+aiohubctl <instances|windows|focus|observe|inspect|screenshot|wait|hover|contextmenu|click|fill|select|press|scroll|navigate|state|diagnostics|mark|export|actions|action|wake-target|wake-profile|wake|wake-status>
   --pid <进程号>             多实例时选择目标，默认仅在唯一实例时连接
   --window <窗口标签>        默认 main；windows 查看可用窗口
   focus                     将目标窗口切到前台并核对焦点
   --data-dir <应用数据目录>  直接读取该目录的 control.json
   --ref e12 --snapshot <id>  使用 observe 返回的短期引用
   --css <唯一选择器>         按 CSS 定位，用于滚动/布局排查
+  screenshot --out <新文件.png> [--selector <CSS>] [--mask <CSS>]
+                             截取目标窗口视口或其中可见的元素区域，返回裁切坐标和缩放
   --scope <唯一选择器>       observe 枚举该区域；其他操作在该区域内定位
   作品控件：observe --scope <frameScope>，用新快照 click 按钮、fill 数值滑杆
   --limit <1–500> --offset <起点>  observe 分页，按 nextOffset 继续读取
@@ -152,6 +154,7 @@ export async function main(argv: string[]) {
     "focus",
     "observe",
     "inspect",
+    "screenshot",
     "wait",
     "hover",
     "contextmenu",
@@ -183,6 +186,8 @@ export async function main(argv: string[]) {
     "--ref",
     "--snapshot",
     "--css",
+    "--selector",
+    "--mask",
     "--scope",
     "--text",
     "--value",
@@ -218,6 +223,20 @@ export async function main(argv: string[]) {
   }
   if (op.startsWith("wake") && !flags.has("--pid") && !flags.has("--data-dir"))
     throw new CliError("请用 --pid 或 --data-dir 明确指定接力实例。");
+  if (op === "screenshot") {
+    const shotOptions = new Set([
+      "--pid",
+      "--data-dir",
+      "--window",
+      "--out",
+      "--selector",
+      "--mask",
+    ]);
+    if ([...flags.keys()].some((key) => !shotOptions.has(key)))
+      throw new CliError("截图支持 --out、--selector、--mask 和目标窗口选项。");
+  } else if (flags.has("--selector") || flags.has("--mask")) {
+    throw new CliError("--selector 与 --mask 用于 screenshot。");
+  }
   let instances: ControlManifest[];
   if (flags.has("--data-dir")) {
     const manifest = JSON.parse(
@@ -284,6 +303,8 @@ export async function main(argv: string[]) {
       "--ref": "ref",
       "--snapshot": "snapshotId",
       "--css": "css",
+      "--selector": "selector",
+      "--mask": "mask",
       "--scope": "scope",
       "--text": "text",
       "--value": "value",
@@ -348,17 +369,22 @@ export async function main(argv: string[]) {
     console.log(JSON.stringify({ saved: out }));
     return;
   }
-  if (op === "message-shot") {
+  if (op === "message-shot" || op === "screenshot") {
     const out = flags.get("--out");
     if (!out || !out.toLowerCase().endsWith(".png"))
-      throw new CliError("message-shot 需要 --out 指定新 PNG 文件。");
+      throw new CliError(`${op} 需要 --out 指定新 PNG 文件。`);
     type ShotPage = {
       id: string;
       chunks: string[];
       next: number | null;
       width: number;
       height: number;
-      ids: string[];
+      ids?: string[];
+      kind?: "element" | "viewport";
+      viewport?: { width: number; height: number };
+      crop?: { x: number; y: number; width: number; height: number };
+      pixelCrop?: ShotPage["crop"];
+      scale?: { x: number; y: number };
     };
     const read = async (cmd: ControlCommand) => {
       const reply = await send(target, cmd, window);
@@ -397,6 +423,11 @@ export async function main(argv: string[]) {
         width: first.width,
         height: first.height,
         ids: first.ids,
+        kind: first.kind,
+        viewport: first.viewport,
+        crop: first.crop,
+        pixelCrop: first.pixelCrop,
+        scale: first.scale,
         bytes: bytes.length,
       })
     );

@@ -5,7 +5,9 @@ import { getCurrentWindow } from "@/platform/native/window";
 import router from "@/router";
 import { useAppInitStore } from "@/stores/appInitStore";
 import { createModuleErrorHandler } from "@/utils/errorHandler";
-import { messageControl, clearShot } from "./message-shot";
+import { messageControl } from "./message-shot";
+import { clearShot, shotPage } from "./shot-transfer";
+import { windowShot } from "./window-shot";
 import { ControlDom } from "./dom";
 import { LayoutRecorder } from "./recorder";
 import { redactOutput } from "./redact";
@@ -58,7 +60,9 @@ async function execute(
     const { wakeControl } = await import("./wake");
     return wakeControl(c, signal, expiresAt);
   }
-  if (["messages", "message-shot", "shot-page"].includes(c.op))
+  if (c.op === "screenshot") return windowShot(id, c, signal, expiresAt);
+  if (c.op === "shot-page") return shotPage(c.ref, c.offset);
+  if (["messages", "message-shot"].includes(c.op))
     return messageControl(c, signal, expiresAt);
   if (c.op === "diagnostics") return recorder.read();
   if (c.op === "mark") return recorder.mark();
@@ -282,7 +286,10 @@ function cSafeMessage(code: string) {
     CHAT_REQUIRED: "请打开一个空闲的线性聊天视图，并保持在同一会话。",
     BAD_SELECTION: "请用 messages 核对当前分支的起止消息 ID，最多连续 20 条。",
     SHOT_EXPIRED: "截图已失效，请重新生成。",
-    SHOT_SIZE: "截图过长，请减小 --scale 或缩短选区。",
+    SHOT_SIZE: "截图过大，请缩小选区或减小截图倍率。",
+    SCREENSHOT_FAILED: "无法取得完整窗口画面，请确认窗口可见后重试。",
+    SCREENSHOT_CHANGED: "截图期间界面或缩放已变化，请等待界面稳定后重试。",
+    SCREENSHOT_UNAVAILABLE: "当前宿主不支持窗口截图。",
     BAD_SIZE: "宽度应为 480–1280 整数，倍率为 1、2 或 3。",
     SHOT_PRIVATE: "选区包含敏感控件或疑似密钥，无法截图。",
     UNSUPPORTED_TARGET:

@@ -177,7 +177,7 @@ it.each(["key-order", "mask-change", "viewport-change", "crop-change"])(
                     ? before
                     : evaluations === 2
                       ? after
-                      : png.toString("base64"),
+                      : { png: png.toString("base64") },
               }
             : request.url?.endsWith("/screenshot")
               ? "raw-native-snapshot"

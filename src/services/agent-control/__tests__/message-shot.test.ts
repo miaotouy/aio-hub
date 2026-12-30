@@ -1,11 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import { it, expect, vi } from "vitest";
-import {
-  messageControl,
-  registerChatView,
-  selectRows,
-  clearShot,
-} from "../message-shot";
+import { messageControl, registerChatView, selectRows } from "../message-shot";
+import { clearShot, shotPage } from "../shot-transfer";
 import type { ControlCommand } from "../protocol";
 const rows = [
   { id: "a", role: "assistant", content: "private" },
@@ -33,10 +29,8 @@ it("lists metadata only and expires page access on session switch", async () => 
     const first = await run({ op: "message-shot" });
     if (!("next" in first) || first.next === null)
       throw Error("Expected a paginated screenshot");
-    return {
-      first,
-      nextPage: { op: "shot-page", ref: first.id, offset: first.next },
-    };
+    const { id, chunks, next } = first;
+    return { chunks, readNext: () => shotPage(id, next) };
   }
   let session = "one";
   const off = registerChatView(root, {
@@ -52,15 +46,14 @@ it("lists metadata only and expires page access on session switch", async () => 
       total: 2,
       messages: [{ id: "a", role: "assistant" }],
     });
-    const { first, nextPage } = await startShot();
-    const tail = await run(nextPage);
-    if (!("chunks" in tail)) throw Error("Expected screenshot data");
+    const first = await startShot();
+    const tail = first.readNext();
     expect(tail.next).toBeNull();
     expect(first.chunks.join("") + tail.chunks.join("")).toBe(data);
 
     const pending = await startShot();
     session = "two";
-    await expect(run(pending.nextPage)).rejects.toThrow("SHOT_EXPIRED");
+    expect(pending.readNext).toThrow("SHOT_EXPIRED");
   } finally {
     off();
     clearShot();

@@ -42,7 +42,7 @@ node C:\Tools\aiohubctl.mjs observe --pid 12345
 
 安装版关闭设置中的开关会停止采样、清理当前窗口的临时记录，并断开 CLI；dev 的接管保持开启。已经提交到业务工具的任务沿用各自的取消入口；执行超时时，应先观察当前状态，再决定是否重试。
 
-需要独立数据实例、窗口 PNG 截图、批量指令或页面脚本求值时，使用[开发界面控制](dev-control.md)中的 `--agent` 启动方式和 `bun scripts/dev-control/cli.ts`。该 CLI 的 `instances` 只列出独立开发实例；日常运行实例由本页的 `bun run control -- instances` 发现。
+需要独立数据实例、批量指令或页面脚本求值时，使用[开发界面控制](dev-control.md)中的 `--agent` 启动方式和 `bun scripts/dev-control/cli.ts`。该 CLI 的 `instances` 只列出独立开发实例；日常运行实例由本页的 `bun run control -- instances` 发现。
 
 ## 发生跳动、滚动条异常时
 
@@ -158,6 +158,19 @@ bun run control:resume -- $targetPid 0.8.0-alpha.5 $plan
 出现 `waitingForExit` 后再从另一终端重启 dev 或正常退出旧版，避免只关窗到托盘。3 分钟内等待退出，随后等 2 分钟查找同宿主、同数据目录、新 PID 的就绪实例。版本须完全匹配；只投一次，打印受理回执后结束。等待中可用 Ctrl+C 取消。交接文件由调用者保存，含任务明文，完成后自行清理。
 
 Windows 本机换版需另行确认本次安装和接续，先保存工作并核对备份。可在上述启动命令末尾追加 `--install <NSIS包绝对路径> <已核对的SHA256>`（只适用 Tauri）。由外部进程等待退出、复核摘要，再运行 `/P /UPDATE /R`。启动安装前独占创建同路径的 `.install-started` 标记；安装结果不明时核对现场，勿重复启动。精确版本号仍可能对应同一 HEAD 的不同工作树，故安装包须单独核对。换版脚本不会强退进程、代点系统提示或自动回滚。
+
+## 窗口与元素截图
+
+在 Electron 或 Windows Tauri 中，用 `instances` 核对 PID，用 `windows --pid 1234` 查找窗口标签。将目标窗口保持打开，默认窗口为 `main`。
+
+```sh
+aiohubctl screenshot --pid 1234 --out viewport.png
+aiohubctl screenshot --pid 1234 --window main --selector '.sessions-list' --mask '.profile-name, .account-id' --out sessions.png
+```
+
+`--selector` 需唯一匹配，截图取元素与当前视口的交集。`--mask` 接受 CSS 选择器列表，命中的可见区域会涂黑。密码框、应用标记的敏感区域与控制排除区域也会遮罩。截图范围是所选窗口内的页面视口。输出路径需为尚未存在的 PNG 文件。
+
+回执中的 `viewport` 和 `crop` 使用 CSS 像素，与 `inspect` 的布局坐标对应。`pixelCrop` 使用原始视口图片的像素坐标，`width` 和 `height` 是输出 PNG 的像素尺寸，`scale.x` 和 `scale.y` 给出视口 CSS 像素到图片像素的倍率。
 
 ## 当前聊天消息长图
 

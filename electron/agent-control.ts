@@ -19,6 +19,7 @@ import {
 interface Pending {
   window: string;
   resolve: (reply: ControlReply) => void;
+  canCapture: boolean;
 }
 interface ControlHost {
   devBuild: boolean;
@@ -85,6 +86,19 @@ export class AgentControl {
       this.pending.delete(id);
       pending.resolve(reply);
     }
+  }
+  async captureViewport(
+    window: string,
+    id: string,
+    capture: () => Promise<string>
+  ) {
+    const pending = this.pending.get(id);
+    if (!this.enabled || pending?.window !== window || !pending.canCapture)
+      throw new Error("没有待处理的目标窗口截图指令。");
+    pending.canCapture = false;
+    const png = await capture();
+    if (this.pending.get(id) !== pending) throw new Error("截图指令已结束。");
+    return png;
   }
   async initialize() {
     if (this.host.devBuild) return this.start();
@@ -245,7 +259,11 @@ export class AgentControl {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await new Promise<ControlReply>((resolve) => {
-        this.pending.set(id, { window, resolve });
+        this.pending.set(id, {
+          window,
+          resolve,
+          canCapture: request.command.op === "screenshot",
+        });
         timer = setTimeout(() => {
           this.pending.delete(id);
           resolve(

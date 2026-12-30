@@ -8,7 +8,7 @@ pub(crate) fn is_page(label: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) use native::check_asset;
+pub(crate) use native::{capture_viewport, check_asset};
 
 pub(crate) fn allows(message: &tauri::ipc::InvokeMessage<tauri::Wry>) -> bool {
     #[cfg(windows)]
@@ -442,13 +442,7 @@ mod native {
         if window.url().map_err(|e| e.to_string())? != p.url {
             return Err("预览页面已切换".into());
         }
-        let image = cdp(
-            window,
-            "Page.captureScreenshot",
-            json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}),
-        )
-        .await?;
-        let data = image["data"].as_str().ok_or("WebView2 未返回画面")?;
+        let data = capture_viewport(window).await?;
         let header = data
             .get(..32)
             .and_then(|s| STANDARD.decode(s).ok())
@@ -460,5 +454,18 @@ mod native {
             return Err("未取得完整预览画面，请调整尺寸后重试".into());
         }
         Ok(format!("data:image/png;base64,{data}"))
+    }
+
+    pub(crate) async fn capture_viewport(window: &WebviewWindow) -> Result<String, String> {
+        let image = cdp(
+            window,
+            "Page.captureScreenshot",
+            json!({"format":"png","fromSurface":true,"captureBeyondViewport":false}),
+        )
+        .await?;
+        image["data"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "WebView2 未返回画面".into())
     }
 }

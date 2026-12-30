@@ -14,7 +14,7 @@ import {
   resolveDomRoot,
   screenshotPlan,
   redactScreenshot,
-} from "./screenshot-page";
+} from "../../src/dev/control/screenshot-page";
 import { resizeWindow, readDiagnostics } from "./page-actions";
 
 export class EmbeddedConnection {
@@ -250,7 +250,7 @@ export class EmbeddedConnection {
         "截图期间敏感区域或视口发生变化，已中止保存。",
         "等待界面稳定后重试。"
       );
-    const png = await this.call(redactScreenshot, { png: raw, plan }, left());
+    const { png } = await this.call(redactScreenshot, { png: raw, plan }, left());
     const bytes = Buffer.from(png, "base64");
     if (
       bytes.length < 24 ||

@@ -99,6 +99,7 @@ pub fn register_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
         crate::commands::agent_control::agent_control_configure,
         crate::commands::agent_control::agent_control_ready,
         crate::commands::agent_control::agent_control_reply,
+        crate::commands::agent_control::agent_control_capture_viewport,
         background_runtime_start,
         background_runtime_call,
         background_runtime_get_status,

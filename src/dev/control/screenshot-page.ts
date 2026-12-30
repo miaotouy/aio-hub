@@ -85,7 +85,7 @@ export function screenshotPlan(input: {
 export async function redactScreenshot(input: {
   png: string;
   plan: ReturnType<typeof screenshotPlan>;
-}): Promise<string> {
+}) {
   const image = new Image();
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve();
@@ -139,5 +139,11 @@ export async function redactScreenshot(input: {
     output.width,
     output.height
   );
-  return output.toDataURL("image/png").split(",")[1];
+  return {
+    png: output.toDataURL("image/png").split(",")[1],
+    width: output.width,
+    height: output.height,
+    pixelCrop: { x, y, width: output.width, height: output.height },
+    scale: { x: sx, y: sy },
+  };
 }

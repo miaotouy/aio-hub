@@ -1728,6 +1728,16 @@ async function command(
       return agentControl.ready(documentLabel);
     case "agent_control_reply":
       return agentControl.reply(documentLabel, str(args.id), args.reply as import("../src/services/agent-control/protocol").ControlReply);
+    case "agent_control_capture_viewport": {
+      if (contents !== win.webContents || windows.get(documentLabel) !== win || !win.isVisible() || win.isMinimized())
+        throw new Error("目标窗口不可截图。");
+      return agentControl.captureViewport(documentLabel, str(args.id), async () => {
+        const image = await contents.capturePage(undefined, { stayHidden: true });
+        if (image.isEmpty()) throw new Error("未取得窗口画面。");
+        const scaleFactor = Math.max(...image.getScaleFactors());
+        return image.toPNG({ scaleFactor }).toString("base64");
+      });
+    }
     case "dev_control_identity":
       return devControlIdentity(
         devControl,

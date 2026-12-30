@@ -52,6 +52,7 @@ struct Request {
 struct Pending {
     window: String,
     reply: oneshot::Sender<Value>,
+    can_capture: bool,
 }
 struct Running {
     cancel: CancellationToken,
@@ -369,6 +370,7 @@ async fn dispatch(
         Pending {
             window: window.clone(),
             reply: sender,
+            can_capture: request.command["op"] == "screenshot",
         },
     );
     let expires = SystemTime::now()
@@ -423,6 +425,39 @@ pub fn agent_control_reply(
             let _ = p.reply.send(reply);
         }
     }
+}
+#[tauri::command]
+pub async fn agent_control_capture_viewport(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AgentControlState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    {
+        let mut pending = state.0.pending.lock().unwrap();
+        let request = pending
+            .get_mut(&id)
+            .filter(|p| p.window == window.label() && p.can_capture)
+            .ok_or("没有待处理的目标窗口截图指令")?;
+        request.can_capture = false;
+    }
+    #[cfg(windows)]
+    {
+        if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(true) {
+            return Err("目标窗口不可截图".into());
+        }
+        let png = tokio::time::timeout(
+            Duration::from_secs(6),
+            super::visual_preview::capture_viewport(&window),
+        )
+        .await
+        .map_err(|_| "截图超时")??;
+        if !state.0.pending.lock().unwrap().contains_key(&id) {
+            return Err("截图指令已结束".into());
+        }
+        Ok(Some(png))
+    }
+    #[cfg(not(windows))]
+    Ok(None)
 }
 #[tauri::command]
 pub async fn agent_control_configure(

@@ -1,6 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import type { ControlCommand } from "./protocol";
 import { sensitiveSelector } from "./redact";
+import { shotError as fail, startShot } from "./shot-transfer";
 
 type Row = { id: string; role: string };
 export type WakeTargetGetter = () => Promise<{
@@ -22,9 +23,6 @@ const views = new Map<HTMLElement, View>();
 export function registerChatView(root: HTMLElement, view: View) {
   views.set(root, view);
   return () => views.delete(root);
-}
-function fail(code: string): never {
-  throw Object.assign(Error(code), { code });
 }
 function current() {
   const matches = [...views].filter(
@@ -59,38 +57,11 @@ export function selectRows(rows: Row[], c: ControlCommand) {
   if (start < 0 || end < start || end - start >= 20) fail("BAD_SELECTION");
   return rows.slice(start, end + 1).map((r) => r.id);
 }
-// Keep one PNG in memory briefly; each reply fits the normal redaction and IPC limits.
-let pending:
-  | { id: string; data: string; view: View; session: string; until: number }
-  | undefined;
-export function clearShot() {
-  pending = undefined;
-}
-function page(id?: string, offset = 0) {
-  const p = pending;
-  if (
-    !p ||
-    p.id !== id ||
-    p.until <= Date.now() ||
-    current() !== p.view ||
-    p.view.session() !== p.session ||
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    offset >= p.data.length
-  )
-    fail("SHOT_EXPIRED");
-  const end = Math.min(offset + 1024 * 1024, p.data.length);
-  const chunks = p.data.slice(offset, end).match(/.{1,16384}/g)!;
-  const next = end < p.data.length ? end : null;
-  if (next === null) clearShot();
-  return { id, chunks, next };
-}
 export async function messageControl(
   c: ControlCommand,
   signal: AbortSignal,
   expiresAt: number
 ) {
-  if (c.op === "shot-page") return page(c.ref, c.offset);
   const view = current();
   const session = view.session()!;
   const rows = view
@@ -130,12 +101,9 @@ export async function messageControl(
     !ids.every((id) => view.rows().some((r) => r.id === id))
   )
     fail("CHAT_REQUIRED");
-  const data = canvas.toDataURL("image/png").split(",")[1];
-  if (!data || data.length > 64 * 1024 * 1024) fail("SHOT_SIZE");
-  const id = crypto.randomUUID();
-  pending = { id, data, session, view, until: Date.now() + 30000 };
-  setTimeout(() => {
-    if (pending?.id === id) clearShot();
-  }, 30000);
-  return { ...page(id), width: canvas.width, height: canvas.height, ids };
+  const first = startShot(
+    canvas.toDataURL("image/png").split(",")[1],
+    () => current() === view && view.session() === session
+  );
+  return { ...first, width: canvas.width, height: canvas.height, ids };
 }

@@ -21,6 +21,8 @@ export interface ControlCommand {
   op: string;
   message?: string;
   through?: string;
+  selector?: string;
+  mask?: string;
   width?: number;
   scale?: number;
   snapshotId?: string;

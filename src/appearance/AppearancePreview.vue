@@ -13,6 +13,7 @@ import { useElementSize } from "@vueuse/core";
 import {
   type Activity,
   type Condition,
+  type Interaction,
   type Placement,
 } from "@/shared/chat/appearance";
 import { provideAppearance, type AssetOwner } from "./session";
@@ -31,6 +32,7 @@ import PreviewTopbar from "./PreviewTopbar.vue";
 import PreviewMessages from "./PreviewMessages.vue";
 const props = defineProps<{
   ir: AppearanceIR;
+  previewImages?: Record<string, string>;
   agent?: AssetOwner;
   selected?: string;
   rail?: RailMode;
@@ -40,6 +42,7 @@ const props = defineProps<{
   target?: string;
   variant?: Condition | "";
   activity: Activity;
+  interactions?: Interaction[];
   dark: boolean;
   detached: boolean;
 }>();
@@ -53,8 +56,11 @@ const emit = defineEmits<{
 provideTitleBarSlot();
 const { attrs } = provideAppearance({
   ir: computed(() => props.ir),
+  preview: true,
+  previewImages: props.previewImages,
   agent: () => props.agent,
   activity: () => props.activity,
+  interactions: () => props.interactions ?? [],
   dark: () => props.dark,
   get detached() {
     return props.detached;

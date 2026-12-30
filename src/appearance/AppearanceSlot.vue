@@ -29,6 +29,7 @@ const layers = computed(() => {
   if (!session || (rail.value && !session.ir.value.allowShell)) return [];
   const view = {
     activity: session.activity(),
+    interactions: session.interactions(),
     dark: session.dark(),
     width: width.value,
     detached: session.detached,
@@ -54,6 +55,7 @@ const extent = computed(() => {
     :class="[`chat-${name.replaceAll('.', '-')}`, { 'chat-flow-slot': flow }]"
     :data-slot="name"
     :data-activity="session.activity()"
+    v-bind="session.interactionAttrs.value"
     :inert="!session.edit"
     aria-hidden="true"
     :style="[

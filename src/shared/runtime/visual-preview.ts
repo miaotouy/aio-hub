@@ -5,7 +5,15 @@ import type {
   PreviewEnvironment,
 } from "../chat/preview-artifacts";
 
+import type { Activity, AppearanceBook, Interaction } from "../chat/appearance";
+export interface AppearanceSample {
+  book: AppearanceBook;
+  images: Record<string, string>;
+  activity: Activity;
+  interactions: Interaction[];
+}
 export type PreviewContent =
+  | { kind: "appearance"; sample: AppearanceSample; dark: boolean; themeVariables: Record<string, string> }
   | {
       kind: "chat";
       artifact: PreviewArtifact;

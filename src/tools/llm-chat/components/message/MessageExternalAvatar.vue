@@ -28,6 +28,7 @@ import { useAgentStore } from "@/tools/agent-manager/stores/agentStore";
 import { useUserProfileStore } from "../../stores/userProfileStore";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";
 import { useResolvedProfileAvatar } from "@/tools/user-profile-manager/utils/profileAssetUtils";
+import { useMessageAvatar } from "@/appearance/avatar";
 import Avatar from "@/components/common/Avatar.vue";
 
 interface Props {
@@ -108,13 +109,15 @@ const assistantAvatarTarget = computed(() => {
 
 const userAvatarSrc = useResolvedProfileAvatar(userAvatarTarget);
 const assistantAvatarSrc = useResolvedAgentAvatar(assistantAvatarTarget);
+const stateAvatar = useMessageAvatar(() => props.message);
 
 const resolvedAvatar = computed(() => {
   if (role.value === "user")
     return originAgentName.value
       ? assistantAvatarSrc.value
       : userAvatarSrc.value;
-  if (role.value === "assistant") return assistantAvatarSrc.value;
+  if (role.value === "assistant")
+    return stateAvatar.value || assistantAvatarSrc.value;
   return "";
 });
 

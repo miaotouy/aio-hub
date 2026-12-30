@@ -42,7 +42,9 @@ import {
   slots,
   conditions,
   activities,
+  interactions,
   type Activity,
+  type Interaction,
   type Condition,
   type AppearanceBook,
   type AppearanceProfile,
@@ -76,12 +78,13 @@ const { isDark } = useTheme();
 const dark = ref(isDark.value),
   windowWidth = ref(1280),
   activity = ref<Activity>("idle");
+const previewInteractions = ref<Interaction[]>([]);
 const rail = ref<RailMode>("icons");
 const showNav = ref(false);
 const compact = computed(() => windowWidth.value === 600);
 const showPane = ref(false);
 const frameWidth = ref(0);
-const tab = ref<"layers" | "markdown" | "css" | "common">("layers");
+const tab = ref<"layers" | "avatars" | "markdown" | "css" | "common">("layers");
 const variant = ref<Condition | "">("");
 const selection = ref("");
 const baseOptions = computed(() => [
@@ -319,6 +322,26 @@ function update(fn: (p: AppearanceProfile) => void) {
   commit(next);
   return p;
 }
+const avatarStates = { ...activities, ...interactions };
+const avatarState = ref<Activity | Interaction>("tool");
+function previewAvatar(state: Activity | Interaction) {
+  avatarState.value = state;
+  if (Object.hasOwn(activities, state)) {
+    activity.value = state as Activity;
+    previewInteractions.value = [];
+  } else {
+    previewInteractions.value = [state as Interaction];
+  }
+}
+function changeAvatar(target: "topbar" | "message", event: Event) {
+  const source = (event.target as HTMLSelectElement).value;
+  update((p) => {
+    const variants = ((p.avatars ??= {})[target] ??= {});
+    if (source) variants[avatarState.value] = source;
+    else delete variants[avatarState.value];
+  });
+  previewAvatar(avatarState.value);
+}
 function changeShell(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
   update((p) => {
@@ -451,7 +474,11 @@ function changeVariant(next: Condition | "") {
   else if (next === "narrow" && frameWidth.value > 600) windowWidth.value = 600;
   else if (next === "railCollapsed") rail.value = "icons";
   else if (next && next in activities) activity.value = next as Activity;
-  else if (!next) {
+  else if (next && Object.hasOwn(interactions, next)) {
+    const state = next as Interaction;
+    if (!previewInteractions.value.includes(state))
+      previewInteractions.value.push(state);
+  } else if (!next) {
     activity.value = "idle";
     if (isRail.value) rail.value = "expanded";
     if (compact.value) windowWidth.value = 1280;
@@ -560,6 +587,7 @@ const activeIndex = computed(
 );
 const view = computed(() => ({
   activity: activity.value,
+  interactions: previewInteractions.value,
   dark: dark.value,
   detached: variant.value === "detached",
   width: frameWidth.value,
@@ -828,6 +856,31 @@ watch(rail, (mode) => {
               {{ label }}
             </option>
           </select>
+          <el-popover trigger="click" placement="bottom-start" :width="180">
+            <template #reference>
+              <button
+                type="button"
+                :class="{ active: previewInteractions.length }"
+              >
+                交互状态<span v-if="previewInteractions.length">{{
+                  previewInteractions.length
+                }}</span>
+              </button>
+            </template>
+            <el-checkbox-group
+              v-model="previewInteractions"
+              class="preview-interactions"
+              aria-label="预览交互状态"
+            >
+              <el-checkbox
+                v-for="(label, key) in interactions"
+                :key="key"
+                :value="key"
+              >
+                {{ label }}
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-popover>
           <select v-model="windowWidth" aria-label="预览窗口宽度">
             <option v-for="w in [600, 900, 1280, 1600]" :key="w" :value="w">
               {{ w }} px
@@ -882,6 +935,7 @@ watch(rail, (mode) => {
           :variant="variant"
           :dark="dark"
           :activity="activity"
+          :interactions="previewInteractions"
           :window-width="windowWidth"
           :detached="variant === 'detached'"
           @pick="pick"
@@ -963,6 +1017,16 @@ watch(rail, (mode) => {
             @click="tab = 'layers'"
           >
             图层</button
+          ><button
+            type="button"
+            :class="{ active: tab === 'avatars' }"
+            :disabled="!profile"
+            @click="
+              tab = 'avatars';
+              previewAvatar(avatarState);
+            "
+          >
+            头像</button
           ><button
             type="button"
             :class="{ active: tab === 'markdown' }"
@@ -1093,6 +1157,45 @@ watch(rail, (mode) => {
             />
           </template>
         </template>
+        <div v-else-if="tab === 'avatars'" class="avatar-settings">
+          <label
+            >切换条件
+            <select
+              :value="avatarState"
+              @change="
+                previewAvatar(
+                  ($event.target as HTMLSelectElement).value as
+                    Activity | Interaction
+                )
+              "
+            >
+              <option
+                v-for="(label, key) in avatarStates"
+                :key="key"
+                :value="key"
+              >
+                {{ label }}
+              </option>
+            </select>
+          </label>
+          <label v-for="target in ['topbar', 'message'] as const" :key="target">
+            {{ target === "topbar" ? "顶栏头像" : "生成中的头像" }}
+            <select
+              :value="profile?.avatars?.[target]?.[avatarState] ?? ''"
+              @change="changeAvatar(target, $event)"
+            >
+              <option value="">沿用原头像或预设</option>
+              <option
+                v-for="item in sourceOptions"
+                :key="item.value"
+                :value="item.value"
+              >
+                {{ item.label }}
+              </option>
+            </select>
+          </label>
+          <span class="hint">回复结束后，消息恢复发送时的头像。</span>
+        </div>
         <template v-else-if="tab !== 'markdown'">
           <div v-if="builtin" class="hint">
             点击「复制」后编辑这套预设的 CSS。
@@ -1219,6 +1322,23 @@ watch(rail, (mode) => {
   align-items: center;
   min-height: 34px;
   flex-wrap: wrap;
+}
+.avatar-settings,
+.avatar-settings label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.avatar-settings {
+  gap: 16px;
+  align-content: start;
+}
+.avatar-settings select {
+  width: 100%;
+  min-width: 0;
+}
+.preview-interactions {
+  display: grid;
 }
 .profile-tools {
   margin-bottom: 8px;

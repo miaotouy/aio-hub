@@ -6,8 +6,8 @@ import AppearanceEditor from "@/appearance/AppearanceEditor.vue";
 import {
   agentBook,
   emptyBook,
-  hasAppearanceProfiles,
 } from "@/appearance/compile";
+import { hasAppearanceProfiles } from "@/shared/chat/appearance";
 import type { ChatAgent } from "@/shared/agents/types";
 const form = inject<ChatAgent>("agent-edit-form")!;
 const assets = inject<Ref<boolean>>("assets-dialog-visible")!;

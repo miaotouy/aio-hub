@@ -32,6 +32,7 @@ import { useLlmProfiles } from "@/composables/useLlmProfiles";
 import { useModelMetadata } from "@/composables/useModelMetadata";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
 import { useChatClock } from "../../composables/ui/useChatClock";
+import { useMessageAvatar } from "@/appearance/avatar";
 import Avatar from "@/components/common/Avatar.vue";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
 import { useResolvedAgentAvatar } from "@/tools/agent-manager/utils/agentAssetUtils";
@@ -247,6 +248,7 @@ const assistantAvatarTarget = computed(() => {
 // 使用各自领域的 Composable 解析最终的头像路径
 const userAvatarSrc = useResolvedProfileAvatar(userAvatarTarget);
 const assistantAvatarSrc = useResolvedAgentAvatar(assistantAvatarTarget);
+const stateAvatar = useMessageAvatar(() => props.message);
 
 // 根据角色选择最终要显示的图标
 const displayIcon = computed<any>(() => {
@@ -256,7 +258,7 @@ const displayIcon = computed<any>(() => {
       : userAvatarSrc.value;
   }
   if (props.message.role === "assistant") {
-    return assistantAvatarSrc.value;
+    return stateAvatar.value || assistantAvatarSrc.value;
   }
   if (props.message.role === "tool") {
     return Wrench; // 使用图标组件

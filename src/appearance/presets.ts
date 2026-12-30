@@ -1,5 +1,5 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
-import type { AppearanceProfile } from "@/shared/chat/appearance";
+import { snowImages, type AppearanceProfile } from "@/shared/chat/appearance";
 import chatRadio from "@/config/css-presets/chat-radio.css?raw";
 import chatShore from "@/config/css-presets/chat-shore.css?raw";
 import chatSnow from "@/config/css-presets/chat-snow.css?raw";
@@ -9,16 +9,16 @@ import snowman from "./assets/snowman.svg?url";
 import snowOwl from "./assets/snow-owl.svg?url";
 import snowHat from "./assets/snow-hat.svg?url";
 
-export const snowOwlRef = "preset://chat-snow/snow-owl.svg";
-const snowmanRef = "preset://chat-snow/snowman.svg";
-const snowHatRef = "preset://chat-snow/snow-hat.svg";
+export const snowOwlRef = snowImages.owl;
+const snowmanRef = snowImages.man;
+const snowHatRef = snowImages.hat;
 
 export const builtinImages: Record<string, { label: string; url: string }> = {
-  "preset://chat-snow/snow-mountains.svg": {
+  [snowImages.mountains]: {
     label: "雪山与松林",
     url: mountains,
   },
-  "preset://chat-snow/snowbank.svg": { label: "积雪", url: snowbank },
+  [snowImages.bank]: { label: "积雪", url: snowbank },
   [snowOwlRef]: { label: "雪鸮", url: snowOwl },
   [snowmanRef]: { label: "雪人", url: snowman },
   [snowHatRef]: { label: "雪帽", url: snowHat },

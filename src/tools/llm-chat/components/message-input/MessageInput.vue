@@ -18,6 +18,7 @@
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import ChatWallpaper from "@/appearance/ChatWallpaper.vue";
 import { useChatAppearance } from "@/appearance/useChatAppearance";
+import { useAppearanceInteractions } from "@/appearance/session";
 import type { AgentEditorLocation } from "@/presentation/agent-editor";
 import VirtualTextAttachments from "../VirtualTextAttachments.vue";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
@@ -33,9 +34,11 @@ import {
   unref,
 } from "vue";
 import {
+  useActiveElement,
   useDebounceFn,
   useElementSize,
   useResizeObserver,
+  useWindowFocus,
   useWindowSize,
 } from "@vueuse/core";
 import { convertFileSrc, invoke } from "@/platform/native/core";
@@ -122,7 +125,6 @@ const toggleStreaming = () => {
 interface Props {
   disabled: boolean;
   isDetached?: boolean; // 是否在悬浮窗中
-  readingHistory?: boolean;
   /** 聊天搜索面板是否打开；由 ChatArea 提供 */
   searchOpen?: boolean;
   /** 宿主是否提供聊天搜索；独立分离的输入框窗口不提供 */
@@ -157,7 +159,6 @@ interface Emits {
 }
 
 const props = defineProps<Props>();
-const appearance = props.isDetached ? useChatAppearance(true) : undefined;
 const emit = defineEmits<Emits>();
 
 const textareaRef = ref<
@@ -592,6 +593,31 @@ const { isDraggingOver, isPathOnlyDrop } = useChatFileInteraction({
   },
   disabled: toRef(props, "disabled"),
 });
+
+const activeElement = useActiveElement();
+const windowFocused = useWindowFocus();
+const inputFocused = computed(
+  () =>
+    windowFocused.value &&
+    Boolean(containerRef.value?.contains(activeElement.value ?? null))
+);
+const hasDraft = computed(() => inputText.value.trim().length > 0);
+const hasAttachments = computed(
+  () =>
+    attachmentManager.hasAttachments.value ||
+    inputManager.virtualAttachments.value.length > 0 ||
+    inputManager.pendingInlineImages.value.size > 0
+);
+const appearanceSources = {
+  inputFocused: () => inputFocused.value,
+  hasDraft: () => hasDraft.value,
+  hasAttachments: () => hasAttachments.value,
+  dragging: () => isDraggingOver.value,
+};
+const appearance = props.isDetached
+  ? useChatAppearance(true, appearanceSources)
+  : undefined;
+if (!props.isDetached) useAppearanceInteractions(appearanceSources);
 
 const toggleExpand = () => {
   if (props.isDetached) return;

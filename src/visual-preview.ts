@@ -30,8 +30,11 @@ async function mount(job: VisualPreviewJob) {
     background: "var(--container-bg)",
   });
   root.style.width = `${width}px`;
-  if (content.kind === "chat") {
-    document.documentElement.classList.toggle("dark", content.environment.dark);
+  if (content.kind !== "canvas") {
+    document.documentElement.classList.toggle(
+      "dark",
+      content.kind === "appearance" ? content.dark : content.environment.dark
+    );
     for (const [name, value] of Object.entries(content.themeVariables))
       document.documentElement.style.setProperty(name, value);
   }
@@ -54,30 +57,38 @@ async function mount(job: VisualPreviewJob) {
     },
   };
   const component =
-    content.kind === "canvas"
-      ? h(
-          (
-            await import("./tools/web-canvas/components/CanvasVisualPreview.vue")
-          ).default,
-          {
-            ...handlers,
-            width,
-            height,
-            canvasId: content.canvasId,
-            revision: content.revision,
-          }
-        )
-      : h(
-          (
-            await import("./tools/llm-chat/components/message/ChatVisualPreview.vue")
-          ).default,
-          {
-            ...handlers,
-            width,
-            artifact: content.artifact,
-            environment: content.environment,
-          }
-        );
+    content.kind === "appearance"
+      ? h((await import("./appearance/VisualAppearanceSample.vue")).default, {
+          ...handlers,
+          width,
+          height,
+          dark: content.dark,
+          sample: content.sample,
+        })
+      : content.kind === "canvas"
+        ? h(
+            (
+              await import("./tools/web-canvas/components/CanvasVisualPreview.vue")
+            ).default,
+            {
+              ...handlers,
+              width,
+              height,
+              canvasId: content.canvasId,
+              revision: content.revision,
+            }
+          )
+        : h(
+            (
+              await import("./tools/llm-chat/components/message/ChatVisualPreview.vue")
+            ).default,
+            {
+              ...handlers,
+              width,
+              artifact: content.artifact,
+              environment: content.environment,
+            }
+          );
   const app = createApp({ render: () => component });
   app.config.errorHandler = fail;
   app.use(createPinia());

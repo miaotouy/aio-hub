@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { provideMessageAvatar } from "@/appearance/avatar";
 import { computed, shallowRef } from "vue";
 import { projectMessageMedia } from "@/shared/chat/media-presentation";
 import { useChatSettings } from "../../composables/settings/useChatSettings";
@@ -116,6 +117,7 @@ const hideSegmentDetails = computed(
     !props.message.metadata?.emptyResponseDiagnostic &&
     !props.message.metadata?.toolReplyRecovery
 );
+provideMessageAvatar(() => props.group);
 const headerMessage = computed(() =>
   grouped.value && props.presentation.first ? props.group.actor : props.message
 );

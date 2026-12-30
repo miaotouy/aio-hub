@@ -16,6 +16,7 @@
 
 <script setup lang="ts">
 import ToolCallingApprovalPanel from "./ToolCallingApprovalPanel.vue";
+import { useAppearanceInteractions } from "@/appearance/session";
 import { useSessionTaskApprovals } from "../../composables/chat/useSessionTaskApprovals";
 import { computed, ref, watch } from "vue";
 import { useToolCallingStore } from "../../stores/toolCallingStore";
@@ -63,6 +64,10 @@ const currentSessionPendingRequests = computed(() => [
   ...windowRequests.value,
   ...backend.requests.value,
 ]);
+const waitingApproval = computed(
+  () => currentSessionPendingRequests.value.length > 0
+);
+useAppearanceInteractions({ waitingApproval: () => waitingApproval.value });
 const presentations = computed(() =>
   Object.fromEntries(
     currentSessionPendingRequests.value.map((item) => {

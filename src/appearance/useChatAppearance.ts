@@ -8,9 +8,15 @@ import { useLlmChatStore } from "@/tools/llm-chat/stores/llmChatStore";
 import type { Activity } from "@/shared/chat/appearance";
 import { agentBook, compileAppearance, emptyBook } from "./compile";
 import { builtinProfiles } from "./presets";
-import { provideAppearance } from "./session";
+import {
+  provideAppearance,
+  type AppearanceInteractionSources,
+} from "./session";
 
-export function useChatAppearance(detached = false) {
+export function useChatAppearance(
+  detached = false,
+  sources?: AppearanceInteractionSources
+) {
   const { settings } = useChatSettings();
   const agents = useAgentStore();
   const chat = useLlmChatStore();
@@ -44,10 +50,15 @@ export function useChatAppearance(detached = false) {
       ? "reply"
       : "thinking";
   });
-  return provideAppearance({
+  const session = provideAppearance({
     ir,
     agent: () => agent.value,
     activity: () => activity.value,
+    generationNode: () => chat.currentBranchGenerationNodeId ?? undefined,
+    interactions: () =>
+      chat.currentSessionWaitingApproval ? ["waitingApproval"] : [],
     detached,
-  }).attrs;
+  });
+  if (sources) session.bindInteractions(sources);
+  return session.attrs;
 }

@@ -186,6 +186,55 @@ it("evaluates activity, theme and width independently per window while keeping t
     width: "clamp(120px, 30%, 400px)",
   });
 });
+it("combines simultaneous interaction variants in a fixed order for each viewport", () => {
+  const { book, compile } = setup();
+  const patch = book.profiles[0].byPreset!.a.layers!.art;
+  Object.assign(patch.variants!, {
+    readingHistory: { dx: 42 },
+    inputFocused: { dy: 5 },
+    hasDraft: { scale: 80 },
+    hasAttachments: { opacity: 65 },
+    dragging: { rotation: 8 },
+    waitingApproval: { opacity: 30 },
+  });
+  const layer = compile().layers[0];
+  const reading = {
+    ...wide,
+    activity: "thinking",
+    width: 400,
+    dark: true,
+  } as const;
+  const result = resolveLayer(layer, {
+    ...reading,
+    interactions: [
+      "waitingApproval",
+      "hasAttachments",
+      "readingHistory",
+      "dragging",
+      "inputFocused",
+      "hasDraft",
+    ],
+  });
+  expect(result).toMatchObject({
+    source: "book",
+    width: "50%",
+    dx: 42,
+    dy: 5,
+    scale: 80,
+    opacity: 30,
+    rotation: 8,
+  });
+  expect(
+    resolveLayer(layer, { ...wide, interactions: ["hasAttachments"] })
+  ).toMatchObject({
+    dx: -20,
+    dy: 0,
+    scale: 100,
+    opacity: 65,
+    rotation: 0,
+  });
+  expect(resolveLayer(layer, reading)).toMatchObject({ dx: 0, opacity: 45 });
+});
 it("reads an old sidebar composition once and respects a later deliberate removal", () => {
   const legacy = {
     images: { idle: JSON.stringify(["", "book"]) },

@@ -1,7 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import {
+  interactions,
+  hasAppearanceProfiles,
   slots,
   type Activity,
+  type Interaction,
   type AppearanceBook,
   type AppearanceProfile,
   type AppearanceWallpaper,
@@ -159,11 +162,13 @@ export function editablePlacement(
 }
 export interface ViewContext {
   activity: Activity;
+  interactions?: readonly Interaction[];
   dark: boolean;
   detached: boolean;
   width: number;
   railCollapsed?: boolean;
 }
+const interactionOrder = Object.keys(interactions) as Interaction[];
 // 窗口只重新求值自己的变体，源文档与其他窗口保持独立。
 export function resolveLayer(
   item: LayerIR,
@@ -186,30 +191,14 @@ export function resolveLayer(
   if (view.width > 0 && view.width <= 600) active.push("narrow");
   if (result.slot === "shell.rail.bottom" && view.railCollapsed)
     active.push("railCollapsed");
+  for (const name of interactionOrder) {
+    if (view.interactions?.includes(name)) active.push(name);
+  }
   for (const name of active) {
     apply(item.layer.variants?.[name], name);
     apply(item.patch?.variants?.[name], name);
   }
   return result;
-}
-
-// 保留外部包的原始配置。若图层列表损坏，仍可导入角色、编辑其余字段和使用全局外观。
-export function hasAppearanceProfiles(book: AppearanceBook) {
-  return (
-    Array.isArray(book.profiles) &&
-    book.profiles.every(
-      (p) =>
-        p &&
-        typeof p.id === "string" &&
-        Array.isArray(p.layers) &&
-        p.layers.every(
-          (l) => l && typeof l.id === "string" && typeof l.slot === "string"
-        ) &&
-        (p.options === undefined ||
-          (Array.isArray(p.options) &&
-            p.options.every((o) => o && typeof o.id === "string")))
-    )
-  );
 }
 
 // 旧版只保存了侧栏的构图；有新方案后，以新方案为准（包括主动清空图层）。

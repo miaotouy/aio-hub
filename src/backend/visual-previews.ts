@@ -102,6 +102,23 @@ export class VisualPreviews {
     return {
       assetMedia,
       recheckAgentImages,
+      captureAppearance: (sample, width, context) => {
+        const {
+          display: { environment, themeVariables },
+        } = this.require(context);
+        return this.capture(
+          {
+            kind: "appearance",
+            sample,
+            dark: environment.dark,
+            themeVariables,
+          },
+          width,
+          800,
+          context,
+          recheckAgentImages && (() => recheckAgentImages(context))
+        );
+      },
       capture: async ({ width: requested, ...artifact }, context) => {
         const {
           display: { environment, themeVariables },

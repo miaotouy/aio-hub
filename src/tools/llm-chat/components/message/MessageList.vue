@@ -358,10 +358,12 @@ const onContentResize = () => {
 const setupResizeObserver = () => {
   disconnectResizeObserver();
   if (!listActive.value) return;
+  const viewport = messagesContainer.value;
   const inner = messagesInnerContainer.value;
-  if (!inner && !compressionTaskContainer.value) return;
+  if (!viewport && !inner && !compressionTaskContainer.value) return;
 
   resizeObserver = new ResizeObserver(onContentResize);
+  if (viewport) resizeObserver.observe(viewport);
   if (inner) resizeObserver.observe(inner);
   if (compressionTaskContainer.value)
     resizeObserver.observe(compressionTaskContainer.value);
@@ -375,7 +377,7 @@ const disconnectResizeObserver = () => {
 };
 
 watch(
-  [messagesInnerContainer, compressionTaskContainer],
+  [messagesContainer, messagesInnerContainer, compressionTaskContainer],
   () => {
     setupResizeObserver();
   },

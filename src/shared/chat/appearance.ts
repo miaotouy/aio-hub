@@ -1,5 +1,13 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import type { RichTextRendererStyleOptions } from "../rich-text/types";
+export const snowImages = {
+  mountains: "preset://chat-snow/snow-mountains.svg",
+  bank: "preset://chat-snow/snowbank.svg",
+  owl: "preset://chat-snow/snow-owl.svg",
+  man: "preset://chat-snow/snowman.svg",
+  hat: "preset://chat-snow/snow-hat.svg",
+} as const;
+
 export const slots = {
   "shell.rail.bottom": "模块栏 · 底部",
   "root.background": "工作区 · 背景",
@@ -33,6 +41,15 @@ export const activities = {
   error: "请求失败",
 } as const;
 export type Activity = keyof typeof activities;
+export const interactions = {
+  readingHistory: "翻阅历史",
+  inputFocused: "输入区聚焦",
+  hasDraft: "有草稿",
+  hasAttachments: "有附件",
+  dragging: "拖入文件",
+  waitingApproval: "等待审批",
+} as const;
+export type Interaction = keyof typeof interactions;
 export const conditions = {
   ...activities,
   light: "浅色",
@@ -40,6 +57,7 @@ export const conditions = {
   narrow: "窄屏",
   detached: "悬浮窗",
   railCollapsed: "模块栏折叠",
+  ...interactions,
 } as const;
 export type Condition = keyof typeof conditions;
 export interface Placement {
@@ -96,6 +114,13 @@ export interface AppearanceWallpaper {
   opacity?: number;
 }
 export interface AppearanceProfile {
+  /** 状态对应的素材地址。历史消息继续显示发送时的头像。 */
+  avatars?: Partial<
+    Record<
+      "topbar" | "message",
+      Partial<Record<Activity | Interaction, string>>
+    >
+  >;
   markdownStyle?: RichTextRendererStyleOptions;
   /** 省略时继承基础预设，显式选择 global 可恢复桌面壁纸。 */
   wallpaper?: AppearanceWallpaper;
@@ -118,4 +143,23 @@ export interface AppearanceBook {
   allowShell?: boolean;
   commonCss?: string;
   disabled?: boolean;
+}
+
+// 保留外部包的原始配置。若图层列表损坏，仍可导入角色、编辑其余字段和使用全局外观。
+export function hasAppearanceProfiles(book: AppearanceBook) {
+  return (
+    Array.isArray(book.profiles) &&
+    book.profiles.every(
+      (p) =>
+        p &&
+        typeof p.id === "string" &&
+        Array.isArray(p.layers) &&
+        p.layers.every(
+          (l) => l && typeof l.id === "string" && typeof l.slot === "string"
+        ) &&
+        (p.options === undefined ||
+          (Array.isArray(p.options) &&
+            p.options.every((o) => o && typeof o.id === "string")))
+    )
+  );
 }

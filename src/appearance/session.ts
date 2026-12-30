@@ -1,8 +1,10 @@
 // Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0
 import {
   computed,
+  inject,
   onScopeDispose,
   provide,
+  shallowReactive,
   shallowRef,
   watchEffect,
   type ComputedRef,
@@ -25,6 +27,7 @@ import { convertFileSrc } from "@/platform/native/core";
 import type {
   Activity,
   AppearanceWallpaper,
+  Interaction,
   Placement,
 } from "@/shared/chat/appearance";
 import { builtinByUrl } from "@/utils/builtinWallpapers";
@@ -47,8 +50,12 @@ export type AssetOwner = Pick<
 >;
 export interface AppearanceSession {
   ir: ComputedRef<AppearanceIR>;
+  preview?: boolean;
+  generationNode?: () => string | undefined;
+  previewImages?: Record<string, string>;
   agent: () => AssetOwner | undefined;
   activity: () => Activity;
+  interactions?: () => readonly Interaction[];
   detached: boolean;
   dark?: () => boolean;
   edit?: {
@@ -62,6 +69,25 @@ export interface AppearanceSession {
 }
 export const sessionKey: InjectionKey<ReturnType<typeof provideAppearance>> =
   Symbol.for("aiohub.chat-appearance");
+export type AppearanceInteractionSources = Partial<
+  Record<Interaction, () => boolean>
+>;
+const interactionAttributes = {
+  readingHistory: "data-reading-history",
+  inputFocused: "data-input-focused",
+  hasDraft: "data-has-draft",
+  hasAttachments: "data-has-attachments",
+  dragging: "data-dragging",
+  waitingApproval: "data-waiting-approval",
+} as const satisfies Record<Interaction, string>;
+const interactionKeys = Object.keys(interactionAttributes) as Interaction[];
+
+export function useAppearanceInteractions(
+  sources: AppearanceInteractionSources
+) {
+  inject(sessionKey, null)?.bindInteractions(sources);
+}
+
 let nextId = 0;
 export function provideAppearance(session: AppearanceSession) {
   const id = `appearance-${++nextId}`;
@@ -100,6 +126,11 @@ export function provideAppearance(session: AppearanceSession) {
   function resolve(ref: string, binding?: AppearanceWallpaper["binding"]) {
     if (!ref || typeof ref !== "string") return;
     if (Object.hasOwn(builtinImages, ref)) return builtinImages[ref].url;
+    // Agent samples can only display the image bytes authorized for this job.
+    if (session.previewImages)
+      return Object.hasOwn(session.previewImages, ref)
+        ? session.previewImages[ref]
+        : undefined;
     const filename =
       /^preset:\/\/local\/([\w-]+\.(?:png|jpe?g|avif|webp|gif))$/i.exec(
         ref
@@ -140,6 +171,28 @@ export function provideAppearance(session: AppearanceSession) {
     resolve,
     dark: session.dark ?? (() => isDark.value),
   };
+  const localInteractions = shallowReactive<AppearanceInteractionSources>({});
+  function bindInteractions(sources: AppearanceInteractionSources) {
+    const keys = interactionKeys.filter((key) => sources[key]);
+    for (const key of keys) localInteractions[key] = sources[key];
+    onScopeDispose(() => {
+      for (const key of keys) {
+        if (localInteractions[key] === sources[key])
+          delete localInteractions[key];
+      }
+    });
+  }
+  const activeInteractions = computed<Interaction[]>(() => {
+    const simulated = session.interactions?.();
+    return interactionKeys.filter(
+      (key) => simulated?.includes(key) || localInteractions[key]?.()
+    );
+  });
+  const interactionAttrs = computed(() =>
+    Object.fromEntries(
+      activeInteractions.value.map((key) => [interactionAttributes[key], true])
+    )
+  );
 
   // 各份源码独立解析。未闭合的大括号只影响本段；应用和其他预览在作用域外。
   const style = document.createElement("style");
@@ -179,6 +232,9 @@ export function provideAppearance(session: AppearanceSession) {
   });
   const result = {
     ...context,
+    bindInteractions,
+    interactions: () => activeInteractions.value,
+    interactionAttrs,
     get detached() {
       return session.detached;
     },
@@ -186,6 +242,7 @@ export function provideAppearance(session: AppearanceSession) {
       "data-appearance": id,
       "data-chat-wallpaper": wallpaper.value.kind,
       "data-activity": session.activity(),
+      ...interactionAttrs.value,
       style: session.ir.value.variables,
     })),
   };

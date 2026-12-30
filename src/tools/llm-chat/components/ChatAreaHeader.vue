@@ -15,6 +15,8 @@
 -->
 
 <script setup lang="ts">
+import { useAppearanceAvatar } from "@/appearance/avatar";
+const stateAvatar = useAppearanceAvatar("topbar");
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
 import {
   computed,
@@ -276,7 +278,7 @@ defineExpose({ headerRef });
           >
             <Avatar
               class="chat-topbar-agent-avatar"
-              :src="agentAvatarSrc || ''"
+              :src="stateAvatar || agentAvatarSrc || ''"
               :alt="currentAgent.displayName || currentAgent.name"
               :size="28"
               shape="square"

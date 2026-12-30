@@ -122,7 +122,42 @@ css: |
 
 Chat 提供 `activity`（待机、思考、调用工具、回复、出错）。素材的数量只影响图层选图。即使只有一张图，思考时也可以压暗背景，工具执行时可以点亮输入框边缘。主题作者可以在 `variants` 或宿主公开的 `data-activity` 上消费同一信号。
 
-当前版本按活动变化立即求值。需要延迟切图时，可以在图层显示策略上扩展。
+活动值为 `idle`、`thinking`、`tool`、`reply`、`error`。图层先套用活动、明暗和布局条件，再按下表顺序套用当前窗口命中的交互条件。多个条件能同时生效，同一字段取最后一次覆盖的值。外观编辑器可多选交互状态，局部 CSS 在根节点或插槽上按属性匹配。
+
+| 交互 | variants 键 | 生效时的 CSS 选择器 |
+| --- | --- | --- |
+| 翻阅历史 | `readingHistory` | `[data-reading-history="true"]` |
+| 输入区聚焦 | `inputFocused` | `[data-input-focused="true"]` |
+| 有草稿 | `hasDraft` | `[data-has-draft="true"]` |
+| 有附件 | `hasAttachments` | `[data-has-attachments="true"]` |
+| 拖入文件 | `dragging` | `[data-dragging="true"]` |
+| 等待审批 | `waitingApproval` | `[data-waiting-approval="true"]` |
+
+翻阅历史由消息视口报告，关闭导航按钮仍有效。草稿、附件只提供有无状态。方案的 `avatars.topbar` 和 `avatars.message` 用活动或交互名选图，交互优先级同上。顶栏跟随会话，卡片和气泡头像只作用于当前分支正在生成的角色消息组。素材加载成功才替换显示，结束后恢复原头像。角色主头像及历史记录保持原样。
+
+### 保存前试摆
+
+把下面的方案存为工作区 `draft.json`，把示例地址换成角色有权读取的素材。
+
+```json
+{
+  "activeId": "night",
+  "profiles": [{
+    "id": "night", "name": "夜读", "base": "none",
+    "layers": [{
+      "id": "moon", "name": "月", "slot": "input.top",
+      "source": "aio-asset:/default/月", "width": "64px", "height": "64px",
+      "variants": { "readingHistory": { "visible": false } }
+    }],
+    "avatars": {
+      "topbar": { "tool": "aio-asset:/default/月" },
+      "message": { "waitingApproval": "aio-asset:/default/月" }
+    }
+  }]
+}
+```
+
+调用 `render_preview({"path":"draft.json","mode":"appearance","width":1280,"activity":"tool","interactions":["readingHistory","waitingApproval"]})`。用 `width: 560`、`activity: "idle"` 和空交互数组对照窄屏。截图采用示例对话，高 800 像素。独立外观用 `base: "none"`，继承内置外观可指定 `chat-snow`、`chat-shore` 或 `chat-radio`。跟随全局时按应用默认外观试摆，自建全局预设需在编辑器里对照。根据回执中的 `unresolved` 和 `warnings` 修正引用后，再把草稿交给 `update_agent.config.chatAppearance`。
 
 ### 拖动后写回什么
 

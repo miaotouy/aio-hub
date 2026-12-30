@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import type { ScreenshotSelection } from "@/tools/llm-chat/components/screenshot/useMessageSelection";
 import AppearanceSlot from "@/appearance/AppearanceSlot.vue";
+import { useAppearanceInteractions } from "@/appearance/session";
 import type { VirtualTextAttachment } from "@/shared/chat/types/virtual-attachment";
 import {
   ref,
@@ -333,6 +334,9 @@ const contentWidthStyle = useChatContentWidth();
 const scrollElement = computed(() => {
   return messageListRef.value?.getScrollElement() ?? null;
 });
+useAppearanceInteractions({
+  readingHistory: () => messageListRef.value?.isAtBottom === false,
+});
 
 // 追踪是否有新消息
 const hasNewMessages = ref(false);
@@ -616,7 +620,6 @@ defineExpose({
         <MessageInput
           v-if="isInputVisible && !fullChild"
           class="chat-message-input"
-          :reading-history="messageListRef?.isAtBottom === false"
           :disabled="finalDisabled"
           @send="handleSendMessage"
           @abort="emit('abort', $event)"

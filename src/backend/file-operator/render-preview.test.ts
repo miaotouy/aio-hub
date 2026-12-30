@@ -27,6 +27,8 @@ let root: string,
 let context: ToolCallContext, controller: AbortController;
 const snapshots = new Map<string, PreviewSnapshot>();
 const capture = vi.fn<RenderPreviewPorts["capture"]>();
+const captureAppearance =
+  vi.fn<NonNullable<RenderPreviewPorts["captureAppearance"]>>();
 const readAgentImage =
   vi.fn<NonNullable<RenderPreviewPorts["readAgentImage"]>>();
 const recheckAgentImages =
@@ -81,12 +83,14 @@ beforeEach(async () => {
     .mockReset()
     .mockImplementation(async ({ width }) => ({ width: width ?? 620 }));
   getAsset.mockClear();
+  captureAppearance.mockReset();
   readAgentImage.mockReset();
   recheckAgentImages.mockReset();
   service = createFileOperatorTool(root, {
     loadPolicy: async () => structuredClone(policy),
     renderPreview: {
       capture,
+      captureAppearance,
       readAgentImage,
       recheckAgentImages,
       bind(snapshot) {
@@ -234,10 +238,17 @@ it("freezes CSS workspace backgrounds in style attributes and style blocks", asy
     `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`,
   ]);
   expect(preview.source).toBe(
-    source.replace(/url\('?workspace:dusk\.svg'?\)/g, "var(--aio-preview-image-0)")
+    source.replace(
+      /url\('?workspace:dusk\.svg'?\)/g,
+      "var(--aio-preview-image-0)"
+    )
   );
   await write("dusk.svg", "changed");
-  const result = await deliverPreviewArtifacts(marker("evening.html"), snapshots, vi.fn());
+  const result = await deliverPreviewArtifacts(
+    marker("evening.html"),
+    snapshots,
+    vi.fn()
+  );
   expect(result.artifacts).toEqual([preview]);
 });
 
@@ -246,7 +257,9 @@ it("shares workspace image snapshots and missing-image warnings across URL spell
   const encoded = "scene/%E6%99%9A%E9%9C%9E%20%2801%29.svg";
   const refs = [file, encoded, file, encoded, file];
   const source = refs
-    .map((ref) => `<i style="background:url(&quot;workspace:${ref}&quot;)"></i>`)
+    .map(
+      (ref) => `<i style="background:url(&quot;workspace:${ref}&quot;)"></i>`
+    )
     .join("");
   await write("mixed.html", source);
   expect(await call("mixed.html")).toMatchObject({
@@ -257,7 +270,11 @@ it("shares workspace image snapshots and missing-image warnings across URL spell
   const preview = capture.mock.calls[1][0];
   expect(preview.cssImages).toHaveLength(1);
   expect(preview.source.match(/var\(--aio-preview-image-0\)/g)).toHaveLength(5);
-  const saved = await deliverPreviewArtifacts(marker("mixed.html"), snapshots, vi.fn());
+  const saved = await deliverPreviewArtifacts(
+    marker("mixed.html"),
+    snapshots,
+    vi.fn()
+  );
   expect(saved.artifacts).toEqual([preview]);
 });
 
@@ -278,12 +295,20 @@ it("decodes workspace paths once and keeps invalid escapes distinct from literal
 
 it("reads entity-quoted CSS paths at their original HTML offsets", async () => {
   const quotes = ["&quot;", "&#34;", "&#39;", "&#x22;", "&apos;"];
-  const html = quotes.map(q => `<i style="background:url(${q}workspace:a (1).png${q}) center"></i>`).join("");
+  const html = quotes
+    .map(
+      (q) =>
+        `<i style="background:url(${q}workspace:a (1).png${q}) center"></i>`
+    )
+    .join("");
   await write("a (1).png", "abc");
   await write("auto.html", `<!doctype html>${html}`);
   await call("auto.html");
   expect(capture.mock.calls[0][0].source).toBe(
-    `<!doctype html>` + `<i style="background:url(${data("abc")}) center"></i>`.repeat(quotes.length)
+    `<!doctype html>` +
+      `<i style="background:url(${data("abc")}) center"></i>`.repeat(
+        quotes.length
+      )
   );
 });
 
@@ -404,4 +429,69 @@ it("honors approval and cancellation before binding, and rejects invalid renderi
   await expect(call("a.md")).rejects.toMatchObject({ name: "AbortError" });
   expect(context.requestApproval).toHaveBeenCalledOnce();
   expect(snapshots.size).toBe(0);
+});
+
+it("previews a draft through the caller's image access without publishing it as a chat artifact", async () => {
+  const source = "aio-asset:/default/moon";
+  const avatar = "aio-asset:/default/portrait";
+  const missing = "aio-asset://other/private/star";
+  const book = {
+    activeId: "night",
+    profiles: [
+      {
+        id: "night",
+        name: "夜读",
+        layers: [
+          {
+            id: "moon",
+            slot: "input.top",
+            source,
+            variants: { readingHistory: { visible: false } },
+          },
+        ],
+        css: `.chat-topbar { background-image: url("${missing}") }`,
+        avatars: { topbar: { tool: avatar } },
+      },
+    ],
+  };
+  await write("draft.json", JSON.stringify(book));
+  readAgentImage.mockImplementation(async (ref) => {
+    if (ref === missing)
+      throw new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "private");
+    return {
+      bytes: Buffer.from(ref === avatar ? "face" : "moon"),
+      mimeType: "image/png",
+      extension: "png",
+    };
+  });
+  captureAppearance.mockResolvedValue(["字体加载超时"]);
+  const options = {
+    mode: "appearance",
+    width: 560,
+    activity: "tool",
+    interactions: ["readingHistory"],
+  };
+  expect(await call("draft.json", options)).toEqual({
+    ...options,
+    unresolved: [missing],
+    warnings: ["字体加载超时"],
+  });
+  expect(captureAppearance).toHaveBeenCalledWith(
+    {
+      book,
+      activity: "tool",
+      interactions: ["readingHistory"],
+      images: { [source]: data("moon"), [avatar]: data("face") },
+    },
+    560,
+    context
+  );
+  expect(snapshots.size).toBe(0);
+  recheckAgentImages.mockRejectedValueOnce(
+    new ToolRuntimeError("AGENT_IMAGE_ACCESS_DENIED", "changed")
+  );
+  await expect(call("draft.json", options)).rejects.toMatchObject({
+    code: "AGENT_IMAGE_ACCESS_DENIED",
+  });
+  expect(captureAppearance).toHaveBeenCalledOnce();
 });

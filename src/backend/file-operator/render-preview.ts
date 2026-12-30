@@ -1,5 +1,7 @@
 // Copyright 2026 miaotouy(Github@miaotouy)
 // SPDX-License-Identifier: Apache-2.0
+import { appearanceSample } from "./appearance-preview";
+import type { AppearanceSample } from "../../shared/runtime/visual-preview";
 import { getToolWorkDirectory } from "../../background-runtime/host/tool-work-directory";
 import type {
   PreviewArtifact,
@@ -36,6 +38,11 @@ export interface RenderPreviewPorts {
   assetMedia?: AssetMediaPorts;
   readAgentImage?: PreviewAgentImageReader;
   recheckAgentImages?(context: ToolCallContext): Promise<void>;
+  captureAppearance?(
+    sample: AppearanceSample,
+    width: number,
+    context: ToolCallContext
+  ): Promise<string[]>;
   capture(
     request: PreviewCaptureRequest,
     context: ToolCallContext
@@ -81,15 +88,28 @@ export function createRenderPreviewMethod(
         {
           name: "mode",
           required: false,
-          type: "'auto' | 'message' | 'interactive' | 'svg'",
+          type: "'auto' | 'message' | 'interactive' | 'svg' | 'appearance'",
           description:
-            "默认 auto；message 按聊天混排 Markdown/HTML；interactive 运行完整网页",
+            "默认 auto；message 按聊天混排 Markdown/HTML；interactive 运行完整网页；appearance 试摆工作区 chatAppearance JSON，附截图并列出 unresolved 素材，仅试摆",
+        },
+        {
+          name: "activity",
+          type: "'idle' | 'thinking' | 'tool' | 'reply' | 'error'",
+          required: false,
+          description: "外观试摆活动，默认 idle",
+        },
+        {
+          name: "interactions",
+          type: "string[]",
+          required: false,
+          description:
+            "外观试摆可叠加 readingHistory、inputFocused、hasDraft、hasAttachments、dragging、waitingApproval",
         },
         {
           name: "width",
           required: false,
           type: "number",
-          description: "1–4096 CSS 像素，默认聊天正文宽度",
+          description: "1–4096 CSS 像素，默认聊天正文宽度，外观试摆默认 1280",
         },
       ],
       returnType: "object",
@@ -104,7 +124,11 @@ export function createRenderPreviewMethod(
         return await preview({ ...args, path: file }, context);
       } catch (error) {
         context.signal.throwIfAborted();
-        if (typeof file !== "string" || !ports.hasPreview?.(file, context))
+        if (
+          args.mode === "appearance" ||
+          typeof file !== "string" ||
+          !ports.hasPreview?.(file, context)
+        )
           throw error;
         const reason = error instanceof Error ? error.message : "预览失败";
         throw new ToolRuntimeError(
@@ -136,11 +160,12 @@ export function createRenderPreviewMethod(
       mode !== "auto" &&
       mode !== "message" &&
       mode !== "interactive" &&
-      mode !== "svg"
+      mode !== "svg" &&
+      mode !== "appearance"
     )
       throw new ToolRuntimeError(
         "INVALID_ARGUMENTS",
-        "请选择 auto、message、interactive 或 svg 模式"
+        "请选择 auto、message、interactive、svg 或 appearance 模式"
       );
     if (
       width !== undefined &&
@@ -160,6 +185,38 @@ export function createRenderPreviewMethod(
         context,
         "render_preview"
       );
+    if (mode === "appearance") {
+      if (!ports.captureAppearance)
+        throw new ToolRuntimeError(
+          "VISUAL_PREVIEW_UNAVAILABLE",
+          "请在桌面聊天中试摆外观"
+        );
+      const source = await lanes.run(
+        [directory],
+        signal,
+        async () => decodeWorkspaceText(await read(file)),
+        "read"
+      );
+      const { sample, unresolved, warnings } = await appearanceSample(
+        source,
+        args,
+        context,
+        ports.readAgentImage
+      );
+      await ports.recheckAgentImages?.(context);
+      const viewport = width ?? 1280;
+      warnings.push(
+        ...(await ports.captureAppearance(sample, viewport, context))
+      );
+      return {
+        mode,
+        width: viewport,
+        activity: sample.activity,
+        interactions: sample.interactions,
+        unresolved,
+        ...(warnings.length ? { warnings } : {}),
+      };
+    }
     // Reserve the workspace only while collecting the source and its dependent reads.
     const { snapshot, warnings } = await lanes.run(
       [directory],

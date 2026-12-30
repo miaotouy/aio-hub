@@ -1,5 +1,7 @@
 <!-- Copyright 2026 miaotouy(Github@miaotouy). SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
+import { useAppearanceAvatar } from "@/appearance/avatar";
+const stateAvatar = useAppearanceAvatar("topbar");
 import { computed } from "vue";
 import { ChevronDown, UserRoundPlus } from "lucide-vue-next";
 import DynamicIcon from "@/components/common/DynamicIcon.vue";
@@ -51,7 +53,7 @@ const prefs = computed(() => settings.value.uiPreferences);
         >
           <Avatar
             class="chat-topbar-agent-avatar"
-            :src="resolveAgentAvatarPath(agent) || '❄️'"
+            :src="stateAvatar || resolveAgentAvatarPath(agent) || '❄️'"
             :alt="name"
             :size="28"
             shape="square"

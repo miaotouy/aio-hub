@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <title>望星 · 对话框九切片（四边各切 64，显示 32 CSS px）</title>
+  <defs>
+    <linearGradient id="brass" x2="0.86" y2="1">
+      <stop stop-color="#ffedb7"/><stop offset=".37" stop-color="#b97a42"/>
+      <stop offset=".6" stop-color="#ffe5a0"/><stop offset="1" stop-color="#96613c"/>
+    </linearGradient>
+    <g id="wing">
+      <path d="M3 37V16L16 3H37L23 9 9 23Z" fill="url(#brass)"/>
+      <path d="M5 54V30L30 5H54M12 59V41Q39 39 41 12H59" fill="none" stroke="#efc885" stroke-width="1.5"/>
+      <path d="M12 39Q11 24 29 18L21 26Q34 18 43 17 36 20 30 29L32 24Q22 35 12 39Z" fill="url(#brass)"/>
+      <path d="M16 16 25 13 22 22 13 25Z" fill="#1b2849" stroke="#ffe2a2" stroke-width="1.5"/>
+      <path d="M17 17 22 16 21 21 16 22Z" fill="#87ddff"/>
+      <path d="M38 30 40 37 47 39 40 41 38 48 36 41 29 39 36 37Z" fill="#ffde95"/>
+      <circle cx="12" cy="56" r="2.5" fill="#f4ce92"/><circle cx="56" cy="12" r="2.5" fill="#f4ce92"/>
+    </g>
+  </defs>
+  <path d="M0 16 16 0H176L192 16V176L176 192H16L0 176Z" fill="#10152c"/>
+  <path d="M2 17 17 2H175L190 17V175L175 190H17L2 175Z" stroke="#d4a66b" stroke-width="2" fill="#313353"/>
+  <path d="M6 29 29 6H163L186 29V163L163 186H29L6 163Z" stroke="#ac814e" stroke-width="2" fill="#171c35"/>
+  <path d="M12 42 42 12H150L180 42V150L150 180H42L12 150Z" stroke="#80614e" fill="#191f39"/>
+  <use href="#wing"/><use href="#wing" transform="translate(192 0) scale(-1 1)"/>
+  <use href="#wing" transform="translate(0 192) scale(1 -1)"/><use href="#wing" transform="translate(192 192) scale(-1 -1)"/>
+</svg>

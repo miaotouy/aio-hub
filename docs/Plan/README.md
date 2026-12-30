@@ -13,7 +13,7 @@
 | [虚拟渠道](./llm-virtual-channel-investigation.md) | 主备、成员探测、工具自检和媒体回退已接通。后续统一重试预算和异步任务归属。 |
 | [模型元数据](./model-metadata-system-optimization-plan.md) | 共享物化、内置目录更新及桌面来源管理已有实现，继续移动端目录管理。设备验收见集中清单。 |
 | [外部 Agent 调度与独立工作台](./external-agent-workbench.md) | Codex 与 Claude Code 已验证 Chat 派工回传。Antigravity 已验证兼容端点首轮与续聊。剩余为商店版 Codex 会话接管、Antigravity 云端模型与 IDE 会话可见性，见[设备验收](./device-validation-pending.md#桌面端)。 |
-| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 本地媒体任务支持先回执再取回。后续核对存量角色的退役工具绑定和媒体权限，处理 VCP 接续。[文件编辑、按需发现与原生工具编排](./agent-tool-surface-cleanup.md#文件编辑按需发现与原生工具编排)已落地。 |
+| [桌面 Agent 工具](./agent-tool-surface-cleanup.md) | 已完成[文件编辑、按需发现与原生工具编排](./agent-tool-surface-cleanup.md#文件编辑按需发现与原生工具编排)、[角色外观试摆与素材换图](./agent-tool-surface-cleanup.md#角色外观试摆与素材换图)。本地媒体任务和 VCP 异步生图均支持先取回执、跨轮取回成品。下一步用外部 VCP 服务和真实生图渠道联调。 |
 | [真实渠道项目实测](./desktop-agent-live-projects.md) | 原生改图、后台失败回执和网页局部核读已复验，双来源报告仍需取得 PNG 正式原文并完成交付。 |
 
 ## 3. 产品与平台计划
@@ -36,7 +36,7 @@
 - **Agent 资产 · 3D 模型（待排期）**：先支持贴图内嵌的 GLB。导入后可在角色资产库预览，Agent 通过 `agent-asset://` 引用模型，用户可在聊天里旋转、缩放并播放模型自带的动画。VRM 角色驱动和多模型场景留待后续评估。
 - **世界书**：[跨角色预设片段与回合冻结](./worldbook-turn-and-disclosure.md)待试。对照正文扫描、工具续答和前缀缓存，区分信息揭示、自动激活与主动查阅。
 - **世界舞台**：[单屏场景与角色接管](../design/世界场景运行时与MVU兼容能力调查.md#世界舞台)待完善。用历史树回溯世界状态，探索人物复用、自由入替、AI 托管、群像协调与[信息遮蔽](../design/世界场景运行时与MVU兼容能力调查.md#群像演绎与信息遮蔽)。
-- **角色空间**：[随 Agent 切换窗口主题与壁纸](./agent-space-appearance.md)待排期，按窗口覆盖全局外观，支持角色素材与壁纸取色。
+- **角色空间**：[随 Agent 切换窗口主题与壁纸](./agent-space-appearance.md)待排期，按窗口覆盖全局外观，支持角色素材与壁纸取色。[头像与外观差分候选](./agent-space-appearance.md#头像与外观差分候选)收录消息表情定格、换装和状态预览。[游戏式容器换肤](./chat-surface-skins.md)提议用素材或 SVG 九切片替换消息框与输入框，附试片和拉伸实测。
 - **Agent 工具**：[AIO 语义工具与 VCP JevCall 联动](./semantic-tools-and-vcp-jev.md)。桥接声明、文件方法合并、回执精简与原生合并搜索已实施。接下来核对 JevCall 的上游托管、分布式导出和普通渠道桥接，再试验专业工具按需发现。
 - **工具审批**：[自动审批后续事项](./tool-approval-followups.md)保留配置探测和任务中心提醒的候选范围。真实 JEV 渠道的故障转人工纳入[设备验收](./device-validation-pending.md#桌面端)。
 - **VCP 记忆**：[AIO 构造查询，VCP 执行记忆召回](./vcp-query-embeddings.md)。优先验证会话线索与多模态查询融合，按需回调保留给 VCP 动态产生的输入。

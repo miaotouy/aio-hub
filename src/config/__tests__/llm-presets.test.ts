@@ -169,6 +169,35 @@ describe("current model presets", () => {
   );
 });
 
+describe("AI API (aiapi.network) preset", () => {
+  it("keeps the OpenAI-compatible address and effort control on both models", () => {
+    const preset = getPresetByName("AI API (aiapi.network)");
+
+    expect(preset).toMatchObject({
+      type: "openai",
+      defaultBaseUrl: "https://api.aiapi.network/v1",
+    });
+    expect(preset?.defaultModels?.map((model) => model.id)).toEqual([
+      "glm-5.3-flash",
+      "glm-5.4",
+    ]);
+    for (const model of preset?.defaultModels ?? []) {
+      const properties = getMatchedModelProperties(
+        DEFAULT_METADATA_RULES,
+        model.id,
+        model.provider
+      );
+      expect(materializeModelMetadata(model, properties).model).toMatchObject({
+        capabilities: {
+          toolUse: true,
+          thinkingConfigType: "effort",
+          reasoningEffortOptions: ["low", "high", "max"],
+        },
+      });
+    }
+  });
+});
+
 // A selected platform must expose model routing and preserve its protocol defaults.
 describe("aggregate platform presets", () => {
   it.each([

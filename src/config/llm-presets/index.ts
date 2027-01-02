@@ -60,6 +60,7 @@ import { sunoNewapiPreset } from "./presets/suno-newapi";
 import { opencodeGoPreset } from "./presets/opencode-go";
 import { newApiPreset } from "./presets/new-api";
 import { sub2apiPreset } from "./presets/sub2api";
+import { aiapiNetworkPreset } from "./presets/aiapi-network";
 
 export * from "./types";
 
@@ -110,6 +111,7 @@ export const llmPresets: LlmPreset[] = [
   opencodeGoPreset,
   newApiPreset,
   sub2apiPreset,
+  aiapiNetworkPreset,
 ];
 
 /**
